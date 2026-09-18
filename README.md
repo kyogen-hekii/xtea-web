@@ -90,6 +90,7 @@ npm.cmd run test:e2e
 - `packages/model`: 共通型とZod検証、定義形式
 - `packages/legacy-import`: XML解析、出自、未変換設定、閲覧用モデル
 - `packages/storage`: プロジェクトの保存、SQLite、更新制約
+- [完成像・現在地・これからの成果物](docs/product-roadmap.md)
 - [実装計画・着手順・完了条件](docs/implementation-plan.md)
 - [現在の実装状況と残作業](docs/implementation-status.md)
 - [技術選定とアプリ構成](docs/architecture.md)
