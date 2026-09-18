@@ -2,7 +2,7 @@
 
 個人用の業務システム設計・実行ツールとして、X-TEA Modeler・Editor・Driverの機能と既存資産をWebへ移す。WindowsとMacで利用し、日常利用からJavaへの依存をなくす。UI・UXは新たに設計する。
 
-React・TypeScript・Vite+・Hono・SQLiteで、旧定義とデータを取り込み、部門管理を実際に操作できる。**一覧・登録・編集・削除と、画面の表示設定→プレビュー→保存まで対応**。受注生産の全機能の移行は継続中。[実装状況](docs/implementation-status.md)を参照。
+作る対象はModeler・Editor・Driver相当の汎用本体。CONCEPTWAREや自作アプリの定義・DBを読み込み、設計・編集・実行できることを目指す。現在はReact・TypeScript・Vite+・Hono・SQLiteの土台と、旧定義の閲覧、**部門専用の実行・表示編集の試作**まで。汎用本体への置き換え方針は[ADR 0003](docs/adr/0003-platform-and-application-definitions.md)、実装済みの範囲は[実装状況](docs/implementation-status.md)を参照。
 
 ## 今できること
 
@@ -98,6 +98,7 @@ npm.cmd run test:e2e
 - [受注生産サンプルの棚卸し](docs/sample-inventory.json)
 - [ADR 0001: 業務データにSQLiteを採用](docs/adr/0001-sqlite-for-local-business-data.md)
 - [ADR 0002: 初期実装のSQLite接続](docs/adr/0002-node-sqlite-for-initial-runtime.md)
+- [ADR 0003: 本体と読み込むアプリ定義の分離](docs/adr/0003-platform-and-application-definitions.md)
 
 React Flowは図の編集を実装する段階で追加する。Nodeを同梱した配布パッケージとMac実機の検証は未実施。
 
