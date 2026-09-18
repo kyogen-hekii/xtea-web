@@ -1,0 +1,235 @@
+import { randomUUID } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  projectIdSchema,
+  projectSchema,
+  projectInputSchema,
+  definitionSchema,
+  initialDefinition,
+  departmentSchema,
+  departmentInputSchema,
+  departmentUpdateSchema,
+  type Project,
+  type ProjectInput,
+  type Definition,
+  type Department,
+  type DepartmentInput,
+  type DepartmentUpdate,
+} from '@xtea/model';
+import { openDatabase, transaction } from './sqlite';
+
+export { backupDatabase } from './sqlite';
+
+export class StorageError extends Error {
+  constructor(
+    message: string,
+    public readonly status: 404 | 409 | 422 | 500,
+    public readonly field?: string,
+  ) {
+    super(message);
+  }
+}
+
+const rowQuery = 'SELECT code, name, parent_code AS parentCode, notes, revision FROM departments';
+function row(db: DatabaseSync, code: string): Department {
+  const value = db.prepare(rowQuery + ' WHERE code = ?').get(code);
+  if (!value) throw new StorageError('部門が見つかりません。再読み込みしてください。', 404);
+  return departmentSchema.parse(value);
+}
+
+export class ProjectStore {
+  constructor(readonly root: string) {
+    mkdirSync(root, { recursive: true });
+  }
+
+  private directory(id: string): string {
+    if (!projectIdSchema.safeParse(id).success)
+      throw new StorageError('プロジェクトが見つかりません。', 404);
+    return join(this.root, id);
+  }
+
+  get(id: string): Project {
+    const file = join(this.directory(id), 'project.json');
+    if (!existsSync(file)) throw new StorageError('プロジェクトが見つかりません。', 404);
+    const project = projectSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
+    if (project.id !== id) throw new StorageError('プロジェクトの識別子が一致しません。', 500);
+    return project;
+  }
+
+  definition(id: string): Definition {
+    this.get(id);
+    return definitionSchema.parse(
+      JSON.parse(readFileSync(join(this.directory(id), 'definition.json'), 'utf8')),
+    );
+  }
+
+  list(): { projects: Project[]; unreadable: string[] } {
+    const projects: Project[] = [];
+    const unreadable: string[] = [];
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !projectIdSchema.safeParse(entry.name).success) continue;
+      try {
+        projects.push(this.get(entry.name));
+      } catch {
+        unreadable.push(entry.name);
+      }
+    }
+    projects.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { projects, unreadable };
+  }
+
+  create(input: ProjectInput): Project {
+    const values = projectInputSchema.parse(input);
+    const project = projectSchema.parse({
+      ...values,
+      id: randomUUID(),
+      formatVersion: 1,
+      createdAt: new Date().toISOString(),
+    });
+    // Publish the directory only after JSON and the SQLite transaction are complete.
+    const staging = join(this.root, '.creating-' + project.id);
+    mkdirSync(staging);
+    writeFileSync(join(staging, 'project.json'), JSON.stringify(project, null, 2) + '\n', {
+      flag: 'wx',
+    });
+    writeFileSync(
+      join(staging, 'definition.json'),
+      JSON.stringify(initialDefinition(project.template), null, 2) + '\n',
+      { flag: 'wx' },
+    );
+    const db = openDatabase(join(staging, 'data.sqlite3'));
+    try {
+      transaction(db, () => {
+        db.exec('PRAGMA user_version = 1');
+        if (project.template === 'department') {
+          db.exec(`
+            CREATE TABLE departments (
+              code TEXT PRIMARY KEY NOT NULL CHECK(length(code) BETWEEN 1 AND 5),
+              name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 30),
+              parent_code TEXT REFERENCES departments(code) ON DELETE RESTRICT,
+              notes TEXT NOT NULL DEFAULT '' CHECK(length(notes) <= 300),
+              revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+              CHECK(parent_code IS NULL OR parent_code <> code)
+            ) STRICT;
+            CREATE INDEX departments_parent ON departments(parent_code);
+          `);
+          const insert = db.prepare(
+            'INSERT INTO departments (code, name, parent_code, notes) VALUES (?, ?, ?, ?)',
+          );
+          insert.run('HQ', '本社', null, 'サンプルの最上位部門');
+          insert.run('SALES', '営業部', 'HQ', 'お客さまへの提案と受注を担当');
+          insert.run('DEV', '開発部', 'HQ', '製品・サービスの開発を担当');
+        }
+      });
+    } finally {
+      db.close();
+    }
+    renameSync(staging, this.directory(project.id));
+    return project;
+  }
+
+  private withDepartments<T>(id: string, operation: (db: DatabaseSync) => T): T {
+    const project = this.get(id);
+    if (project.template !== 'department')
+      throw new StorageError('このプロジェクトには部門管理がありません。', 404);
+    const file = join(this.directory(id), 'data.sqlite3');
+    if (!existsSync(file)) throw new StorageError('保存データが見つかりません。', 500);
+    const db = openDatabase(file);
+    try {
+      const version = db.prepare('PRAGMA user_version').get();
+      if (version?.user_version !== 1)
+        throw new StorageError('このデータ形式には対応していません。', 409);
+      return operation(db);
+    } finally {
+      db.close();
+    }
+  }
+
+  departments(id: string): Department[] {
+    return this.withDepartments(id, (db) =>
+      db
+        .prepare(rowQuery + ' ORDER BY code')
+        .all()
+        .map((value) => departmentSchema.parse(value)),
+    );
+  }
+
+  private validateParent(db: DatabaseSync, code: string, parentCode: string | null): void {
+    const visited = new Set([code]);
+    let current = parentCode;
+    while (current !== null) {
+      if (visited.has(current))
+        throw new StorageError(
+          '上位部門の関係が循環しています。別の部門を選んでください。',
+          422,
+          'parentCode',
+        );
+      visited.add(current);
+      const parent = db.prepare('SELECT parent_code FROM departments WHERE code = ?').get(current);
+      if (!parent)
+        throw new StorageError('上位部門が見つかりません。選び直してください。', 422, 'parentCode');
+      current = parent.parent_code as string | null;
+    }
+  }
+
+  addDepartment(id: string, input: DepartmentInput): Department {
+    const data = departmentInputSchema.parse(input);
+    return this.withDepartments(id, (db) =>
+      transaction(db, () => {
+        if (db.prepare('SELECT code FROM departments WHERE code = ?').get(data.code)) {
+          throw new StorageError('この部門コードは使われています。', 409, 'code');
+        }
+        this.validateParent(db, data.code, data.parentCode);
+        db.prepare(
+          'INSERT INTO departments (code, name, parent_code, notes) VALUES (?, ?, ?, ?)',
+        ).run(data.code, data.name, data.parentCode, data.notes);
+        return row(db, data.code);
+      }),
+    );
+  }
+
+  updateDepartment(id: string, code: string, input: DepartmentUpdate): Department {
+    const data = departmentUpdateSchema.parse(input);
+    return this.withDepartments(id, (db) =>
+      transaction(db, () => {
+        const current = row(db, code);
+        if (current.revision !== data.revision)
+          throw new StorageError(
+            '別の画面で更新されています。一覧を再読み込みしてから編集し直してください。',
+            409,
+          );
+        this.validateParent(db, code, data.parentCode);
+        db.prepare(
+          'UPDATE departments SET name = ?, parent_code = ?, notes = ?, revision = revision + 1 WHERE code = ?',
+        ).run(data.name, data.parentCode, data.notes, code);
+        return row(db, code);
+      }),
+    );
+  }
+
+  deleteDepartment(id: string, code: string, revision: number): void {
+    this.withDepartments(id, (db) =>
+      transaction(db, () => {
+        if (row(db, code).revision !== revision)
+          throw new StorageError('別の画面で更新されています。一覧を再読み込みしてください。', 409);
+        if (db.prepare('SELECT code FROM departments WHERE parent_code = ? LIMIT 1').get(code)) {
+          throw new StorageError(
+            '下位部門があるため削除できません。下位部門の上位部門を変更してください。',
+            409,
+            'parentCode',
+          );
+        }
+        db.prepare('DELETE FROM departments WHERE code = ?').run(code);
+      }),
+    );
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@xtea/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@xtea/model": "*",
+    "@xtea/server": "*",
+    "hono": "4.13.8",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

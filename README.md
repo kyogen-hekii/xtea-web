@@ -1,13 +1,92 @@
-# X-TEA Web 再実装
+# X-TEA Web
 
 個人用の業務システム設計・実行ツールとして、X-TEA Modeler・Editor・Driverの機能と既存資産をWebへ移す。WindowsとMacで利用し、日常利用からJavaへの依存をなくす。UI・UXは新たに設計する。
 
-React・TypeScript・Vite+・Hono・SQLiteを中心とした技術選定が承認済み。実装計画を作成済みで、Webアプリ本体は未実装。移行対象には定義編集・アプリ実行・業務ルール・帳票まで含める。
+React・TypeScript・Vite+・Hono・SQLiteで、ローカル起動とプロジェクト保存、部門管理の初期サンプルを実装済み。**旧X-TEAの取り込み・実行互換はこれから**。[実装状況](docs/implementation-status.md)を参照。
 
+## 今できること
+
+- プロジェクトの作成・一覧・検索・再読込
+- 自作の部門サンプルの作成、部門の検索・追加・編集・削除
+- 必須・文字数・重複コードの検証、上位部門の参照と循環チェック、更新競合の検出
+- 部門のデータ定義を閲覧
+- 定義JSONとSQLiteへの保存。終了・起動後もデータを維持
+
+空のプロジェクトは保存と再読込まで。定義編集、XML取り込み、旧DB移行、帳票、バックアップ/復元の画面は未実装。部門サンプルは旧版の業務ルールを移植したものではない。
+
+## 起動
+
+開発時はNode.js 24.19.0以上の24系とnpmが必要。Windowsで24.19.0を検証済み。既存のmise等で管理してよい。Java、DBサーバー、グローバル版Vite+の追加インストールは不要。
+
+プロジェクト直下で実行する。PowerShellでnpmの実行ポリシーに阻まれる場合は `npm` を `npm.cmd` と読み替える。
+
+```sh
+npm ci
+npm run dev
+```
+
+開発画面: <http://127.0.0.1:5173>。画面の変更はHMR、APIの変更はwatchで反映。停止は起動したターミナルでCtrl+C。
+
+ビルドしたアプリの起動:
+
+```sh
+npm run build
+npm start
+```
+
+利用画面: <http://127.0.0.1:4317>。Honoが画面とAPIを同じ接続先で配信する。サーバーは127.0.0.1だけで待ち受ける。ポート使用中の場合は理由を表示して終了する。
+
+ホームの「サンプルを試す」→「部門を追加」から操作できる。「データ定義を見る」で項目と制約を確認する。サンプルを試すたびに、独立したプロジェクトを作成する。
+
+## 保存先
+
+- Windows: `%LOCALAPPDATA%/XTeaWeb/projects`
+- Mac: `~/Library/Application Support/XTeaWeb/projects`（実機未検証）
+- Linux: `$XDG_DATA_HOME/xtea-web/projects`、未指定時は `~/.local/share/xtea-web/projects`
+
+各プロジェクトに `project.json`、`definition.json`、`data.sqlite3` を保存する。アプリのソースやブラウザの保存領域から独立している。ブラウザを閉じてもサーバーは停止しない。
+
+`XTEA_DATA_DIR` で保存ルート、`XTEA_PORT` でAPI/本番配信ポートを変更できる。開発画面のポートは5173。
+
+```powershell
+$env:XTEA_DATA_DIR = "$PWD/.data/projects"
+$env:XTEA_PORT = "4320"
+npm.cmd run dev
+```
+
+## 検証
+
+```sh
+npm run check
+npm test
+npm run build
+npm exec playwright install chromium
+npm run test:e2e
+```
+
+`check` はTypeScript strict・Vite+のlint/format、`test` はVitestによる保存/API/起動の検証。E2Eはビルド済みアプリを4318で起動し、`.scratch/e2e-projects` を使う。普段の保存データには触れない。
+
+Windowsのインストール済みEdgeを使う場合はChromiumの追加導入を省き、以下でE2Eを実行できる。
+
+```powershell
+$env:XTEA_BROWSER_CHANNEL = "msedge"
+npm.cmd run test:e2e
+```
+
+## 構成・計画
+
+- `apps/web`: Reactの画面
+- `apps/server`: Hono API、ローカル起動・静的配信
+- `packages/model`: 共通型とZod検証、定義形式
+- `packages/storage`: プロジェクトの保存、SQLite、更新制約
 - [実装計画・着手順・完了条件](docs/implementation-plan.md)
+- [現在の実装状況と残作業](docs/implementation-status.md)
 - [技術選定とアプリ構成](docs/architecture.md)
 - [移行順序と完了の確認方法](docs/migration-plan.md)
 - [受注生産サンプルの棚卸し](docs/sample-inventory.json)
 - [ADR 0001: 業務データにSQLiteを採用](docs/adr/0001-sqlite-for-local-business-data.md)
+- [ADR 0002: 初期実装のSQLite接続](docs/adr/0002-node-sqlite-for-initial-runtime.md)
 
-旧版を動かす調査環境は、このWindowsの `C:\Users\me\AppData\Local\XTeaLab` にある。ここにある既存データや設定は、Web版開発のために上書きしない。
+React Flowは図の編集を実装する段階で追加する。Nodeを同梱した配布パッケージとMac実機の検証は未実施。
+
+旧版の調査環境は、このWindowsの `C:\Users\me\AppData\Local\XTeaLab` にある。Web版の保存先とは別であり、既存データや設定は変更しない。

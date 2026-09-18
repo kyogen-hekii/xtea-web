@@ -1,0 +1,84 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+
+const paths = {
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  plus: 'M12 5v14 M5 12h14',
+  arrow: 'M5 12h14 M13 6l6 6-6 6',
+  back: 'M19 12H5 M11 6l-6 6 6 6',
+  search: 'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
+  table: 'M3 3h18v18H3z M3 9h18 M9 9v12',
+  folder: 'M3 7V4h6l2 3h10v13H3z',
+  close: 'M6 6l12 12 M6 18L18 6',
+  check: 'M5 12l4 4L19 6',
+  refresh: 'M20 7v5h-5 M4 17v-5h5 M6 6a8 8 0 0 1 13 2 M18 18a8 8 0 0 1-13-2',
+  leaf: 'M20 3C7 2 2 8 5 15s15 5 15-12z M5 20L15 9',
+  code: 'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',
+};
+export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+export function Modal({
+  title,
+  onClose,
+  busy = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  busy?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="modal"
+      aria-labelledby="modal-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+    >
+      <div className="modal-heading">
+        <h2 id="modal-title">{title}</h2>
+        <button className="icon-button" aria-label="閉じる" disabled={busy} onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+export function Notice({ children }: { children: ReactNode }) {
+  return (
+    <div className="notice" role="alert">
+      {children}
+    </div>
+  );
+}
+export function Loading() {
+  return (
+    <p className="loading" role="status">
+      読み込んでいます…
+    </p>
+  );
+}

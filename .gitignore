@@ -1,3 +1,10 @@
 node_modules/
 .scratch/
 dist/
+.data/
+.vite/
+.vite-plus/
+test-results/
+playwright-report/
+*.log
+.env

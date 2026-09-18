@@ -1,0 +1,28 @@
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vite-plus';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  root: fileURLToPath(new URL('./apps/web', import.meta.url)),
+  plugins: [react()],
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    strictPort: true,
+    proxy: { '/api': 'http://127.0.0.1:' + (process.env.XTEA_PORT ?? '4317') },
+  },
+  build: { outDir: '../../dist/web', emptyOutDir: true },
+  test: {
+    root: fileURLToPath(new URL('.', import.meta.url)),
+    include: ['packages/**/*.test.ts', 'apps/**/*.test.ts'],
+  },
+  fmt: { singleQuote: true, ignorePatterns: ['docs/**', 'package-lock.json'] },
+  lint: { ignorePatterns: ['docs/**', 'dist/**', 'test-results/**', '.scratch/**'] },
+  pack: {
+    entry: ['apps/server/src/index.ts'],
+    outDir: 'dist/server',
+    format: 'esm',
+    platform: 'node',
+    deps: { onlyBundle: ['hono', '@hono/node-server', '@hono/zod-validator', 'zod'] },
+  },
+});

@@ -1,0 +1,74 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { ProjectStore } from '@xtea/storage';
+import { createApp } from './app';
+
+export function defaultDataDirectory(): string {
+  if (process.platform === 'win32')
+    return join(
+      process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'),
+      'XTeaWeb',
+      'projects',
+    );
+  if (process.platform === 'darwin')
+    return join(homedir(), 'Library', 'Application Support', 'XTeaWeb', 'projects');
+  return join(
+    process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'),
+    'xtea-web',
+    'projects',
+  );
+}
+
+export function startServer(options: { development?: boolean; webRoot?: string } = {}) {
+  const port = Number(process.env.XTEA_PORT ?? 4317);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error('XTEA_PORTには1〜65535の整数を指定してください。');
+  const origins = ['http://127.0.0.1:' + port, 'http://localhost:' + port];
+  if (options.development) origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
+  const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
+  const app = createApp(new ProjectStore(root), origins);
+  if (!options.development) {
+    const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
+    if (!existsSync(join(webRoot, 'index.html')))
+      throw new Error('画面のビルドがありません。先に npm run build を実行してください。');
+    app.get('/assets/*', serveStatic({ root: webRoot }));
+    app.get('/favicon.svg', serveStatic({ path: join(webRoot, 'favicon.svg') }));
+    app.get('/', serveStatic({ path: join(webRoot, 'index.html') }));
+  }
+  let resolveReady!: () => void;
+  let rejectReady!: (error: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
+    console.log('X-TEA Web: http://127.0.0.1:' + port);
+    console.log('データ保存先: ' + root);
+    resolveReady();
+  });
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    rejectReady(
+      new Error(
+        error.code === 'EADDRINUSE'
+          ? 'ポート ' +
+              port +
+              ' は使用中です。既存のX-TEA Webを開くか、XTEA_PORTを変更してください。'
+          : error.message,
+      ),
+    );
+  });
+  const close = () =>
+    new Promise<void>((resolve, reject) => {
+      if (!server.listening) {
+        resolve();
+        return;
+      }
+      server.close((error) => (error ? reject(error) : resolve()));
+      if ('closeIdleConnections' in server) server.closeIdleConnections();
+    });
+  return { server, close, ready };
+}

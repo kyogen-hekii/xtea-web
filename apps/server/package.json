@@ -1,0 +1,17 @@
+{
+  "name": "@xtea/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./app": "./src/app.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.1",
+    "@hono/zod-validator": "0.9.1",
+    "@xtea/model": "*",
+    "@xtea/storage": "*",
+    "hono": "4.13.8",
+    "zod": "4.6.5"
+  }
+}
