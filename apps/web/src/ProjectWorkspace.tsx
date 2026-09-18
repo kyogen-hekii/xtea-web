@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Department, Project, Definition } from '@xtea/model';
 import { api, readResponse, errorMessage, ApiError } from './api';
 import { Icon, Modal, Notice, Loading } from './components';
+import { LegacyWorkspace } from './LegacyWorkspace';
 
 export function ProjectWorkspace({ id, section }: { id: string; section: 'data' | 'schema' }) {
   const [project, setProject] = useState<Project>();
@@ -46,10 +47,16 @@ export function ProjectWorkspace({ id, section }: { id: string; section: 'data' 
               </p>
             </div>
             <span className="pill neutral">
-              {project.template === 'department' ? '部門サンプル' : '新規プロジェクト'}
+              {project.template === 'legacy'
+                ? '旧X-TEA定義'
+                : project.template === 'department'
+                  ? '部門サンプル'
+                  : '新規プロジェクト'}
             </span>
           </div>
-          {project.template === 'department' ? (
+          {project.template === 'legacy' ? (
+            <LegacyWorkspace id={id} />
+          ) : project.template === 'department' ? (
             <>
               <nav className="tabs" aria-label="プロジェクトの表示">
                 <a href={'#/projects/' + id} aria-current={section === 'data' ? 'page' : undefined}>

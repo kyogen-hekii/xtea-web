@@ -1,0 +1,39 @@
+{
+  "verifiedAt": "2026-09-18T13:18:02.436Z",
+  "source": "MfgOrder160627.zip / original archive members, not the launch-configured copy",
+  "checks": "Exact source hashes and bytes, independent inventory counts, keys, explicit references and script inventory",
+  "documents": [
+    {
+      "filename": "MfgOrder.xead",
+      "kind": "design",
+      "sha256": "31af1fe317c661f57c94c69285b7b3e91c7c2fcad940cd7639956aff781088a9",
+      "bytes": 1149258,
+      "tables": 56,
+      "fields": 522,
+      "functions": 227,
+      "menus": 0,
+      "scripts": 0,
+      "retainedSettingKinds": 64,
+      "warnings": []
+    },
+    {
+      "filename": "MfgOrder.xeaf",
+      "kind": "runtime",
+      "sha256": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
+      "bytes": 1027422,
+      "tables": 58,
+      "fields": 555,
+      "functions": 203,
+      "menus": 8,
+      "scripts": 208,
+      "retainedSettingKinds": 133,
+      "warnings": []
+    }
+  ],
+  "mappingCandidates": {
+    "tables": 56,
+    "functions": 180,
+    "status": "unconfirmed"
+  },
+  "execution": "unsupported"
+}

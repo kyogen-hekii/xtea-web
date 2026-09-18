@@ -9,7 +9,10 @@ import {
   departmentInputSchema,
   departmentUpdateSchema,
   departmentDeleteSchema,
+  legacyImportInputSchema,
+  LEGACY_BODY_LIMIT,
 } from '@xtea/model';
+import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
 
 function jsonBody<T extends z.ZodType>(schema: T) {
@@ -51,14 +54,22 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     c.header('Cache-Control', 'no-store');
     await next();
   });
-  app.use(
-    '/api/*',
-    bodyLimit({
-      maxSize: 64 * 1024,
-      onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
-    }),
+  const standardLimit = bodyLimit({
+    maxSize: 64 * 1024,
+    onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
+  });
+  const importLimit = bodyLimit({
+    maxSize: LEGACY_BODY_LIMIT,
+    onError: (c) =>
+      c.json({ error: '取り込みファイルが大きすぎます。各5MB以内で選んでください。' }, 413),
+  });
+  app.use('/api/*', (c, next) =>
+    c.req.path === '/api/imports' && c.req.method === 'POST'
+      ? importLimit(c, next)
+      : standardLimit(c, next),
   );
   app.onError((error, c) => {
+    if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
     if (error instanceof HTTPException)
       return c.json({ error: 'リクエストの形式を確認してください。' }, error.status);
     if (error instanceof StorageError) {
@@ -76,6 +87,9 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
   return app
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))
+    .post('/api/imports', jsonBody(legacyImportInputSchema), (c) =>
+      c.json({ project: store.importLegacy(c.req.valid('json')) }, 201),
+    )
     .post('/api/projects', jsonBody(projectInputSchema), (c) =>
       c.json({ project: store.create(c.req.valid('json')) }, 201),
     )
@@ -83,6 +97,25 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       c.json({
         project: store.get(c.req.param('id')),
         definition: store.definition(c.req.param('id')),
+      }),
+    )
+    .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/legacy/:sourceId/original', (c) => {
+      const source = store.legacySource(c.req.param('id'), c.req.param('sourceId'));
+      const filename = encodeURIComponent(source.filename).replace(
+        /['()*]/g,
+        (char) => '%' + char.charCodeAt(0).toString(16),
+      );
+      c.header(
+        'Content-Disposition',
+        "attachment; filename=source.xml; filename*=UTF-8''" + filename,
+      );
+      c.header('Content-Type', 'application/octet-stream');
+      return c.body(new Uint8Array(source.bytes));
+    })
+    .get('/api/projects/:id/legacy/:sourceId/nodes/:nodeId', (c) =>
+      c.json({
+        node: store.legacyNode(c.req.param('id'), c.req.param('sourceId'), c.req.param('nodeId')),
       }),
     )
     .get('/api/projects/:id/departments', (c) =>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<System Name="検証用設計" FormatVersion="1" Version="1.0">
+  <DataType ID="01" Name="短い文字列" BasicType="String" Length="005" Decimal="0" />
+  <FunctionType ID="10" Name="一覧照会" />
+  <Subsystem ID="1" Name="基本管理" />
+  <Table ID="7" SortKey="AT010" Name="部門" SubsystemID="1" Descriptions="部門の基本設計">
+    <TableField ID="001" Name="部門コード" Alias="CDBUMON" DataTypeID="01" NotNull="true" />
+    <TableKey Type="PK"><TableKeyField FieldID="001" /></TableKey>
+  </Table>
+  <Function ID="8" SortKey="AF010" Name="部門一覧" FunctionTypeID="10" SubsystemID="1">
+    <IOTable TableID="7" />
+    <IOPanel ID="1" Name="一覧レイアウト" NewLayout="保持する" />
+  </Function>
+  <Task ID="3" Name="部門を調べる" />
+  <FutureSetting Feature="unknown">消さない内容</FutureSetting>
+</System>

@@ -1,0 +1,130 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vite-plus/test';
+import { importLegacyFiles } from './index';
+
+const fixture = (name: string) => ({
+  name,
+  base64: readFileSync(new URL('../../../tests/fixtures/legacy/' + name, import.meta.url)).toString(
+    'base64',
+  ),
+});
+const file = (text: string, name = 'test.xeaf') => ({
+  name,
+  base64: Buffer.from(text).toString('base64'),
+});
+
+test('keeps design/runtime IDs separate, resolves dictionary types and emits unconfirmed mapping candidates', () => {
+  const { bundle } = importLegacyFiles({
+    name: '両方',
+    files: [fixture('mini.xead'), fixture('mini.xeaf')],
+  });
+  const [design, runtime] = bundle.documents;
+  expect(design?.tables[0]?.id).toBe('7');
+  expect(design?.tables[0]?.fields[0]).toMatchObject({
+    id: '001',
+    length: '005',
+    dataType: 'String',
+    nullable: false,
+    primaryKey: true,
+  });
+  expect(runtime?.tables[0]?.id).toBe('AT010');
+  expect(runtime?.tables[0]?.fields[0]?.length).toBe('005');
+  expect(runtime?.functions.find((fn) => fn.id === 'AF010')).toMatchObject({
+    tableIds: ['AT010'],
+    calledFunctionIds: ['AF011', 'AF012'],
+    execution: 'unsupported',
+  });
+  expect(runtime?.functions.find((fn) => fn.id === 'AF011')?.calledFunctionIds).toEqual([]);
+  expect(runtime?.warnings).toEqual([]);
+  expect(bundle.mappingCandidates).toHaveLength(2);
+  expect(bundle.mappingCandidates).toContainEqual(
+    expect.objectContaining({
+      kind: 'table',
+      designId: '7',
+      runtimeId: 'AT010',
+      status: 'unconfirmed',
+    }),
+  );
+});
+
+test('preserves original bytes, unknown elements/attributes, CDATA and all script sources without executing them', () => {
+  const input = fixture('mini.xeaf');
+  const { bundle, sources } = importLegacyFiles({ name: '原文', files: [input] });
+  const document = bundle.documents[0]!;
+  expect(sources[0]?.bytes.toString('base64')).toBe(input.base64);
+  expect(document.scripts).toHaveLength(4);
+  expect(document.scripts.find((script) => script.kind === 'element')?.text).toContain('1 < 2');
+  expect(document.retained).toContainEqual(
+    expect.objectContaining({ kind: 'element', name: 'FutureExtension', count: 1 }),
+  );
+  expect(document.retained).toContainEqual(
+    expect.objectContaining({ kind: 'attribute', name: 'CustomHint', count: 1 }),
+  );
+  expect(
+    sources[0]?.tree.children.find((node) => node.name === 'FutureExtension')?.children[0]?.text,
+  ).toBe('<内容を保持>');
+  expect(JSON.stringify(document)).not.toContain('fixture-password');
+  expect((globalThis as Record<string, unknown>).legacyMustNotRun).toBeUndefined();
+});
+
+test('does not infer a match from equal internal IDs and retains duplicate IDs as warnings', () => {
+  const { bundle } = importLegacyFiles({
+    name: '一致させない',
+    files: [
+      file(
+        '<System><Table ID="7" Name="設計" SortKey="DIFFERENT"/><Table ID="7" Name="重複"/></System>',
+        'a.xead',
+      ),
+      file('<System><Table ID="7" Name="実行"/></System>'),
+    ],
+  });
+  expect(bundle.mappingCandidates).toEqual([]);
+  expect(bundle.documents[0]?.tables).toHaveLength(2);
+  expect(bundle.documents[0]?.warnings.join(' ')).toContain('重複');
+});
+
+test.each([
+  '<System><Table></System>',
+  '<System/><System/>',
+  '<System Name="a" Name="b"/>',
+  '<!DOCTYPE System [<!ENTITY x SYSTEM "file:///private">]><System>&x;</System>',
+  '<System>&missing;</System>',
+  '<Other/>',
+  '<System>' + '<Deep>'.repeat(70) + '</Deep>'.repeat(70) + '</System>',
+])('rejects malformed XML, DTDs, missing entities, wrong roots and excessive depth', (text) => {
+  expect(() => importLegacyFiles({ name: '拒否', files: [file(text)] })).toThrow();
+});
+
+test('rejects wrong extension/dialect, invalid transport, duplicate kinds and invalid bytes', () => {
+  expect(() =>
+    importLegacyFiles({ name: '拒否', files: [{ ...fixture('mini.xead'), name: 'wrong.xeaf' }] }),
+  ).toThrow('拡張子');
+  expect(() =>
+    importLegacyFiles({
+      name: '拒否',
+      files: [file('<System/>'), file('<System/>', 'other.xeaf')],
+    }),
+  ).toThrow('1ファイル');
+  expect(() =>
+    importLegacyFiles({ name: '拒否', files: [{ name: 'bad.xeaf', base64: '%%%=' }] }),
+  ).toThrow('送信形式');
+  expect(() =>
+    importLegacyFiles({
+      name: '拒否',
+      files: [{ name: 'bad.xeaf', base64: Buffer.from([0xff, 0xff]).toString('base64') }],
+    }),
+  ).toThrow('文字コード');
+});
+
+test('decodes UTF-16 while preserving its original bytes', () => {
+  const bytes = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from('<?xml version="1.0" encoding="UTF-16"?><System Name="日本語"/>', 'utf16le'),
+  ]);
+  const { sources, bundle } = importLegacyFiles({
+    name: 'UTF16',
+    files: [{ name: 'utf16.xeaf', base64: bytes.toString('base64') }],
+  });
+  expect(bundle.documents[0]?.systemName).toBe('日本語');
+  expect(sources[0]?.bytes.equals(bytes)).toBe(true);
+});

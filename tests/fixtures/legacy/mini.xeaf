@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<System Name="検証用実行仕様" FormatVersion="1" Version="1.0" DatabasePassword="fixture-password"
+  LoginScript="globalThis.legacyMustNotRun = true;" ScriptFunctions="function common() { return 1; }">
+  <Subsystem ID="A" Name="基本管理" />
+  <Menu ID="10" Name="基本メニュー"><Option FunctionID="AF010" Index="0" /></Menu>
+  <Table ID="AT010" Name="部門" SubsystemID="A" Remarks="部門を管理">
+    <Field ID="CDBUMON" Name="部門コード" Type="CHAR" Size="005" Nullable="F" CustomHint="残す値" />
+    <Field ID="TXBUMON" Name="部門名" Type="VARCHAR" Size="30" Nullable="F" />
+    <Key Type="PK" Fields="CDBUMON" />
+    <Refer ToTable="AT020" WithKeyFields="AT010.CDBUMON" ToKeyFields="ID" />
+    <Script Name="削除の確認" EventP="BD" EventR="BR()" Text="if (1 &lt; 2) {#EOL#  check();#EOL#}" />
+  </Table>
+  <Table ID="AT020" Name="従業員"><Field ID="ID" Name="番号" Type="CHAR" Size="5" Nullable="F" /></Table>
+  <Function ID="AF010" Name="部門一覧" Type="XF100" PrimaryTable="AT010" DetailFunction="AF011">
+    <Filter DataSource="AT010.TXBUMON" FieldOptions="SCAN" />
+    <Column DataSource="AT010.TXBUMON" FieldOptions="CAPTION(部門名)" />
+    <Button Action="CALL(AF012)" Caption="追加" />
+  </Function>
+  <Function ID="AF011" Name="部門の関連情報" Type="XF300" HeaderTable="AT010">
+    <Detail Table="AT020" DetailFunction="NONE" />
+  </Function>
+  <Function ID="AF012" Name="部門を編集" Type="XF200" PrimaryTable="AT010">
+    <Field DataSource="AT010.TXBUMON" FieldOptions="NOTNULL" />
+  </Function>
+  <Function ID="AF999" Name="バッチ処理" Type="XF000" Script="globalThis.legacyMustNotRun = true;" />
+  <FutureExtension Mode="unknown"><Child><![CDATA[<内容を保持>]]></Child></FutureExtension>
+</System>

@@ -18,13 +18,18 @@ import {
   departmentSchema,
   departmentInputSchema,
   departmentUpdateSchema,
+  legacyBundleSchema,
   type Project,
   type ProjectInput,
   type Definition,
   type Department,
   type DepartmentInput,
   type DepartmentUpdate,
+  type LegacyImportInput,
+  type LegacyBundle,
+  type XmlNode,
 } from '@xtea/model';
+import { importLegacyFiles } from '@xtea/legacy-import';
 import { openDatabase, transaction } from './sqlite';
 
 export { backupDatabase } from './sqlite';
@@ -95,6 +100,10 @@ export class ProjectStore {
       formatVersion: 1,
       createdAt: new Date().toISOString(),
     });
+    return this.publish(project);
+  }
+
+  private publish(project: Project, writeExtras?: (directory: string) => void): Project {
     // Publish the directory only after JSON and the SQLite transaction are complete.
     const staging = join(this.root, '.creating-' + project.id);
     mkdirSync(staging);
@@ -133,8 +142,76 @@ export class ProjectStore {
     } finally {
       db.close();
     }
+    writeExtras?.(staging);
     renameSync(staging, this.directory(project.id));
     return project;
+  }
+
+  importLegacy(input: LegacyImportInput): Project {
+    // Parse and validate every file before publishing any project or touching existing projects.
+    const { bundle, sources } = importLegacyFiles(input);
+    const project = projectSchema.parse({
+      id: randomUUID(),
+      formatVersion: 1,
+      name: input.name,
+      template: 'legacy',
+      description: '旧X-TEAの定義を取り込んだプロジェクト',
+      createdAt: new Date().toISOString(),
+    });
+    return this.publish(project, (directory) => {
+      mkdirSync(join(directory, 'sources'));
+      writeFileSync(join(directory, 'legacy.json'), JSON.stringify(bundle, null, 2) + '\n', {
+        flag: 'wx',
+      });
+      for (const source of sources) {
+        const prefix = join(directory, 'sources', source.document.id);
+        writeFileSync(
+          prefix + (source.document.kind === 'design' ? '.xead' : '.xeaf'),
+          source.bytes,
+          { flag: 'wx' },
+        );
+        writeFileSync(prefix + '.json', JSON.stringify(source.tree), { flag: 'wx' });
+      }
+    });
+  }
+
+  legacy(id: string): LegacyBundle {
+    if (this.get(id).template !== 'legacy')
+      throw new StorageError('取り込まれた定義はありません。', 404);
+    return legacyBundleSchema.parse(
+      JSON.parse(readFileSync(join(this.directory(id), 'legacy.json'), 'utf8')),
+    );
+  }
+
+  legacySource(id: string, sourceId: string): { bytes: Buffer; filename: string } {
+    const source = this.legacy(id).documents.find((document) => document.id === sourceId);
+    if (!source) throw new StorageError('取り込み元ファイルが見つかりません。', 404);
+    return {
+      bytes: readFileSync(
+        join(
+          this.directory(id),
+          'sources',
+          source.id + (source.kind === 'design' ? '.xead' : '.xeaf'),
+        ),
+      ),
+      filename: source.filename,
+    };
+  }
+
+  legacyNode(id: string, sourceId: string, nodeId: string): XmlNode {
+    const source = this.legacy(id).documents.find((document) => document.id === sourceId);
+    if (!source || !/^n[1-9][0-9]*$/.test(nodeId))
+      throw new StorageError('定義の要素が見つかりません。', 404);
+    const tree = JSON.parse(
+      readFileSync(join(this.directory(id), 'sources', source.id + '.json'), 'utf8'),
+    ) as XmlNode;
+    const pending = [tree];
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (node.id === nodeId) return node;
+      pending.push(...node.children);
+    }
+    throw new StorageError('定義の要素が見つかりません。', 404);
   }
 
   private withDepartments<T>(id: string, operation: (db: DatabaseSync) => T): T {

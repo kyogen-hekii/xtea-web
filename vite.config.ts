@@ -23,6 +23,8 @@ export default defineConfig({
     outDir: 'dist/server',
     format: 'esm',
     platform: 'node',
-    deps: { onlyBundle: ['hono', '@hono/node-server', '@hono/zod-validator', 'zod'] },
+    deps: {
+      onlyBundle: ['hono', '@hono/node-server', '@hono/zod-validator', 'zod', 'saxes', 'xmlchars'],
+    },
   },
 });

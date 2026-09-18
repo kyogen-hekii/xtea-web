@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Project, ProjectInput } from '@xtea/model';
 import { api, readResponse, errorMessage, ApiError } from './api';
 import { Icon, Modal, Notice, Loading } from './components';
+import { ImportProject } from './ImportProject';
 
 export function Projects() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -10,6 +11,7 @@ export function Projects() {
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const [dialog, setDialog] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -67,10 +69,16 @@ export function Projects() {
           <h1>仕事のしくみを、ここから。</h1>
           <p className="subtitle">業務のデータと画面を、ひとつのプロジェクトに。</p>
         </div>
-        <button className="button primary" onClick={() => setDialog(true)}>
-          <Icon name="plus" />
-          新規プロジェクト
-        </button>
+        <div className="heading-actions">
+          <button className="button secondary" onClick={() => setImporting(true)}>
+            <Icon name="folder" />
+            旧X-TEAを取り込む
+          </button>
+          <button className="button primary" onClick={() => setDialog(true)}>
+            <Icon name="plus" />
+            新規プロジェクト
+          </button>
+        </div>
       </div>
       {error && (
         <Notice>
@@ -172,14 +180,29 @@ export function Projects() {
               <a className="project-card" key={project.id} href={'#/projects/' + project.id}>
                 <div className="project-card-top">
                   <span className={'project-icon ' + project.template}>
-                    <Icon name={project.template === 'department' ? 'table' : 'folder'} size={23} />
+                    <Icon
+                      name={
+                        project.template === 'legacy'
+                          ? 'code'
+                          : project.template === 'department'
+                            ? 'table'
+                            : 'folder'
+                      }
+                      size={23}
+                    />
                   </span>
                   <Icon name="arrow" />
                 </div>
                 <h3>{project.name}</h3>
                 <p>{project.description || '新しい業務のためのワークスペース'}</p>
                 <div className="project-card-footer">
-                  <span>{project.template === 'department' ? '部門管理' : '空のプロジェクト'}</span>
+                  <span>
+                    {project.template === 'legacy'
+                      ? '旧X-TEA定義'
+                      : project.template === 'department'
+                        ? '部門管理'
+                        : '空のプロジェクト'}
+                  </span>
                   <time dateTime={project.createdAt}>
                     {new Date(project.createdAt).toLocaleDateString('ja-JP')} 作成
                   </time>
@@ -209,9 +232,10 @@ export function Projects() {
         )}
       </section>
       <p className="page-footnote">
-        現在は起動基盤と部門サンプルを実装中です。旧X-TEAの定義取り込みは、次の開発段階で追加します。
+        旧X-TEAの定義は閲覧と検索に対応しています。取り込んだ業務アプリの実行は、今後の開発で対応します。
       </p>
       {dialog && <NewProject onClose={() => setDialog(false)} onCreate={create} />}
+      {importing && <ImportProject onClose={() => setImporting(false)} />}
     </div>
   );
 }

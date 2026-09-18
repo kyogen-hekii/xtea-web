@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export * from './legacy';
 
 export const projectIdSchema = z.uuid();
 export const projectInputSchema = z.object({
@@ -7,6 +8,7 @@ export const projectInputSchema = z.object({
   template: z.enum(['blank', 'department']).default('blank'),
 });
 export const projectSchema = projectInputSchema.extend({
+  template: z.enum(['blank', 'department', 'legacy']),
   formatVersion: z.literal(1),
   id: projectIdSchema,
   createdAt: z.iso.datetime(),
@@ -57,7 +59,7 @@ export function initialDefinition(template: Project['template']): Definition {
   return {
     formatVersion: 1,
     tables:
-      template === 'blank'
+      template !== 'department'
         ? []
         : [
             {
