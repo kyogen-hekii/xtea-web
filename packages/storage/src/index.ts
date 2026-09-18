@@ -29,11 +29,23 @@ import {
   type LegacyBundle,
   type XmlNode,
   type LegacyDataInput,
+  type RuntimeDefinition,
+  type RuntimeWorkspace,
 } from '@xtea/model';
 import { importLegacyFiles } from '@xtea/legacy-import';
 import { openDatabase, transaction } from './sqlite';
 import { StorageError } from './errors';
 import { importData, dataReport, dataPage, dataOriginal } from './legacy-data';
+import { compileDepartment } from './runtime-definition';
+import {
+  runtimeList,
+  runtimeDetail,
+  runtimeEmployees,
+  runtimeActivity,
+  createRuntimeRecord,
+  updateRuntimeRecord,
+  deleteRuntimeRecord,
+} from './runtime';
 
 export { backupDatabase } from './sqlite';
 
@@ -215,6 +227,94 @@ export class ProjectStore {
 
   legacyDataOriginal(id: string) {
     return this.withLegacyData(id, (db) => dataOriginal(db));
+  }
+
+  private runtimeDefinition(id: string, db: DatabaseSync, bundle: LegacyBundle) {
+    const source = bundle.documents.find((doc) => doc.kind === 'runtime');
+    if (!source) throw new StorageError('実行仕様（xeaf）を取り込んでください。', 422);
+    const tree = JSON.parse(
+      readFileSync(join(this.directory(id), 'sources', source.id + '.json'), 'utf8'),
+    ) as XmlNode;
+    return compileDepartment(source, tree, dataReport(db));
+  }
+
+  private withRuntime<T>(
+    id: string,
+    action: (db: DatabaseSync, definition: RuntimeDefinition) => T,
+  ): T {
+    return this.withLegacyData(id, (db, bundle) =>
+      action(db, this.runtimeDefinition(id, db, bundle)),
+    );
+  }
+
+  runtimeWorkspace(id: string): RuntimeWorkspace {
+    return this.withLegacyData(id, (db, bundle) => {
+      let definition: RuntimeDefinition | null = null,
+        reason = '';
+      try {
+        definition = this.runtimeDefinition(id, db, bundle);
+      } catch (error) {
+        if (error instanceof StorageError && error.status === 422) reason = error.message;
+        else throw error;
+      }
+      const count = (table: string) =>
+        Number(db.prepare('SELECT COUNT(*) AS total FROM ' + table).get()!.total);
+      return {
+        definition,
+        reason,
+        stats: dataReport(db)
+          ? {
+              departments: count('legacy_AT010'),
+              employees: count('legacy_AT020'),
+              memberships: count('legacy_AT021'),
+            }
+          : { departments: 0, employees: 0, memberships: 0 },
+        activities: runtimeActivity(db),
+        functions: (bundle.documents.find((doc) => doc.kind === 'runtime')?.functions ?? []).map(
+          (fn) => ({
+            id: fn.id,
+            name: fn.name,
+            type: fn.type,
+            available: !!definition && ['AF010', 'AF012'].includes(fn.id),
+          }),
+        ),
+      };
+    });
+  }
+
+  runtimeList(id: string, search = '', offset = 0, sort?: string, direction?: 'asc' | 'desc') {
+    return this.withRuntime(id, (db, definition) =>
+      runtimeList(db, definition, search, offset, sort, direction),
+    );
+  }
+
+  runtimeDetail(id: string, key: string) {
+    return this.withRuntime(id, (db, definition) => runtimeDetail(db, definition, key));
+  }
+
+  runtimeEmployees(id: string, search = '', offset = 0) {
+    return this.withRuntime(id, (db) => runtimeEmployees(db, search, offset));
+  }
+
+  createRuntimeRecord(id: string, values: Record<string, string | null>) {
+    return this.withRuntime(id, (db, definition) => createRuntimeRecord(db, definition, values));
+  }
+
+  updateRuntimeRecord(
+    id: string,
+    key: string,
+    values: Record<string, string | null>,
+    revision: string,
+  ) {
+    return this.withRuntime(id, (db, definition) =>
+      updateRuntimeRecord(db, definition, key, values, revision),
+    );
+  }
+
+  deleteRuntimeRecord(id: string, key: string, revision: string) {
+    return this.withRuntime(id, (db, definition) =>
+      deleteRuntimeRecord(db, definition, key, revision),
+    );
   }
 
   legacySource(id: string, sourceId: string): { bytes: Buffer; filename: string } {

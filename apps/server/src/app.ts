@@ -13,6 +13,10 @@ import {
   LEGACY_BODY_LIMIT,
   legacyDataInputSchema,
   LEGACY_DATA_BODY_LIMIT,
+  runtimeCreateSchema,
+  runtimeChangeSchema,
+  runtimeDeleteSchema,
+  runtimeQuerySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -108,6 +112,64 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       }),
     )
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/runtime', (c) => c.json(store.runtimeWorkspace(c.req.param('id'))))
+    .get(
+      '/api/projects/:id/runtime/departments',
+      zValidator('query', runtimeQuerySchema, (result, c) => {
+        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
+      }),
+      (c) => {
+        const query = c.req.valid('query');
+        return c.json(
+          store.runtimeList(
+            c.req.param('id'),
+            query.search,
+            Number(query.offset ?? '0'),
+            query.sort,
+            query.direction,
+          ),
+        );
+      },
+    )
+    .get(
+      '/api/projects/:id/runtime/employees',
+      zValidator('query', runtimeQuerySchema, (result, c) => {
+        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
+      }),
+      (c) => {
+        const query = c.req.valid('query');
+        return c.json(
+          store.runtimeEmployees(c.req.param('id'), query.search, Number(query.offset ?? '0')),
+        );
+      },
+    )
+    .get('/api/projects/:id/runtime/departments/:code', (c) =>
+      c.json(store.runtimeDetail(c.req.param('id'), c.req.param('code'))),
+    )
+    .post('/api/projects/:id/runtime/departments', jsonBody(runtimeCreateSchema), (c) =>
+      c.json(
+        { record: store.createRuntimeRecord(c.req.param('id'), c.req.valid('json').values) },
+        201,
+      ),
+    )
+    .put('/api/projects/:id/runtime/departments/:code', jsonBody(runtimeChangeSchema), (c) =>
+      c.json({
+        record: store.updateRuntimeRecord(
+          c.req.param('id'),
+          c.req.param('code'),
+          c.req.valid('json').values,
+          c.req.valid('json').revision,
+        ),
+      }),
+    )
+    .delete('/api/projects/:id/runtime/departments/:code', jsonBody(runtimeDeleteSchema), (c) => {
+      store.deleteRuntimeRecord(
+        c.req.param('id'),
+        c.req.param('code'),
+        c.req.valid('json').revision,
+      );
+      return c.json({ deleted: true as const });
+    })
     .get('/api/projects/:id/legacy-data', (c) =>
       c.json({ report: store.legacyDataReport(c.req.param('id')) }),
     )

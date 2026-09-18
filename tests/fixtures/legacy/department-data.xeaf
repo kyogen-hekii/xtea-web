@@ -6,6 +6,7 @@
     <Field ID="NRKANRISYA" Name="管理者" Type="CHAR" Size="5" Nullable="F" />
     <Field ID="TXTEKIYO" Name="摘要" Type="VARCHAR" Size="300" Nullable="T" />
     <Key Type="PK" Fields="CDBUMON" />
+    <Refer ToTable="AT020" WithKeyFields="AT010.NRKANRISYA" Fields="TXKANJI" />
   </Table>
   <Table ID="AT011" Name="部門階層">
     <Field ID="CDBUMON" Name="部門コード" Type="CHAR" Size="5" Nullable="F" />
@@ -28,4 +29,17 @@
     <Field ID="DTLASTNENGETSU" Name="所属終了年月" Type="CHAR" Size="6" Nullable="T" TypeOptions="VIRTUAL,YMONTH" />
     <Key Type="PK" Fields="NRJYUGYOIN;DTSYOZOKUNENGETSU" />
   </Table>
+  <Function ID="AF010" Type="XF100" Name="部門一覧" PrimaryTable="AT010" OrderBy="AT010.CDBUMON">
+    <Filter DataSource="AT010.TXBUMON" FieldOptions="SCAN" />
+    <Column DataSource="AT010.TXBUMON" Order="1" />
+    <Column DataSource="AT010.NRKANRISYA" Order="2" />
+    <Column DataSource="AT020.TXKANJI" FieldOptions="CAPTION(管理者名)" Order="3" />
+  </Function>
+  <Function ID="AF012" Type="XF200" Name="部門編集" PrimaryTable="AT010">
+    <Field DataSource="AT010.CDBUMON" Order="1" />
+    <Field DataSource="AT010.TXBUMON" Order="2" />
+    <Field DataSource="AT010.NRKANRISYA" Order="3" />
+    <Field DataSource="AT020.TXKANJI" FieldOptions="NO_CAPTION,HORIZONTAL" Order="4" />
+    <Field DataSource="AT010.TXTEKIYO" Order="5" />
+  </Function>
 </System>
