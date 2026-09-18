@@ -3,7 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { zValidator } from '@hono/zod-validator';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   projectInputSchema,
   departmentInputSchema,
@@ -11,6 +11,8 @@ import {
   departmentDeleteSchema,
   legacyImportInputSchema,
   LEGACY_BODY_LIMIT,
+  legacyDataInputSchema,
+  LEGACY_DATA_BODY_LIMIT,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -63,10 +65,16 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     onError: (c) =>
       c.json({ error: '取り込みファイルが大きすぎます。各5MB以内で選んでください。' }, 413),
   });
+  const dataLimit = bodyLimit({
+    maxSize: LEGACY_DATA_BODY_LIMIT,
+    onError: (c) => c.json({ error: 'データファイルは10MB以内で選んでください。' }, 413),
+  });
   app.use('/api/*', (c, next) =>
     c.req.path === '/api/imports' && c.req.method === 'POST'
       ? importLimit(c, next)
-      : standardLimit(c, next),
+      : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
+        ? dataLimit(c, next)
+        : standardLimit(c, next),
   );
   app.onError((error, c) => {
     if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
@@ -100,6 +108,44 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       }),
     )
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/legacy-data', (c) =>
+      c.json({ report: store.legacyDataReport(c.req.param('id')) }),
+    )
+    .post('/api/projects/:id/legacy-data', jsonBody(legacyDataInputSchema), (c) => {
+      const result = store.importLegacyData(c.req.param('id'), c.req.valid('json'));
+      return c.json(result, result.unchanged ? 200 : 201);
+    })
+    .get('/api/projects/:id/legacy-data/original', (c) => {
+      c.header('Content-Disposition', 'attachment; filename="department-data.json"');
+      c.header('Content-Type', 'application/json; charset=utf-8');
+      return c.body(new Uint8Array(store.legacyDataOriginal(c.req.param('id'))));
+    })
+    .get(
+      '/api/projects/:id/legacy-data/tables/:table',
+      zValidator(
+        'query',
+        z.object({
+          search: z.string().max(100).optional(),
+          offset: z.string().regex(/^\d+$/).optional(),
+        }),
+        (result, c) => {
+          if (!result.success)
+            return c.json({ error: '検索条件・ページを確認してください。' }, 422);
+        },
+      ),
+      (c) => {
+        const offset = c.req.query('offset') ?? '0';
+        if (!/^\d+$/.test(offset)) throw new StorageError('ページを確認してください。', 422);
+        return c.json(
+          store.legacyDataPage(
+            c.req.param('id'),
+            c.req.param('table'),
+            c.req.query('search') ?? '',
+            Number(offset),
+          ),
+        );
+      },
+    )
     .get('/api/projects/:id/legacy/:sourceId/original', (c) => {
       const source = store.legacySource(c.req.param('id'), c.req.param('sourceId'));
       const filename = encodeURIComponent(source.filename).replace(

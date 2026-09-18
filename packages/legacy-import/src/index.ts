@@ -102,6 +102,8 @@ function projectDocument(
               ? false
               : null,
         primaryKey: primaryFields.has(id),
+        // Only this flag is interpreted; other TypeOptions remain in the retained report.
+        virtual: !design && tokens(field.attributes.TypeOptions ?? '').includes('VIRTUAL'),
         description: read(field, design ? 'Descriptions' : 'Remarks'),
       };
     });

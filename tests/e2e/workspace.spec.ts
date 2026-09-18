@@ -17,7 +17,7 @@ test('sample: create, reject referenced deletion, edit, reload, inspect definiti
   await page.getByLabel('部門名', { exact: false }).fill('業務管理部');
   await page.getByLabel('上位部門', { exact: false }).selectOption('HQ');
   await page.getByRole('button', { name: '保存する' }).click();
-  await expect(page.getByRole('status')).toHaveText('部門を保存しました。');
+  await expect(page.getByRole('status').filter({ hasText: '部門を保存しました。' })).toBeVisible();
   await page.getByRole('button', { name: '業務管理部を編集' }).click();
   await page.getByLabel('部門名', { exact: false }).fill('業務推進部');
   await page.getByRole('button', { name: '保存する' }).click();

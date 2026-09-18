@@ -38,6 +38,7 @@ const fieldSchema = originSchema.extend({
   decimals: z.string(),
   nullable: z.boolean().nullable(),
   primaryKey: z.boolean(),
+  virtual: z.boolean().default(false),
   description: z.string(),
 });
 const tableSchema = originSchema.extend({

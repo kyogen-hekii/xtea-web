@@ -1,4 +1,237 @@
 /* Legacy definition import and browsing */
+.records-workspace {
+  min-width: 0;
+}
+.records-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  margin: 26px 0 22px;
+}
+.records-heading h2 {
+  font-size: 24px;
+  margin: 5px 0 8px;
+}
+.records-heading p {
+  font-size: 12px;
+  line-height: 1.8;
+}
+.records-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 18px;
+  padding: 60px 20px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: white;
+}
+.records-empty p {
+  font-size: 13px;
+  color: #718379;
+  line-height: 1.9;
+}
+.records-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  background: #edf6f0;
+  color: #44775a;
+  padding: 15px 18px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.records-status > span {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.record-tables {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.record-tables button {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  align-items: center;
+  gap: 12px;
+  padding: 18px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.record-tables button[aria-pressed='true'] {
+  border-color: #6c967d;
+  background: #f1f7f3;
+  box-shadow: inset 0 0 0 1px #6c967d;
+}
+.record-tables strong {
+  font-size: 13px;
+  display: block;
+  margin-bottom: 7px;
+}
+.record-tables code {
+  font-size: 10px;
+  color: #83938a;
+}
+.record-tables b {
+  font-size: 23px;
+  color: #4c745c;
+  white-space: nowrap;
+}
+.record-tables small {
+  font-size: 10px;
+  font-weight: 400;
+}
+.records-panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: white;
+  overflow: hidden;
+}
+.records-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.records-toolbar h3 {
+  font-size: 15px;
+  margin-right: auto;
+}
+.records-toolbar .search-box {
+  width: 250px;
+  max-width: 100%;
+}
+.raw-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #718379;
+  white-space: nowrap;
+}
+.raw-toggle input {
+  width: auto;
+}
+.records-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.records-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.records-table th {
+  background: #fafbf9;
+  padding: 16px 18px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  font-weight: 500;
+  font-size: 12px;
+}
+.records-table th code {
+  display: block;
+  margin-top: 6px;
+  font-size: 9px;
+  font-weight: 400;
+  color: #85968b;
+}
+.records-table td {
+  padding: 18px;
+  font-size: 12px;
+  border-bottom: 1px solid #eef2ee;
+  white-space: pre;
+}
+.records-table td code {
+  font-size: 11px;
+}
+.null-value {
+  color: #8e9c93;
+  background: #f3f5f3;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+.records-pagination {
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #788a7e;
+}
+.records-pagination > div {
+  display: flex;
+  gap: 8px;
+}
+.records-pagination .button {
+  padding: 6px 12px;
+  min-height: 30px;
+  font-size: 11px;
+}
+.data-verification {
+  margin-top: 24px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: #6b8072;
+}
+.data-verification summary {
+  cursor: pointer;
+  color: #47775b;
+  font-weight: 600;
+}
+.data-verification p,
+.data-verification ul {
+  margin: 14px 0;
+}
+.data-verification ul {
+  padding-left: 20px;
+}
+.data-verification h3 {
+  font-size: 13px;
+}
+.data-hash {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .record-tables {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 580px) {
+  .records-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .records-status > span {
+    margin-left: 0;
+  }
+  .record-tables button {
+    padding: 13px;
+  }
+  .record-tables strong {
+    font-size: 12px;
+  }
+  .record-tables b {
+    font-size: 20px;
+  }
+  .records-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .records-toolbar .search-box {
+    width: 100%;
+  }
+}
 .heading-actions {
   display: flex;
   gap: 10px;

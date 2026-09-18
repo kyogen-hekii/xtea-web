@@ -14,7 +14,8 @@
     "test": "vp test run",
     "build": "vp build && vp pack",
     "start": "node dist/server/index.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "legacy:export": "tsx tools/export-legacy-data.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

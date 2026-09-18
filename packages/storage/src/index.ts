@@ -28,21 +28,16 @@ import {
   type LegacyImportInput,
   type LegacyBundle,
   type XmlNode,
+  type LegacyDataInput,
 } from '@xtea/model';
 import { importLegacyFiles } from '@xtea/legacy-import';
 import { openDatabase, transaction } from './sqlite';
+import { StorageError } from './errors';
+import { importData, dataReport, dataPage, dataOriginal } from './legacy-data';
 
 export { backupDatabase } from './sqlite';
 
-export class StorageError extends Error {
-  constructor(
-    message: string,
-    public readonly status: 404 | 409 | 422 | 500,
-    public readonly field?: string,
-  ) {
-    super(message);
-  }
-}
+export { StorageError } from './errors';
 
 const rowQuery = 'SELECT code, name, parent_code AS parentCode, notes, revision FROM departments';
 function row(db: DatabaseSync, code: string): Department {
@@ -181,6 +176,45 @@ export class ProjectStore {
     return legacyBundleSchema.parse(
       JSON.parse(readFileSync(join(this.directory(id), 'legacy.json'), 'utf8')),
     );
+  }
+
+  private withLegacyData<T>(id: string, action: (db: DatabaseSync, bundle: LegacyBundle) => T): T {
+    const bundle = this.legacy(id);
+    const file = join(this.directory(id), 'data.sqlite3');
+    if (!existsSync(file)) throw new StorageError('データベースが見つかりません。', 500);
+    const db = openDatabase(file);
+    try {
+      return action(db, bundle);
+    } finally {
+      db.close();
+    }
+  }
+
+  importLegacyData(id: string, input: LegacyDataInput) {
+    return this.withLegacyData(id, (db, bundle) => {
+      // Refresh derived metadata from preserved originals, including projects imported by older versions.
+      const files = bundle.documents
+        .filter((doc) => doc.kind === 'runtime')
+        .map((doc) => ({
+          name: doc.filename,
+          base64: this.legacySource(id, doc.id).bytes.toString('base64'),
+        }));
+      if (!files.length)
+        throw new StorageError('実行仕様（xeaf）のあるプロジェクトへ取り込んでください。', 422);
+      return importData(db, importLegacyFiles({ name: 'データ照合', files }).bundle, input);
+    });
+  }
+
+  legacyDataReport(id: string) {
+    return this.withLegacyData(id, (db) => dataReport(db));
+  }
+
+  legacyDataPage(id: string, table: string, search = '', offset = 0) {
+    return this.withLegacyData(id, (db) => dataPage(db, table, search, offset));
+  }
+
+  legacyDataOriginal(id: string) {
+    return this.withLegacyData(id, (db) => dataOriginal(db));
   }
 
   legacySource(id: string, sourceId: string): { bytes: Buffer; filename: string } {

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<System Name="データ移行の検証用" FormatVersion="1.2" Version="1">
+  <Table ID="AT010" Name="部門">
+    <Field ID="CDBUMON" Name="部門コード" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="TXBUMON" Name="部門名" Type="CHAR" Size="30" Nullable="F" />
+    <Field ID="NRKANRISYA" Name="管理者" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="TXTEKIYO" Name="摘要" Type="VARCHAR" Size="300" Nullable="T" />
+    <Key Type="PK" Fields="CDBUMON" />
+  </Table>
+  <Table ID="AT011" Name="部門階層">
+    <Field ID="CDBUMON" Name="部門コード" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="DTHAKKOUNENGETSU" Name="発効年月" Type="CHAR" Size="6" Nullable="F" />
+    <Field ID="CDJYOUIBUMON" Name="上位部門" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="DTSIKKOUNENGETSU" Name="失効年月" Type="CHAR" Size="6" Nullable="F" />
+    <Key Type="PK" Fields="CDBUMON;DTHAKKOUNENGETSU" />
+  </Table>
+  <Table ID="AT020" Name="従業員">
+    <Field ID="NRJYUGYOIN" Name="従業員番号" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="TXKANJI" Name="氏名" Type="CHAR" Size="30" Nullable="F" />
+    <Field ID="DTNYUSYA" Name="入社日" Type="DATE" Size="10" Nullable="F" />
+    <Field ID="DTTAISYA" Name="退社日" Type="DATE" Size="10" Nullable="T" />
+    <Key Type="PK" Fields="NRJYUGYOIN" />
+  </Table>
+  <Table ID="AT021" Name="従業員所属部門">
+    <Field ID="NRJYUGYOIN" Name="従業員番号" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="DTSYOZOKUNENGETSU" Name="所属開始年月" Type="CHAR" Size="6" Nullable="F" />
+    <Field ID="CDBUMON" Name="部門コード" Type="CHAR" Size="5" Nullable="F" />
+    <Field ID="DTLASTNENGETSU" Name="所属終了年月" Type="CHAR" Size="6" Nullable="T" TypeOptions="VIRTUAL,YMONTH" />
+    <Key Type="PK" Fields="NRJYUGYOIN;DTSYOZOKUNENGETSU" />
+  </Table>
+</System>

@@ -8,8 +8,9 @@ import type {
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
+import { LegacyRecords } from './LegacyRecords';
 
-type Section = 'tables' | 'functions' | 'menus' | 'scripts' | 'report';
+type Section = 'tables' | 'functions' | 'menus' | 'scripts' | 'report' | 'data';
 type Entity = { key: string; name: string; code: string; nodeId: string };
 const titles: Record<Section, string> = {
   tables: 'テーブル',
@@ -17,6 +18,7 @@ const titles: Record<Section, string> = {
   menus: 'メニュー',
   scripts: 'スクリプト',
   report: '取り込み結果',
+  data: '業務データ',
 };
 const functionTypes: Record<string, string> = {
   XF100: '一覧',
@@ -68,7 +70,7 @@ export function LegacyWorkspace({ id }: { id: string }) {
           code: script.ownerId,
           nodeId: script.nodeId,
         }))
-      : section === 'report'
+      : section === 'report' || section === 'data'
         ? []
         : document[section].map((item) => ({
             key: item.nodeId,
@@ -142,8 +144,10 @@ export function LegacyWorkspace({ id }: { id: string }) {
   return (
     <div className="legacy-workspace">
       <div className="legacy-intro">
-        <span className="pill">定義の閲覧</span>
-        <p>旧X-TEAの構成を確認できます。業務データの移行・画面の実行は、まだ行っていません。</p>
+        <span className="pill">旧X-TEAから移行</span>
+        <p>
+          定義の閲覧と、部門・従業員データの取り込みに対応しています。画面・スクリプトの実行は準備中です。
+        </p>
       </div>
       <div className="source-switch" aria-label="取り込み元の選択">
         {bundle.documents.map((doc) => (
@@ -152,6 +156,7 @@ export function LegacyWorkspace({ id }: { id: string }) {
             aria-pressed={sourceId === doc.id}
             onClick={() => {
               setSourceId(doc.id);
+              if (section === 'data' && doc.kind !== 'runtime') setSection('tables');
               setSelection('');
               setSearch('');
             }}
@@ -168,14 +173,18 @@ export function LegacyWorkspace({ id }: { id: string }) {
         ))}
       </div>
       <nav className="tabs legacy-tabs" aria-label="取り込み定義の表示">
-        {(Object.keys(titles) as Section[]).map((tab) => (
-          <button key={tab} aria-pressed={section === tab} onClick={() => navigate(tab)}>
-            {titles[tab]}
-            {tab !== 'report' && <span>{document[tab].length}</span>}
-          </button>
-        ))}
+        {(Object.keys(titles) as Section[])
+          .filter((tab) => tab !== 'data' || document.kind === 'runtime')
+          .map((tab) => (
+            <button key={tab} aria-pressed={section === tab} onClick={() => navigate(tab)}>
+              {titles[tab]}
+              {tab !== 'report' && tab !== 'data' && <span>{document[tab].length}</span>}
+            </button>
+          ))}
       </nav>
-      {section === 'report' ? (
+      {section === 'data' ? (
+        <LegacyRecords key={id + sourceId} id={id} document={document} />
+      ) : section === 'report' ? (
         <ImportReport id={id} document={document} bundle={bundle} />
       ) : (
         <div className="definition-browser">

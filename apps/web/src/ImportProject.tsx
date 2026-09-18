@@ -3,7 +3,7 @@ import { LEGACY_FILE_LIMIT } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Modal, Notice } from './components';
 
-function encodeFile(file: File): Promise<string> {
+export function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('ファイルを読み取れません。選び直してください。'));
@@ -99,7 +99,7 @@ export function ImportProject({ onClose }: { onClose: () => void }) {
         <div className="import-explanation">
           <strong>今回できること</strong>
           <p>
-            定義の閲覧・検索・関連先の確認。画面やスクリプトの実行、業務データの取り込みはまだ行いません。
+            定義の閲覧・検索・関連先の確認。取り込み後、「業務データ」から部門・従業員の移行用JSONを読み込めます。
           </p>
         </div>
         <div className="modal-actions">

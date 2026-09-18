@@ -1,5 +1,6 @@
 import { z } from 'zod';
 export * from './legacy';
+export * from './legacy-data';
 
 export const projectIdSchema = z.uuid();
 export const projectInputSchema = z.object({

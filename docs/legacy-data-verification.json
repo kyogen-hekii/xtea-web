@@ -1,0 +1,244 @@
+{
+  "importedAt": "2026-09-18T13:46:47.316Z",
+  "fileSha256": "293a8fb87d945c904c613c6305009fe4974392fff323bef678c313f01cdd00f2",
+  "source": {
+    "database": "Apache Derby",
+    "databaseVersion": "10.4.2.0 - (689064)",
+    "schema": "XEAD",
+    "definitionSha256": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
+    "snapshotSha256": "5aab1f1efbf39ce13d127898a9a156edc2fac0a04fe696f5d236f92d4a259907"
+  },
+  "verified": true,
+  "tables": [
+    {
+      "name": "AT010",
+      "columns": [
+        {
+          "name": "CDBUMON",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "TXBUMON",
+          "type": "CHAR",
+          "size": 30,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "NRKANRISYA",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "UPDCOUNTER",
+          "type": "INTEGER",
+          "size": 10,
+          "scale": 0,
+          "nullable": true
+        },
+        {
+          "name": "TXTEKIYO",
+          "type": "VARCHAR",
+          "size": 300,
+          "scale": 0,
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "CDBUMON"
+      ],
+      "rowCount": 2,
+      "contentSha256": "dffbc70a056dac04968ca178443f2d2915dfde386948497dc5d2639827072ea3",
+      "extraColumns": [
+        "UPDCOUNTER"
+      ],
+      "virtualFields": []
+    },
+    {
+      "name": "AT011",
+      "columns": [
+        {
+          "name": "CDBUMON",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "DTHAKKOUNENGETSU",
+          "type": "CHAR",
+          "size": 6,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "CDJYOUIBUMON",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "DTSIKKOUNENGETSU",
+          "type": "CHAR",
+          "size": 6,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "UPDCOUNTER",
+          "type": "INTEGER",
+          "size": 10,
+          "scale": 0,
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "CDBUMON",
+        "DTHAKKOUNENGETSU"
+      ],
+      "rowCount": 1,
+      "contentSha256": "8757c1f3eaa541d2d8dae86130dd345c0a16c2e36c0784c40274343cb2775dd6",
+      "extraColumns": [
+        "UPDCOUNTER"
+      ],
+      "virtualFields": []
+    },
+    {
+      "name": "AT020",
+      "columns": [
+        {
+          "name": "NRJYUGYOIN",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "TXKANA",
+          "type": "CHAR",
+          "size": 30,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "TXKANJI",
+          "type": "CHAR",
+          "size": 30,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "KBKOYOU",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "DTNYUSYA",
+          "type": "DATE",
+          "size": 10,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "DTTAISYA",
+          "type": "DATE",
+          "size": 10,
+          "scale": 0,
+          "nullable": true
+        },
+        {
+          "name": "UPDCOUNTER",
+          "type": "INTEGER",
+          "size": 10,
+          "scale": 0,
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "NRJYUGYOIN"
+      ],
+      "rowCount": 1,
+      "contentSha256": "8270b38e889d8e3da22a22c40182199fa8f3dfe4b750c27c89c08419a5dd1ab5",
+      "extraColumns": [
+        "UPDCOUNTER"
+      ],
+      "virtualFields": []
+    },
+    {
+      "name": "AT021",
+      "columns": [
+        {
+          "name": "NRJYUGYOIN",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "DTSYOZOKUNENGETSU",
+          "type": "CHAR",
+          "size": 6,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "CDBUMON",
+          "type": "CHAR",
+          "size": 5,
+          "scale": 0,
+          "nullable": false
+        },
+        {
+          "name": "UPDCOUNTER",
+          "type": "INTEGER",
+          "size": 10,
+          "scale": 0,
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "NRJYUGYOIN",
+        "DTSYOZOKUNENGETSU"
+      ],
+      "rowCount": 1,
+      "contentSha256": "107dcef068e185a68b07e69da6f2def1ce69b97c47d68c5cb75e2936e28f94d4",
+      "extraColumns": [
+        "UPDCOUNTER"
+      ],
+      "virtualFields": [
+        "DTLASTNENGETSU",
+        "KBPRESENT"
+      ]
+    }
+  ],
+  "references": [
+    {
+      "name": "部門の管理者 → 従業員",
+      "missing": 0
+    },
+    {
+      "name": "部門階層 → 部門",
+      "missing": 0
+    },
+    {
+      "name": "部門階層の上位 → 部門",
+      "missing": 0
+    },
+    {
+      "name": "所属 → 従業員",
+      "missing": 0
+    },
+    {
+      "name": "所属 → 部門",
+      "missing": 0
+    }
+  ]
+}
