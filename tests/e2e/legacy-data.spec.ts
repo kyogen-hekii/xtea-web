@@ -58,4 +58,6 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+  await page.getByRole('link', { name: '業務を使う', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '部門管理', exact: true })).toBeVisible();
 });

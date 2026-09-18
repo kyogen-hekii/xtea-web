@@ -13,6 +13,8 @@ const endpoint = api.api.projects[':id']['legacy-data'];
 
 export function LegacyRecords({ id, document }: { id: string; document: LegacyDocument }) {
   const [report, setReport] = useState<LegacyDataReport | null>();
+  const [currentCounts, setCurrentCounts] = useState<Record<string, number>>({});
+  const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
   const [table, setTable] = useState('AT010');
@@ -27,7 +29,10 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
       .$get({ param: { id } })
       .then(readResponse)
       .then((data) => {
-        if (active) setReport(data.report);
+        if (active) {
+          setReport(data.report);
+          setCurrentCounts(data.currentCounts ?? {});
+        }
       })
       .catch((error) => {
         if (active) setError(errorMessage(error));
@@ -35,7 +40,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
     return () => {
       active = false;
     };
-  }, [id, endpoint]);
+  }, [id, endpoint, refresh]);
   useEffect(() => {
     if (!report) return;
     let active = true;
@@ -115,7 +120,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
                   <code>{item.name}</code>
                 </span>
                 <b>
-                  {item.rowCount}
+                  {currentCounts[item.name] ?? item.rowCount}
                   <small> 件</small>
                 </b>
               </button>
@@ -271,6 +276,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
           onClose={() => setImporting(false)}
           onImported={(next) => {
             setReport(next);
+            setRefresh((value) => value + 1);
             setImporting(false);
             setOffset(0);
             setSearch('');

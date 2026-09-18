@@ -35,6 +35,10 @@ test('compiles the imported XF100/XF200 definition and runs create, read, edit a
   const created = store.createRuntimeRecord(id, values);
   expect(created.counter).toBe('0');
   expect(created.values['AT020.TXKANJI']).toBe('テスト担当');
+  expect(store.legacyDataSummary(id).currentCounts?.AT010).toBe(3);
+  expect(store.legacyDataReport(id)!.tables[0]!.rowCount).toBe(2);
+  expect(store.importLegacyData(id, encodeData(dataFixture())).unchanged).toBe(true);
+  expect(store.runtimeDetail(id, created.key).record.revision).toBe(created.revision);
   const edited = store.updateRuntimeRecord(
     id,
     'OPS',

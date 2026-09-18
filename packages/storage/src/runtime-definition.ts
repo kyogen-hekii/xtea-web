@@ -71,6 +71,21 @@ export function compileDepartment(
   )
     reject('管理者の参照定義が対応範囲と異なります。');
   const names = ['CDBUMON', 'TXBUMON', 'NRKANRISYA', 'TXTEKIYO'];
+  const relatedColumns = {
+    AT011: ['CDBUMON', 'DTHAKKOUNENGETSU', 'CDJYOUIBUMON', 'DTSIKKOUNENGETSU'],
+    AT020: ['NRJYUGYOIN', 'TXKANJI'],
+    AT021: ['NRJYUGYOIN', 'DTSYOZOKUNENGETSU', 'CDBUMON'],
+  };
+  for (const [tableId, columns] of Object.entries(relatedColumns)) {
+    const related = data.tables.find((item) => item.name === tableId);
+    if (
+      !related ||
+      columns.some(
+        (name) => !related.columns.some((column) => column.name === name && column.type === 'CHAR'),
+      )
+    )
+      reject('部門の関連テーブルに必要な項目がありません。');
+  }
   const physical = data.tables.find((item) => item.name === 'AT010');
   if (
     !physical ||
@@ -125,6 +140,12 @@ export function compileDepartment(
   }
   if (fields.length !== 4 || new Set(fields.map((field) => field.id)).size !== 4)
     reject('部門の編集項目が不足・重複しています。');
+  if (
+    fields
+      .filter((field) => ['CDBUMON', 'NRKANRISYA'].includes(field.id))
+      .some((field) => field.type !== 'CHAR' || field.maxLength !== 5 || !field.required)
+  )
+    reject('部門コード・管理者コードの定義が対応範囲と異なります。');
   const target = data.tables.find((item) => item.name === 'AT020');
   if (
     target?.primaryKey.join() !== 'NRJYUGYOIN' ||

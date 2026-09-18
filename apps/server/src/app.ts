@@ -178,9 +178,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       );
       return c.json({ deleted: true as const });
     })
-    .get('/api/projects/:id/legacy-data', (c) =>
-      c.json({ report: store.legacyDataReport(c.req.param('id')) }),
-    )
+    .get('/api/projects/:id/legacy-data', (c) => c.json(store.legacyDataSummary(c.req.param('id'))))
     .post('/api/projects/:id/legacy-data', jsonBody(legacyDataInputSchema), (c) => {
       const result = store.importLegacyData(c.req.param('id'), c.req.valid('json'));
       return c.json(result, result.unchanged ? 200 : 201);

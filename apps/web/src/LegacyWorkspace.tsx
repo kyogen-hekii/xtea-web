@@ -34,9 +34,11 @@ const functionTypes: Record<string, string> = {
 export function LegacyWorkspace({
   id,
   initialSection = 'tables',
+  readyFunctions = [],
 }: {
   id: string;
   initialSection?: 'tables' | 'data';
+  readyFunctions?: string[];
 }) {
   const [bundle, setBundle] = useState<LegacyBundle>();
   const [error, setError] = useState('');
@@ -152,7 +154,7 @@ export function LegacyWorkspace({
       <div className="legacy-intro">
         <span className="pill">旧X-TEAから移行</span>
         <p>
-          定義の閲覧と、部門・従業員データの取り込みに対応しています。画面・スクリプトの実行は準備中です。
+          ここでは取り込んだ定義を確認できます。実行に対応した業務は「業務を使う」から開けます。
         </p>
       </div>
       <div className="source-switch" aria-label="取り込み元の選択">
@@ -189,7 +191,13 @@ export function LegacyWorkspace({
           ))}
       </nav>
       {section === 'data' ? (
-        <LegacyRecords key={id + sourceId} id={id} document={document} />
+        document.kind === 'runtime' ? (
+          <LegacyRecords key={id + sourceId} id={id} document={document} />
+        ) : (
+          <Notice>
+            業務データには実行仕様（xeaf）が必要です。対応する実行仕様を含めてプロジェクトへ取り込んでください。
+          </Notice>
+        )
       ) : section === 'report' ? (
         <ImportReport id={id} document={document} bundle={bundle} />
       ) : (
@@ -253,7 +261,18 @@ export function LegacyWorkspace({
                     functionLink={functionLink}
                   />
                 )}
-                {fn && <FunctionDetail fn={fn} tableLink={tableLink} functionLink={functionLink} />}
+                {fn && (
+                  <FunctionDetail
+                    fn={fn}
+                    tableLink={tableLink}
+                    functionLink={functionLink}
+                    runHref={
+                      document.kind === 'runtime' && readyFunctions.includes(fn.id)
+                        ? `#/projects/${id}`
+                        : undefined
+                    }
+                  />
+                )}
                 {menu && (
                   <div className="detail-block">
                     <h3>このメニューから開く機能</h3>
@@ -394,10 +413,12 @@ function FunctionDetail({
   fn,
   tableLink,
   functionLink,
+  runHref,
 }: {
   fn: LegacyFunction;
   tableLink: (id: string) => React.ReactNode;
   functionLink: (id: string) => React.ReactNode;
+  runHref?: string;
 }) {
   return (
     <>
@@ -412,7 +433,15 @@ function FunctionDetail({
         </div>
         <div>
           <dt>実行状態</dt>
-          <dd>未対応</dd>
+          <dd>
+            {runHref ? (
+              <a className="text-link" href={runHref}>
+                部門管理で利用できます →
+              </a>
+            ) : (
+              '定義を保存済み・実行は未対応'
+            )}
+          </dd>
         </div>
       </dl>
       {fn.description && <p className="detail-description">{fn.description}</p>}
@@ -683,9 +712,9 @@ function ImportReport({
         </div>
       </div>
       <div className="import-explanation">
-        <strong>業務アプリの実行は未対応です</strong>
+        <strong>業務の実行について</strong>
         <p>
-          スクリプト、SQL条件、帳票、画面遷移などの処理は実行していません。元ファイルにあるDBや外部サービスへの接続も行いません。
+          実行に対応した部門管理は「業務を使う」から開けます。その他の業務ルール・帳票・画面遷移は定義を保存した状態です。
         </p>
       </div>
     </section>

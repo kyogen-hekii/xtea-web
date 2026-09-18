@@ -127,6 +127,18 @@ export function dataOriginal(db: DatabaseSync): Buffer {
       .original as Uint8Array,
   );
 }
+export function dataSummary(db: DatabaseSync) {
+  const report = dataReport(db);
+  const currentCounts: Record<string, number> | undefined = report
+    ? Object.fromEntries(
+        report.tables.map((table) => [
+          table.name,
+          Number(db.prepare('SELECT COUNT(*) AS total FROM ' + physical(table.name)).get()!.total),
+        ]),
+      )
+    : undefined;
+  return { report, currentCounts };
+}
 function checkTables(tables: DataTable[], bundle: LegacyBundle, definitionHash: string) {
   const document = bundle.documents.find(
     (doc) => doc.kind === 'runtime' && doc.sha256 === definitionHash,

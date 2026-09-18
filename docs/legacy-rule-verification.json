@@ -1,0 +1,1 @@
+[{"key":"00001","blocked":true,"originalMessage":"この部門は従業員所属テーブルで利用されているので、削除できません。"},{"key":"00002","blocked":true,"originalMessage":"この部門は部門階層テーブルで参照されているので、削除できません。"},{"key":"WEB01","blocked":false,"originalMessage":""}]

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectStore } from '@xtea/storage';
 
-const [definition, dataFile] = process.argv.slice(2);
+const [definition, dataFile, legacyRulesFile] = process.argv.slice(2);
 if (!definition || !dataFile)
   throw new Error('Usage: tsx tools/verify-runtime-sample.ts <xeaf> <data.json>');
 const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-runtime-sample-')));
@@ -39,7 +39,25 @@ for (const key of ['00001', '00002']) {
   const detail = store.runtimeDetail(id, key);
   assert.throws(() => store.deleteRuntimeRecord(id, key, detail.record.revision), /参照されている/);
 }
-store.deleteRuntimeRecord(id, created.key, updated.revision);
+const comparison: { key: string; legacyBlocked: boolean; webBlocked: boolean }[] = [];
+if (legacyRulesFile) {
+  const cases = JSON.parse(readFileSync(legacyRulesFile, 'utf8')) as {
+    key: string;
+    blocked: boolean;
+  }[];
+  for (const item of cases) {
+    let blocked = false;
+    const current = store.runtimeDetail(id, item.key).record;
+    try {
+      store.deleteRuntimeRecord(id, item.key, current.revision);
+    } catch (error) {
+      if (error instanceof Error && /参照されている/.test(error.message)) blocked = true;
+      else throw error;
+    }
+    assert.equal(blocked, item.blocked, item.key + ': legacy rule mismatch');
+    comparison.push({ key: item.key, legacyBlocked: item.blocked, webBlocked: blocked });
+  }
+} else store.deleteRuntimeRecord(id, created.key, updated.revision);
 assert.equal(new ProjectStore(store.root).runtimeList(id).total, 2);
 console.log(
   JSON.stringify(
@@ -58,6 +76,7 @@ console.log(
       updateCounters: [created.counter, updated.counter],
       finalDepartmentCount: 2,
       originalUntouched: true,
+      comparison,
     },
     null,
     2,

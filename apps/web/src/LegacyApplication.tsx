@@ -13,6 +13,7 @@ export function LegacyApplication({ id, section }: { id: string; section: Projec
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
+    setError('');
     void api.api.projects[':id'].runtime
       .$get({ param: { id } })
       .then(readResponse)
@@ -25,7 +26,7 @@ export function LegacyApplication({ id, section }: { id: string; section: Projec
     return () => {
       active = false;
     };
-  }, [id, refresh]);
+  }, [id, refresh, section]);
   if (error) return <Notice>{error}</Notice>;
   if (!workspace) return <Loading />;
   const inspect = section === 'definitions' || section === 'schema';
@@ -59,7 +60,12 @@ export function LegacyApplication({ id, section }: { id: string; section: Projec
       {designer && workspace.definition ? (
         <RuntimeDesigner id={id} onSaved={() => setRefresh((value) => value + 1)} />
       ) : inspect || migration ? (
-        <LegacyWorkspace key={section} id={id} initialSection={migration ? 'data' : 'tables'} />
+        <LegacyWorkspace
+          key={section}
+          id={id}
+          initialSection={migration ? 'data' : 'tables'}
+          readyFunctions={workspace.functions.filter((fn) => fn.available).map((fn) => fn.id)}
+        />
       ) : workspace.definition ? (
         <DepartmentApplication
           key={workspace.definition.layoutRevision}

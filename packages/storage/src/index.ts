@@ -36,7 +36,7 @@ import {
 import { importLegacyFiles } from '@xtea/legacy-import';
 import { openDatabase, transaction } from './sqlite';
 import { StorageError } from './errors';
-import { importData, dataReport, dataPage, dataOriginal } from './legacy-data';
+import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
 import { compileDepartment } from './runtime-definition';
 import {
   loadLayout,
@@ -227,6 +227,9 @@ export class ProjectStore {
 
   legacyDataReport(id: string) {
     return this.withLegacyData(id, (db) => dataReport(db));
+  }
+  legacyDataSummary(id: string) {
+    return this.withLegacyData(id, (db) => dataSummary(db));
   }
 
   legacyDataPage(id: string, table: string, search = '', offset = 0) {
