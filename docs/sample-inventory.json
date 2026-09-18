@@ -1,0 +1,3417 @@
+{
+  "inspected_on": "2026-09-18",
+  "method": "Static XML inspection; runtime behavior and database contents not verified by this inventory.",
+  "design_model": {
+    "filename": "MfgOrder.xead",
+    "sha256": "31af1fe317c661f57c94c69285b7b3e91c7c2fcad940cd7639956aff781088a9",
+    "root_element": "System",
+    "top_level_counts": {
+      "Department": 7,
+      "TableType": 6,
+      "DataType": 86,
+      "FunctionType": 14,
+      "MaintenanceLog": 3,
+      "SubjectArea": 7,
+      "Role": 10,
+      "Task": 62,
+      "Subsystem": 12,
+      "Table": 56,
+      "Relationship": 80,
+      "Function": 227
+    }
+  },
+  "runtime_model": {
+    "filename": "MfgOrder.xeaf",
+    "sha256": "f733d6cc24ccf26fd146f80238c47b4ed2088a7d6a00cfa4cb8a7b1d355e314e",
+    "root_element": "System",
+    "top_level_counts": {
+      "Menu": 8,
+      "Subsystem": 12,
+      "Table": 58,
+      "Function": 203,
+      "PrintFont": 3,
+      "MaintenanceLog": 8
+    }
+  },
+  "runtime_function_types": {
+    "XF100": 47,
+    "XF300": 34,
+    "XF200": 47,
+    "XF000": 45,
+    "XF310": 14,
+    "XF290": 3,
+    "XF110": 3,
+    "XF390": 10
+  },
+  "runtime_table_field_count": 555,
+  "script_chunk_count": 208,
+  "script_chunk_kinds": {
+    "Script element": 161,
+    "Script attribute": 45,
+    "LoginScript attribute": 1,
+    "ScriptFunctions attribute": 1
+  },
+  "runtime_functions": [
+    {
+      "id": "AF010",
+      "name": "部門マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF011",
+      "name": "部門と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF012",
+      "name": "部門情報の保守",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF013",
+      "name": "上位部門の保守",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF020",
+      "name": "従業員マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF021",
+      "name": "従業員と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF022",
+      "name": "従業員情報の保守",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF023",
+      "name": "従業員所属情報の保守",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF024",
+      "name": "従業員所属情報の表示",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF100",
+      "name": "部門検索関数",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF110",
+      "name": "従業員検索関数",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF010",
+      "name": "システム変数の一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF011",
+      "name": "システム変数の保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF020",
+      "name": "ユーザの一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF021",
+      "name": "ユーザの保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF030",
+      "name": "採番定義の一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF031",
+      "name": "採番定義の保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF040",
+      "name": "ユーザ定義区分の一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF041",
+      "name": "ユーザ定義区分の保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF050",
+      "name": "セッション状況の一覧",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF051",
+      "name": "セッションと関連情報の確認",
+      "type": "XF300",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF060",
+      "name": "消費税率の一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF061",
+      "name": "消費税率の保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF052",
+      "name": "プログラム利用履歴の確認",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF053",
+      "name": "ログイン制御",
+      "type": "XF000",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF080",
+      "name": "年次為替レートの一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF081",
+      "name": "年次為替レートの保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF082",
+      "name": "月次為替レートの一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF083",
+      "name": "月次為替レートの保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF070",
+      "name": "休日の一覧・保守",
+      "type": "XF100",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF071",
+      "name": "休日の保守",
+      "type": "XF200",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "AF030",
+      "name": "取引先マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF031",
+      "name": "取引先マスターの保守",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF040",
+      "name": "倉庫マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF041",
+      "name": "倉庫マスターの保守",
+      "type": "XF200",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "AF120",
+      "name": "取引先検索",
+      "type": "XF100",
+      "subsystem": "A",
+      "status": "discovered"
+    },
+    {
+      "id": "BF010",
+      "name": "品目マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF100",
+      "name": "在庫品検索",
+      "type": "XF100",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "MF010",
+      "name": "在庫振替データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF011",
+      "name": "在庫振替の保守",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF012",
+      "name": "在庫振替の検討",
+      "type": "XF300",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF990",
+      "name": "一般在庫取引パージ処理",
+      "type": "XF000",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "LF990",
+      "name": "一般売上取引パージ処理",
+      "type": "XF000",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "KF020",
+      "name": "特殊仕入データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "KF021",
+      "name": "特殊仕入データの保守",
+      "type": "XF200",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "KF023",
+      "name": "特殊仕入と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "KF990",
+      "name": "一般仕入取引パージ処理",
+      "type": "XF000",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "FF010",
+      "name": "倉庫在庫の検索・一覧",
+      "type": "XF100",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF011",
+      "name": "倉庫在庫と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF012",
+      "name": "倉庫在庫の保守",
+      "type": "XF200",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF100",
+      "name": "在庫増減履歴の一覧",
+      "type": "XF100",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF101",
+      "name": "在庫増減履歴の表示",
+      "type": "XF200",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF102",
+      "name": "在庫取引情報表示切替処理",
+      "type": "XF000",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF900",
+      "name": "年次在庫残高繰越処理",
+      "type": "XF000",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "FF999",
+      "name": "在庫増減履歴パージ処理",
+      "type": "XF000",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "HF010",
+      "name": "発注データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF011",
+      "name": "発注見出しの保守",
+      "type": "XF200",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF012",
+      "name": "発注見出し／明細の保守",
+      "type": "XF310",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF013",
+      "name": "発注見出し／明細の検討",
+      "type": "XF300",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF014",
+      "name": "発注明細の保守",
+      "type": "XF200",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF020",
+      "name": "入荷データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF024",
+      "name": "入荷見出しの保守",
+      "type": "XF200",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF990",
+      "name": "発注･入荷パージ処理",
+      "type": "XF000",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "JF990",
+      "name": "製造指示パージ処理",
+      "type": "XF000",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "EF010",
+      "name": "得意先マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF011",
+      "name": "得意先と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF012",
+      "name": "得意先マスターの保守",
+      "type": "XF200",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF013",
+      "name": "出荷先情報の保守",
+      "type": "XF200",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF014",
+      "name": "売掛残高確認書の印刷",
+      "type": "XF290",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF100",
+      "name": "売掛増減履歴の一覧",
+      "type": "XF100",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF101",
+      "name": "売掛増減履歴の表示",
+      "type": "XF200",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF102",
+      "name": "売掛取引情報表示切替処理",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF110",
+      "name": "請求データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF111",
+      "name": "請求エントリー",
+      "type": "XF110",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF112",
+      "name": "都度請求処理",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF113",
+      "name": "請求指示と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF115",
+      "name": "請求書の印刷",
+      "type": "XF390",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF120",
+      "name": "受領データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF121",
+      "name": "受領データの保守",
+      "type": "XF200",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF122",
+      "name": "受領明細と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF800",
+      "name": "得意先検索",
+      "type": "XF100",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF900",
+      "name": "年次売掛残高繰越処理",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF990",
+      "name": "請求･受領パージ処理",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF999",
+      "name": "売掛増減履歴パージ処理",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "DF010",
+      "name": "仕入先マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF011",
+      "name": "仕入先関連情報の確認",
+      "type": "XF300",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF012",
+      "name": "仕入先マスターの保守",
+      "type": "XF200",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF100",
+      "name": "買掛増減履歴の一覧",
+      "type": "XF100",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF101",
+      "name": "買掛増減履歴の表示",
+      "type": "XF200",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF102",
+      "name": "買掛取引情報表示切替処理",
+      "type": "XF000",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF110",
+      "name": "支払依頼の一覧・保守",
+      "type": "XF100",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF112",
+      "name": "支払依頼と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF114",
+      "name": "支払依頼の保守",
+      "type": "XF200",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF115",
+      "name": "支払依頼書の印刷",
+      "type": "XF390",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF120",
+      "name": "支払依頼の一覧・承認",
+      "type": "XF100",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF800",
+      "name": "仕入先検索",
+      "type": "XF100",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF900",
+      "name": "年次買掛残高繰越処理",
+      "type": "XF000",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF990",
+      "name": "支払依頼パージ処理",
+      "type": "XF000",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "BF110",
+      "name": "発注品検索",
+      "type": "XF100",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF120",
+      "name": "受注品検索",
+      "type": "XF100",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF130",
+      "name": "製造品検索",
+      "type": "XF100",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF030",
+      "name": "製造品工程明細の一括保守",
+      "type": "XF310",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF040",
+      "name": "製造品材料明細の一括保守",
+      "type": "XF310",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF011",
+      "name": "品目の保守",
+      "type": "XF200",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF020",
+      "name": "製造品仕様明細の一括保守",
+      "type": "XF310",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF012",
+      "name": "品目と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "JF010",
+      "name": "製造指示データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF011",
+      "name": "製造指示の保守",
+      "type": "XF200",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF012",
+      "name": "製造指示と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF013",
+      "name": "完成・出荷エントリー",
+      "type": "XF200",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF020",
+      "name": "製造指示仕様明細の一括保守",
+      "type": "XF310",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF030",
+      "name": "製造指示工程明細の一括保守",
+      "type": "XF310",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF040",
+      "name": "製造指示材料明細の一括保守",
+      "type": "XF310",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "BF050",
+      "name": "工程・作業場マスターの一覧・保守",
+      "type": "XF100",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF051",
+      "name": "工程関連情報の確認",
+      "type": "XF300",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF052",
+      "name": "工程マスターの保守",
+      "type": "XF200",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF060",
+      "name": "作業場マスターの保守",
+      "type": "XF200",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF140",
+      "name": "製品別工程検索",
+      "type": "XF300",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "BF061",
+      "name": "作業場別製造指示の確認",
+      "type": "XF300",
+      "subsystem": "B",
+      "status": "discovered"
+    },
+    {
+      "id": "JF012A",
+      "name": "製造指示処理オプション",
+      "type": "XF000",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF023",
+      "name": "納品書の印刷",
+      "type": "XF390",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF014",
+      "name": "製造指示の取消",
+      "type": "XF000",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF022",
+      "name": "製造指示書の印刷",
+      "type": "XF390",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF031",
+      "name": "製造指示工程明細の照会",
+      "type": "XF200",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF032",
+      "name": "工程作業予定エントリー",
+      "type": "XF310",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF041",
+      "name": "材料出庫エントリー",
+      "type": "XF310",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "JF021",
+      "name": "見積書の印刷",
+      "type": "XF390",
+      "subsystem": "J",
+      "status": "discovered"
+    },
+    {
+      "id": "HF015",
+      "name": "発注書の印刷",
+      "type": "XF390",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF022",
+      "name": "倉入指示書の印刷",
+      "type": "XF390",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF025",
+      "name": "入荷見出し／明細の検討",
+      "type": "XF300",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF026",
+      "name": "発注明細別取引実績の検討",
+      "type": "XF300",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF027",
+      "name": "入荷取消エントリー",
+      "type": "XF200",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF021B",
+      "name": "入荷指示エントリー／発注明細の選択",
+      "type": "XF110",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF021A",
+      "name": "入荷指示エントリー／仕入先の選択",
+      "type": "XF100",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "HF023",
+      "name": "入荷実績エントリー",
+      "type": "XF310",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "DF111A",
+      "name": "支払依頼エントリー／仕入先の選択",
+      "type": "XF100",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF111B",
+      "name": "支払依頼エントリー／仕入明細の選択",
+      "type": "XF110",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF121",
+      "name": "支払承認エントリー",
+      "type": "XF310",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "DF113",
+      "name": "支払依頼取消処理",
+      "type": "XF000",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "EF114",
+      "name": "請求見出しの保守",
+      "type": "XF200",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "EF116",
+      "name": "請求取消処理",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "MF020",
+      "name": "棚卸指示データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF021",
+      "name": "棚卸指示の保守",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF022",
+      "name": "棚卸指示と関連情報の検討",
+      "type": "XF300",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF023",
+      "name": "棚卸調査表の印刷",
+      "type": "XF390",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF024",
+      "name": "棚卸結果検討表の印刷",
+      "type": "XF390",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF025",
+      "name": "棚卸指示明細の保守",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF026",
+      "name": "棚卸結果エントリー",
+      "type": "XF310",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF028",
+      "name": "棚卸指示の削除",
+      "type": "XF000",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF029",
+      "name": "棚卸編集ツール",
+      "type": "XF000",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF030",
+      "name": "在庫移動指示データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF031",
+      "name": "在庫移動指示の保守",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF036",
+      "name": "在庫移動指示編集ツール",
+      "type": "XF000",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF027A",
+      "name": "実棚確定更新",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF027B",
+      "name": "実棚確定解除",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF032",
+      "name": "在庫移動指示見出し明細の検討",
+      "type": "XF300",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF033",
+      "name": "在庫移動指示見出し明細の保守",
+      "type": "XF310",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF034",
+      "name": "在庫移動指示書の印刷",
+      "type": "XF390",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF035A",
+      "name": "在庫移動完了エントリー",
+      "type": "XF310",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "MF035B",
+      "name": "在庫移動完了取消",
+      "type": "XF200",
+      "subsystem": "M",
+      "status": "discovered"
+    },
+    {
+      "id": "KF010",
+      "name": "買掛振替データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "KF011",
+      "name": "買掛振替データの保守",
+      "type": "XF200",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "KF012",
+      "name": "買掛振替と関連情報の確認",
+      "type": "XF300",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "LF010",
+      "name": "売掛振替データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "LF011",
+      "name": "売掛振替データの保守",
+      "type": "XF200",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "LF012",
+      "name": "売上振替別取引実績の検討",
+      "type": "XF300",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "KF022",
+      "name": "返品通知書の印刷",
+      "type": "XF290",
+      "subsystem": "K",
+      "status": "discovered"
+    },
+    {
+      "id": "LF020",
+      "name": "特殊売上データの一覧・保守",
+      "type": "XF100",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "LF021",
+      "name": "特殊売上データの保守",
+      "type": "XF200",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "LF022",
+      "name": "直出荷納品書の印刷",
+      "type": "XF290",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "LF023",
+      "name": "特殊売上別取引実績の検討",
+      "type": "XF300",
+      "subsystem": "L",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF900",
+      "name": "パージ処理の起動",
+      "type": "XF000",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF910",
+      "name": "セッション履歴パージ処理",
+      "type": "XF000",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF400",
+      "name": "年次繰越処理の起動",
+      "type": "XF000",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "DF999",
+      "name": "買掛増減履歴パージ処理",
+      "type": "XF000",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF410",
+      "name": "残高増減値一致検査の起動",
+      "type": "XF000",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "YF010",
+      "name": "年次取引サマリの一覧",
+      "type": "XF100",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF020",
+      "name": "年次取引サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF100",
+      "name": "月次売掛取引サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF110",
+      "name": "月次得意先別サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF120",
+      "name": "月次売掛取引区分別サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF200",
+      "name": "月次買掛取引サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF220",
+      "name": "月次買掛取引区分別サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF300",
+      "name": "月次在庫取引サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF310",
+      "name": "月次在庫品別サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF320",
+      "name": "月次在庫受払区分別サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF210",
+      "name": "月次仕入先別サマリの検討",
+      "type": "XF300",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF900",
+      "name": "取引集計処理の起動",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF910",
+      "name": "得意先別増減履歴集計",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF911",
+      "name": "得意先別残高更新",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF920",
+      "name": "仕入先別増減履歴集計",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF921",
+      "name": "仕入先別残高更新",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF930",
+      "name": "在庫品別増減履歴集計",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF931",
+      "name": "在庫品別残高更新",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF912",
+      "name": "得意先別年月集計",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF922",
+      "name": "仕入先別年月集計",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "YF932",
+      "name": "在庫品別年月集計",
+      "type": "XF000",
+      "subsystem": "Y",
+      "status": "discovered"
+    },
+    {
+      "id": "DF810",
+      "name": "買掛取引区分リスト",
+      "type": "XF000",
+      "subsystem": "D",
+      "status": "discovered"
+    },
+    {
+      "id": "EF810",
+      "name": "売掛取引区分リスト",
+      "type": "XF000",
+      "subsystem": "E",
+      "status": "discovered"
+    },
+    {
+      "id": "FF800",
+      "name": "受払区分リスト",
+      "type": "XF000",
+      "subsystem": "F",
+      "status": "discovered"
+    },
+    {
+      "id": "ZF072",
+      "name": "土日一括登録",
+      "type": "XF000",
+      "subsystem": "Z",
+      "status": "discovered"
+    },
+    {
+      "id": "HF016",
+      "name": "発注エントリー用JCL",
+      "type": "XF000",
+      "subsystem": "H",
+      "status": "discovered"
+    },
+    {
+      "id": "JF013A",
+      "name": "完成・出荷エントリー用JCL",
+      "type": "XF000",
+      "subsystem": "J",
+      "status": "discovered"
+    }
+  ],
+  "script_chunks": [
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT010",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 684,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT011",
+      "kind": "Script element",
+      "name": "失効年月のエラー検査",
+      "event_primary": "BC;BU",
+      "event_record": "BR()",
+      "characters": 169,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT011",
+      "kind": "Script element",
+      "name": "上位部門のエラー検査",
+      "event_primary": "BC;BU",
+      "event_record": "AR()",
+      "characters": 2330,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT011",
+      "kind": "Script element",
+      "name": "追加時初期設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 210,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT020",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 955,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT021",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BC;BU;BD;AR",
+      "event_record": "AR()",
+      "characters": 1709,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ZT040",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 203,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ZT020",
+      "kind": "Script element",
+      "name": "失効日のエラー検査",
+      "event_primary": "BC;BU",
+      "event_record": "BR()",
+      "characters": 135,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ZT020",
+      "kind": "Script element",
+      "name": "パスワードの初期化",
+      "event_primary": "BC;BU",
+      "event_record": "BR()",
+      "characters": 132,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ZT051",
+      "kind": "Script element",
+      "name": "終了状態にもとづく配色設定",
+      "event_primary": "BC;BU;BD;AR",
+      "event_record": "AR()",
+      "characters": 91,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ZT060",
+      "kind": "Script element",
+      "name": "消費税率のエラー検査",
+      "event_primary": "BC;BU",
+      "event_record": "BR()",
+      "characters": 94,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ZT050",
+      "kind": "Script element",
+      "name": "セッション状態にもとづく配色設定",
+      "event_primary": "BC;BU;BD;AR",
+      "event_record": "AR()",
+      "characters": 196,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT030",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 913,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT030",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 4992,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "AT040",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 2784,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 192,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "明細タブの無効化(BF012)",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 678,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "複写時における関連データの複写",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 2850,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "更新時の入力不可設定",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 580,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "関連する計画工程の件数チェック（１）",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 72,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "関連する計画工程の件数チェック（２）",
+      "event_primary": "BU",
+      "event_record": "AS()",
+      "characters": 233,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "初期値設定",
+      "event_primary": "BC;BU;AR",
+      "event_record": "BR()",
+      "characters": 69,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT010",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 3100,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT010",
+      "kind": "Script element",
+      "name": "変更時の在庫更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8529,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT010",
+      "kind": "Script element",
+      "name": "削除時の在庫更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 5583,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT010",
+      "kind": "Script element",
+      "name": "追加時の在庫更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 4594,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT010",
+      "kind": "Script element",
+      "name": "追加前の初期値設定",
+      "event_primary": "BC",
+      "event_record": "AR()",
+      "characters": 162,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT010",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 77,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "追加前の初期値設定と妥当性検査",
+      "event_primary": "BC",
+      "event_record": "AR()",
+      "characters": 2385,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BU;BD;AR",
+      "event_record": "AR()",
+      "characters": 445,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "機能キーの無効化(LF023)",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 168,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "更新時の在庫更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8928,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "更新時の売掛更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 6980,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 79,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "追加時の在庫更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 4976,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "削除時の在庫更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 6118,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "追加時の売掛更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 3706,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT020",
+      "kind": "Script element",
+      "name": "削除時の売掛更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 4707,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT010",
+      "kind": "Script element",
+      "name": "追加前の初期値設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 157,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT010",
+      "kind": "Script element",
+      "name": "更新時の売掛更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 6471,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT010",
+      "kind": "Script element",
+      "name": "追加時の売掛更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 3420,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT010",
+      "kind": "Script element",
+      "name": "削除時の売掛更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 4409,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "LT010",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 77,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "追加前の初期値設定",
+      "event_primary": "BC",
+      "event_record": "AR()",
+      "characters": 1888,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "更新時の在庫更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 9119,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "更新時の買掛更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 7129,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "追加時の在庫更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 4810,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "削除時の在庫更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 5882,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "追加時の買掛更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 3319,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "削除時の買掛更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 4367,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BU;BD;AR",
+      "event_record": "AR()",
+      "characters": 764,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "機能キーの無効化(KF023)",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 169,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT020",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 79,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT010",
+      "kind": "Script element",
+      "name": "発注状況の設定",
+      "event_primary": "AR",
+      "event_record": "AR()",
+      "characters": 698,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT010",
+      "kind": "Script element",
+      "name": "追加後の関連データ設定",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 2097,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT010",
+      "kind": "Script element",
+      "name": "追加前設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 153,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT010",
+      "kind": "Script element",
+      "name": "指示書発行にともなう更新(HF015)",
+      "event_primary": "BR",
+      "event_record": "",
+      "characters": 347,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT010",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 207,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "FT010",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 353,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "FT010",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 939,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "追加・変更時の設定と検査",
+      "event_primary": "BC;BU",
+      "event_record": "AR()",
+      "characters": 476,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "仕入入庫にともなう在庫更新(HF023)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8424,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "入荷仕入にともなう買掛更新(HF023)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 7504,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BU;AR",
+      "event_record": "AR()",
+      "characters": 711,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "入荷数の初期値設定(HF023)",
+      "event_primary": "AR",
+      "event_record": "AR()",
+      "characters": 400,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "入荷取消設定(HF027)",
+      "event_primary": "BU",
+      "event_record": "AR()",
+      "characters": 343,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT011",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 83,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "FT100",
+      "kind": "Script element",
+      "name": "仮想フィールドと文字色の設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 730,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET010",
+      "kind": "Script element",
+      "name": "出荷先の自動登録",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 460,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET010",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 117,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET010",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 1549,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET120",
+      "kind": "Script element",
+      "name": "修正後の売掛更新(EF121)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 11968,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET120",
+      "kind": "Script element",
+      "name": "追加後の売掛更新(EF121)",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 5575,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET120",
+      "kind": "Script element",
+      "name": "削除後の売掛更新(EF121)",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 7613,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET120",
+      "kind": "Script element",
+      "name": "追加前の初期値設定",
+      "event_primary": "BC",
+      "event_record": "AR()",
+      "characters": 194,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET120",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 77,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET100",
+      "kind": "Script element",
+      "name": "仮想フィールドと文字色の設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 1028,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET011",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 608,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "追加前設定(DF111B)",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 583,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "仮想フィールド設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 1735,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "承認エントリーでの更新前設定(DF121)",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 193,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "条件付き変更不可設定",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 168,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "承認エントリーでの初期値設定(DF121)",
+      "event_primary": "BR",
+      "event_record": "",
+      "characters": 78,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "承認エントリーでの更新後処理(DF121)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 6642,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 77,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT110",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 229,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT010",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 117,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT010",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 1062,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT020",
+      "kind": "Script element",
+      "name": "追加前設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 85,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT020",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "AR()",
+      "characters": 480,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT020",
+      "kind": "Script element",
+      "name": "更新前設定",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 87,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT020",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 75,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "HT020",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 221,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT100",
+      "kind": "Script element",
+      "name": "支払依頼更新時の設定(DF111B)",
+      "event_primary": "BU",
+      "event_record": "AR()",
+      "characters": 473,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "DT100",
+      "kind": "Script element",
+      "name": "仮想フィールドと文字色の設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 827,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET110",
+      "kind": "Script element",
+      "name": "仮想フィールド設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 2032,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET110",
+      "kind": "Script element",
+      "name": "追加後の更新処理",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 1031,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET110",
+      "kind": "Script element",
+      "name": "追加前の初期値設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 87,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "ET110",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 226,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT040",
+      "kind": "Script element",
+      "name": "追加時の初期値設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 89,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT030",
+      "kind": "Script element",
+      "name": "追加時の初期値設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 89,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT030",
+      "kind": "Script element",
+      "name": "関連する計画工程の件数チェック",
+      "event_primary": "BC;BU",
+      "event_record": "AR()",
+      "characters": 151,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT030",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 291,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT020",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 507,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT040",
+      "kind": "Script element",
+      "name": "材料出庫にともなう在庫更新(JF042)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 6984,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT040",
+      "kind": "Script element",
+      "name": "材料出庫にともなう出庫単価設定(JF041)",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 1247,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT040",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 87,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT020",
+      "kind": "Script element",
+      "name": "仕様値の設定と評価",
+      "event_primary": "BU",
+      "event_record": "AR()",
+      "characters": 2342,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT060",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 581,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "BT050",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 698,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030W",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BU;AR",
+      "event_record": "AR()",
+      "characters": 732,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030W",
+      "kind": "Script element",
+      "name": "読込前のレコード設定",
+      "event_primary": "BR",
+      "event_record": "",
+      "characters": 2219,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BU;AR",
+      "event_record": "AR()",
+      "characters": 862,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030",
+      "kind": "Script element",
+      "name": "作業期間の初期値設定と妥当性検査(JF032)",
+      "event_primary": "BU",
+      "event_record": "AR()",
+      "characters": 3437,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030",
+      "kind": "Script element",
+      "name": "計画期間にもとづく自動日程化(JF032)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 3049,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030",
+      "kind": "Script element",
+      "name": "処理後の明細ワークのクリア(JF032)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 369,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT030",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 283,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "追加後の関連データ設定",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 6248,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "追加前の各種設定と妥当性検査",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 908,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "更新前の各種設定と妥当性検査(JF011,JF013,JF041)",
+      "event_primary": "BU",
+      "event_record": "AR()",
+      "characters": 5535,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "BU;AR",
+      "event_record": "AR()",
+      "characters": 3314,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "指示書発行にともなう更新(JF022)",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 343,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "材料出庫にともなう受払失効処理(JF041)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 1387,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "完成入庫にともなう在庫更新(JF013)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8149,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "削除前の妥当性検査",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 123,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "更新後の関連データ設定",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 1985,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "廃棄出庫にともなう在庫更新(JF013)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8539,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "販売出庫にともなう在庫更新(JF013)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8549,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "出荷売上にともなう売掛更新(JF013)",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 7726,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 320,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "JT010",
+      "kind": "Script element",
+      "name": "削除後の関連テーブルの処理",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 427,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT031",
+      "kind": "Script element",
+      "name": "追加時設定",
+      "event_primary": "BC",
+      "event_record": "AR()",
+      "characters": 473,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT031",
+      "kind": "Script element",
+      "name": "更新時設定",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 82,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT031",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "AR()",
+      "characters": 85,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT021",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 269,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT021",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "AR()",
+      "characters": 88,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "追加前設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 453,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "更新前設定",
+      "event_primary": "BU",
+      "event_record": "BR()",
+      "characters": 615,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "完了報告後の関連テーブル処理",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 8842,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "完了取消後の関連テーブル処理",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 9887,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 206,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 75,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT030",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 212,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 375,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "追加前設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 282,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "更新前設定",
+      "event_primary": "BU;AR",
+      "event_record": "BR()",
+      "characters": 821,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "追加時の明細レコード追加",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 1551,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "確定更新後の関連テーブル処理",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 6355,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "確定解除後の関連テーブル処理",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 7357,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 77,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "MT020",
+      "kind": "Script element",
+      "name": "削除チェック",
+      "event_primary": "BD",
+      "event_record": "BR()",
+      "characters": 329,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT010",
+      "kind": "Script element",
+      "name": "追加前の初期値設定",
+      "event_primary": "BC",
+      "event_record": "BR()",
+      "characters": 162,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT010",
+      "kind": "Script element",
+      "name": "追加時の買掛更新",
+      "event_primary": "AC",
+      "event_record": "",
+      "characters": 3191,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT010",
+      "kind": "Script element",
+      "name": "削除時の買掛更新",
+      "event_primary": "AD",
+      "event_record": "",
+      "characters": 4346,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT010",
+      "kind": "Script element",
+      "name": "更新時の買掛更新",
+      "event_primary": "AU",
+      "event_record": "",
+      "characters": 6195,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "KT010",
+      "kind": "Script element",
+      "name": "会計日付の妥当性検査",
+      "event_primary": "BC;BU;BD",
+      "event_record": "BR()",
+      "characters": 77,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "YT020",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 480,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "YT300",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 124,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "YT100",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 224,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "YT200",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 122,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Table",
+      "owner_id": "YT010",
+      "kind": "Script element",
+      "name": "仮想フィールドの設定",
+      "event_primary": "AR",
+      "event_record": "BR()",
+      "characters": 480,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "ZF053",
+      "kind": "Script attribute",
+      "characters": 2454,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "MF990",
+      "kind": "Script attribute",
+      "characters": 4892,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "LF990",
+      "kind": "Script attribute",
+      "characters": 1566,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "KF990",
+      "kind": "Script attribute",
+      "characters": 1566,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "FF102",
+      "kind": "Script attribute",
+      "characters": 5408,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "FF900",
+      "kind": "Script attribute",
+      "characters": 7938,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "FF999",
+      "kind": "Script attribute",
+      "characters": 4911,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "HF990",
+      "kind": "Script attribute",
+      "characters": 4334,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "JF990",
+      "kind": "Script attribute",
+      "characters": 4802,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF102",
+      "kind": "Script attribute",
+      "characters": 2845,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF112",
+      "kind": "Script attribute",
+      "characters": 2089,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF900",
+      "kind": "Script attribute",
+      "characters": 5549,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF990",
+      "kind": "Script attribute",
+      "characters": 1562,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF999",
+      "kind": "Script attribute",
+      "characters": 3107,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "DF102",
+      "kind": "Script attribute",
+      "characters": 2784,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "DF900",
+      "kind": "Script attribute",
+      "characters": 5402,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "DF990",
+      "kind": "Script attribute",
+      "characters": 880,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "JF012A",
+      "kind": "Script attribute",
+      "characters": 1391,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "JF014",
+      "kind": "Script attribute",
+      "characters": 2518,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "DF113",
+      "kind": "Script attribute",
+      "characters": 1436,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF116",
+      "kind": "Script attribute",
+      "characters": 851,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "MF028",
+      "kind": "Script attribute",
+      "characters": 1208,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "MF029",
+      "kind": "Script attribute",
+      "characters": 1689,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "MF036",
+      "kind": "Script attribute",
+      "characters": 1362,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "ZF900",
+      "kind": "Script attribute",
+      "characters": 7804,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "ZF910",
+      "kind": "Script attribute",
+      "characters": 1749,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "ZF400",
+      "kind": "Script attribute",
+      "characters": 3218,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "DF999",
+      "kind": "Script attribute",
+      "characters": 2945,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "ZF410",
+      "kind": "Script attribute",
+      "characters": 2410,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF900",
+      "kind": "Script attribute",
+      "characters": 6894,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF910",
+      "kind": "Script attribute",
+      "characters": 8036,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF911",
+      "kind": "Script attribute",
+      "characters": 3667,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF920",
+      "kind": "Script attribute",
+      "characters": 6695,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF921",
+      "kind": "Script attribute",
+      "characters": 3652,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF930",
+      "kind": "Script attribute",
+      "characters": 9113,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF931",
+      "kind": "Script attribute",
+      "characters": 4359,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF912",
+      "kind": "Script attribute",
+      "characters": 4635,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF922",
+      "kind": "Script attribute",
+      "characters": 4259,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "YF932",
+      "kind": "Script attribute",
+      "characters": 4675,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "DF810",
+      "kind": "Script attribute",
+      "characters": 836,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "EF810",
+      "kind": "Script attribute",
+      "characters": 836,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "FF800",
+      "kind": "Script attribute",
+      "characters": 838,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "ZF072",
+      "kind": "Script attribute",
+      "characters": 2167,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "HF016",
+      "kind": "Script attribute",
+      "characters": 99,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "Function",
+      "owner_id": "JF013A",
+      "kind": "Script attribute",
+      "characters": 734,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "System",
+      "kind": "LoginScript attribute",
+      "characters": 1328,
+      "status": "discovered"
+    },
+    {
+      "owner_kind": "System",
+      "kind": "ScriptFunctions attribute",
+      "characters": 183,
+      "status": "discovered"
+    }
+  ],
+  "mapping_note": "Design-model IDs are internal numeric IDs. SortKey may match runtime IDs, but mappings need explicit verification."
+}
