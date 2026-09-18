@@ -208,7 +208,7 @@ function validateValues(
     throw new StorageError('管理者を登録済みの従業員から選んでください。', 422, 'NRKANRISYA');
   return values;
 }
-function ensureHistory(db: DatabaseSync) {
+export function ensureHistory(db: DatabaseSync) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS xtea_record_versions (key TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL) STRICT; CREATE TABLE IF NOT EXISTS xtea_runtime_activity (id TEXT PRIMARY KEY NOT NULL, operation TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, at TEXT NOT NULL, before_json TEXT, after_json TEXT) STRICT;',
   );

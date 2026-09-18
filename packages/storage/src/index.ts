@@ -31,12 +31,20 @@ import {
   type LegacyDataInput,
   type RuntimeDefinition,
   type RuntimeWorkspace,
+  type RuntimeLayout,
 } from '@xtea/model';
 import { importLegacyFiles } from '@xtea/legacy-import';
 import { openDatabase, transaction } from './sqlite';
 import { StorageError } from './errors';
 import { importData, dataReport, dataPage, dataOriginal } from './legacy-data';
 import { compileDepartment } from './runtime-definition';
+import {
+  loadLayout,
+  applyLayout,
+  saveLayout,
+  previewLayout,
+  defaultLayout,
+} from './runtime-layout';
 import {
   runtimeList,
   runtimeDetail,
@@ -242,9 +250,10 @@ export class ProjectStore {
     id: string,
     action: (db: DatabaseSync, definition: RuntimeDefinition) => T,
   ): T {
-    return this.withLegacyData(id, (db, bundle) =>
-      action(db, this.runtimeDefinition(id, db, bundle)),
-    );
+    return this.withLegacyData(id, (db, bundle) => {
+      const definition = this.runtimeDefinition(id, db, bundle);
+      return action(db, applyLayout(definition, loadLayout(db, definition)));
+    });
   }
 
   runtimeWorkspace(id: string): RuntimeWorkspace {
@@ -252,7 +261,8 @@ export class ProjectStore {
       let definition: RuntimeDefinition | null = null,
         reason = '';
       try {
-        definition = this.runtimeDefinition(id, db, bundle);
+        const compiled = this.runtimeDefinition(id, db, bundle);
+        definition = applyLayout(compiled, loadLayout(db, compiled));
       } catch (error) {
         if (error instanceof StorageError && error.status === 422) reason = error.message;
         else throw error;
@@ -285,6 +295,25 @@ export class ProjectStore {
   runtimeList(id: string, search = '', offset = 0, sort?: string, direction?: 'asc' | 'desc') {
     return this.withRuntime(id, (db, definition) =>
       runtimeList(db, definition, search, offset, sort, direction),
+    );
+  }
+
+  runtimeLayout(id: string) {
+    return this.withLegacyData(id, (db, bundle) => {
+      const definition = this.runtimeDefinition(id, db, bundle);
+      return { layout: loadLayout(db, definition), defaults: defaultLayout(definition) };
+    });
+  }
+
+  saveRuntimeLayout(id: string, layout: RuntimeLayout) {
+    return this.withLegacyData(id, (db, bundle) =>
+      saveLayout(db, this.runtimeDefinition(id, db, bundle), layout),
+    );
+  }
+
+  previewRuntimeLayout(id: string, layout: RuntimeLayout) {
+    return this.withLegacyData(id, (db, bundle) =>
+      previewLayout(db, this.runtimeDefinition(id, db, bundle), layout),
     );
   }
 

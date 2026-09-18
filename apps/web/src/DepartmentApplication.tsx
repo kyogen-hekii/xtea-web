@@ -249,9 +249,12 @@ export function DepartmentApplication({
                     <p>
                       {activity.key} ·{' '}
                       {
-                        { create: '追加しました', update: '更新しました', delete: '削除しました' }[
-                          activity.operation
-                        ]
+                        {
+                          create: '追加しました',
+                          update: '更新しました',
+                          delete: '削除しました',
+                          design: '画面を更新しました',
+                        }[activity.operation]
                       }
                     </p>
                   </div>

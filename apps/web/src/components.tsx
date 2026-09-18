@@ -18,6 +18,10 @@ const paths = {
   edit: 'M16 3l5 5 M3 21l5-1L21 7a2 2 0 0 0-5-5L3 15v6z',
   copy: 'M8 8h13v13H8z M16 8V3H3v13h5',
   clock: 'M12 8v4l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
+  monitor: 'M2 3h20v14H2z M12 17v4 M7 21h10',
+  phone: 'M7 2h10v20H7z M10 18h4',
 };
 export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
   return (

@@ -163,6 +163,7 @@ export function compileDepartment(
   const sort = list.attributes.OrderBy || 'AT010.CDBUMON';
   if (!available.has(sort)) reject('一覧の並び順が対応範囲と異なります。');
   return {
+    layoutRevision: 0,
     sourceHash: document.sha256,
     title: (table.attributes.Name || '部門') + '管理',
     listId: 'AF010',

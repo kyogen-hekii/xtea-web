@@ -17,6 +17,7 @@ import {
   runtimeChangeSchema,
   runtimeDeleteSchema,
   runtimeQuerySchema,
+  runtimeLayoutSchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -113,6 +114,13 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     )
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
     .get('/api/projects/:id/runtime', (c) => c.json(store.runtimeWorkspace(c.req.param('id'))))
+    .get('/api/projects/:id/runtime/layout', (c) => c.json(store.runtimeLayout(c.req.param('id'))))
+    .put('/api/projects/:id/runtime/layout', jsonBody(runtimeLayoutSchema), (c) =>
+      c.json({ layout: store.saveRuntimeLayout(c.req.param('id'), c.req.valid('json')) }),
+    )
+    .post('/api/projects/:id/runtime/preview', jsonBody(runtimeLayoutSchema), (c) =>
+      c.json(store.previewRuntimeLayout(c.req.param('id'), c.req.valid('json'))),
+    )
     .get(
       '/api/projects/:id/runtime/departments',
       zValidator('query', runtimeQuerySchema, (result, c) => {

@@ -29,6 +29,7 @@ export type RuntimeField = {
 };
 export type RuntimeColumn = { source: string; caption: string; visible: boolean };
 export type RuntimeDefinition = {
+  layoutRevision: number;
   sourceHash: string;
   title: string;
   listId: string;
@@ -54,7 +55,7 @@ export type RuntimeList = {
 };
 export type RuntimeActivity = {
   id: string;
-  operation: 'create' | 'update' | 'delete';
+  operation: 'create' | 'update' | 'delete' | 'design';
   key: string;
   name: string;
   at: string;
@@ -73,3 +74,28 @@ export type RuntimeDetail = {
   memberships: { employee: string; name: string; from: string }[];
   references: { hierarchy: number; children: number; memberships: number };
 };
+
+export const runtimeLayoutSchema = z
+  .object({
+    revision: z.number().int().min(0).max(2147483647),
+    sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
+    title: z.string().trim().min(1, '画面名を入力してください。').max(80),
+    columns: z
+      .array(
+        z
+          .object({
+            source: z
+              .string()
+              .regex(/^[A-Z][A-Z0-9_]*\.[A-Z][A-Z0-9_]*$/)
+              .max(129),
+            caption: z.string().trim().min(1, '見出しを入力してください。').max(60),
+            visible: z.boolean(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(20),
+    sort: z.object({ source: z.string().max(129), direction: z.enum(['asc', 'desc']) }).strict(),
+  })
+  .strict();
+export type RuntimeLayout = z.infer<typeof runtimeLayoutSchema>;

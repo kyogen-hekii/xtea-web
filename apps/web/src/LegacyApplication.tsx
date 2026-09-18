@@ -4,6 +4,7 @@ import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
 import { LegacyWorkspace } from './LegacyWorkspace';
 import { DepartmentApplication } from './DepartmentApplication';
+import { RuntimeDesigner } from './RuntimeDesigner';
 import type { ProjectSection } from './ProjectWorkspace';
 
 export function LegacyApplication({ id, section }: { id: string; section: ProjectSection }) {
@@ -29,13 +30,23 @@ export function LegacyApplication({ id, section }: { id: string; section: Projec
   if (!workspace) return <Loading />;
   const inspect = section === 'definitions' || section === 'schema';
   const migration = section === 'migration';
+  const designer = section === 'designer';
   return (
     <div className="legacy-application">
       <nav className="workspace-modes" aria-label="作業の切り替え">
-        <a href={`#/projects/${id}`} aria-current={!inspect && !migration ? 'page' : undefined}>
+        <a
+          href={`#/projects/${id}`}
+          aria-current={!inspect && !migration && !designer ? 'page' : undefined}
+        >
           <Icon name="table" />
           業務を使う
         </a>
+        {workspace.definition && (
+          <a href={`#/projects/${id}/designer`} aria-current={designer ? 'page' : undefined}>
+            <Icon name="edit" />
+            画面をつくる
+          </a>
+        )}
         <a href={`#/projects/${id}/definitions`} aria-current={inspect ? 'page' : undefined}>
           <Icon name="code" />
           定義を調べる
@@ -45,10 +56,13 @@ export function LegacyApplication({ id, section }: { id: string; section: Projec
           移行データ
         </a>
       </nav>
-      {inspect || migration ? (
+      {designer && workspace.definition ? (
+        <RuntimeDesigner id={id} onSaved={() => setRefresh((value) => value + 1)} />
+      ) : inspect || migration ? (
         <LegacyWorkspace key={section} id={id} initialSection={migration ? 'data' : 'tables'} />
       ) : workspace.definition ? (
         <DepartmentApplication
+          key={workspace.definition.layoutRevision}
           id={id}
           workspace={workspace}
           onChanged={() => setRefresh((value) => value + 1)}
