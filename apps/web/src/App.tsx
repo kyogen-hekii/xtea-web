@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './components';
 import { Projects } from './Projects';
-import { ProjectWorkspace } from './ProjectWorkspace';
+import { ProjectWorkspace, type ProjectSection } from './ProjectWorkspace';
 
 function useRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -10,10 +10,12 @@ function useRoute() {
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  const match = /^#\/projects\/([a-f0-9-]+)(?:\/(schema))?$/.exec(hash);
+  const match = /^#\/projects\/([a-f0-9-]+)(?:\/(schema|definitions|migration|designer))?$/.exec(
+    hash,
+  );
   return {
     id: match?.[1],
-    section: match?.[2] === 'schema' ? ('schema' as const) : ('data' as const),
+    section: (match?.[2] ?? 'data') as ProjectSection,
   };
 }
 export function App() {

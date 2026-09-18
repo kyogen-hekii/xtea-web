@@ -18,6 +18,7 @@ test('imports both formats, browses related definitions, preserves source and re
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: '定義を調べる', exact: true }).click();
   await expect(page.getByRole('button', { name: /実行仕様 mini.xeaf/ })).toHaveAttribute(
     'aria-pressed',
     'true',

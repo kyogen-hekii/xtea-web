@@ -2,9 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Department, Project, Definition } from '@xtea/model';
 import { api, readResponse, errorMessage, ApiError } from './api';
 import { Icon, Modal, Notice, Loading } from './components';
-import { LegacyWorkspace } from './LegacyWorkspace';
+import { LegacyApplication } from './LegacyApplication';
 
-export function ProjectWorkspace({ id, section }: { id: string; section: 'data' | 'schema' }) {
+export type ProjectSection = 'data' | 'schema' | 'definitions' | 'migration' | 'designer';
+export function ProjectWorkspace({ id, section }: { id: string; section: ProjectSection }) {
   const [project, setProject] = useState<Project>();
   const [definition, setDefinition] = useState<Definition>();
   const [error, setError] = useState('');
@@ -43,19 +44,22 @@ export function ProjectWorkspace({ id, section }: { id: string; section: 'data' 
               <p className="eyebrow">PROJECT</p>
               <h1>{project.name}</h1>
               <p className="subtitle">
-                {project.description || 'ここから、あなたの業務をかたちに。'}
+                {project.template === 'legacy' &&
+                project.description === '旧X-TEAの定義を取り込んだプロジェクト'
+                  ? '業務の操作と画面づくりを、ひとつの場所で。'
+                  : project.description || 'ここから、あなたの業務をかたちに。'}
               </p>
             </div>
             <span className="pill neutral">
               {project.template === 'legacy'
-                ? '旧X-TEA定義'
+                ? '業務ワークスペース'
                 : project.template === 'department'
                   ? '部門サンプル'
                   : '新規プロジェクト'}
             </span>
           </div>
           {project.template === 'legacy' ? (
-            <LegacyWorkspace id={id} />
+            <LegacyApplication id={id} section={section} />
           ) : project.template === 'department' ? (
             <>
               <nav className="tabs" aria-label="プロジェクトの表示">

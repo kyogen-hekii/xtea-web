@@ -9,7 +9,7 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   const response = await page.request.post('/api/imports', { data: definitionInput });
   expect(response.status()).toBe(201);
   const { project } = await response.json();
-  await page.goto('/#/projects/' + project.id);
+  await page.goto('/#/projects/' + project.id + '/migration');
   await page.getByRole('button', { name: '業務データ', exact: true }).click();
   await expect(page.getByRole('heading', { name: '定義に、実際のデータをつなげる' })).toBeVisible();
   await page.getByRole('button', { name: '移行用JSONを選ぶ' }).click();

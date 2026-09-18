@@ -13,6 +13,11 @@ const paths = {
   refresh: 'M20 7v5h-5 M4 17v-5h5 M6 6a8 8 0 0 1 13 2 M18 18a8 8 0 0 1-13-2',
   leaf: 'M20 3C7 2 2 8 5 15s15 5 15-12z M5 20L15 9',
   code: 'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',
+  users:
+    'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  edit: 'M16 3l5 5 M3 21l5-1L21 7a2 2 0 0 0-5-5L3 15v6z',
+  copy: 'M8 8h13v13H8z M16 8V3H3v13h5',
+  clock: 'M12 8v4l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
 };
 export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
   return (

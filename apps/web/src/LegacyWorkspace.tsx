@@ -31,11 +31,17 @@ const functionTypes: Record<string, string> = {
   XF390: '明細の帳票',
 };
 
-export function LegacyWorkspace({ id }: { id: string }) {
+export function LegacyWorkspace({
+  id,
+  initialSection = 'tables',
+}: {
+  id: string;
+  initialSection?: 'tables' | 'data';
+}) {
   const [bundle, setBundle] = useState<LegacyBundle>();
   const [error, setError] = useState('');
   const [sourceId, setSourceId] = useState('');
-  const [section, setSection] = useState<Section>('tables');
+  const [section, setSection] = useState<Section>(initialSection);
   const [selection, setSelection] = useState('');
   const [search, setSearch] = useState('');
   useEffect(() => {
