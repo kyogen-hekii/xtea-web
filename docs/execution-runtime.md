@@ -2,6 +2,8 @@
 
 2026-09-19。P03/P04/P05/P06の一部。任意の定義IDのXF000を起動し、子のXF000、XF100の候補選択、OptionDialog、InputDialog、TableOperator更新へつなげる。サンプル専用分岐や原本スクリプトの書き換えは使わない。
 
+画面から試すには[対話処理の定義例](../examples/README.md)を使う。このJSONは本体のインポート機能で読み込むコンテンツであり、本体から参照する固定設定ではない。
+
 ## 実行モデル
 
 QuickJSのAsyncify版を機能呼出ごとに生成する。原本どおりの同期的な `dialog.request()` や `instance.callFunction()` がホストで待ち、回答が届けば同じVMの続きから再開する。先頭からの再実行はしない。ローカル変数、variant、入れ子呼出の状態を保持する。

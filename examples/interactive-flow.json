@@ -1,0 +1,244 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "Example",
+      "kind": "runtime",
+      "name": "検索と入力をつなぐ処理",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "Example_Rows",
+          "name": "記録",
+          "code": "Example_Rows",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "COUNT",
+              "name": "数量",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NOTE",
+              "name": "説明",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "Example_Receipts",
+          "name": "処理結果",
+          "code": "Example_Receipts",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "COUNT",
+              "name": "数量",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NOTE",
+              "name": "説明",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "Example_Start",
+          "name": "対象を選んで数量を更新",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "対象を検索し、数量を入力します。対象の記録と処理結果をまとめて保存します。最初の実行時に2件の例データを作成します。",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "Example_StartScript",
+              "name": "Example_StartScript",
+              "event": "execute",
+              "phase": "",
+              "text": "// この定義だけで検索・入力・2表更新を実行します。\n// メニューから繰り返し実行できます。\nfor (var id = 1; id <= 2; id++) {\n  var existing = instance.createTableOperator('Count', 'Example_Rows');\n  existing.addKeyValue('ID', id);\n  if (existing.execute() === 0) {\n    var initial = instance.createTableOperator('Insert', 'Example_Rows');\n    initial.setValueOf('ID', id);\n    initial.setValueOf('COUNT', id);\n    initial.setValueOf('NOTE', '動作例の対象' + id);\n    initial.execute();\n  }\n}\ninstance.callFunction('Example_List');\nif (instance.returnMap.get('RETURN_CODE') === '01') {\n  instance.rollback();\n  instance.returnMap.put('RETURN_MESSAGE', '選択を取り消しました。');\n} else {\n  var selected = instance.returnMap.get('Example_Rows.ID');\n  var dialog = session.getInputDialog();\n  dialog.setMessage(instance.returnMap.get('Example_Rows.NOTE') + 'の数量を入力してください。');\n  var quantity = dialog.addField('数量', 'NUMERIC');\n  quantity.setSize(8);\n  quantity.setValue(Number(instance.returnMap.get('Example_Rows.COUNT')));\n  if (dialog.request('数量を更新') !== 0) instance.cancelWithMessage('入力を取り消しました。');\n  var update = instance.createTableOperator('Update', 'Example_Rows');\n  update.addKeyValue('ID', selected);\n  update.setValueOf('COUNT', quantity.getValue());\n  update.execute();\n  var count = instance.createTableOperator('Count', 'Example_Receipts');\n  count.addKeyValue('ID', selected);\n  var operation = count.execute() === 0 ? 'Insert' : 'Update';\n  var output = instance.createTableOperator(operation, 'Example_Receipts');\n  if (operation === 'Insert') output.setValueOf('ID', selected);\n  else output.addKeyValue('ID', selected);\n  output.setValueOf('COUNT', quantity.getValue());\n  output.setValueOf('NOTE', instance.returnMap.get('Example_Rows.NOTE'));\n  output.execute();\n  instance.commit();\n  instance.returnMap.put('RETURN_MESSAGE', '対象の数量と処理結果を保存しました。');\n}",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "Example_List",
+          "name": "更新する対象を選択",
+          "type": "XF100",
+          "group": "",
+          "table": "Example_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "Example_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": false
+            },
+            {
+              "source": "Example_Rows.COUNT",
+              "caption": "数量",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Example_Rows.NOTE",
+              "caption": "説明",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [
+            {
+              "source": "Example_Rows.NOTE",
+              "caption": "対象名",
+              "options": "SCAN",
+              "visible": true
+            }
+          ],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "ParmType": "COLUMNS",
+            "FixedWhere": "ID > 0"
+          }
+        },
+        {
+          "id": "Example_Results",
+          "name": "処理結果一覧",
+          "type": "XF100",
+          "group": "",
+          "table": "Example_Receipts",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "Example_Receipts.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Example_Receipts.COUNT",
+              "caption": "数量",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Example_Receipts.NOTE",
+              "caption": "説明",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "MAIN",
+          "name": "メイン",
+          "functions": ["Example_Start", "Example_List", "Example_Results"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}
