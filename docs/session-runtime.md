@@ -26,6 +26,7 @@
 | 会計期間 | getFYearOfDate、getMSeqOfDate、getYearMonthOfFYearMSeq、getErrorOfAccountDate。FIRST_MONTH / LAST_DAY / ALLOWED_FISCAL_MONTHをシステム変数から読む。開始月・締日は未指定または0なら1月・31日。締日翌日から次の月度 |
 | DB読取 | session.createTableOperator。共通のSelect / Countアダプター |
 | 採番 | getNextNumber / setNextNumber。定義のNumberingTableを参照し、業務取引から独立して確定。[対応範囲と異常系の差](numbering-runtime.md) |
+| 区分 | getUserVariantDescription(id, value)。UserVariantsTableのコードに対応する名称を返す。未登録は空文字。[候補と保存検査](field-options-runtime.md) |
 
 日付だけの演算はUTC上の暦日を用い、夏時間の23/25時間日で日数を失わない。開始月が1月で12月締日を過ぎる場合も、会計期間は翌年の第1月とする。年月は6桁を返す。公開旧ソースには第13月、年月のゼロ埋め不足、夏時間の日数切捨てにつながる箇所があるため、ここは文書の暦日・年月の意味を採用している。配布版との全境界比較は未完了として残す。異常値の扱いも完全互換ではなく、Webでは数値・日付・設定の不整合を処理失敗として明示する。
 
@@ -43,4 +44,4 @@
 
 税額テストでは任意のテーブルIDと課税区分、率の開始日境界、ゼロ/負数、32ビット浮動小数の丸めとint範囲、QuickJS経由の実行を確認する。
 
-認証、終了時処理、システム変数更新、為替・区分、日付書式、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。採番の基本実装・独立確定・Windowsの並列/復旧試験を追加したが、全異常系と移送/復元は残る。Session APIを一括して互換済みとはしない。
+認証、終了時処理、システム変数更新、為替、区分の全異常系/画面統合、日付書式、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。採番の基本実装・独立確定・Windowsの並列/復旧試験を追加したが、全異常系と移送/復元は残る。Session APIを一括して互換済みとはしない。

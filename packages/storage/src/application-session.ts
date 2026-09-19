@@ -4,6 +4,7 @@ import type { ModelDocument, RecordValues } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
+import { userVariantDescription } from './application-field-options';
 
 export type RuntimeSession = {
   id: string;
@@ -243,6 +244,7 @@ export function sessionApi(
       return null;
     },
     getFunctionName: (id) => document.functions.find((fn) => fn.id === String(id))?.name ?? '',
+    getUserVariantDescription: (id, value) => userVariantDescription(db, document, id, value),
     getSystemVariantString: (id) => {
       const value = String(variant(id)?.TXVALUE ?? '').trim();
       if (value.includes('<CURRENT>'))

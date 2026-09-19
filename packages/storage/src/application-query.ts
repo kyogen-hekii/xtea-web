@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
 import {
+  fieldOptionDefinition,
   sourceField,
   primaryKey,
   optionTokens,
@@ -153,12 +154,19 @@ export function compileQuery(
         : '';
     if (!hasValue || locked) filterDefaults[String(index)] = initial;
     const value = hasValue ? (supplied[String(index)] ?? '') : initial;
+    const source = expression(filter.source);
+    const fieldOption = fieldOptionDefinition(source.field);
+    const explicitEmptyBoolean =
+      hasValue &&
+      supplied[String(index)] === '' &&
+      fieldOption?.kind === 'boolean' &&
+      fieldOption.values.includes('');
     if (locked) {
       if (hasValue && value !== initial) fail('変更不可の検索条件です: ' + filter.source);
-      if (!value) fail('必須の検索条件が指定されていません: ' + filter.source);
+      if (!value && !explicitEmptyBoolean)
+        fail('必須の検索条件が指定されていません: ' + filter.source);
     }
-    if (!value) return;
-    const source = expression(filter.source);
+    if (!value && !explicitEmptyBoolean) return;
     let predicate: (sql: string) => string;
     let params: SQLInputValue[];
     if (operand === 'SCAN' || operand === 'GENERIC') {

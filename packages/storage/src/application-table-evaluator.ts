@@ -20,6 +20,7 @@ import {
 } from './application-record-values';
 import { runtimeSession, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
+import { validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
 
@@ -286,7 +287,10 @@ export class TableEvaluators {
         throw new StorageError('登録済みの主キーは変更できません。', 422, primaryKey(table)[0]);
     }
     try {
-      if (kind !== 'delete') values = { ...inputValues, ...normalized(table, inputValues, auto) };
+      if (kind !== 'delete') {
+        values = { ...inputValues, ...normalized(table, inputValues, auto) };
+        validateFieldChoices(this.db, this.document, table, values, auto);
+      }
       if (kind === 'delete') guardDelete(this.db, this.document, table, values);
       else {
         validateReferences(this.db, this.document, table, values);
@@ -302,6 +306,7 @@ export class TableEvaluators {
     values = { ...values, ...generated };
     if (kind !== 'delete') {
       values = { ...values, ...normalized(table, values) };
+      validateFieldChoices(this.db, this.document, table, values);
       validateReferences(this.db, this.document, table, values);
       validateUniqueKeys(this.db, this.document, table, values, before);
     }

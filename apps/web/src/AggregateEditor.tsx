@@ -13,10 +13,12 @@ import {
   type ModelTable,
   type RecordValues,
   type ScreenField,
+  type FieldChoiceMap,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
+import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
@@ -45,6 +47,7 @@ export function AggregateEditor({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const choices = useFieldChoices(id, fn.id, refresh);
   const root = useRef<HTMLDivElement>(null);
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
@@ -170,6 +173,7 @@ export function AggregateEditor({
   return (
     <div ref={root} className="aggregate-editor">
       {error && <Notice>{error}</Notice>}
+      {choices.error && <Notice>{choices.error}</Notice>}
       {message && (
         <p className="success-notice" role="status">
           {message}
@@ -183,13 +187,14 @@ export function AggregateEditor({
             void save();
           }}
         >
-          <fieldset disabled={busy} className="aggregate-fieldset">
+          <fieldset disabled={busy || !choices.value} className="aggregate-fieldset">
             <div className="aggregate-heading">
               <h3>{headerTable.name}</h3>
               {dirty && <span className="pill neutral">未保存</span>}
             </div>
             <div className="aggregate-header form-fields">
               <Fields
+                choices={choices.value?.header}
                 id={id}
                 document={document}
                 table={headerTable}
@@ -276,6 +281,7 @@ export function AggregateEditor({
                   {row.operation !== 'delete' && (
                     <div className="aggregate-row-fields form-fields">
                       <Fields
+                        choices={choices.value?.details[detail.id]}
                         id={id}
                         document={document}
                         table={table!}
@@ -350,6 +356,7 @@ function Fields({
   original,
   locked,
   onChange,
+  choices,
 }: {
   id: string;
   document: ModelDocument;
@@ -359,6 +366,7 @@ function Fields({
   original?: AppRecord;
   locked: string[];
   onChange: (values: RecordValues) => void;
+  choices?: FieldChoiceMap;
 }) {
   return fields
     .filter((item) => item.visible)
@@ -388,12 +396,15 @@ function Fields({
         <label key={index}>
           {caption}
           {!field.nullable && !disabled && <span className="required">必須</span>}
-          {field.type === 'BOOLEAN' ? (
-            <select {...common}>
-              <option value="">選択してください</option>
-              <option value="true">はい</option>
-              <option value="false">いいえ</option>
-            </select>
+          {choices?.[item.source] ? (
+            <ChoiceSelect
+              {...common}
+              choices={choices[item.source]!}
+              value={
+                local ? values[field.id] : (values[item.source] ?? original?.values[item.source])
+              }
+              onChange={(value) => onChange({ ...values, [field.id]: value })}
+            />
           ) : field.type === 'LONG VARCHAR' || (field.type === 'VARCHAR' && field.size > 150) ? (
             <textarea {...common} rows={2} maxLength={field.size || undefined} />
           ) : (

@@ -1,5 +1,12 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
-import { primaryKey, type ModelDocument, type ModelTable, type RecordValues } from '@xtea/model';
+import {
+  primaryKey,
+  fieldOptionDefinition,
+  type ModelDocument,
+  type ModelField,
+  type ModelTable,
+  type RecordValues,
+} from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 import { sqlValue } from './legacy-data';
@@ -28,49 +35,65 @@ export function normalized(
   for (const key of Object.keys(values))
     if (!table.fields.some((field) => field.id === key)) fail('定義にない項目です: ' + key);
   for (const field of table.fields.filter((field) => !field.virtual && !skip.includes(field.id))) {
-    let value = values[field.id] ?? null;
-    if (
-      value !== null &&
-      ['DECIMAL', 'NUMERIC'].includes(field.type) &&
-      /^-?\d+(\.\d+)?$/.test(value)
-    ) {
-      const [whole, fraction = ''] = value.split('.');
-      if (fraction.length <= field.scale)
-        value = whole + (field.scale ? '.' + fraction.padEnd(field.scale, '0') : '');
-    }
-    if (
-      value !== null &&
-      ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type) &&
-      field.size > 0 &&
-      value.replace(/^-/, '').length > field.size
-    )
-      fail(field.name + ': 入力桁数を超えています。', field.id);
-    if (
-      (!field.nullable || primaryKey(table).includes(field.id)) &&
-      (value === null || !value.trim())
-    )
-      fail(field.name + 'を入力してください。', field.id);
-    if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
-      fail(field.name + ': 文字を確認してください。', field.id);
-    try {
-      const padded = value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value;
-      sqlValue(
-        {
-          name: field.id,
-          type: field.type as Parameters<typeof sqlValue>[0]['type'],
-          size: field.size,
-          scale: field.scale,
-          nullable: field.nullable,
-        },
-        padded,
-      );
-      result[field.id] = padded;
-    } catch (error) {
-      if (error instanceof StorageError) fail(field.name + ': ' + error.message, field.id);
-      throw error;
-    }
+    result[field.id] = normalizeFieldValue(
+      field,
+      values[field.id] ?? null,
+      primaryKey(table).includes(field.id),
+    );
   }
   return result;
+}
+
+export function normalizeFieldValue(
+  field: ModelField,
+  input: string | null,
+  isKey = false,
+): string | null {
+  let value = input;
+  if (
+    value !== null &&
+    ['DECIMAL', 'NUMERIC'].includes(field.type) &&
+    /^-?\d+(\.\d+)?$/.test(value)
+  ) {
+    const [whole, fraction = ''] = value.split('.');
+    if (fraction.length <= field.scale)
+      value = whole + (field.scale ? '.' + fraction.padEnd(field.scale, '0') : '');
+  }
+  if (
+    value !== null &&
+    ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type) &&
+    field.size > 0 &&
+    value.replace(/^-/, '').length > field.size
+  )
+    fail(field.name + ': 入力桁数を超えています。', field.id);
+  const option = fieldOptionDefinition(field);
+  const booleanValue =
+    option?.kind === 'boolean' &&
+    value !== null &&
+    option.values.some((item) =>
+      field.type === 'CHAR' ? item.trimEnd() === value.trimEnd() : item === value,
+    );
+  if ((!field.nullable || isKey) && (value === null || (!value.trim() && !booleanValue)))
+    fail(field.name + 'を入力してください。', field.id);
+  if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
+    fail(field.name + ': 文字を確認してください。', field.id);
+  try {
+    const padded = value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value;
+    sqlValue(
+      {
+        name: field.id,
+        type: field.type as Parameters<typeof sqlValue>[0]['type'],
+        size: field.size,
+        scale: field.scale,
+        nullable: field.nullable,
+      },
+      padded,
+    );
+    return padded;
+  } catch (error) {
+    if (error instanceof StorageError) fail(field.name + ': ' + error.message, field.id);
+    throw error;
+  }
 }
 
 export function validateUniqueKeys(

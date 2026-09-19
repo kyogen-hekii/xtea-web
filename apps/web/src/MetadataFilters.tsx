@@ -6,8 +6,10 @@ import {
   type ModelTable,
   type RecordValues,
   type ScreenField,
+  type FieldChoiceMap,
 } from '@xtea/model';
 import { PromptButton } from './FunctionPrompt';
+import { ChoiceSelect } from './FieldChoices';
 
 export function MetadataFilters({
   id,
@@ -16,6 +18,7 @@ export function MetadataFilters({
   fields,
   values,
   defaults,
+  choices,
   onChange,
 }: {
   id: string;
@@ -24,6 +27,7 @@ export function MetadataFilters({
   fields: ScreenField[];
   values: RecordValues;
   defaults?: RecordValues;
+  choices?: FieldChoiceMap;
   onChange: (values: RecordValues) => void;
 }) {
   if (!fields.length) return null;
@@ -62,13 +66,24 @@ export function MetadataFilters({
         return (
           <label key={index}>
             {caption} <small>{labels[operand]}</small>
-            <input
-              aria-label={'検索条件 ' + caption}
-              value={value ?? ''}
-              disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
-              placeholder={unresolved ? '初期値を取得できていません' : '指定なし'}
-              onChange={(event) => onChange({ ...values, [index]: event.target.value })}
-            />
+            {choices?.[item.source] && operand === 'EQ' ? (
+              <ChoiceSelect
+                choices={choices[item.source]!}
+                aria-label={'検索条件 ' + caption}
+                value={!Object.hasOwn(values, String(index)) && value === '' ? null : value}
+                disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
+                emptyLabel="指定なし"
+                onChange={(value) => onChange({ ...values, [index]: value })}
+              />
+            ) : (
+              <input
+                aria-label={'検索条件 ' + caption}
+                value={value ?? ''}
+                disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
+                placeholder={unresolved ? '初期値を取得できていません' : '指定なし'}
+                onChange={(event) => onChange({ ...values, [index]: event.target.value })}
+              />
+            )}
             <PromptButton
               id={id}
               document={document}

@@ -266,6 +266,15 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           ),
         ),
     )
+    .get('/api/projects/:id/execute/:functionId/field-options', (c) =>
+      c.json(
+        store.applicationFieldOptions(
+          c.req.param('id'),
+          c.req.param('functionId'),
+          c.get('runtimeClient'),
+        ),
+      ),
+    )
     .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) =>
       c.json(
         store.applicationRecord(

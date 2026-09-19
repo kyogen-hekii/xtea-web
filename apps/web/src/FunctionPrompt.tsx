@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  fieldChoiceLabel,
   promptCall,
   promptTarget,
   promptParameters,
@@ -198,6 +199,7 @@ export function FunctionPrompt({
           fields={fn.filters}
           values={filters}
           defaults={page?.filterDefaults}
+          choices={page?.fieldChoices}
           onChange={(values) => {
             setFilters(values);
             setOffset(0);
@@ -239,7 +241,12 @@ export function FunctionPrompt({
                   {page.records.map((record) => (
                     <tr key={JSON.stringify(record.key)}>
                       {columns.map((column, index) => (
-                        <td key={index}>{record.values[column.source] ?? '—'}</td>
+                        <td key={index}>
+                          {fieldChoiceLabel(
+                            page.fieldChoices?.[column.source],
+                            record.values[column.source] ?? null,
+                          ) ?? '—'}
+                        </td>
                       ))}
                       <td className="prompt-selection">
                         <button

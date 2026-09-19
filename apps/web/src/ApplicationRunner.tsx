@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   primaryKey,
   autoNumberId,
+  fieldChoiceLabel,
   sourceField,
   applyFormPrompt,
   type AppPage,
@@ -19,6 +20,7 @@ import { HeaderDetailRunner } from './HeaderDetailRunner';
 import { MetadataFilters } from './MetadataFilters';
 import { PromptButton } from './FunctionPrompt';
 import { ScriptLauncher } from './ScriptLauncher';
+import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 
 export function ApplicationRunner({
   id,
@@ -351,6 +353,7 @@ function FunctionRunner({
         fields={fn.filters}
         values={filterValues}
         defaults={page?.filterDefaults}
+        choices={page?.fieldChoices}
         onChange={(values) => {
           setFilterValues(values);
           setOffset(0);
@@ -412,7 +415,12 @@ function FunctionRunner({
                 {page.records.map((record) => (
                   <tr key={JSON.stringify(record.key)}>
                     {columns.map((column, index) => (
-                      <td key={index}>{record.values[column.source] ?? '—'}</td>
+                      <td key={index}>
+                        {fieldChoiceLabel(
+                          page.fieldChoices?.[column.source],
+                          record.values[column.source] ?? null,
+                        ) ?? '—'}
+                      </td>
                     ))}
                     {(form || detailTarget) && (
                       <td className="row-actions">
@@ -517,6 +525,7 @@ export function RecordForm({
   const [fields, setFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState<ModelReference>();
+  const choices = useFieldChoices(id, fn.id);
   const route = api.api.projects[':id'].execute[':functionId'];
   const param = { id, functionId: fn.id };
   useEffect(() => {
@@ -585,8 +594,11 @@ export function RecordForm({
       onClose={onClose}
     >
       {error && <Notice>{error}</Notice>}
-      {recordKey && !record ? (
-        <Loading />
+      {choices.error && <Notice>{choices.error}</Notice>}
+      {(recordKey && !record) || !choices.value ? (
+        !error && !choices.error ? (
+          <Loading />
+        ) : null
       ) : (
         <form
           onSubmit={(event) => {
@@ -621,24 +633,19 @@ export function RecordForm({
                       <span className="muted"> 保存時に採番</span>
                     )}
                     <div className="reference-input">
-                      {field.type === 'BOOLEAN' ? (
-                        <select
+                      {choices.value?.header[item.source] ? (
+                        <ChoiceSelect
+                          choices={choices.value.header[item.source]!}
                           aria-label={item.caption || field.name}
                           value={
-                            (local
+                            local
                               ? values[field.id]
-                              : (values[item.source] ?? record?.values[item.source])) ?? ''
+                              : (values[item.source] ?? record?.values[item.source])
                           }
                           disabled={disabled}
                           required={!field.nullable && local && !disabled}
-                          onChange={(event) =>
-                            setValues({ ...values, [field.id]: event.target.value || null })
-                          }
-                        >
-                          <option value="">選択してください</option>
-                          <option value="true">はい</option>
-                          <option value="false">いいえ</option>
-                        </select>
+                          onChange={(value) => setValues({ ...values, [field.id]: value })}
+                        />
                       ) : field.type === 'LONG VARCHAR' ||
                         (field.type === 'VARCHAR' && field.size > 150) ? (
                         <textarea

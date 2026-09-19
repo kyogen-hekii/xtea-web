@@ -1,0 +1,231 @@
+import { test, expect } from 'vitest';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fieldOptionsFixture } from '../../../tests/fixtures/field-options';
+import { newField } from '@xtea/model';
+import { ProjectStore } from './index';
+import { openDatabase, endTransaction } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { fieldChoices, userVariantDescription } from './application-field-options';
+import { bindSession, newRuntimeSession } from './application-session';
+import { evaluateLoginScript } from './application-rules';
+
+function setup(prefix = 'Choices') {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-choices-'));
+  const store = new ProjectStore(root);
+  const id = store.create({ name: '候補の検証' }).id;
+  const model = fieldOptionsFixture(prefix);
+  store.saveApplication(id, 0, model.definition);
+  store.applyApplication(id, 1, model.document.id);
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  const codes = quote(physicalTable(db, model.document.id, model.variants.id));
+  const rows = quote(physicalTable(db, model.document.id, model.table.id));
+  const insert = db.prepare(
+    'INSERT INTO ' + codes + ' (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)',
+  );
+  for (const [id, value, label, order] of [
+    ['STATUS', 'Z', ' 最後 ', 20],
+    ['STATUS', 'A', ' 受付 ', 10],
+    ['OTHER', 'A', '別区分', 1],
+  ] as const)
+    insert.run(id.padEnd(16), value.padEnd(8), label, order);
+  const values = {
+    ID: 'A',
+    STATE: 'A',
+    CHANNEL: 'email',
+    CONFIRM: '',
+    AMOUNT: '999999999999999999.99',
+  };
+  return { ...model, store, id, db, codes, rows, values };
+}
+
+test('fixed choices, code descriptions and boolean values match both original Driver versions with renamed tables', () => {
+  const reference = JSON.parse(
+    readFileSync(
+      new URL('../../../docs/inventory/driver-field-reference.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  expect(reference.binary.fieldControls.choices).toEqual(reference.pinned.fieldControls.choices);
+  for (const prefix of ['Choices', 'Unrelated']) {
+    const { db, document } = setup(prefix);
+    try {
+      for (const row of reference.binary.fieldControls.choices) {
+        const field = {
+          ...newField('CHOICE', '選択'),
+          size: 30,
+          nullable: row.nullable,
+          attributes: { TypeOptions: row.options },
+        };
+        const choices = fieldChoices(db, document, field)!;
+        expect(row.nullable ? [{ value: '', label: '' }, ...choices.items] : choices.items).toEqual(
+          row.items,
+        );
+      }
+      for (const row of reference.binary.fieldControls.booleans) {
+        const field = {
+          ...newField('FLAG', '真偽'),
+          type: 'CHAR',
+          size: 1,
+          nullable: false,
+          attributes: { TypeOptions: row.options },
+        };
+        expect(fieldChoices(db, document, field)!.items.map((item) => item.value)).toEqual([
+          row.trueValue,
+          row.falseValue,
+        ]);
+      }
+      expect(userVariantDescription(db, document, 'STATUS', 'A')).toBe(
+        reference.binary.fieldControls.description,
+      );
+      expect(userVariantDescription(db, document, 'STATUS', 'missing')).toBe(
+        reference.binary.fieldControls.unknownDescription,
+      );
+      expect(userVariantDescription(db, document, "' OR 1=1 --", 'A')).toBe('');
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test('forms save codes and exact decimals; undefined choices and post-rule invalid codes leave rows and audit unchanged', () => {
+  const { store, id, db, document, table, edit, definition, rows, values } = setup();
+  try {
+    const options = store.applicationFieldOptions(id, edit.id);
+    expect(options.header[table.id + '.STATE']!.items).toEqual([
+      { value: 'A', label: '受付' },
+      { value: 'Z', label: '最後' },
+    ]);
+    expect(options.header[table.id + '.AMOUNT']!.items[1]).toEqual({ value: '1.50', label: '1.5' });
+    const row = store.writeApplicationRecord(id, edit.id, 'create', {
+      definitionRevision: 1,
+      values,
+    })!;
+    expect(row.values).toMatchObject(values);
+    const count = db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n;
+    for (const change of [
+      { STATE: '?' },
+      { CHANNEL: 'unknown' },
+      { CONFIRM: '?' },
+      { AMOUNT: '1.51' },
+    ])
+      expect(() =>
+        store.writeApplicationRecord(id, edit.id, 'update', {
+          definitionRevision: 1,
+          key: row.key,
+          revision: row.revision,
+          values: { ...values, ...change },
+        }),
+      ).toThrow('候補');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(count);
+    edit.scripts = [
+      {
+        id: 'bad-code',
+        name: '',
+        event: 'BU',
+        phase: 'AR()',
+        text: table.id + "_STATE.value='?';",
+        attributes: {},
+      },
+    ];
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, document.id);
+    expect(() =>
+      store.writeApplicationRecord(id, edit.id, 'update', {
+        definitionRevision: 2,
+        key: row.key,
+        revision: row.revision,
+        values,
+      }),
+    ).toThrow('候補');
+    expect(db.prepare('SELECT STATE,CONFIRM,AMOUNT FROM ' + rows).all()).toEqual([
+      { STATE: 'A', CONFIRM: ' ', AMOUNT: values.AMOUNT },
+    ]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(count);
+  } finally {
+    db.close();
+  }
+});
+
+test('an explicit empty-string false code filters separately from an unspecified or NULL search condition', () => {
+  const { db, store, id, edit, list, values } = setup();
+  try {
+    store.writeApplicationRecord(id, edit.id, 'create', { definitionRevision: 1, values });
+    store.writeApplicationRecord(id, edit.id, 'create', {
+      definitionRevision: 1,
+      values: { ...values, ID: 'B', CONFIRM: 'Y', STATE: 'Z', AMOUNT: '1.5' },
+    });
+    expect(store.applicationList(id, list.id, {}).total).toBe(2);
+    expect(store.applicationList(id, list.id, { filters: JSON.stringify({ 1: null }) }).total).toBe(
+      2,
+    );
+    expect(
+      store
+        .applicationList(id, list.id, { filters: JSON.stringify({ 1: '' }) })
+        .records.map((row) => row.key),
+    ).toEqual([{ ID: 'A' }]);
+    expect(
+      store
+        .applicationList(id, list.id, { filters: JSON.stringify({ 0: 'Z' }) })
+        .records.map((row) => row.key),
+    ).toEqual([{ ID: 'B' }]);
+  } finally {
+    db.close();
+  }
+});
+
+test('Evaluator checkOnly and actual writes enforce choice contracts and expose Session descriptions', () => {
+  const { db, document, table, rows, values } = setup();
+  const state = newRuntimeSession(db, document, 1);
+  bindSession(db, state, document);
+  document.scripts = [
+    {
+      id: 'probe',
+      name: '',
+      event: 'LoginScript',
+      phase: '',
+      attributes: {},
+      text: `
+    const ev=instance.createTableEvaluator('${table.id}');
+    const values=${JSON.stringify(values)};
+    for (const key in values) ev.setValueOf('${table.id}_'+key,values[key]);
+    ev.setValueOf('${table.id}_STATE','?');
+    if (ev.insert(true)!==0 || !ev.getFieldOf('${table.id}_STATE').isError()) throw new Error('unknown code accepted');
+    ev.setValueOf('${table.id}_STATE','A');
+    if (ev.insert(true)!==0 || ev.getFieldOf('${table.id}_STATE').isError()) throw new Error('check rejected');
+    if (ev.insert()!==1) throw new Error('insert rejected');
+    session.setAttribute('Label',session.getUserVariantDescription('STATUS','A'));
+  `,
+    },
+  ];
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    evaluateLoginScript(db, document);
+    expect(state.attributes.Label).toBe('受付');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ' + rows).get()!.n).toBe(1);
+    endTransaction(db, false);
+    expect(db.prepare('SELECT * FROM ' + rows).all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test('missing, ambiguous or empty code definitions fail explicitly and remain isolated by document', () => {
+  const { db, document, codes, table } = setup();
+  try {
+    const field = table.fields[1]!;
+    expect(() => fieldChoices(db, { ...document, attributes: {} }, field)).toThrow(
+      'UserVariantsTable',
+    );
+    expect(() =>
+      fieldChoices(db, document, { ...field, attributes: { TypeOptions: 'KUBUN(ABSENT)' } }),
+    ).toThrow('登録');
+    db.prepare(
+      'INSERT INTO ' + codes + ' (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)',
+    ).run('STATUS'.padEnd(16), ' A'.padEnd(8), '曖昧', 30);
+    expect(() => fieldChoices(db, document, field)).toThrow('重複');
+  } finally {
+    db.close();
+  }
+});

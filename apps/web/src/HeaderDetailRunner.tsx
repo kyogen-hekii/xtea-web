@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  fieldChoiceLabel,
   primaryKey,
   sourceField,
   detailKeyMapping,
@@ -161,7 +162,12 @@ export function HeaderDetailRunner({
                       sourceField(document, table, field.source)?.field.name ||
                       field.source}
                   </dt>
-                  <dd>{header.values[field.source] ?? '—'}</dd>
+                  <dd>
+                    {fieldChoiceLabel(
+                      header.fieldChoices?.[field.source],
+                      header.values[field.source] ?? null,
+                    ) ?? '—'}
+                  </dd>
                 </div>
               ))}
           </dl>
@@ -387,6 +393,7 @@ function DetailTable({
         fields={detail.filters}
         values={filterValues}
         defaults={page?.filterDefaults}
+        choices={page?.fieldChoices}
         onChange={(values) => {
           setFilterValues(values);
           setOffset(0);
@@ -442,7 +449,12 @@ function DetailTable({
                     }}
                   >
                     {columns.map((column, index) => (
-                      <td key={index}>{record.values[column.source] ?? '—'}</td>
+                      <td key={index}>
+                        {fieldChoiceLabel(
+                          page.fieldChoices?.[column.source],
+                          record.values[column.source] ?? null,
+                        ) ?? '—'}
+                      </td>
                     ))}
                     {canOpen && (
                       <td>

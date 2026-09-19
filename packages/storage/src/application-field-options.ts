@@ -1,0 +1,130 @@
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  fieldOptionDefinition,
+  type FieldChoices,
+  type FieldChoiceMap,
+  type ModelDocument,
+  type ModelField,
+  type ModelTable,
+  type RecordValues,
+} from '@xtea/model';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { StorageError } from './errors';
+import { normalizeFieldValue } from './application-record-values';
+
+function userVariantTable(db: DatabaseSync, document: ModelDocument) {
+  const id = document.attributes.UserVariantsTable;
+  const table = document.tables.find((table) => table.id === id);
+  if (
+    !table ||
+    table.attributes.DB ||
+    ['IDUSERKUBUN', 'KBUSERKUBUN', 'TXUSERKUBUN', 'SQLIST'].some(
+      (id) => !table.fields.some((field) => field.id === id && !field.virtual),
+    )
+  )
+    throw new StorageError('UserVariantsTableの定義を確認してください。', 422);
+  return quote(physicalTable(db, document.id, table.id));
+}
+
+export function userVariantChoices(db: DatabaseSync, document: ModelDocument, id: string) {
+  const rows = db
+    .prepare(
+      'SELECT KBUSERKUBUN,TXUSERKUBUN FROM ' +
+        userVariantTable(db, document) +
+        ' WHERE rtrim(IDUSERKUBUN)=? ORDER BY SQLIST LIMIT 1001',
+    )
+    .all(id);
+  if (rows.length > 1000) throw new StorageError('区分の候補が1000件を超えています: ' + id, 422);
+  const items = rows.map((row) => {
+    if (row.KBUSERKUBUN == null || row.TXUSERKUBUN == null)
+      throw new StorageError('区分コード・名称のNULLを確認してください: ' + id, 422);
+    return { value: String(row.KBUSERKUBUN).trim(), label: String(row.TXUSERKUBUN).trim() };
+  });
+  if (new Set(items.map((item) => item.value)).size !== items.length)
+    throw new StorageError('区分コードが重複しています: ' + id, 422);
+  return items;
+}
+
+export function userVariantDescription(
+  db: DatabaseSync,
+  document: ModelDocument,
+  id: unknown,
+  value: unknown,
+) {
+  const rows = db
+    .prepare(
+      'SELECT TXUSERKUBUN FROM ' +
+        userVariantTable(db, document) +
+        ' WHERE rtrim(IDUSERKUBUN)=? AND rtrim(KBUSERKUBUN)=? LIMIT 2',
+    )
+    .all(String(id), String(value));
+  if (rows.length > 1) throw new StorageError('区分コードが重複しています: ' + String(id), 422);
+  return String(rows[0]?.TXUSERKUBUN ?? '').trim();
+}
+
+export function fieldChoices(
+  db: DatabaseSync,
+  document: ModelDocument,
+  field: ModelField,
+): FieldChoices | undefined {
+  const option = fieldOptionDefinition(field);
+  if (!option) return undefined;
+  const items =
+    option.kind === 'kubun'
+      ? userVariantChoices(db, document, option.id)
+      : option.values.map((value, index) => ({
+          value,
+          label: option.kind === 'boolean' ? (index ? 'いいえ' : 'はい') : value,
+        }));
+  if (items.length > 1000)
+    throw new StorageError(field.name + ': 候補は1000件までです。', 422, field.id);
+  if (!items.length)
+    throw new StorageError(field.name + ': 候補が登録されていません。', 422, field.id);
+  return {
+    kind: option.kind,
+    items: items.map((item) => {
+      const value = normalizeFieldValue(field, item.value)!;
+      return { ...item, value: field.type === 'CHAR' ? value.trimEnd() : value };
+    }),
+  };
+}
+
+export function tableFieldChoices(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  sources?: string[],
+): FieldChoiceMap {
+  const result: FieldChoiceMap = {};
+  const collect = (target: ModelTable, alias: string) => {
+    for (const field of target.fields) {
+      if (sources && !sources.includes(alias + '.' + field.id)) continue;
+      const choices = fieldChoices(db, document, field);
+      if (choices) result[alias + '.' + field.id] = choices;
+    }
+  };
+  collect(table, table.id);
+  for (const ref of table.references) {
+    const target = document.tables.find((table) => table.id === ref.target);
+    if (target) collect(target, ref.alias || target.id);
+  }
+  return result;
+}
+
+export function validateFieldChoices(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  values: RecordValues,
+  skip: string[] = [],
+) {
+  for (const field of table.fields.filter((field) => !field.virtual && !skip.includes(field.id))) {
+    const choices = fieldChoices(db, document, field);
+    if (!choices) continue;
+    const raw = values[field.id] ?? null;
+    const value = field.type === 'CHAR' ? (raw?.trimEnd() ?? null) : raw;
+    if (field.nullable && (value === null || value === '')) continue;
+    if (!choices.items.some((item) => item.value === value))
+      throw new StorageError(field.name + ': 定義された候補から選択してください。', 422, field.id);
+  }
+}

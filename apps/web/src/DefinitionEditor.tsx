@@ -74,6 +74,34 @@ export function DefinitionEditor({
           </p>
         </div>
       </details>
+      <details className="field-definition">
+        <summary>区分の設定</summary>
+        <div className="field-definition-body">
+          <label>
+            区分テーブル
+            <select
+              aria-label="区分テーブル"
+              value={document.attributes.UserVariantsTable ?? ''}
+              onChange={(event) =>
+                onChange({
+                  ...document,
+                  attributes: { ...document.attributes, UserVariantsTable: event.target.value },
+                })
+              }
+            >
+              <option value="">使用しない</option>
+              {document.tables.map((table) => (
+                <option key={table.id} value={table.id}>
+                  {table.name}（{table.id}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="muted">
+            区分ID・コード・表示名・並び順をこのテーブルで管理します。各項目の区分IDは「モデルを設計」で設定します。
+          </p>
+        </div>
+      </details>
       <div className="editor-create">
         <select
           aria-label="画面の使用テーブル"

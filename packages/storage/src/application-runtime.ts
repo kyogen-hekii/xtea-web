@@ -36,6 +36,7 @@ import { compileQuery, type RuntimeQuery } from './application-query';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { automaticNumbers } from './application-numbering';
+import { tableFieldChoices, validateFieldChoices } from './application-field-options';
 
 function context(db: DatabaseSync, functionId: string) {
   const active = runtimeApplication(db);
@@ -54,6 +55,33 @@ function context(db: DatabaseSync, functionId: string) {
   )
     fail('この機能に存在しない項目が指定されています。設計を確認してください。');
   return { ...active, fn, table };
+}
+export function applicationFieldOptions(db: DatabaseSync, functionId: string) {
+  const { document, fn, table, revision } = context(db, functionId);
+  return {
+    revision,
+    header: screenChoices(db, document, table, fn),
+    details: Object.fromEntries(
+      fn.details.map((detail) => {
+        const target = document.tables.find((table) => table.id === detail.table);
+        if (!target) fail('明細テーブルが見つかりません: ' + detail.table);
+        return [detail.id, screenChoices(db, document, target, detailFunction(fn, detail))];
+      }),
+    ),
+  };
+}
+function screenChoices(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+) {
+  return tableFieldChoices(
+    db,
+    document,
+    table,
+    [...fn.fields, ...fn.columns, ...fn.filters].map((field) => field.source),
+  );
 }
 function revision(
   db: DatabaseSync,
@@ -256,20 +284,33 @@ function listRecords(
           : readValues(db, document, table, fn, item.values, ambient),
       };
     });
+  const choices = screenChoices(db, document, table, fn);
   if (evaluated)
     return {
       ...selectEvaluated(records, evaluated, query.offset ?? 0, limit),
       offset: query.offset ?? 0,
       limit,
       filterDefaults,
+      fieldChoices: choices,
     };
-  return { records, total, offset: query.offset ?? 0, limit, filterDefaults };
+  return {
+    records,
+    total,
+    offset: query.offset ?? 0,
+    limit,
+    filterDefaults,
+    fieldChoices: choices,
+  };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
   const { document, table, fn } = context(db, functionId);
   if (['XF300', 'XF310'].includes(fn.type)) return loadHeader(db, document, table, fn, key);
   const item = record(db, document, table, rawRecord(db, document, table, key, fn));
-  return { ...item, values: readValues(db, document, table, fn, item.values) };
+  return {
+    ...item,
+    values: readValues(db, document, table, fn, item.values),
+    fieldChoices: screenChoices(db, document, table, fn),
+  };
 }
 function readValues(
   db: DatabaseSync,
@@ -325,7 +366,11 @@ function loadHeader(
   if (!rows.length) throw new StorageError('見出しレコードが見つかりません。', 404);
   if (rows.length > 1) fail('見出しキーでレコードを一意に選択できません。');
   const item = record(db, document, table, rows[0]!);
-  return { ...item, values: readValues(db, document, table, fn, item.values) };
+  return {
+    ...item,
+    values: readValues(db, document, table, fn, item.values),
+    fieldChoices: screenChoices(db, document, table, fn),
+  };
 }
 function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
   const active = context(db, functionId);
@@ -512,6 +557,7 @@ function prepareWrite(
             .map((field) => field.id)
         : [];
     values = { ...values, ...normalized(table, values, auto) };
+    validateFieldChoices(db, document, table, values, auto);
     validateReferences(db, document, table, values);
     validateUniqueKeys(db, document, table, values, before?.values, auto);
   } else guardDelete(db, document, table, values);
@@ -546,6 +592,7 @@ function persistWrite(
     const generated = automaticNumbers(db, document, table);
     values = { ...values, ...generated };
     values = { ...values, ...normalized(table, values) };
+    validateFieldChoices(db, document, table, values);
     validateReferences(db, document, table, values);
     validateUniqueKeys(db, document, table, values);
     prepared.values = values;

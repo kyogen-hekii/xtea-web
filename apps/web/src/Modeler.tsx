@@ -568,6 +568,46 @@ function TableEditor({
                 }
               />
             </label>
+            {[
+              ['KUBUN', '区分ID'],
+              ['VALUES', '固定候補（;区切り）'],
+              ['BOOLEAN', '真偽値（真;偽）'],
+            ].map(([keyword, label]) => (
+              <label key={keyword}>
+                {label}
+                <input
+                  aria-label={field.id + ' の' + label}
+                  value={
+                    optionTokens(field.attributes.TypeOptions ?? '')
+                      .find((option) => option.startsWith(keyword + '('))
+                      ?.slice(keyword!.length + 1, -1) ?? ''
+                  }
+                  onChange={(event) =>
+                    onChange({
+                      ...table,
+                      fields: table.fields.map((item) =>
+                        item.id === field.id
+                          ? {
+                              ...item,
+                              attributes: {
+                                ...item.attributes,
+                                TypeOptions: [
+                                  ...optionTokens(item.attributes.TypeOptions ?? '').filter(
+                                    (option) => !option.startsWith(keyword + '('),
+                                  ),
+                                  ...(event.target.value
+                                    ? [keyword + '(' + event.target.value + ')']
+                                    : []),
+                                ].join(','),
+                              },
+                            }
+                          : item,
+                      ),
+                    })
+                  }
+                />
+              </label>
+            ))}
             <label className="check-label">
               <input
                 type="checkbox"

@@ -43,6 +43,7 @@ import {
 } from './application-store';
 import {
   applicationList,
+  applicationFieldOptions,
   applicationRecord,
   applicationDetail,
   applicationAggregate,
@@ -497,6 +498,9 @@ export class ProjectStore {
   }
   applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));
+  }
+  applicationFieldOptions(id: string, functionId: string, client?: string) {
+    return this.withRuntime(id, client, (db) => applicationFieldOptions(db, functionId));
   }
   applicationAggregate(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationAggregate(db, functionId, key));

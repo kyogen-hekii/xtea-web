@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 
 /** XF310 names the header predicate separately in the original XML. An explicit Web value wins. */
 export function functionFixedWhere(fn: ModelFunction): string {
@@ -283,13 +284,19 @@ export type ApplicationState = {
   activeDocument: string | null;
   issues: DefinitionIssue[];
 };
-export type AppRecord = { key: RecordValues; revision: string; values: RecordValues };
+export type AppRecord = {
+  key: RecordValues;
+  revision: string;
+  values: RecordValues;
+  fieldChoices?: FieldChoiceMap;
+};
 export type AppPage = {
   records: AppRecord[];
   total: number;
   offset: number;
   limit: number;
   filterDefaults?: RecordValues;
+  fieldChoices?: FieldChoiceMap;
 };
 
 export function newDocument(
@@ -429,6 +436,27 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             issue(table.id, 'キー項目がありません: ' + field);
       if (document.kind === 'runtime' && !primaryKey(table).length)
         issue(table.id, '主キーを設定してください。');
+      for (const field of table.fields) {
+        try {
+          const option = fieldOptionDefinition(field);
+          if (option?.kind === 'kubun' && document.kind === 'runtime') {
+            const control = document.tables.find(
+              (item) => item.id === document.attributes.UserVariantsTable,
+            );
+            if (
+              !control ||
+              ['IDUSERKUBUN', 'KBUSERKUBUN', 'TXUSERKUBUN', 'SQLIST'].some(
+                (id) => !control.fields.some((field) => field.id === id && !field.virtual),
+              )
+            )
+              issue(table.id, field.name + ': 区分テーブルと必要な項目を設定してください。');
+          }
+          if (option?.values && option.values.length > 1000)
+            issue(table.id, field.name + ': 候補は1000件までです。');
+        } catch (error) {
+          issue(table.id, error instanceof Error ? error.message : String(error));
+        }
+      }
       for (const reference of table.references) {
         const target = document.tables.find((item) => item.id === reference.target);
         const targetFields = reference.targetFields.length
