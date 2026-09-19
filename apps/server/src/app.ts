@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
+import { getCookie, setCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -38,7 +40,7 @@ function jsonBody<T extends z.ZodType>(schema: T) {
 }
 
 export function createApp(store: ProjectStore, allowedOrigins: string[]) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: { runtimeClient: string } }>();
   const hosts = new Set(allowedOrigins.map((origin) => new URL(origin).host));
   app.use('*', secureHeaders());
   app.use('/api/*', async (c, next) => {
@@ -63,6 +65,20 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),
+  });
+  app.use('/api/projects/:id/execute/*', async (c, next) => {
+    let client = getCookie(c, 'xtea-runtime');
+    if (!client || !z.uuid().safeParse(client).success) {
+      client = randomUUID();
+      setCookie(c, 'xtea-runtime', client, {
+        httpOnly: true,
+        sameSite: 'Strict',
+        path: '/',
+        secure: new URL(c.req.url).protocol === 'https:',
+      });
+    }
+    c.set('runtimeClient', client);
+    await next();
   });
   const importLimit = bodyLimit({
     maxSize: LEGACY_BODY_LIMIT,
@@ -142,13 +158,20 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         ),
       ),
     )
-    .get('/api/projects/:id/execute', (c) => c.json(store.activeApplication(c.req.param('id'))))
+    .get('/api/projects/:id/execute', (c) =>
+      c.json(store.activeApplication(c.req.param('id'), c.get('runtimeClient'))),
+    )
+    .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), (c) => {
+      store.endApplicationSession(c.req.param('id'), c.get('runtimeClient'));
+      return c.json({ ended: true as const });
+    })
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) =>
       c.json(
         store.applicationAggregate(
           c.req.param('id'),
           c.req.param('functionId'),
           c.req.valid('json'),
+          c.get('runtimeClient'),
         ),
       ),
     )
@@ -158,6 +181,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           c.req.param('id'),
           c.req.param('functionId'),
           c.req.valid('json'),
+          c.get('runtimeClient'),
         ),
       ),
     )
@@ -168,12 +192,22 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       }),
       (c) =>
         c.json(
-          store.applicationList(c.req.param('id'), c.req.param('functionId'), c.req.valid('query')),
+          store.applicationList(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('query'),
+            c.get('runtimeClient'),
+          ),
         ),
     )
     .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) =>
       c.json(
-        store.applicationRecord(c.req.param('id'), c.req.param('functionId'), c.req.valid('json')),
+        store.applicationRecord(
+          c.req.param('id'),
+          c.req.param('functionId'),
+          c.req.valid('json'),
+          c.get('runtimeClient'),
+        ),
       ),
     )
     .post(
@@ -187,6 +221,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             c.req.param('detailId'),
             c.req.valid('json').key,
             c.req.valid('json').query,
+            c.get('runtimeClient'),
           ),
         ),
     )
@@ -198,6 +233,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             c.req.param('functionId'),
             'create',
             c.req.valid('json'),
+            c.get('runtimeClient'),
           ),
         },
         201,
@@ -210,6 +246,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           c.req.param('functionId'),
           'update',
           c.req.valid('json'),
+          c.get('runtimeClient'),
         ),
       }),
     )
@@ -219,6 +256,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         c.req.param('functionId'),
         'delete',
         c.req.valid('json'),
+        c.get('runtimeClient'),
       );
       return c.json({ deleted: true as const });
     })
@@ -235,6 +273,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             c.req.param('referenceId'),
             c.req.valid('query').search,
             c.req.valid('query').offset,
+            c.get('runtimeClient'),
           ),
         ),
     )

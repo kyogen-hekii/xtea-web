@@ -13,12 +13,14 @@ export function MetadataFilters({
   table,
   fields,
   values,
+  defaults,
   onChange,
 }: {
   document: ModelDocument;
   table: ModelTable;
   fields: ScreenField[];
   values: RecordValues;
+  defaults?: RecordValues;
   onChange: (values: RecordValues) => void;
 }) {
   if (!fields.length) return null;
@@ -42,7 +44,7 @@ export function MetadataFilters({
           LE: '以下',
           LT: 'より小さい',
         };
-        const initial = filterInitialValue(item.options);
+        const initial = defaults?.[String(index)] ?? filterInitialValue(item.options);
         const unresolved = /^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(initial);
         const value = Object.hasOwn(values, String(index))
           ? values[String(index)]
@@ -56,7 +58,7 @@ export function MetadataFilters({
               aria-label={'検索条件 ' + caption}
               value={value ?? ''}
               disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
-              placeholder={unresolved ? '初期値の属性は未対応' : '指定なし'}
+              placeholder={unresolved ? '初期値を取得できていません' : '指定なし'}
               onChange={(event) => onChange({ ...values, [index]: event.target.value })}
             />
             {options.some((option) => option.startsWith('PROMPT_LIST')) && (

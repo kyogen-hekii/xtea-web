@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from './app';
+import { sessionFixture } from '../../../tests/fixtures/session';
 
 function fixture() {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-api-test-')));
@@ -13,6 +14,49 @@ const json = (body: unknown, method = 'POST') => ({
   method,
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
+});
+
+test('runtime cookies isolate clients, persist across routes, and end only the selected project session', async () => {
+  const { store, app } = fixture();
+  const id = store.create({ name: 'APIセッション' }).id;
+  store.saveApplication(id, 0, sessionFixture());
+  store.applyApplication(id, 1, 'AGENDA');
+  store.writeApplicationRecord(id, 'AGENDA_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { ID: '1', DAY: '2028-03-01' },
+  });
+  const base = '/api/projects/' + id + '/execute';
+  const response = await app.request(base);
+  expect(response.status).toBe(200);
+  const cookie = response.headers.get('set-cookie')!;
+  expect(cookie).toContain('HttpOnly');
+  expect(cookie).toContain('SameSite=Strict');
+  const headers = { cookie: cookie.split(';')[0]! };
+  const first = (await response.json()).session;
+  const read = await app.request(base + '/AGENDA_LIST/records', { headers });
+  expect(read.status).toBe(200);
+  expect((await read.json()).filterDefaults).toEqual({ '0': '2028-02-29' });
+  expect((await (await app.request(base, { headers })).json()).session).toMatchObject({
+    id: first.id,
+    attributes: { Reads: '1' },
+  });
+  const other = (await (await app.request(base)).json()).session;
+  expect(other.id).not.toBe(first.id);
+  expect(other.attributes.Reads).toBe('0');
+  expect(
+    (
+      await app.request(base + '/session', {
+        ...json({}, 'DELETE'),
+        headers: { ...headers, 'content-type': 'application/json' },
+      })
+    ).status,
+  ).toBe(200);
+  expect((await (await app.request(base, { headers })).json()).session.id).not.toBe(first.id);
+  expect(
+    (await app.request(base, { headers: { cookie: 'xtea-runtime=not-a-uuid' } })).headers.get(
+      'set-cookie',
+    ),
+  ).toContain('HttpOnly');
 });
 
 test('creates projects and validates generic definitions over HTTP', async () => {

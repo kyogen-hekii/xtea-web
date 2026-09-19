@@ -1,0 +1,340 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { ModelDocument, RecordValues } from '@xtea/model';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { StorageError } from './errors';
+
+export type RuntimeSession = {
+  id: string;
+  document: string;
+  revision: number;
+  startedAt: string;
+  attributes: RecordValues;
+  offDates: string[];
+};
+const sessions = new WeakMap<DatabaseSync, RuntimeSession>();
+const documents = new WeakMap<DatabaseSync, ModelDocument>();
+export function bindSession(db: DatabaseSync, session: RuntimeSession, document: ModelDocument) {
+  sessions.set(db, session);
+  documents.set(db, document);
+}
+export function runtimeApplication(db: DatabaseSync) {
+  const state = runtimeSession(db);
+  return { document: documents.get(db)!, revision: state.revision };
+}
+export function runtimeSession(db: DatabaseSync): RuntimeSession {
+  const session = sessions.get(db);
+  if (!session) throw new StorageError('実行セッションが開始されていません。', 422);
+  return session;
+}
+
+// The column names are the Driver control-table contract. Table IDs come only from metadata.
+function controlTable(
+  db: DatabaseSync,
+  document: ModelDocument,
+  attribute: string,
+  fields: string[],
+) {
+  const id = document.attributes[attribute];
+  if (!id) return undefined;
+  const table = document.tables.find((item) => item.id === id);
+  if (
+    !table ||
+    fields.some((id) => !table.fields.some((field) => field.id === id && !field.virtual))
+  )
+    throw new StorageError(attribute + ' のテーブル定義を確認してください: ' + id, 422);
+  return quote(physicalTable(db, document.id, table.id));
+}
+export function newRuntimeSession(
+  db: DatabaseSync,
+  document: ModelDocument,
+  revision: number,
+): RuntimeSession {
+  const calendar = controlTable(db, document, 'CalendarTable', ['KBCALENDAR', 'DTOFF']);
+  const rows = calendar
+    ? db.prepare('SELECT KBCALENDAR, DTOFF FROM ' + calendar + ' LIMIT 100001').all()
+    : [];
+  if (rows.length > 100000) throw new StorageError('休日カレンダーが10万件を超えています。', 422);
+  return {
+    id: randomUUID(),
+    document: document.id,
+    revision,
+    startedAt: new Date().toISOString(),
+    attributes: Object.create(null) as RecordValues,
+    offDates: rows.map((row) => String(row.KBCALENDAR).trimEnd() + ';' + String(row.DTOFF)),
+  };
+}
+
+const dayMs = 86400000;
+const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+function dateParts(input: unknown): Date {
+  const digits = String(input)
+    .trim()
+    .split(/[ T]/)[0]!
+    .replace(/[^0-9]/g, '');
+  if (!/^\d{8}$/.test(digits)) throw new Error('日付を確認してください: ' + String(input));
+  const year = Number(digits.slice(0, 4)),
+    month = Number(digits.slice(4, 6)),
+    day = Number(digits.slice(6, 8));
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(0, 0, 0, 0);
+  if (
+    year < 1 ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  )
+    throw new Error('存在しない日付です: ' + String(input));
+  return date;
+}
+function iso(date: Date) {
+  if (date.getUTCFullYear() < 1 || date.getUTCFullYear() > 9999)
+    throw new Error('日付の範囲を超えています。');
+  return date.toISOString().slice(0, 10);
+}
+function whole(input: unknown, max = 366000) {
+  const value = Number(input);
+  if (!Number.isInteger(value) || Math.abs(value) > max)
+    throw new Error('日付計算の整数・範囲を確認してください。');
+  return value;
+}
+function yearMonth(input: unknown) {
+  const text = String(input);
+  if (!/^\d{6}$/.test(text)) throw new Error('年月は6桁で指定してください。');
+  return dateParts(text + '01');
+}
+
+/** A deliberately enumerated bridge: no host process, filesystem or arbitrary JS evaluation. */
+export function sessionApi(
+  db: DatabaseSync,
+  document: ModelDocument,
+  now: () => Date = () => new Date(),
+) {
+  const state = runtimeSession(db);
+  const holidays = new Set(state.offDates);
+  const variant = (id: unknown) => {
+    const table = controlTable(db, document, 'VariantsTable', ['IDVARIANT', 'TXTYPE', 'TXVALUE']);
+    if (!table) return undefined;
+    const rows = db
+      .prepare('SELECT TXTYPE, TXVALUE FROM ' + table + ' WHERE rtrim(IDVARIANT) = ? LIMIT 2')
+      .all(String(id));
+    if (rows.length > 1) throw new Error('システム変数のIDが重複しています: ' + String(id));
+    return rows[0];
+  };
+  const numericVariant = (id: unknown, integer: boolean) => {
+    const row = variant(id);
+    if (!row) return 0;
+    const text = String(row.TXVALUE ?? '').trim();
+    const value = Number(text);
+    if (
+      String(row.TXTYPE).trim() !== 'NUMBER' ||
+      !text ||
+      !Number.isFinite(value) ||
+      (integer && (!Number.isInteger(value) || value < -2147483648 || value > 2147483647))
+    )
+      throw new Error('システム変数の数値を確認してください: ' + String(id));
+    return integer ? value : Math.fround(value);
+  };
+  const fiscalSettings = () => {
+    const first = numericVariant('FIRST_MONTH', true) || 1;
+    const last = numericVariant('LAST_DAY', true) || 31;
+    if (first < 1 || first > 12 || last < 1 || last > 31)
+      throw new Error('年度開始月・月度最終日の設定を確認してください。');
+    return { first, last };
+  };
+  const fiscal = (input: unknown) => {
+    if (input === '' || input === null) return { year: 0, sequence: 0 };
+    const date = dateParts(input);
+    const { first, last } = fiscalSettings();
+    // Use the closing month's calendar date, including a closing day before month end.
+    if (date.getUTCDate() > last) date.setUTCMonth(date.getUTCMonth() + 1, 1);
+    const month = date.getUTCMonth() + 1;
+    return {
+      year: date.getUTCFullYear() - (month < first ? 1 : 0),
+      sequence: ((month - first + 12) % 12) + 1,
+    };
+  };
+  const isOffDate = (date: unknown, calendar: unknown = '00') =>
+    holidays.has(String(calendar) + ';' + String(date));
+  const countMode = (input: unknown) => {
+    const mode = whole(input, 1);
+    if (mode < 0) throw new Error('日数計算の区分は0または1で指定してください。');
+    return mode;
+  };
+  const offsetDate = (input: unknown, days: unknown, mode: unknown, calendar: unknown = '00') => {
+    const date = dateParts(input),
+      amount = whole(days),
+      count = countMode(mode);
+    if (!count) return iso(new Date(date.getTime() + amount * dayMs));
+    let remaining = Math.abs(amount),
+      steps = 0;
+    while (remaining) {
+      if (++steps > 466000) throw new Error('休日計算の上限を超えました。');
+      date.setUTCDate(date.getUTCDate() + Math.sign(amount));
+      if (!isOffDate(iso(date), calendar)) remaining--;
+    }
+    return iso(date);
+  };
+  const localDate = () => {
+    const date = now();
+    return pad(date.getFullYear(), 4) + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+  };
+  const validTime = (input: unknown, format: unknown) => {
+    const text = String(input);
+    return format === 'HH:MM'
+      ? /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
+      : format === 'HH:MM:SS' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/.test(text);
+  };
+  const methods: Record<string, (...args: unknown[]) => unknown> = {
+    getSessionID: () => state.id,
+    getAttribute: (id) =>
+      Object.hasOwn(state.attributes, String(id)) ? (state.attributes[String(id)] ?? null) : null,
+    setAttribute: (id, value) => {
+      if (id == null || value == null)
+        throw new Error('セッション属性には文字列を指定してください。');
+      const key = String(id).trim(),
+        text = String(value).trim();
+      if (
+        !key ||
+        key.length > 200 ||
+        text.length > 16384 ||
+        (!Object.hasOwn(state.attributes, key) && Object.keys(state.attributes).length >= 1000)
+      )
+        throw new Error('セッション属性の件数・長さが上限を超えています。');
+      Object.defineProperty(state.attributes, key, {
+        value: text,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      return null;
+    },
+    getFunctionName: (id) => document.functions.find((fn) => fn.id === String(id))?.name ?? '',
+    getSystemVariantString: (id) => {
+      const value = String(variant(id)?.TXVALUE ?? '').trim();
+      if (value.includes('<CURRENT>'))
+        throw new Error('ローカルフォルダーの <CURRENT> 置換は未対応です。');
+      return value;
+    },
+    getSystemVariantInteger: (id) => numericVariant(id, true),
+    getSystemVariantFloat: (id) => numericVariant(id, false),
+    getToday: localDate,
+    getThisMonth: () => localDate().replaceAll('-', '').slice(0, 6),
+    getTimeStamp: () => {
+      const date = now();
+      return (
+        pad(date.getFullYear(), 4) +
+        '-' +
+        pad(date.getMonth() + 1) +
+        '-' +
+        pad(date.getDate()) +
+        ' ' +
+        pad(date.getHours()) +
+        ':' +
+        pad(date.getMinutes()) +
+        ':' +
+        pad(date.getSeconds()) +
+        '.' +
+        pad(date.getMilliseconds(), 3)
+      );
+    },
+    getOffsetDate: offsetDate,
+    isOffDate,
+    getDaysBetweenDates: (from, thru, mode, calendar = '00') => {
+      const start = dateParts(from),
+        end = dateParts(thru),
+        count = countMode(mode);
+      const days = whole((end.getTime() - start.getTime()) / dayMs);
+      if (!count) return days;
+      const date = new Date(Math.min(start.getTime(), end.getTime()));
+      let total = 0;
+      for (let i = 0; i < Math.abs(days); i++) {
+        date.setUTCDate(date.getUTCDate() + 1);
+        if (!isOffDate(iso(date), calendar)) total++;
+      }
+      return total * Math.sign(days);
+    },
+    getOffsetYearMonth: (input, months) => {
+      const date = yearMonth(input);
+      date.setUTCMonth(date.getUTCMonth() + whole(months, 120000));
+      return iso(date).replaceAll('-', '').slice(0, 6);
+    },
+    getMonthsBetweenYearMonths: (from, thru) => {
+      try {
+        const start = yearMonth(from),
+          end = yearMonth(thru);
+        return (
+          (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+          end.getUTCMonth() -
+          start.getUTCMonth()
+        );
+      } catch {
+        return 0;
+      }
+    },
+    getLastDateOfTheYearMonth: (input) => {
+      const text = String(input).replaceAll('-', '').replaceAll('/', '').trim();
+      const date = yearMonth(text.slice(0, 6));
+      date.setUTCMonth(date.getUTCMonth() + 1, 0);
+      return iso(date);
+    },
+    isValidDate: (input) => {
+      try {
+        dateParts(input);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    isValidDateFormat: (input, separator) => {
+      const text = String(input);
+      if (text.length !== 10 || text[4] !== separator || text[7] !== separator) return false;
+      try {
+        dateParts(text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    isValidTime: validTime,
+    formatTime: (input) => {
+      const text = String(input);
+      if (text.includes(':')) return text;
+      if (text.length > 4) return null;
+      const padded = text.padStart(4, '0');
+      return padded.slice(0, 2) + ':' + padded.slice(2);
+    },
+    getMinutesBetweenTimes: (from, thru) => {
+      if (!validTime(from, 'HH:MM') || !validTime(thru, 'HH:MM')) return null;
+      const minutes = (input: unknown) =>
+        Number(String(input).slice(0, 2)) * 60 + Number(String(input).slice(3));
+      return minutes(thru) - minutes(from);
+    },
+    getFYearOfDate: (date) => fiscal(date).year,
+    getMSeqOfDate: (date) => fiscal(date).sequence,
+    getYearMonthOfFYearMSeq: (input) => {
+      const date = yearMonth(input);
+      date.setUTCMonth(fiscalSettings().first + date.getUTCMonth() - 1);
+      return iso(date).replaceAll('-', '').slice(0, 6);
+    },
+    getErrorOfAccountDate: (input) => {
+      const allowed = numericVariant('ALLOWED_FISCAL_MONTH', true);
+      if (!allowed || !input) return '';
+      const period = fiscal(input);
+      return period.year * 100 + period.sequence < allowed ? '締め済みの会計年月度です。' : '';
+    },
+  };
+  return methods;
+}
+
+export function resolveSessionValue(db: DatabaseSync, value: string): string {
+  if (value.startsWith('USER_ATTRIBUTE:'))
+    throw new StorageError('この検索条件には利用者の選択・認証が必要です（未対応）: ' + value, 422);
+  if (!value.startsWith('SESSION_ATTRIBUTE:')) return value;
+  const name = value.slice('SESSION_ATTRIBUTE:'.length);
+  const attributes = runtimeSession(db).attributes;
+  if (!Object.hasOwn(attributes, name) || attributes[name] === null)
+    throw new StorageError('セッション属性が初期化されていません: ' + name, 422);
+  return attributes[name]!;
+}

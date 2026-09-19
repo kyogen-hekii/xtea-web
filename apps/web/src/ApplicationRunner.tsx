@@ -22,7 +22,13 @@ export function ApplicationRunner({
   id: string;
   activeRevision: number | null;
 }) {
-  const [active, setActive] = useState<{ document: ModelDocument; revision: number }>();
+  const [active, setActive] = useState<{
+    document: ModelDocument;
+    revision: number;
+    session: { id: string; startedAt: string };
+  }>();
+  const [sessionRefresh, setSessionRefresh] = useState(0);
+  const [ended, setEnded] = useState(false);
   const [functionId, setFunctionId] = useState('');
   const [parameters, setParameters] = useState<RecordValues>();
   const [history, setHistory] = useState<{ id: string; key?: RecordValues }[]>([]);
@@ -43,7 +49,10 @@ export function ApplicationRunner({
   const [error, setError] = useState('');
   useEffect(() => {
     if (!activeRevision) return;
+    if (ended) return;
     let live = true;
+    setError('');
+    setActive(undefined);
     void api.api.projects[':id'].execute
       .$get({ param: { id } })
       .then(readResponse)
@@ -59,7 +68,7 @@ export function ApplicationRunner({
     return () => {
       live = false;
     };
-  }, [id, activeRevision]);
+  }, [id, activeRevision, sessionRefresh, ended]);
   if (!activeRevision)
     return (
       <div className="empty-state">
@@ -71,15 +80,32 @@ export function ApplicationRunner({
         </a>
       </div>
     );
-  if (error) return <Notice>{error}</Notice>;
+  if (ended)
+    return (
+      <div className="empty-state">
+        <h2>セッションを終了しました</h2>
+        <button className="button primary" onClick={() => setEnded(false)}>
+          アプリを開く
+        </button>
+      </div>
+    );
+  if (error)
+    return (
+      <>
+        <Notice>{error}</Notice>
+        <button className="button subtle" onClick={() => setSessionRefresh((value) => value + 1)}>
+          起動を再試行
+        </button>
+      </>
+    );
   if (!active) return <Loading />;
   const fn = active.document.functions.find((item) => item.id === functionId);
   const menu = active.document.menus.find((item) => item.id === menuId);
   return (
     <section>
-      {active.document.scripts.some((script) => script.event === 'LoginScript') && (
+      {active.document.attributes.UserTable && (
         <p className="runtime-scope-note">
-          この定義のログイン処理はまだ実行されません。現在は基本操作の確認用プレビューです。
+          個人用の実行セッションです。元の利用者認証・ユーザー属性はまだ利用できません。
         </p>
       )}
       <div className="studio-toolbar">
@@ -88,6 +114,23 @@ export function ApplicationRunner({
           <h2>{active.document.name}</h2>
         </div>
         <span className="pill neutral">実行版 {active.revision}</span>
+        <button
+          className="button subtle"
+          onClick={() => {
+            void api.api.projects[':id'].execute.session
+              .$delete({ param: { id }, json: {} })
+              .then(readResponse)
+              .then(() => {
+                setActive(undefined);
+                setEnded(true);
+                setHistory([]);
+                setParameters(undefined);
+              })
+              .catch((error) => setError(errorMessage(error)));
+          }}
+        >
+          セッションを終了
+        </button>
       </div>
       <div className="runner-layout">
         <aside className="function-browser">
@@ -290,6 +333,7 @@ function FunctionRunner({
         table={table}
         fields={fn.filters}
         values={filterValues}
+        defaults={page?.filterDefaults}
         onChange={(values) => {
           setFilterValues(values);
           setOffset(0);

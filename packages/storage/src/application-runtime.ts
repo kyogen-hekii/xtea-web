@@ -15,7 +15,8 @@ import {
   type AggregateWrite,
   type AppAggregate,
 } from '@xtea/model';
-import { activeApplication, physicalTable, quoteIdentifier as quote } from './application-store';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { runtimeApplication } from './application-session';
 import { evaluateRules } from './application-rules';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
@@ -26,7 +27,7 @@ function fail(message: string, field?: string): never {
   throw new StorageError(message, 422, field);
 }
 function context(db: DatabaseSync, functionId: string) {
-  const active = activeApplication(db);
+  const active = runtimeApplication(db);
   const fn = active.document.functions.find((item) => item.id === functionId);
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
@@ -280,6 +281,7 @@ function listRecords(
     where,
     params,
     ordering,
+    filterDefaults,
   } = compileQuery(db, document, table, fn, query, condition);
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
@@ -299,7 +301,7 @@ function listRecords(
         : readValues(db, document, table, fn, item.values, ambient),
     };
   });
-  return { records, total, offset: query.offset ?? 0, limit };
+  return { records, total, offset: query.offset ?? 0, limit, filterDefaults };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
   const { document, table, fn } = context(db, functionId);

@@ -385,6 +385,7 @@ function DetailTable({
         table={table}
         fields={detail.filters}
         values={filterValues}
+        defaults={page?.filterDefaults}
         onChange={(values) => {
           setFilterValues(values);
           setOffset(0);

@@ -13,6 +13,7 @@ import {
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { sqlValue } from './legacy-data';
 import { StorageError } from './errors';
+import { resolveSessionValue } from './application-session';
 
 export type RuntimeQuery = {
   search?: string;
@@ -136,6 +137,7 @@ export function compileQuery(
       fail('定義にない検索条件です。');
   }
   const groups: { id: string; clauses: string[]; params: SQLInputValue[] }[] = [];
+  const filterDefaults: Record<string, string> = {};
   fn.filters.forEach((filter, index) => {
     const tokens = optionTokens(filter.options);
     const allowed =
@@ -151,12 +153,13 @@ export function compileQuery(
       group = { id, clauses: [], params: [] };
       groups.push(group);
     }
-    const initial = filterInitialValue(filter.options);
     const hasValue = Object.hasOwn(supplied, String(index));
+    const locked = tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(token));
+    const initial =
+      !hasValue || locked ? resolveSessionValue(db, filterInitialValue(filter.options)) : '';
+    if (!hasValue || locked) filterDefaults[String(index)] = initial;
     const value = hasValue ? (supplied[String(index)] ?? '') : initial;
-    if (/^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(value))
-      fail('検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: ' + value);
-    if (tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(token))) {
+    if (locked) {
       if (hasValue && value !== initial) fail('変更不可の検索条件です: ' + filter.source);
       if (!value) fail('必須の検索条件が指定されていません: ' + filter.source);
     }
@@ -243,5 +246,6 @@ export function compileQuery(
       : '',
     params,
     ordering: ordering.join(', '),
+    filterDefaults,
   };
 }

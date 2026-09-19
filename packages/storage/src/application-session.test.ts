@@ -1,0 +1,222 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { newDocument, newField, newFunction, newTable } from '@xtea/model';
+import { sessionFixture } from '../../../tests/fixtures/session';
+import { ProjectStore } from './index';
+import { bindSession, newRuntimeSession, sessionApi } from './application-session';
+import { openDatabase } from './sqlite';
+
+function setup(prefix = 'AGENDA') {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-session-')));
+  const id = store.create({ name: prefix }).id;
+  const definition = sessionFixture(prefix);
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, prefix);
+  return { store, id, definition };
+}
+
+test('login runs once per client, project and active revision; drafts do not restart sessions', () => {
+  const { store, id, definition } = setup();
+  store.writeApplicationRecord(
+    id,
+    'AGENDA_EDIT',
+    'create',
+    { definitionRevision: 1, values: { ID: '1', DAY: '2028-03-01', NOTE: '' } },
+    'a',
+  );
+  const first = store.activeApplication(id, 'a').session;
+  expect(first.attributes).toMatchObject({
+    Starts: '1',
+    Reads: '0',
+    Cutoff: '2028-02-29',
+    Identity: first.id,
+  });
+  const page = store.applicationList(id, 'AGENDA_LIST', {}, 'a');
+  expect(page.total).toBe(1);
+  expect(page.filterDefaults).toEqual({ '0': '2028-02-29' });
+  expect(store.activeApplication(id, 'a').session.attributes.Reads).toBe('1');
+  expect(store.activeApplication(id, 'a').session.id).toBe(first.id);
+  const second = store.activeApplication(id, 'b').session;
+  expect(second.id).not.toBe(first.id);
+  expect(second.attributes.Reads).toBe('0');
+  const other = store.create({ name: '別の予定帳' }).id;
+  store.saveApplication(other, 0, definition);
+  store.applyApplication(other, 1, 'AGENDA');
+  expect(store.activeApplication(other, 'a').session.id).not.toBe(first.id);
+  definition.documents[0]!.name = '改訂';
+  store.saveApplication(id, 1, definition);
+  expect(store.activeApplication(id, 'a').session.id).toBe(first.id);
+  store.applyApplication(id, 2, 'AGENDA');
+  expect(store.activeApplication(id, 'a').session).toMatchObject({
+    attributes: { Reads: '0', Starts: '1' },
+  });
+  expect(store.activeApplication(id, 'a').session.id).not.toBe(first.id);
+  store.endApplicationSession(id, 'b');
+  expect(store.activeApplication(id, 'b').session.id).not.toBe(second.id);
+});
+
+test('failed reads and late write failures discard attribute changes along with business changes', () => {
+  const { store, id } = setup();
+  const write = (ID: string, NOTE: string) =>
+    store.writeApplicationRecord(id, 'AGENDA_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { ID, NOTE, DAY: '2028-03-01' },
+    });
+  write('1', '成功');
+  const before = store.activeApplication(id).session;
+  expect(() => write('2', '保存失敗')).toThrow('保存を取り消し');
+  expect(store.activeApplication(id).session).toEqual(before);
+  expect(store.applicationList(id, 'AGENDA_LIST', {}).total).toBe(1);
+  write('3', '読取失敗');
+  const reads = store.activeApplication(id).session.attributes.Reads;
+  expect(() => store.applicationList(id, 'AGENDA_LIST', {})).toThrow('読取を取り消し');
+  expect(store.activeApplication(id).session.attributes.Reads).toBe(reads);
+});
+
+test('failed startup is retried without partially published attributes and unsupported APIs are named', () => {
+  const { store, id, definition } = setup();
+  definition.documents[0]!.scripts[0]!.text = `
+    if (session.getAttribute('Partial')) throw new Error('部分状態が漏れた');
+    session.setAttribute('Partial', 'yes'); session.getNextNumber('any');
+  `;
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'AGENDA');
+  for (let i = 0; i < 2; i++)
+    expect(() => store.activeApplication(id)).toThrow('未対応のSession APIです: getNextNumber');
+  definition.documents[0]!.scripts[0]!.text = `session.setAttribute('__proto__', '安全な文字列'); session.setAttribute('Prior', session.getAttribute('constructor') === null ? 'none' : 'bad');`;
+  store.saveApplication(id, 2, definition);
+  store.applyApplication(id, 3, 'AGENDA');
+  const attributes = store.activeApplication(id).session.attributes;
+  expect(attributes.__proto__).toBe('安全な文字列');
+  expect(attributes.Prior).toBe('none');
+  expect(attributes.Partial).toBeUndefined();
+});
+
+test('session filter defaults cannot be bypassed when locked and missing user attributes are explicit', () => {
+  const { store, id, definition } = setup();
+  const filter = definition.documents[0]!.functions[0]!.filters[0]!;
+  filter.options += ',NON_EDITABLE';
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'AGENDA');
+  expect(() => store.applicationList(id, 'AGENDA_LIST', { filters: '{"0":""}' })).toThrow(
+    '変更不可',
+  );
+  expect(store.applicationList(id, 'AGENDA_LIST', {}).filterDefaults?.['0']).toBe('2028-02-29');
+  filter.options = 'VALUE(USER_ATTRIBUTE:EmployeeNo)';
+  store.saveApplication(id, 2, definition);
+  store.applyApplication(id, 3, 'AGENDA');
+  expect(() => store.applicationList(id, 'AGENDA_LIST', {})).toThrow('利用者の選択・認証');
+  expect(store.applicationList(id, 'AGENDA_LIST', { filters: '{"0":"2028-03-01"}' }).total).toBe(0);
+});
+
+test('date arithmetic handles leap days, negative offsets, local time and explicit holiday calendars', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const document = newDocument('runtime', 'dates', '日付API');
+    const state = newRuntimeSession(db, document, 1);
+    state.offDates = ['00;2028-02-29', 'work;2028-03-01'];
+    bindSession(db, state, document);
+    const api = sessionApi(db, document, () => new Date(2028, 1, 29, 23, 58, 59, 7));
+    const call = (name: string, ...args: unknown[]) => api[name]!(...args);
+    expect(call('getToday')).toBe('2028-02-29');
+    expect(call('getTimeStamp')).toBe('2028-02-29 23:58:59.007');
+    expect(call('getOffsetDate', '2028-02-28', 1, 0)).toBe('2028-02-29');
+    expect(call('getOffsetDate', '2028-02-28', 1, 1)).toBe('2028-03-01');
+    expect(call('getOffsetDate', '2028-03-01', -1, 1)).toBe('2028-02-28');
+    expect(call('getOffsetDate', '2028-02-29', 1, 1, 'work')).toBe('2028-03-02');
+    expect(call('getOffsetDate', '2026-09-18', 1, 1)).toBe('2026-09-19'); // No implicit weekend exclusions.
+    expect(call('getDaysBetweenDates', '2028-03-01', '2028-02-28', 1)).toBe(-1);
+    expect(call('getOffsetYearMonth', '202801', -1)).toBe('202712');
+    expect(call('getLastDateOfTheYearMonth', '2028-02-01')).toBe('2028-02-29');
+    expect(call('getLastDateOfTheYearMonth', '202702')).toBe('2027-02-28');
+    expect(call('getMonthsBetweenYearMonths', '202801', '202712')).toBe(-1);
+    expect(call('getMonthsBetweenYearMonths', 'invalid', '202712')).toBe(0);
+    expect(call('isValidDate', '20270229')).toBe(false);
+    expect(call('isValidDateFormat', '2028/02/29', '/')).toBe(true);
+    expect(call('formatTime', 935)).toBe('09:35');
+    expect(call('formatTime', 5)).toBe('00:05');
+    expect(call('isValidTime', '23:59:59.123', 'HH:MM:SS')).toBe(true);
+    expect(call('isValidTime', '24:00', 'HH:MM')).toBe(false);
+    expect(call('getMinutesBetweenTimes', '23:30', '00:30')).toBe(-1380);
+    expect(call('getMinutesBetweenTimes', '25:30', '00:30')).toBeNull();
+    expect(() => call('getOffsetDate', '2028-01-01', 1e15, 1)).toThrow('範囲');
+  } finally {
+    db.close();
+  }
+});
+
+test('fiscal settings and calendar table IDs come from each application, with cached holidays and live variants', () => {
+  for (const prefix of ['OFFICE', 'Renamed']) {
+    const { store, id, definition } = setup(prefix);
+    const doc = definition.documents[0]!;
+    const variants = newTable(prefix + '_settings', '設定');
+    variants.fields = ['IDVARIANT', 'TXTYPE', 'TXVALUE'].map((id) => ({
+      ...newField(id, id),
+      type: 'CHAR' as const,
+      size: 30,
+      nullable: false,
+    }));
+    variants.keys = [{ type: 'PK', fields: ['IDVARIANT'] }];
+    const calendar = newTable(prefix + '_holidays', '休日');
+    calendar.fields = [
+      { ...newField('KBCALENDAR', 'カレンダー'), type: 'CHAR', size: 2, nullable: false },
+      { ...newField('DTOFF', '休日'), type: 'DATE', size: 10, nullable: false },
+    ];
+    calendar.keys = [{ type: 'PK', fields: ['KBCALENDAR', 'DTOFF'] }];
+    doc.tables.push(variants, calendar);
+    doc.functions.push(
+      newFunction('settings', variants, 'XF200'),
+      newFunction('holidays', calendar, 'XF200'),
+    );
+    doc.attributes.VariantsTable = variants.id;
+    doc.attributes.CalendarTable = calendar.id;
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, doc.id);
+    const write = (IDVARIANT: string, TXVALUE: string) =>
+      store.writeApplicationRecord(id, 'settings', 'create', {
+        definitionRevision: 2,
+        values: { IDVARIANT, TXVALUE, TXTYPE: 'NUMBER' },
+      })!;
+    write('FIRST_MONTH', '4');
+    const closing = write('LAST_DAY', '25');
+    write('ALLOWED_FISCAL_MONTH', '202801');
+    store.writeApplicationRecord(id, 'holidays', 'create', {
+      definitionRevision: 2,
+      values: { KBCALENDAR: '00', DTOFF: '2028-02-29' },
+    });
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      bindSession(db, newRuntimeSession(db, doc, 2), doc);
+      const api = sessionApi(db, doc);
+      const call = (name: string, ...args: unknown[]) => api[name]!(...args);
+      expect(call('getFYearOfDate', '2028-03-25')).toBe(2027);
+      expect(call('getMSeqOfDate', '2028-03-25')).toBe(12);
+      expect(call('getFYearOfDate', '2028-03-26 10:20:00')).toBe(2028);
+      expect(call('getMSeqOfDate', '2028-03-26')).toBe(1);
+      expect(call('getYearMonthOfFYearMSeq', '202801')).toBe('202804');
+      expect(call('getYearMonthOfFYearMSeq', '202812')).toBe('202903');
+      expect(call('getErrorOfAccountDate', '2028-03-25')).toContain('締め済み');
+      expect(call('getErrorOfAccountDate', '2028-03-26')).toBe('');
+      expect(call('isOffDate', '2028-02-29')).toBe(true);
+      store.writeApplicationRecord(id, 'settings', 'update', {
+        definitionRevision: 2,
+        key: closing.key,
+        revision: closing.revision,
+        values: { TXVALUE: '31' },
+      });
+      expect(call('getFYearOfDate', '2028-03-26')).toBe(2027);
+      store.writeApplicationRecord(id, 'holidays', 'create', {
+        definitionRevision: 2,
+        values: { KBCALENDAR: '00', DTOFF: '2028-03-01' },
+      });
+      expect(call('isOffDate', '2028-03-01')).toBe(false);
+      expect(() => call('getSystemVariantInteger', "x' OR 1=1 --")).not.toThrow();
+      expect(call('getSystemVariantInteger', "x' OR 1=1 --")).toBe(0);
+    } finally {
+      db.close();
+    }
+  }
+});

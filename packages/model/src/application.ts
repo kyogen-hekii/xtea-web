@@ -272,7 +272,13 @@ export type ApplicationState = {
   issues: DefinitionIssue[];
 };
 export type AppRecord = { key: RecordValues; revision: string; values: RecordValues };
-export type AppPage = { records: AppRecord[]; total: number; offset: number; limit: number };
+export type AppPage = {
+  records: AppRecord[];
+  total: number;
+  offset: number;
+  limit: number;
+  filterDefaults?: RecordValues;
+};
 
 export function newDocument(
   kind: ModelDocument['kind'],

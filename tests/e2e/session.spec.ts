@@ -1,0 +1,43 @@
+import { test, expect } from '@playwright/test';
+import { sessionFixture } from '../fixtures/session';
+
+test('session startup supplies the displayed date filter and ending a session restarts its attributes', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'セッションの予定帳' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  await page.request.put(base + '/application', {
+    data: { revision: 0, definition: sessionFixture() },
+  });
+  await page.request.post(base + '/application/apply', {
+    data: { revision: 1, documentId: 'AGENDA' },
+  });
+  for (const [ID, DAY, NOTE] of [
+    ['1', '2028-02-28', '初期条件より前'],
+    ['2', '2028-02-29', 'うるう日の予定'],
+  ]) {
+    const response = await page.request.post(base + '/execute/AGENDA_EDIT/records', {
+      data: { definitionRevision: 1, values: { ID, DAY, NOTE } },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  const first = (await (await page.request.get(base + '/execute')).json()).session;
+  await page.goto('/#/projects/' + project.id + '/run');
+  const filter = page.getByRole('textbox', { name: '検索条件 開始日' });
+  await expect(filter).toHaveValue('2028-02-29');
+  await expect(page.getByRole('cell', { name: 'うるう日の予定', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '初期条件より前', exact: true })).toHaveCount(0);
+  await filter.fill('2028-02-28');
+  await expect(page.getByRole('cell', { name: '初期条件より前', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '初期条件に戻す' }).click();
+  await expect(filter).toHaveValue('2028-02-29');
+  await page.getByRole('button', { name: 'セッションを終了', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'セッションを終了しました' })).toBeVisible();
+  await page.getByRole('button', { name: 'アプリを開く', exact: true }).click();
+  await expect(filter).toHaveValue('2028-02-29');
+  const restarted = (await (await page.request.get(base + '/execute')).json()).session;
+  expect(restarted.id).not.toBe(first.id);
+  expect(restarted.attributes.Starts).toBe('1');
+});

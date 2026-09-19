@@ -49,12 +49,21 @@ import { openDatabase, transaction } from './sqlite';
 import { StorageError } from './errors';
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
 import { applicationFromV1 } from './application-v1';
+import {
+  bindSession,
+  newRuntimeSession,
+  runtimeApplication,
+  type RuntimeSession,
+} from './application-session';
+import { evaluateLoginScript } from './application-rules';
 
 export { backupDatabase } from './sqlite';
 
 export { StorageError } from './errors';
 
 export class ProjectStore {
+  private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly localClient = randomUUID();
   constructor(readonly root: string) {
     mkdirSync(root, { recursive: true });
   }
@@ -287,20 +296,68 @@ export class ProjectStore {
       applyApplication(db, initial, revision, document, this.directory(id)),
     );
   }
-  activeApplication(id: string) {
-    return this.withApplication(id, (db) => activeApplication(db));
+  private withRuntime<T>(
+    id: string,
+    client: string | undefined,
+    action: (db: DatabaseSync, session: RuntimeSession) => T,
+  ): T {
+    return this.withApplication(id, (db) => {
+      const active = activeApplication(db);
+      const key = (client ?? this.localClient) + ':' + id;
+      const previous = this.sessions.get(key);
+      const reusable =
+        previous?.document === active.document.id && previous.revision === active.revision;
+      if (!previous && this.sessions.size >= 1000)
+        throw new StorageError(
+          '実行セッション数の上限です。不要なセッションを終了してください。',
+          422,
+        );
+      const session = reusable
+        ? structuredClone(previous)
+        : newRuntimeSession(db, active.document, active.revision);
+      bindSession(db, session, active.document);
+      // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
+      if (!reusable) evaluateLoginScript(db, active.document);
+      const result = action(db, session);
+      this.sessions.set(key, session);
+      return result;
+    });
   }
-  applicationList(id: string, functionId: string, query: Parameters<typeof applicationList>[2]) {
-    return this.withApplication(id, (db) => applicationList(db, functionId, query));
+  activeApplication(id: string, client?: string) {
+    return this.withRuntime(id, client, (db, session) => ({
+      ...runtimeApplication(db),
+      session: {
+        id: session.id,
+        startedAt: session.startedAt,
+        attributes: { ...session.attributes },
+      },
+    }));
   }
-  applicationRecord(id: string, functionId: string, key: RecordValues) {
-    return this.withApplication(id, (db) => applicationRecord(db, functionId, key));
+  endApplicationSession(id: string, client?: string) {
+    this.get(id);
+    this.sessions.delete((client ?? this.localClient) + ':' + id);
   }
-  applicationAggregate(id: string, functionId: string, key: RecordValues) {
-    return this.withApplication(id, (db) => applicationAggregate(db, functionId, key));
+  applicationList(
+    id: string,
+    functionId: string,
+    query: Parameters<typeof applicationList>[2],
+    client?: string,
+  ) {
+    return this.withRuntime(id, client, (db) => applicationList(db, functionId, query));
   }
-  writeApplicationAggregate(id: string, functionId: string, input: AggregateWrite) {
-    return this.withApplication(id, (db) => writeApplicationAggregate(db, functionId, input));
+  applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
+    return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));
+  }
+  applicationAggregate(id: string, functionId: string, key: RecordValues, client?: string) {
+    return this.withRuntime(id, client, (db) => applicationAggregate(db, functionId, key));
+  }
+  writeApplicationAggregate(
+    id: string,
+    functionId: string,
+    input: AggregateWrite,
+    client?: string,
+  ) {
+    return this.withRuntime(id, client, (db) => writeApplicationAggregate(db, functionId, input));
   }
   applicationDetail(
     id: string,
@@ -308,8 +365,9 @@ export class ProjectStore {
     detailId: string,
     key: RecordValues,
     query: Parameters<typeof applicationList>[2],
+    client?: string,
   ) {
-    return this.withApplication(id, (db) =>
+    return this.withRuntime(id, client, (db) =>
       applicationDetail(db, functionId, detailId, key, query),
     );
   }
@@ -318,8 +376,9 @@ export class ProjectStore {
     functionId: string,
     operation: 'create' | 'update' | 'delete',
     input: RecordWrite,
+    client?: string,
   ) {
-    return this.withApplication(id, (db) =>
+    return this.withRuntime(id, client, (db) =>
       writeApplicationRecord(db, functionId, operation, input),
     );
   }
@@ -329,8 +388,9 @@ export class ProjectStore {
     referenceId: string,
     search: string,
     offset: number,
+    client?: string,
   ) {
-    return this.withApplication(id, (db) =>
+    return this.withRuntime(id, client, (db) =>
       referenceOptions(db, functionId, referenceId, search, offset),
     );
   }
