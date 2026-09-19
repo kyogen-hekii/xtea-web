@@ -29,6 +29,7 @@ const draft = store.application(project.id);
 const document = draft.definition.documents.find((item) => item.kind === 'runtime')!;
 store.saveApplication(project.id, 0, draft.definition);
 store.applyApplication(project.id, 1, document.id);
+const started = store.activeApplication(project.id);
 const readSmoke = document.functions
   .filter((fn) => ['XF100', 'XF200'].includes(fn.type))
   .map((fn) => {
@@ -97,7 +98,12 @@ if (paths.some((path, index) => hash(path) !== originals[index]))
 const result = {
   verifiedAt: new Date().toISOString(),
   scope:
-    'Import, value equality, schema activation and first-page reads only. Not full application compatibility.',
+    'Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.',
+  sessionStartup: {
+    succeeded: true,
+    loginScripts: document.scripts.filter((script) => script.event === 'LoginScript').length,
+    attributeNames: Object.keys(started.session.attributes).sort(),
+  },
   sourceHashes: {
     runtime: originals[0],
     data: originals[1],
@@ -114,6 +120,12 @@ const result = {
     diagrams: document.diagrams.length,
   })),
   readSmoke,
+  readSummary: {
+    withRows: readSmoke.filter((item) => item.status === 'read-succeeded' && item.total! > 0)
+      .length,
+    empty: readSmoke.filter((item) => item.status === 'read-succeeded' && item.total === 0).length,
+    blocked: readSmoke.filter((item) => item.status === 'blocked').length,
+  },
   headerDetailSmoke,
   unimplementedFunctionTypes: document.functions
     .filter((fn) => !['XF100', 'XF200', 'XF300', 'XF310'].includes(fn.type))

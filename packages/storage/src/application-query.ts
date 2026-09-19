@@ -11,7 +11,11 @@ import {
   type ModelFunction,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { sqlValue } from './legacy-data';
+import {
+  bindQueryValue as bind,
+  decimalField as decimal,
+  registerQueryFunctions,
+} from './application-sql';
 import { StorageError } from './errors';
 import { resolveSessionValue } from './application-session';
 
@@ -27,36 +31,6 @@ function fail(message: string): never {
 }
 const numeric = (field: ModelField) =>
   ['DECIMAL', 'NUMERIC', 'SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type);
-const decimal = (field: ModelField) => ['DECIMAL', 'NUMERIC'].includes(field.type);
-function numberKey(value: string, scale: number): string {
-  const [whole = '', fraction = ''] = value.replace(/^-/, '').split('.');
-  const digits = whole.replace(/^0+/, '') || '0';
-  if (!/^-?\d+(\.\d+)?$/.test(value) || fraction.length > scale)
-    throw new Error('数値の保存形式を確認してください。');
-  if (/^0+$/.test(digits + fraction)) return '1';
-  const magnitude = String(digits.length).padStart(7, '0') + digits + fraction.padEnd(scale, '0');
-  return value.startsWith('-')
-    ? '0' + magnitude.replace(/\d/g, (digit) => String(9 - Number(digit)))
-    : '2' + magnitude;
-}
-function bind(field: ModelField, input: string): SQLInputValue {
-  let value = input;
-  if (decimal(field) && /^-?\d+(\.\d+)?$/.test(value)) {
-    const [whole, fraction = ''] = value.split('.');
-    if (fraction.length <= field.scale)
-      value = whole + (field.scale ? '.' + fraction.padEnd(field.scale, '0') : '');
-  }
-  return sqlValue(
-    {
-      name: field.id,
-      type: field.type as Parameters<typeof sqlValue>[0]['type'],
-      size: field.size,
-      scale: field.scale,
-      nullable: field.nullable,
-    },
-    field.type === 'CHAR' ? value.padEnd(field.size) : value,
-  );
-}
 
 /** Compile only validated identifiers and operators; every supplied value remains a bound parameter. */
 export function compileQuery(
@@ -67,12 +41,7 @@ export function compileQuery(
   query: RuntimeQuery,
   parent?: { sql: string; params: SQLInputValue[] },
 ) {
-  db.function('xtea_number_key', { deterministic: true }, (value, scale) =>
-    value === null ? null : numberKey(String(value), Number(scale)),
-  );
-  db.function('xtea_upper', { deterministic: true }, (value) =>
-    value === null ? null : String(value).toUpperCase(),
-  );
+  registerQueryFunctions(db);
   const base = quote('xtea_base');
   let aliasIndex = 0;
   function expression(source: string, path: string[] = []): { sql: string; field: ModelField } {

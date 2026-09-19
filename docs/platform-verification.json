@@ -1,6 +1,22 @@
 {
-  "verifiedAt": "2026-09-19T06:47:55.572Z",
-  "scope": "Import, value equality, schema activation and first-page reads only. Not full application compatibility.",
+  "verifiedAt": "2026-09-19T08:02:26.926Z",
+  "scope": "Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.",
+  "sessionStartup": {
+    "succeeded": true,
+    "loginScripts": 1,
+    "attributeNames": [
+      "CurrentFYear",
+      "Date2MonthsAgo",
+      "Date3MonthsAgo",
+      "DateLastMonth",
+      "DateLastWeek",
+      "DateLastYear",
+      "DateNextMonth",
+      "DateNextWeek",
+      "Today",
+      "Tomorrow"
+    ]
+  },
   "sourceHashes": {
     "runtime": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
     "data": "2cbfa9ea6f566483c89c827e77952fcab787ae4a9a6fba8226c256feade73ada",
@@ -59,13 +75,13 @@
       "id": "AF023",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: cannot read property 'replace' of null"
     },
     {
       "id": "AF024",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: cannot read property 'replace' of null"
     },
     {
       "id": "AF100",
@@ -232,8 +248,8 @@
     {
       "id": "MF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "MF011",
@@ -244,14 +260,14 @@
     {
       "id": "KF020",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "KF021",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "FF010",
@@ -269,7 +285,7 @@
       "id": "FF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "reason": "未対応の検索オプションです: PROMPT_CALL(FF800)"
     },
     {
       "id": "FF101",
@@ -280,8 +296,8 @@
     {
       "id": "HF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "HF011",
@@ -293,13 +309,13 @@
       "id": "HF014",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "HF020",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "HF024",
@@ -311,7 +327,7 @@
       "id": "EF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: USER_ATTRIBUTE:EmployeeNo"
+      "reason": "この検索条件には利用者の選択・認証が必要です（未対応）: USER_ATTRIBUTE:EmployeeNo"
     },
     {
       "id": "EF012",
@@ -329,7 +345,7 @@
       "id": "EF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "reason": "未対応の検索オプションです: PROMPT_CALL(EF810)"
     },
     {
       "id": "EF101",
@@ -340,14 +356,14 @@
     {
       "id": "EF110",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "EF120",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "EF121",
@@ -359,7 +375,7 @@
       "id": "EF800",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: USER_ATTRIBUTE:EmployeeNo"
+      "reason": "この検索条件には利用者の選択・認証が必要です（未対応）: USER_ATTRIBUTE:EmployeeNo"
     },
     {
       "id": "DF010",
@@ -377,7 +393,7 @@
       "id": "DF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "reason": "未対応の検索オプションです: PROMPT_CALL(DF810)"
     },
     {
       "id": "DF101",
@@ -388,20 +404,20 @@
     {
       "id": "DF110",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "DF114",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールド設定 [AR/BR()]: not a function"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "DF120",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "reason": "検索・並べ替えに使える物理項目がありません: DT110.STSIHARAI"
     },
     {
       "id": "DF800",
@@ -436,20 +452,20 @@
     {
       "id": "JF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "JF011",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "JF013",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "BF050",
@@ -472,14 +488,14 @@
     {
       "id": "JF031",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "total": 6
     },
     {
       "id": "HF027",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "HF021A",
@@ -503,7 +519,7 @@
       "id": "MF020",
       "type": "XF100",
       "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "reason": "検索・並べ替えに使える物理項目がありません: MT020.DTKIJYUNWORK"
     },
     {
       "id": "MF021",
@@ -520,8 +536,8 @@
     {
       "id": "MF030",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "MF031",
@@ -532,14 +548,14 @@
     {
       "id": "MF027A",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 更新前設定 [AR/BR()]: not a function"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "MF027B",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 更新前設定 [AR/BR()]: not a function"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "MF035B",
@@ -550,8 +566,8 @@
     {
       "id": "KF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "KF011",
@@ -562,8 +578,8 @@
     {
       "id": "LF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "LF011",
@@ -574,8 +590,8 @@
     {
       "id": "LF020",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "LF021",
@@ -590,6 +606,11 @@
       "reason": "未対応の検索オプションです: IGNORE_IF_ZERO"
     }
   ],
+  "readSummary": {
+    "withRows": 57,
+    "empty": 20,
+    "blocked": 17
+  },
   "headerDetailSmoke": [
     {
       "id": "AF011",
@@ -619,7 +640,7 @@
           "id": "n1091",
           "table": "AT021",
           "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: cannot read property 'replace' of null"
         }
       ]
     },
@@ -645,18 +666,18 @@
       "id": "KF023",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "FF011",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n1620",
           "table": "FT100",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+          "status": "read-succeeded",
+          "total": 0
         }
       ]
     },
@@ -664,7 +685,7 @@
       "id": "HF012",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "HF013",
@@ -675,14 +696,14 @@
           "id": "n1756",
           "table": "HT011",
           "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
         }
       ]
     },
     {
       "id": "EF011",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n1854",
@@ -693,20 +714,20 @@
         {
           "id": "n1838",
           "table": "ET100",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+          "status": "read-succeeded",
+          "total": 0
         },
         {
           "id": "n1863",
           "table": "ET110",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+          "status": "read-succeeded",
+          "total": 0
         },
         {
           "id": "n1884",
           "table": "ET120",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+          "status": "read-succeeded",
+          "total": 0
         },
         {
           "id": "n1896",
@@ -729,19 +750,19 @@
     {
       "id": "DF011",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n2162",
           "table": "DT100",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+          "status": "read-succeeded",
+          "total": 0
         },
         {
           "id": "n2180",
           "table": "DT110",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
+          "status": "read-succeeded",
+          "total": 0
         },
         {
           "id": "n2193",
@@ -754,8 +775,21 @@
     {
       "id": "DF112",
       "type": "XF300",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールド設定 [AR/BR()]: not a function"
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n2284",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 4
+        },
+        {
+          "id": "n2305",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
     },
     {
       "id": "BF030",
@@ -784,26 +818,57 @@
     {
       "id": "JF012",
       "type": "XF300",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n2625",
+          "table": "JT020",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n2645",
+          "table": "JT030",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n2633",
+          "table": "JT040",
+          "status": "read-succeeded",
+          "total": 2
+        },
+        {
+          "id": "n2656",
+          "table": "FT100",
+          "status": "read-succeeded",
+          "total": 5
+        },
+        {
+          "id": "n2703",
+          "table": "ET100",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
     },
     {
       "id": "JF020",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "rows": 3
     },
     {
       "id": "JF030",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "rows": 3
     },
     {
       "id": "JF040",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "status": "read-succeeded",
+      "rows": 2
     },
     {
       "id": "BF051",
@@ -834,13 +899,13 @@
     {
       "id": "BF061",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n2861",
           "table": "JT030",
-          "status": "blocked",
-          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:Today"
+          "status": "read-succeeded",
+          "total": 0
         }
       ]
     },
@@ -848,13 +913,13 @@
       "id": "JF032",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 読込前のレコード設定 [BR/]: not a function"
     },
     {
       "id": "JF041",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "既に取消されているため、この処理を実行できません。"
     },
     {
       "id": "HF025",
@@ -865,7 +930,7 @@
           "id": "n3029",
           "table": "HT011",
           "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
         }
       ]
     },
@@ -873,19 +938,19 @@
       "id": "HF026",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "HF023",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
     },
     {
       "id": "DF121",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールド設定 [AR/BR()]: not a function"
+      "status": "read-succeeded",
+      "rows": 4
     },
     {
       "id": "MF022",

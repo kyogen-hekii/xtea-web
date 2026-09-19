@@ -1,25 +1,17 @@
 import { getQuickJS } from 'quickjs-emscripten';
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import {
-  primaryKey,
   type ModelDocument,
   type ModelFunction,
   type ModelTable,
   type RecordValues,
   type ModelScript,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 import { sessionApi } from './application-session';
+import { readTableOperator, type OperatorRequest } from './application-table-operator';
 
 const quickJS = await getQuickJS();
-type OperatorRequest = {
-  operation: string;
-  table: string;
-  keys: [string, string | number | null][];
-  values: RecordValues;
-  order: string;
-};
 
 /** Rules run in a separate JS heap with explicitly provided APIs, never in the Node global scope. */
 export function evaluateRules(
@@ -97,56 +89,7 @@ function executeScripts(
   const bridge = vm.newFunction('__table', (request) => {
     if (++operations > 1000) throw new Error('スクリプトのDB操作回数が上限を超えました。');
     const input = JSON.parse(vm.getString(request)) as OperatorRequest;
-    const target = document.tables.find((item) => item.id === input.table);
-    if (!target) throw new Error('テーブルがありません: ' + input.table);
-    const params: SQLInputValue[] = [];
-    const conditions = input.keys.map(([key, value]) => {
-      const field = target.fields.find((item) => item.id === key);
-      if (!field || field.virtual) throw new Error('物理項目がありません: ' + key);
-      if (value === null) return quote(field.id) + ' IS NULL';
-      params.push(field.type === 'CHAR' ? String(value).padEnd(field.size) : String(value));
-      return quote(field.id) + ' = ?';
-    });
-    const from = quote(physicalTable(db, document.id, target.id));
-    const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
-    let result: unknown;
-    if (input.operation.toLowerCase() === 'count')
-      result = Number(db.prepare('SELECT COUNT(*) AS n FROM ' + from + where).get(...params)!.n);
-    else if (input.operation.toLowerCase() === 'select') {
-      const order = input.order
-        ? input.order.split(';').map((id) => {
-            if (!target.fields.some((field) => field.id === id))
-              throw new Error('並べ替え項目がありません: ' + id);
-            return quote(id);
-          })
-        : primaryKey(target).map(quote);
-      const statement = db.prepare(
-        'SELECT * FROM ' +
-          from +
-          where +
-          (order.length ? ' ORDER BY ' + order.join(', ') : '') +
-          ' LIMIT 1001',
-      );
-      statement.setReadBigInts(true);
-      const rows = statement.all(...params);
-      if (rows.length > 1000)
-        throw new Error('TableOperatorの検索結果が1000件を超えています。条件を絞ってください。');
-      result = rows.map((row) =>
-        Object.fromEntries(
-          Object.entries(row).map(([key, value]) => [
-            key,
-            value === null
-              ? null
-              : value instanceof Uint8Array
-                ? Buffer.from(value).toString('base64')
-                : target.fields.find((field) => field.id === key)?.type === 'CHAR'
-                  ? String(value).trimEnd()
-                  : String(value),
-          ]),
-        ),
-      );
-    } else throw new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation);
-    return vm.newString(JSON.stringify(result));
+    return vm.newString(JSON.stringify(readTableOperator(db, document, input)));
   });
   vm.setProp(vm.global, '__table', bridge);
   bridge.dispose();
@@ -177,16 +120,25 @@ function executeScripts(
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     class TableOperator {
-      constructor(operation, table) { if (!table) throw new Error('SQL文字列のTableOperatorは未対応です。'); this.operation=operation; this.table=table; this.keys=[]; this.values={}; this.order=''; this.rows=null; this.index=-1; }
-      addKeyValue(key,value) { this.keys.push([key,value]); }
+      constructor(operation, table) { if (!table) throw new Error('SQL文字列のTableOperatorは未対応です。'); this.operation=operation; this.table=table; this.keys=[]; this.values={}; this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; }
+      addKeyValue(...args) {
+        if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
+        else if (args.length === 4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
+        else throw new Error('addKeyValueは2個または4個の引数で指定してください。');
+      }
       setValueOf(key,value) { this.values[key]=value; }
+      addValue(key,value) { this.setValueOf(key,value); }
       setOrderBy(value) { this.order=value; }
-      execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; return result.length; } return result; }
-      next() { if (!this.rows) this.execute(); return ++this.index < this.rows.length; }
-      previous() { return --this.index >= 0; }
+      setSelectFields(value) { this.fields=String(value); this.distinct=false; }
+      setDistinctFields(value) { this.fields=String(value); this.distinct=true; }
+      addWhere() { throw new Error('TableOperator.addWhereのSQL条件は未対応です。'); }
+      setSqlText() { throw new Error('TableOperator.setSqlTextのSQL文字列は未対応です。'); }
+      execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; this.index=-1; return result.length; } return result; }
+      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows) this.execute(); this.index=Math.min(this.index+1,this.rows.length); return this.index < this.rows.length; }
+      previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
-      getValueOf(key) { return this.rows?.[this.index]?.[key] ?? null; }
-      getRowCount() { if (!this.rows) this.execute(); return this.rows?.length ?? 0; }
+      getValueOf(key) { const row=this.rows?.[this.index]; if (!row) return null; if (!Object.hasOwn(row,key)) throw new Error('取得結果に項目がありません: '+key); return row[key]; }
+      getRowCount() { return this.rows?.length ?? 0; }
     }
     const instance = { functionID: ${JSON.stringify(fn?.id ?? '')}, parmMap: {},
       createTableOperator: (operation,table) => new TableOperator(operation,table),
