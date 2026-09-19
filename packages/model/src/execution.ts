@@ -50,6 +50,7 @@ export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' 
 };
 export type RecordControl = {
   editable: boolean;
+  selectable: boolean;
   enabled: boolean;
   warning: string;
   error: string;
@@ -75,6 +76,7 @@ export type ScriptDialog =
   | {
       kind: 'selection';
       functionId: string;
+      referenceId?: string;
       title: string;
       message: string;
       options: string[];
@@ -91,7 +93,8 @@ export const executionReplySchema = z
   .object({
     stepId: z.uuid(),
     cancel: z.boolean().default(false),
-    action: z.enum(['save', 'check', 'edit', 'copy', 'delete']).optional(),
+    action: z.enum(['save', 'check', 'edit', 'copy', 'delete', 'prompt', 'reference']).optional(),
+    source: z.string().max(256).optional(),
     choice: z.number().int().min(0).max(199).optional(),
     selection: z
       .object({ key: recordValuesSchema, revision: z.string().max(256) })

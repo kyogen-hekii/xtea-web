@@ -6,13 +6,14 @@ import type {
   ModelDocument,
   ModelFunction,
   RecordValues,
-  RecordDialog,
+  ExecutionReply,
   ScriptParameters,
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
+import { ReferencePicker } from './ReferencePicker';
 
 export function ScriptLauncher({
   id,
@@ -21,6 +22,11 @@ export function ScriptLauncher({
   definitionRevision,
   parameters = {},
   initialState,
+  autoStart = false,
+  embedded = false,
+  initialAction,
+  onFinished,
+  onClose,
 }: {
   id: string;
   fn: ModelFunction;
@@ -28,6 +34,11 @@ export function ScriptLauncher({
   definitionRevision: number;
   parameters?: RecordValues;
   initialState?: ExecutionState;
+  autoStart?: boolean;
+  embedded?: boolean;
+  initialAction?: 'copy';
+  onFinished?: (state: ExecutionState) => void;
+  onClose?: () => void;
 }) {
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
   const [busy, setBusy] = useState(false);
@@ -35,6 +46,8 @@ export function ScriptLauncher({
   const [values, setValues] = useState<ScriptParameters>({});
   const mounted = useRef(false);
   const current = useRef<ExecutionState | undefined>(initialState);
+  const started = useRef<Promise<ExecutionState> | undefined>(undefined);
+  const finished = useRef('');
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
     const response = await fetch(base + path, {
@@ -66,6 +79,10 @@ export function ScriptLauncher({
             next.pending?.dialog.fields.map((field) => [field.key, field.value]) ?? [],
           ),
     );
+    if (['completed', 'cancelled'].includes(next.status) && finished.current !== next.id) {
+      finished.current = next.id;
+      onFinished?.(next);
+    }
   }
   useEffect(() => {
     mounted.current = true;
@@ -76,6 +93,25 @@ export function ScriptLauncher({
         .catch((error) => {
           if (mounted.current) setError(errorMessage(error));
         });
+    else if (autoStart) {
+      started.current ??= request('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
+        requestId: crypto.randomUUID(),
+        definitionRevision,
+        parameters,
+      }).then(async (state) => {
+        current.current = state;
+        if (initialAction && state.pending?.dialog.kind === 'record')
+          return request('/runs/' + state.id + '/reply', 'POST', {
+            stepId: state.pending.stepId,
+            action: initialAction,
+            values: {},
+          });
+        return state;
+      });
+      void started.current.then(receive).catch((error) => {
+        if (mounted.current) setError(errorMessage(error));
+      });
+    }
     return () => {
       mounted.current = false;
       const run = current.current;
@@ -126,67 +162,106 @@ export function ScriptLauncher({
   const selectionTable =
     selectionFunction && document.tables.find((item) => item.id === selectionFunction.table);
   const running = state && ['running', 'waiting'].includes(state.status);
-  const reply = (cancel: boolean, choice?: number, action?: RecordDialog['actions'][number]) => {
+  const reply = (
+    cancel: boolean,
+    choice?: number,
+    action?: ExecutionReply['action'],
+    source?: string,
+  ) => {
     if (state && pending)
       void act('/runs/' + state.id + '/reply', 'POST', {
         stepId: pending.stepId,
         cancel,
         choice,
         action,
+        source,
         values,
+      });
+  };
+  const select = async (row: AppPage['records'][number]) => {
+    if (state && pending)
+      await act('/runs/' + state.id + '/reply', 'POST', {
+        stepId: pending.stepId,
+        cancel: false,
+        values: {},
+        selection: { key: row.key, revision: row.revision },
       });
   };
   return (
     <div className="function-runtime script-launcher">
-      <div className="section-heading">
-        <div>
-          <h2>{fn.name}</h2>
-          <p className="muted">
-            {fn.description || '処理を開始し、表示される案内に沿って入力してください。'}
-          </p>
-        </div>
-      </div>
-      {error && <Notice>{error}</Notice>}
-      {state?.error && <Notice>{state.error}</Notice>}
-      {!!state?.commits && <p className="muted">{state.commits}回の変更確定が完了しています。</p>}
-      {state?.status === 'completed' && (
-        <p className="success-notice" role="status">
-          {String(state.result?.RETURN_MESSAGE || '処理が完了しました。')}
-        </p>
+      {!embedded && (
+        <>
+          <div className="section-heading">
+            <div>
+              <h2>{fn.name}</h2>
+              <p className="muted">
+                {fn.description || '処理を開始し、表示される案内に沿って入力してください。'}
+              </p>
+            </div>
+          </div>
+          {error && <Notice>{error}</Notice>}
+          {state?.error && <Notice>{state.error}</Notice>}
+          {!!state?.commits && (
+            <p className="muted">{state.commits}回の変更確定が完了しています。</p>
+          )}
+          {state?.status === 'completed' && (
+            <p className="success-notice" role="status">
+              {String(state.result?.RETURN_MESSAGE || '処理が完了しました。')}
+            </p>
+          )}
+          {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}
+          {!!state?.logs.length && (
+            <div className="execution-log" role="log">
+              {state.logs.map((line, index) => (
+                <p key={index}>{line}</p>
+              ))}
+            </div>
+          )}
+          {!running && (
+            <button
+              className="button primary"
+              disabled={busy}
+              onClick={() =>
+                void act('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
+                  requestId: crypto.randomUUID(),
+                  definitionRevision,
+                  parameters,
+                })
+              }
+            >
+              {busy ? '実行しています…' : '処理を開始'}
+            </button>
+          )}
+          {running && (
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => void act('/runs/' + state.id, 'DELETE', {})}
+            >
+              処理を中止
+            </button>
+          )}
+        </>
       )}
-      {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}
-      {!!state?.logs.length && (
-        <div className="execution-log" role="log">
-          {state.logs.map((line, index) => (
-            <p key={index}>{line}</p>
-          ))}
-        </div>
+      {embedded && !pending && (error || state?.status === 'failed') && (
+        <Modal title={fn.name} onClose={onClose!}>
+          <Notice>{error || state?.error}</Notice>
+        </Modal>
       )}
-      {!running && (
-        <button
-          className="button primary"
-          disabled={busy}
-          onClick={() =>
-            void act('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
-              requestId: crypto.randomUUID(),
-              definitionRevision,
-              parameters,
-            })
-          }
-        >
-          {busy ? '実行しています…' : '処理を開始'}
-        </button>
+      {pending && selection?.referenceId && (
+        <ReferencePicker
+          key={pending.stepId}
+          title={selection.title}
+          loadPage={loadSelection}
+          onSelect={select}
+          onClose={() => {
+            if (!busy) reply(true);
+          }}
+          busy={busy}
+          error={error}
+        />
       )}
-      {running && (
-        <button
-          className="button secondary"
-          disabled={busy}
-          onClick={() => void act('/runs/' + state.id, 'DELETE', {})}
-        >
-          処理を中止
-        </button>
-      )}
-      {pending && selection && selectionFunction && selectionTable && (
+      {pending && selection && !selection.referenceId && selectionFunction && selectionTable && (
         <FunctionPrompt
           key={pending.stepId}
           id={id}
@@ -201,26 +276,25 @@ export function ScriptLauncher({
             if (!busy) reply(true);
           }}
           onReturn={() => undefined}
-          onSelect={async (row) => {
-            if (state)
-              await act('/runs/' + state.id + '/reply', 'POST', {
-                stepId: pending.stepId,
-                cancel: false,
-                values: {},
-                selection: { key: row.key, revision: row.revision },
-              });
-          }}
+          onSelect={select}
         />
       )}
       {pending && record && (
         <ExecutionRecord
           dialog={record}
+          title={
+            embedded
+              ? fn.name +
+                { DISPLAY: 'を照会', EDIT: 'を編集', ADD: 'を登録', COPY: 'を複写' }[record.mode]
+              : undefined
+          }
           document={document}
           values={values}
           busy={busy}
           error={error}
           onChange={setValues}
           onAction={(action) => reply(false, undefined, action)}
+          onSelect={(action, source) => reply(false, undefined, action, source)}
           onClose={() => {
             if (!busy) reply(true);
           }}

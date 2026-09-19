@@ -47,20 +47,20 @@ test('imported definitions use generic forms, reference selection, copying, conf
   await page
     .getByRole('row')
     .filter({ hasText: '複写した部門' })
-    .getByRole('button', { name: '編集', exact: true })
+    .getByRole('button', { name: '照会', exact: true })
     .click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '削除', exact: true }).click();
   await expect(page.getByRole('cell', { name: '複写した部門', exact: true })).toHaveCount(0);
+  const before = await (
+    await page.request.post(base + '/execute/AF012/record', { data: { CDBUMON: 'WEB' } })
+  ).json();
   await page
     .getByRole('row')
     .filter({ hasText: 'Web管理部' })
     .getByRole('button', { name: '編集', exact: true })
     .click();
   await page.getByLabel('部門名', { exact: true }).fill('保持する入力');
-  const before = await (
-    await page.request.post(base + '/execute/AF012/record', { data: { CDBUMON: 'WEB' } })
-  ).json();
   expect(
     (
       await page.request.put(base + '/execute/AF012/records', {
@@ -71,12 +71,11 @@ test('imported definitions use generic forms, reference selection, copying, conf
           values: { TXTEKIYO: '別の画面の変更' },
         },
       })
-    ).ok(),
-  ).toBe(true);
-  await page.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('別の画面');
+    ).status(),
+  ).toBe(409);
   await expect(page.getByLabel('部門名', { exact: true })).toHaveValue('保持する入力');
-  await page.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await page.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(page.getByRole('cell', { name: '保持する入力', exact: true })).toBeVisible();
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByLabel('機能名', { exact: true }).fill('変更した一覧');
   await page

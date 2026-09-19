@@ -15,6 +15,10 @@ import {
   primaryKey,
   autoNumberId,
   sourceField,
+  promptCall,
+  promptTarget,
+  promptParameters,
+  promptResult,
   detailKeyMapping,
   functionFixedWhere,
   type AppRecord,
@@ -486,19 +490,23 @@ export class RecordInvocation {
       if (!resolved) continue;
       const state = states[item.source.replace('.', '_')];
       const local = !resolved.reference && resolved.table.id === table.id;
-      controls[item.source] = {
-        editable:
-          this.mode !== 'DISPLAY' &&
-          item.visible &&
+      const interactive =
+        this.mode !== 'DISPLAY' &&
+        item.visible &&
+        !/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
+        !(local && this.mode === 'EDIT' && primaryKey(table).includes(resolved.field.id)) &&
+        !(
           local &&
-          !resolved.field.virtual &&
-          !/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
-          !(this.mode === 'EDIT' && primaryKey(table).includes(resolved.field.id)) &&
-          !(
-            (this.mode === 'ADD' || this.mode === 'COPY') &&
-            (autoNumberId(resolved.field) || this.supplied.has(item.source))
-          ) &&
-          (state?.editable ?? true),
+          (this.mode === 'ADD' || this.mode === 'COPY') &&
+          (autoNumberId(resolved.field) || this.supplied.has(item.source))
+        ) &&
+        (state?.editable ?? true);
+      controls[item.source] = {
+        editable: interactive && local && !resolved.field.virtual,
+        selectable:
+          interactive &&
+          (state?.enabled ?? true) &&
+          (item.options.includes('PROMPT_CALL(') || (local && !resolved.field.virtual)),
         enabled: state?.enabled ?? true,
         warning: state?.warning ?? '',
         error: state?.error ?? '',
@@ -556,15 +564,84 @@ export class RecordInvocation {
     Object.assign(this.scope, accepted);
   }
 
+  selection(action: 'prompt' | 'reference', source: string) {
+    const { document, fn, table } = this.ctx;
+    const field = fn.fields.find((field) => field.source === source && field.visible);
+    const control = this.dialog().controls[source];
+    if (!field || !control?.selectable || !control.enabled)
+      fail('この項目から候補を選択できません: ' + source);
+    if (action === 'prompt') {
+      const call = promptCall(field.options);
+      if (!call) fail('項目のプロンプト定義がありません: ' + source);
+      const target = promptTarget(document, call);
+      return {
+        functionId: target.fn.id,
+        title: target.fn.name,
+        parameters: promptParameters(call, (name) => this.scope[name]),
+      };
+    }
+    const reference = table.references.find((ref) =>
+      ref.fields.some((name) => (name.includes('.') ? name : table.id + '.' + name) === source),
+    );
+    if (!reference) fail('項目の参照定義がありません: ' + source);
+    return {
+      functionId: fn.id,
+      referenceId: reference.id,
+      title: document.tables.find((table) => table.id === reference.target)!.name + 'を選択',
+      parameters: {},
+    };
+  }
+
+  applySelection(action: 'prompt' | 'reference', source: string, returned: RecordValues) {
+    const { document, fn, table } = this.ctx;
+    const selection = this.selection(action, source);
+    let mapped: RecordValues;
+    if (action === 'prompt') {
+      const call = promptCall(fn.fields.find((field) => field.source === source)!.options)!;
+      mapped = promptResult(call, returned);
+    } else {
+      const ref = table.references.find((ref) => ref.id === selection.referenceId)!;
+      const target = document.tables.find((table) => table.id === ref.target)!;
+      const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
+      mapped = Object.fromEntries(
+        ref.fields.map((name, index) => [
+          name.includes('.') ? name : table.id + '.' + name,
+          returned[keys[index]!] ?? null,
+        ]),
+      );
+      for (const field of target.fields)
+        mapped[(ref.alias || ref.target) + '.' + field.id] = returned[field.id] ?? null;
+    }
+    const offered = this.dialog();
+    for (const [name, value] of Object.entries(mapped)) {
+      const resolved = sourceField(document, table, name);
+      if (!resolved) fail('受け取る項目がありません: ' + name);
+      if (!resolved.reference && value !== this.scope[name]) {
+        if (this.mode === 'EDIT' && primaryKey(table).includes(resolved.field.id))
+          fail('変更できないキー項目です: ' + name);
+        // Returned values are server-observed. Hidden local fields can be explicit exchange
+        // destinations, while visible disabled fields retain their protection.
+        const control = offered.controls[name];
+        if (
+          control &&
+          (!control.enabled ||
+            (!control.editable && fn.fields.find((f) => f.source === name)!.visible))
+        )
+          fail('変更できない項目です: ' + name);
+      }
+    }
+    Object.assign(this.scope, mapped);
+  }
+
   transition(action: 'edit' | 'copy') {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'copy') {
       this.supplied.clear();
+      this.rules.resetEditable(this.scope);
       for (const field of table.fields)
-        if (primaryKey(table).includes(field.id) || autoNumberId(field))
-          this.scope[table.id + '.' + field.id] = null;
+        if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
     }
     this.initializeInput();
     this.rules.clearErrors(this.scope);

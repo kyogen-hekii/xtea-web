@@ -31,8 +31,8 @@
 
 ## 次の接続と残件
 
-通常の一覧から開く既存RecordFormは別HTTP要求による従来経路のままで、この実行環境へまだ統合していない。今回のブラウザー入口はXF000から呼ぶ単票。直接起動したXF200は再読み込みからも表示できる。
+既存RecordFormの別HTTP要求による読取/保存を削除し、保持する単票へ統合した。通常一覧・見出し明細からの単票入口も同じ基盤へ接続した。[通常フォームと候補選択](record-prompt-runtime.md)を参照。
 
-通常フォームの入口、PROMPT_CALL/参照選択、単票ルール自身のcallFunction・InputDialog・明示commit/rollback、XF100/110/300/310の画面全体、全予約引数・機能ボタン・連続追加・登録後機能を共通実行へ接続する必要がある。DISABLED_BUTTON_LIST/TAB_LIST、FOCUS_TAB、RETURN_TO、キー付きADD、ContinueAdd、FunctionAfterInsertはこの経路で明示的に未対応とする。
+単票ルール自身のcallFunction・InputDialog・明示commit/rollback、XF100/110/300/310の画面全体、全予約引数・機能ボタン・連続追加・登録後機能を共通実行へ接続する必要がある。DISABLED_BUTTON_LIST/TAB_LIST、FOCUS_TAB、RETURN_TO、キー付きADD、ContinueAdd、FunctionAfterInsertはこの経路で明示的に未対応とする。
 
 原版PROMPT_LISTの参照値初期化除外、全型/色変換、画面イベントの全順序も未完了。動的候補APIでは公開固定ソースの旧値保持/候補解除を採用しており、配布版の既知の差を全互換として扱わない。G01/G02の全条件を合格にはしない。

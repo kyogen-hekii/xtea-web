@@ -213,6 +213,7 @@ test('direct record calls support add, inspect, copy and delete with mode guards
   record(state);
   state = await f.reply(state, 'copy');
   expect(record(state).mode).toBe('COPY');
+  expect(record(state).values['Modes_Rows.ID']).toBe('B');
   state = await f.reply(state, 'save', { 'Modes_Rows.ID': 'C' });
   expect(state.status, state.error).toBe('completed');
   expect(state.result?.RETURN_CODE).toBe('10');

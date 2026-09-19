@@ -1,25 +1,29 @@
 import type { ModelDocument, RecordDialog, RecordValues, ScriptParameters } from '@xtea/model';
-import { sourceField } from '@xtea/model';
+import { sourceField, autoNumberId } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { ChoiceSelect } from './FieldChoices';
 
 export function ExecutionRecord({
   dialog,
+  title,
   document,
   values,
   busy,
   error,
   onChange,
   onAction,
+  onSelect,
   onClose,
 }: {
   dialog: RecordDialog;
+  title?: string;
   document: ModelDocument;
   values: ScriptParameters;
   busy: boolean;
   error: string;
   onChange: (values: RecordValues) => void;
   onAction: (action: RecordDialog['actions'][number]) => void;
+  onSelect: (action: 'prompt' | 'reference', source: string) => void;
   onClose: () => void;
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
@@ -33,7 +37,7 @@ export function ExecutionRecord({
     save: '保存する',
   };
   return (
-    <Modal title={dialog.title} onClose={onClose} busy={busy}>
+    <Modal title={title ?? dialog.title} onClose={onClose} busy={busy}>
       {dialog.message &&
         (dialog.messageKind === 'success' ? (
           <p className="success-notice" role="status">
@@ -58,6 +62,16 @@ export function ExecutionRecord({
                 return <Notice key={item.source}>項目がありません: {item.source}</Notice>;
               const field = resolved.field,
                 control = dialog.controls[item.source];
+              const auto = ['ADD', 'COPY'].includes(dialog.mode) && !!autoNumberId(field);
+              const reference =
+                !resolved.reference &&
+                table.references.some((ref) =>
+                  ref.fields.some(
+                    (source) =>
+                      (source.includes('.') ? source : table.id + '.' + source) === item.source,
+                  ),
+                );
+              const prompt = item.options.includes('PROMPT_CALL(');
               const value = Object.hasOwn(draft, item.source)
                 ? draft[item.source]
                 : dialog.values[item.source];
@@ -67,42 +81,72 @@ export function ExecutionRecord({
                 disabled: !control?.editable || !control.enabled,
                 'aria-invalid': !!control?.error,
                 style: { color: control?.color },
+                required: !field.nullable && !!control?.editable && control.enabled,
               };
               return (
                 <label key={item.source}>
                   {item.caption || field.name}
-                  {dialog.choices[item.source] ? (
-                    <ChoiceSelect
-                      {...props}
-                      choices={dialog.choices[item.source]!}
-                      value={value}
-                      onChange={change}
-                    />
-                  ) : ['CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type) ||
-                    (field.type === 'VARCHAR' && field.size > 150) ? (
-                    <textarea
-                      {...props}
-                      value={value ?? ''}
-                      rows={3}
-                      onChange={(event) =>
-                        change(event.target.value || (field.nullable ? null : ''))
-                      }
-                    />
-                  ) : (
-                    <input
-                      {...props}
-                      type={field.type === 'DATE' ? 'date' : 'text'}
-                      value={value ?? ''}
-                      inputMode={
-                        ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(field.type)
-                          ? 'decimal'
-                          : undefined
-                      }
-                      onChange={(event) =>
-                        change(event.target.value || (field.nullable ? null : ''))
-                      }
-                    />
-                  )}
+                  {auto && <span className="muted"> 保存時に採番</span>}
+                  <div className="reference-input">
+                    {dialog.choices[item.source] ? (
+                      <ChoiceSelect
+                        {...props}
+                        choices={dialog.choices[item.source]!}
+                        value={value}
+                        onChange={change}
+                      />
+                    ) : ['CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type) ||
+                      (field.type === 'VARCHAR' && field.size > 150) ? (
+                      <textarea
+                        {...props}
+                        placeholder={auto ? '保存時に採番' : undefined}
+                        value={value ?? ''}
+                        rows={3}
+                        onChange={(event) =>
+                          change(event.target.value || (field.nullable ? null : ''))
+                        }
+                      />
+                    ) : (
+                      <input
+                        {...props}
+                        placeholder={auto ? '保存時に採番' : undefined}
+                        type={field.type === 'DATE' ? 'date' : 'text'}
+                        value={value ?? ''}
+                        inputMode={
+                          ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(
+                            field.type,
+                          )
+                            ? 'decimal'
+                            : undefined
+                        }
+                        onChange={(event) =>
+                          change(event.target.value || (field.nullable ? null : ''))
+                        }
+                      />
+                    )}
+                    {prompt ? (
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        aria-label={(item.caption || field.name) + 'を検索して選択'}
+                        disabled={busy || !control?.selectable}
+                        onClick={() => onSelect('prompt', item.source)}
+                      >
+                        検索して選択
+                      </button>
+                    ) : (
+                      reference && (
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          disabled={busy || props.disabled}
+                          onClick={() => onSelect('reference', item.source)}
+                        >
+                          選択
+                        </button>
+                      )
+                    )}
+                  </div>
                   {control?.warning && <small className="field-warning">{control.warning}</small>}
                   {control?.error && <small className="field-error">{control.error}</small>}
                 </label>

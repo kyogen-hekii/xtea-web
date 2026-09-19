@@ -1,0 +1,363 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "ProjectNotes",
+      "kind": "runtime",
+      "name": "候補を選んで作業を登録",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "ProjectNotes_PROJECT",
+          "name": "プロジェクト",
+          "code": "ProjectNotes_PROJECT",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "TENANT",
+              "name": "年度",
+              "type": "INTEGER",
+              "size": 4,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "CODE",
+              "name": "コード",
+              "type": "CHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TITLE",
+              "name": "プロジェクト名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["TENANT", "CODE"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "ProjectNotes_TASK",
+          "name": "作業",
+          "code": "ProjectNotes_TASK",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "YEAR",
+              "name": "所属年度",
+              "type": "INTEGER",
+              "size": 4,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "OWNER",
+              "name": "所属コード",
+              "type": "CHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "SEQ",
+              "name": "作業番号",
+              "type": "INTEGER",
+              "size": 6,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "LABEL",
+              "name": "作業名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "COST",
+              "name": "費用",
+              "type": "DECIMAL",
+              "size": 20,
+              "scale": 2,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TRACE",
+              "name": "今回の検査回数",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": true,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["YEAR", "OWNER", "SEQ"]
+            }
+          ],
+          "references": [
+            {
+              "id": "owner",
+              "target": "ProjectNotes_PROJECT",
+              "alias": "project",
+              "fields": ["YEAR", "OWNER"],
+              "targetFields": ["TENANT", "CODE"],
+              "displayFields": ["TITLE"],
+              "enforce": true,
+              "attributes": {}
+            }
+          ],
+          "scripts": [
+            {
+              "id": "count",
+              "name": "検査回数",
+              "event": "BC;BU",
+              "phase": "BR()",
+              "attributes": {},
+              "text": "var n=(instance.getVariant('n')||0)+1;instance.setVariant('n',n);ProjectNotes_TASK_TRACE.value=String(n);"
+            }
+          ],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "PrepareProjects",
+          "name": "サンプルを準備",
+          "type": "XF000",
+          "group": "",
+          "table": "ProjectNotes_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "初回に一度実行すると、選択候補を2件作ります。繰り返し実行しても候補は重複しません。",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "prepare",
+              "name": "候補の準備",
+              "event": "execute",
+              "phase": "",
+              "attributes": {},
+              "text": "\n for(var code of ['A','B']) {\n  var found=instance.createTableOperator('Select','ProjectNotes_PROJECT');found.addKeyValue('TENANT','2026');found.addKeyValue('CODE',code);\n  if(!found.next()) {\n   var row=instance.createTableOperator('Insert','ProjectNotes_PROJECT');row.addValue('TENANT','2026');row.addValue('CODE',code);row.addValue('TITLE',code+'計画');row.execute();\n  }\n }\n instance.commit();instance.returnMap.put('RETURN_MESSAGE','準備しました。左側の「作業編集」から新規登録を試せます。');\n"
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "ProjectNotes_TASK_EDIT",
+          "name": "作業編集",
+          "type": "XF200",
+          "group": "",
+          "table": "ProjectNotes_TASK",
+          "headerKeys": [],
+          "details": [],
+          "description": "年度2026・任意の作業番号を入力し、所属コードか関連名の「検索して選択」でプロジェクトを選びます。",
+          "columns": [],
+          "fields": [
+            {
+              "source": "ProjectNotes_TASK.YEAR",
+              "caption": "所属年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_TASK.OWNER",
+              "caption": "所属コード",
+              "options": "PROMPT_CALL(ProjectNotes_SELECT),PROMPT_CALL_TO_PUT(ProjectNotes_TASK.YEAR),PROMPT_CALL_TO_PUT_TO(ProjectNotes_PROJECT.TENANT),PROMPT_CALL_TO_GET(ProjectNotes_PROJECT.TENANT;ProjectNotes_PROJECT.CODE;ProjectNotes_PROJECT.TITLE;ProjectNotes_PROJECT.TITLE),PROMPT_CALL_TO_GET_TO(ProjectNotes_TASK.YEAR;ProjectNotes_TASK.OWNER;ProjectNotes_TASK.LABEL;project.TITLE)",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_TASK.SEQ",
+              "caption": "作業番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_TASK.LABEL",
+              "caption": "作業名",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_TASK.COST",
+              "caption": "費用",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "project.TITLE",
+              "caption": "関連名",
+              "options": "PROMPT_CALL(ProjectNotes_SELECT),PROMPT_CALL_TO_PUT(ProjectNotes_TASK.YEAR),PROMPT_CALL_TO_PUT_TO(ProjectNotes_PROJECT.TENANT),PROMPT_CALL_TO_GET(ProjectNotes_PROJECT.TENANT;ProjectNotes_PROJECT.CODE;ProjectNotes_PROJECT.TITLE;ProjectNotes_PROJECT.TITLE),PROMPT_CALL_TO_GET_TO(ProjectNotes_TASK.YEAR;ProjectNotes_TASK.OWNER;ProjectNotes_TASK.LABEL;project.TITLE)",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_TASK.TRACE",
+              "caption": "今回の検査回数",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "ProjectNotes_PROJECT_EDIT",
+          "name": "プロジェクト編集",
+          "type": "XF200",
+          "group": "",
+          "table": "ProjectNotes_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "ProjectNotes_PROJECT.TENANT",
+              "caption": "年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_PROJECT.CODE",
+              "caption": "コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_PROJECT.TITLE",
+              "caption": "プロジェクト名",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "ProjectNotes_SELECT",
+          "name": "プロジェクトの選択",
+          "type": "XF100",
+          "group": "",
+          "table": "ProjectNotes_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "ProjectNotes_PROJECT.TENANT",
+              "caption": "年度",
+              "options": "",
+              "visible": false
+            },
+            {
+              "source": "ProjectNotes_PROJECT.CODE",
+              "caption": "コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_PROJECT.TITLE",
+              "caption": "プロジェクト名",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [
+            {
+              "source": "ProjectNotes_PROJECT.TENANT",
+              "caption": "対象年度",
+              "options": "NON_EDITABLE",
+              "visible": true
+            },
+            {
+              "source": "ProjectNotes_PROJECT.TITLE",
+              "caption": "候補名",
+              "options": "SCAN",
+              "visible": true
+            }
+          ],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "ParmType": "COLUMNS",
+            "FixedWhere": "CODE <> 'EXCLUDE'",
+            "OrderBy": "CODE"
+          }
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "main",
+          "name": "メニュー",
+          "functions": ["PrepareProjects", "ProjectNotes_TASK_EDIT", "ProjectNotes_PROJECT_EDIT"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

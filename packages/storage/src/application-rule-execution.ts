@@ -219,6 +219,13 @@ export class RuleExecution {
     }
   }
 
+  resetEditable(scope: RecordValues) {
+    this.deadline = Date.now() + 750;
+    this.eval(
+      `for (const field of Object.values(__scopes[${this.id(scope)}] ?? {})) field.setEditable(true);`,
+    ).dispose();
+  }
+
   clearErrors(scope: RecordValues) {
     this.deadline = Date.now() + 750;
     this.eval(

@@ -13,7 +13,7 @@ import {
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
-import { RecordForm } from './ApplicationRunner';
+import { RecordForm } from './RecordForm';
 import { AggregateEditor } from './AggregateEditor';
 import { MetadataFilters } from './MetadataFilters';
 

@@ -1,26 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  primaryKey,
-  autoNumberId,
   fieldChoiceLabel,
   sourceField,
-  applyFormPrompt,
   type AppPage,
-  type AppRecord,
   type ModelDocument,
   type ModelFunction,
-  type ModelTable,
-  type ModelReference,
   type RecordValues,
   type ExecutionState,
 } from '@xtea/model';
-import { api, ApiError, errorMessage, readResponse } from './api';
-import { Icon, Loading, Modal, Notice } from './components';
+import { api, errorMessage, readResponse } from './api';
+import { Icon, Loading, Notice } from './components';
 import { HeaderDetailRunner } from './HeaderDetailRunner';
 import { MetadataFilters } from './MetadataFilters';
-import { PromptButton } from './FunctionPrompt';
 import { ScriptLauncher } from './ScriptLauncher';
-import { ChoiceSelect, useFieldChoices } from './FieldChoices';
+import { RecordForm } from './RecordForm';
 
 export function ApplicationRunner({
   id,
@@ -252,6 +245,7 @@ function FunctionRunner({
         fn: ModelFunction;
         key?: RecordValues;
         copy?: boolean;
+        inspect?: boolean;
       }
     | undefined
   >(fn.type === 'XF200' && initialKey ? { fn, key: initialKey } : undefined);
@@ -259,7 +253,7 @@ function FunctionRunner({
   const table = document.tables.find((item) => item.id === fn.table);
   const supported = ['XF100', 'XF200'].includes(fn.type);
   useEffect(() => {
-    if (!supported) return;
+    if (!supported || editing) return;
     let live = true;
     setError('');
     setPage(undefined);
@@ -287,7 +281,7 @@ function FunctionRunner({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, supported, search, offset, sort, direction, refresh, filterValues]);
+  }, [id, fn.id, supported, search, offset, sort, direction, refresh, filterValues, editing]);
   if (!supported)
     return (
       <div className="empty-state">
@@ -436,6 +430,14 @@ function FunctionRunner({
                           <>
                             <button
                               className="text-button"
+                              onClick={() =>
+                                setEditing({ fn: form, key: record.key, inspect: true })
+                              }
+                            >
+                              照会
+                            </button>
+                            <button
+                              className="text-button"
                               onClick={() => setEditing({ fn: form, key: record.key })}
                             >
                               編集
@@ -486,6 +488,7 @@ function FunctionRunner({
           definitionRevision={definitionRevision}
           recordKey={editing.key}
           copy={editing.copy}
+          inspect={editing.inspect}
           onClose={() => setEditing(undefined)}
           onSaved={() => {
             setEditing(undefined);
@@ -495,387 +498,5 @@ function FunctionRunner({
         />
       )}
     </div>
-  );
-}
-export function RecordForm({
-  id,
-  document,
-  fn,
-  definitionRevision,
-  recordKey,
-  copy,
-  initialValues,
-  onClose,
-  onSaved,
-}: {
-  id: string;
-  document: ModelDocument;
-  fn: ModelFunction;
-  definitionRevision: number;
-  recordKey?: RecordValues;
-  copy?: boolean;
-  initialValues?: RecordValues;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const table = document.tables.find((item) => item.id === fn.table)!;
-  const [record, setRecord] = useState<AppRecord>();
-  const [values, setValues] = useState<RecordValues>(initialValues ?? {});
-  const [error, setError] = useState('');
-  const [fields, setFields] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [picker, setPicker] = useState<ModelReference>();
-  const choices = useFieldChoices(id, fn.id);
-  const route = api.api.projects[':id'].execute[':functionId'];
-  const param = { id, functionId: fn.id };
-  useEffect(() => {
-    if (!recordKey) return;
-    let live = true;
-    void route.record
-      .$post({ param, json: recordKey })
-      .then(readResponse)
-      .then((record) => {
-        if (!live) return;
-        setRecord(record);
-        setValues(
-          Object.fromEntries(
-            table.fields.map((field) => [
-              field.id,
-              copy && primaryKey(table).includes(field.id)
-                ? ''
-                : (record.values[table.id + '.' + field.id] ?? null),
-            ]),
-          ),
-        );
-      })
-      .catch((error) => {
-        if (live) setError(errorMessage(error));
-      });
-    return () => {
-      live = false;
-    };
-  }, [id, fn.id]);
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    await write(false);
-  }
-  async function write(remove: boolean) {
-    if (remove && !window.confirm('このレコードを削除しますか？')) return;
-    setBusy(true);
-    setError('');
-    setFields({});
-    try {
-      const json = {
-        definitionRevision,
-        values: Object.fromEntries(
-          Object.entries(values).filter(([key]) => table.fields.some((field) => field.id === key)),
-        ),
-        ...(record && !copy ? { key: record.key, revision: record.revision } : {}),
-      };
-      await readResponse(
-        await (remove
-          ? route.records.$delete({ param, json })
-          : record && !copy
-            ? route.records.$put({ param, json })
-            : route.records.$post({ param, json })),
-      );
-      onSaved();
-    } catch (error) {
-      setError(errorMessage(error));
-      if (error instanceof ApiError) setFields(error.fields);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal
-      title={fn.name + (copy ? 'を複写' : recordKey ? 'を編集' : 'を登録')}
-      busy={busy}
-      onClose={onClose}
-    >
-      {error && <Notice>{error}</Notice>}
-      {choices.error && <Notice>{choices.error}</Notice>}
-      {(recordKey && !record) || !choices.value ? (
-        !error && !choices.error ? (
-          <Loading />
-        ) : null
-      ) : (
-        <form
-          onSubmit={(event) => {
-            void save(event);
-          }}
-        >
-          <fieldset disabled={busy} className="form-fields">
-            {fn.fields
-              .filter((item) => item.visible)
-              .map((item, index) => {
-                const resolved = sourceField(document, table, item.source);
-                if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
-                const field = resolved.field;
-                const local =
-                  resolved.table.id === table.id && item.source.startsWith(table.id + '.');
-                const disabled =
-                  ((!record || copy) && !!autoNumberId(field)) ||
-                  !local ||
-                  field.virtual ||
-                  /(?:^|,)NO_EDIT(?:,|$)/.test(item.options) ||
-                  (!!record && !copy && primaryKey(table).includes(field.id));
-                const reference = table.references.find(
-                  (ref) => ref.fields.includes(field.id) || ref.fields.includes(item.source),
-                );
-                return (
-                  <label key={index}>
-                    {item.caption || field.name}
-                    {!field.nullable && local && !disabled && (
-                      <span className="required">必須</span>
-                    )}
-                    {local && (!record || copy) && autoNumberId(field) && (
-                      <span className="muted"> 保存時に採番</span>
-                    )}
-                    <div className="reference-input">
-                      {choices.value?.header[item.source] ? (
-                        <ChoiceSelect
-                          choices={choices.value.header[item.source]!}
-                          aria-label={item.caption || field.name}
-                          value={
-                            local
-                              ? values[field.id]
-                              : (values[item.source] ?? record?.values[item.source])
-                          }
-                          disabled={disabled}
-                          required={!field.nullable && local && !disabled}
-                          onChange={(value) => setValues({ ...values, [field.id]: value })}
-                        />
-                      ) : field.type === 'LONG VARCHAR' ||
-                        (field.type === 'VARCHAR' && field.size > 150) ? (
-                        <textarea
-                          placeholder={
-                            (!record || copy) && autoNumberId(field) ? '保存時に採番' : undefined
-                          }
-                          aria-label={item.caption || field.name}
-                          rows={3}
-                          value={
-                            (local
-                              ? values[field.id]
-                              : (values[item.source] ?? record?.values[item.source])) ?? ''
-                          }
-                          disabled={disabled}
-                          required={!field.nullable && local && !disabled}
-                          maxLength={field.size || undefined}
-                          onChange={(event) =>
-                            setValues({
-                              ...values,
-                              [field.id]: event.target.value || (field.nullable ? null : ''),
-                            })
-                          }
-                          aria-invalid={!!fields[field.id]}
-                        />
-                      ) : (
-                        <input
-                          placeholder={
-                            (!record || copy) && autoNumberId(field) ? '保存時に採番' : undefined
-                          }
-                          aria-label={item.caption || field.name}
-                          type={field.type === 'DATE' ? 'date' : 'text'}
-                          value={
-                            (local
-                              ? values[field.id]
-                              : (values[item.source] ?? record?.values[item.source])) ?? ''
-                          }
-                          disabled={disabled}
-                          required={!field.nullable && local && !disabled}
-                          maxLength={
-                            field.size > 0 && ['CHAR', 'VARCHAR'].includes(field.type)
-                              ? field.size
-                              : undefined
-                          }
-                          inputMode={
-                            ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(
-                              field.type,
-                            )
-                              ? 'decimal'
-                              : undefined
-                          }
-                          onChange={(event) =>
-                            setValues({
-                              ...values,
-                              [field.id]: event.target.value || (field.nullable ? null : ''),
-                            })
-                          }
-                          aria-invalid={!!fields[field.id]}
-                        />
-                      )}
-                      <PromptButton
-                        id={id}
-                        document={document}
-                        options={item.options}
-                        caption={item.caption || field.name}
-                        disabled={
-                          busy || /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)
-                        }
-                        read={(source) => {
-                          const resolved = sourceField(document, table, source);
-                          return resolved && !resolved.reference
-                            ? (values[resolved.field.id] ?? '')
-                            : (values[source] ?? record?.values[source]);
-                        }}
-                        onApply={(mapped) =>
-                          setValues(
-                            applyFormPrompt(
-                              document,
-                              table,
-                              values,
-                              mapped,
-                              record && !copy ? primaryKey(table) : [],
-                            ),
-                          )
-                        }
-                      />
-                      {reference && !disabled && !item.options.includes('PROMPT_CALL(') && (
-                        <button
-                          type="button"
-                          className="button secondary small"
-                          onClick={() => setPicker(reference)}
-                        >
-                          選択
-                        </button>
-                      )}
-                    </div>
-                    {fields[field.id] && <small className="field-error">{fields[field.id]}</small>}
-                  </label>
-                );
-              })}
-          </fieldset>
-          <div className="modal-actions">
-            {record && !copy && (
-              <button
-                className="text-button danger"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  void write(true);
-                }}
-              >
-                削除
-              </button>
-            )}
-            <button className="button secondary" type="button" disabled={busy} onClick={onClose}>
-              キャンセル
-            </button>
-            <button className="button primary" disabled={busy}>
-              {busy ? '保存しています…' : '保存する'}
-            </button>
-          </div>
-        </form>
-      )}
-      {picker && (
-        <ReferencePicker
-          id={id}
-          functionId={fn.id}
-          reference={picker}
-          onClose={() => setPicker(undefined)}
-          onSelect={(selected, target) => {
-            const keys = picker.targetFields.length ? picker.targetFields : primaryKey(target);
-            setValues({
-              ...values,
-              ...Object.fromEntries(
-                picker.fields.map((field, index) => [
-                  field.includes('.') ? field.slice(field.indexOf('.') + 1) : field,
-                  selected.values[keys[index]!] ?? null,
-                ]),
-              ),
-            });
-            setPicker(undefined);
-          }}
-        />
-      )}
-    </Modal>
-  );
-}
-function ReferencePicker({
-  id,
-  functionId,
-  reference,
-  onClose,
-  onSelect,
-}: {
-  id: string;
-  functionId: string;
-  reference: ModelReference;
-  onClose: () => void;
-  onSelect: (record: AppRecord, table: ModelTable) => void;
-}) {
-  const [data, setData] = useState<{ table: ModelTable; records: AppRecord[]; total: number }>();
-  const [search, setSearch] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let live = true;
-    void api.api.projects[':id'].execute[':functionId'].references[':referenceId']
-      .$get({
-        param: { id, functionId, referenceId: reference.id },
-        query: { search, offset: String(offset) },
-      })
-      .then(readResponse)
-      .then((result) => {
-        if (live) setData(result);
-      })
-      .catch((error) => {
-        if (live) setError(errorMessage(error));
-      });
-    return () => {
-      live = false;
-    };
-  }, [id, functionId, reference.id, search, offset]);
-  return (
-    <Modal title={(data?.table.name ?? reference.target) + 'を選択'} onClose={onClose}>
-      <input
-        aria-label="参照先を検索"
-        placeholder="検索…"
-        value={search}
-        onChange={(event) => {
-          setSearch(event.target.value);
-          setOffset(0);
-        }}
-      />
-      {error && <Notice>{error}</Notice>}
-      {data ? (
-        <>
-          <div className="reference-results">
-            {data.records.map((record) => (
-              <button
-                className="reference-option"
-                key={JSON.stringify(record.key)}
-                onClick={() => onSelect(record, data.table)}
-              >
-                {Object.values(record.values)
-                  .filter((value) => value !== null)
-                  .slice(0, 5)
-                  .join(' / ')}
-              </button>
-            ))}
-          </div>
-          <div className="pagination">
-            <span>{data.total}件</span>
-            <button
-              className="button secondary small"
-              disabled={!offset}
-              onClick={() => setOffset(offset - 50)}
-            >
-              前へ
-            </button>
-            <button
-              className="button secondary small"
-              disabled={offset + 50 >= data.total}
-              onClick={() => setOffset(offset + 50)}
-            >
-              次へ
-            </button>
-          </div>
-        </>
-      ) : (
-        <Loading />
-      )}
-    </Modal>
   );
 }

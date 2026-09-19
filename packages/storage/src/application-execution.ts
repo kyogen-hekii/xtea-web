@@ -20,7 +20,7 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
-import { applicationList, RecordInvocation } from './application-runtime';
+import { applicationList, referenceOptions, RecordInvocation } from './application-runtime';
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 
@@ -65,10 +65,21 @@ export class ScriptExecution {
     this.offered.clear();
     this.db.exec('SAVEPOINT xtea_selection');
     try {
-      const page = applicationList(this.db, pending.dialog.functionId, {
-        ...query,
-        parameters: JSON.stringify(pending.dialog.parameters),
-      });
+      const page = pending.dialog.referenceId
+        ? {
+            ...referenceOptions(
+              this.db,
+              pending.dialog.functionId,
+              pending.dialog.referenceId,
+              query.search ?? '',
+              Number(query.offset ?? 0),
+            ),
+            limit: 50,
+          }
+        : applicationList(this.db, pending.dialog.functionId, {
+            ...query,
+            parameters: JSON.stringify(pending.dialog.parameters),
+          });
       this.db.exec('RELEASE xtea_selection');
       if (changes() !== before) this.dirty = true;
       // Return only a server-observed row from the latest page, never client-supplied values.
@@ -126,7 +137,9 @@ export class ScriptExecution {
     const values: ScriptParameters = {};
     if (!input.cancel) {
       if (dialog.kind === 'record') {
-        if (!dialog.actions.includes(input.action ?? 'save'))
+        if (input.action === 'prompt' || input.action === 'reference')
+          this.recordFrame!.selection(input.action, input.source ?? '');
+        else if (!dialog.actions.includes(input.action ?? 'save'))
           throw new StorageError('この単票では実行できない操作です。', 422);
         this.recordFrame!.accept(input.values);
         Object.assign(values, input.values);
@@ -135,12 +148,15 @@ export class ScriptExecution {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
           throw new StorageError('候補を再検索して行を選び直してください。', 409);
-        const { fn, table } = promptTarget(this.document, {
-          functionId: dialog.functionId,
-          put: [],
-          get: [],
-        });
-        Object.assign(values, selectionReturn(fn, table, row));
+        if (dialog.referenceId) Object.assign(values, row.values);
+        else {
+          const { fn, table } = promptTarget(this.document, {
+            functionId: dialog.functionId,
+            put: [],
+            get: [],
+          });
+          Object.assign(values, selectionReturn(fn, table, row, dialog.parameters));
+        }
       }
       if (
         dialog.kind === 'option' &&
@@ -250,6 +266,7 @@ export class ScriptExecution {
   private async record(functionId: string, parameters: ScriptParameters) {
     const frame = new RecordInvocation(this.db, functionId, parameters);
     const checkpoint = structuredClone(this.session);
+    const wasDirty = this.dirty;
     const boundary = 'record_' + randomUUID().replaceAll('-', '');
     this.db.exec('SAVEPOINT ' + boundary);
     this.recordFrame = frame;
@@ -264,15 +281,44 @@ export class ScriptExecution {
           this.db.exec('ROLLBACK TO ' + boundary + '; RELEASE ' + boundary);
           recoverNumbering(this.db);
           Object.assign(this.session, checkpoint);
+          this.dirty = wasDirty;
           return { parameters, returnMap: frame.cancelled() };
         }
         const action = reply.action ?? 'save';
         const attempt = 'record_attempt_' + randomUUID().replaceAll('-', '');
         const session = structuredClone(this.session);
+        const attemptDirty = this.dirty;
         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
         this.db.exec('SAVEPOINT ' + attempt);
         let released = false;
         try {
+          if (action === 'prompt' || action === 'reference') {
+            const source = reply.source ?? '';
+            const selection = await this.dialog({
+              kind: 'selection',
+              ...frame.selection(action, source),
+              message: '',
+              options: [],
+              fields: [],
+            });
+            this.guard();
+            if (selection.cancel) {
+              this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
+              recoverNumbering(this.db);
+              Object.assign(this.session, session);
+              this.dirty = attemptDirty;
+            } else {
+              frame.applySelection(
+                action,
+                source,
+                selection.values as Record<string, string | null>,
+              );
+              this.db.exec('RELEASE ' + attempt);
+            }
+            message = '';
+            checked = false;
+            continue;
+          }
           if (action === 'edit' || action === 'copy') {
             frame.transition(action);
             this.db.exec('RELEASE ' + attempt);
@@ -298,6 +344,7 @@ export class ScriptExecution {
           this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
           recoverNumbering(this.db);
           Object.assign(this.session, session);
+          this.dirty = attemptDirty;
           if (
             !(error instanceof StorageError) ||
             error.status !== 422 ||
