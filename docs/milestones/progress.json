@@ -54,14 +54,16 @@
             "432fa3b",
             "41fea2a",
             "48dfbfd",
-            "8a7704a"
+            "8a7704a",
+            "5b06dce"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
             "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
             "VALUES/KUBUN/BOOLEAN・区分名称・項目setter/getterを配布版と固定ソースで比較。動的setValueListで旧値/getValueList/null解除の版差3点を発見し記録。全画面の寿命は対象外。",
             "配布版/固定ソースの実Evaluator項目で警告/エラー重複、解除、enabled/valueList無操作を比較し、画面項目との差を確認。画面全体のライフサイクル比較ではない。",
-            "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。"
+            "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
+            "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。"
           ]
         },
         {
@@ -102,12 +104,14 @@
           "commits": [
             "34a4921",
             "432fa3b",
-            "8a7704a"
+            "8a7704a",
+            "5b06dce"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
             "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
-            "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。"
+            "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
+            "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。"
           ]
         },
         {
@@ -129,14 +133,16 @@
             "432fa3b",
             "41fea2a",
             "48dfbfd",
-            "8a7704a"
+            "8a7704a",
+            "5b06dce"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
             "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
             "VALUES/KUBUN/BOOLEAN・区分名称・項目setter/getterを配布版と固定ソースで比較。動的setValueListで旧値/getValueList/null解除の版差3点を発見し記録。全画面の寿命は対象外。",
             "配布版/固定ソースの実Evaluator項目で警告/エラー重複、解除、enabled/valueList無操作を比較し、画面項目との差を確認。画面全体のライフサイクル比較ではない。",
-            "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。"
+            "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
+            "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。"
           ]
         }
       ]
@@ -215,20 +221,27 @@
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "apps/web/src/ExecutionRecord.tsx"
+            "apps/web/src/ExecutionRecord.tsx",
+            "docs/record-prompt-runtime.md",
+            "packages/storage/src/application-record-prompt.test.ts",
+            "tests/e2e/record-prompt.spec.ts",
+            "apps/web/src/RecordForm.tsx"
           ],
           "commits": [
             "60fcdf7",
             "8f2df51",
             "45a6dfc",
             "516910a",
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
             "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。全型/オプション・全画面取引と全原版比較は残る。",
             "AUTO_NUMBER・独立確定済み採番のrollback後の再反映を接続。checkOnlyの明示採番は仮実行でDB/監査不変。原版deleteの戻り方等の差は残す。",
             "一回の読込/保存の各段階で同じVM・variant・項目・Evaluatorを保持。BR/参照読込前の仮想値、参照/物理/明示仮想旧値、警告/エラーと解除を検証。保存後ルールからの関連表更新と例外時の両表/監査rollbackを確認。HTTP入力待ち/親子画面の寿命、動的UI/保存検査は残る。",
-            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。"
+            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
+            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。"
           ]
         },
         {
@@ -249,7 +262,11 @@
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "apps/web/src/ExecutionRecord.tsx"
+            "apps/web/src/ExecutionRecord.tsx",
+            "docs/record-prompt-runtime.md",
+            "packages/storage/src/application-record-prompt.test.ts",
+            "tests/e2e/record-prompt.spec.ts",
+            "apps/web/src/RecordForm.tsx"
           ],
           "commits": [
             "b640429",
@@ -258,14 +275,17 @@
             "8c75431",
             "45a6dfc",
             "516910a",
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
             "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。",
             "区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。",
             "一回の読込/保存の各段階で同じVM・variant・項目・Evaluatorを保持。BR/参照読込前の仮想値、参照/物理/明示仮想旧値、警告/エラーと解除を検証。保存後ルールからの関連表更新と例外時の両表/監査rollbackを確認。HTTP入力待ち/親子画面の寿命、動的UI/保存検査は残る。",
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
-            "前段の「参照読込前の仮想値保持」を修正。XF200参照項目は原版のBR(alias)直後に初期化し、参照先仮想値も消す。主表のBR仮想値は保持する。PROMPT_LIST除外等の全比較は残る。"
+            "前段の「参照読込前の仮想値保持」を修正。XF200参照項目は原版のBR(alias)直後に初期化し、参照先仮想値も消す。主表のBR仮想値は保持する。PROMPT_LIST除外等の全比較は残る。",
+            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。"
           ]
         }
       ]
@@ -304,16 +324,24 @@
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "apps/web/src/ExecutionRecord.tsx"
+            "apps/web/src/ExecutionRecord.tsx",
+            "docs/record-prompt-runtime.md",
+            "packages/storage/src/application-record-prompt.test.ts",
+            "tests/e2e/record-prompt.spec.ts",
+            "apps/web/src/RecordForm.tsx"
           ],
           "commits": [
             "45a6dfc",
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
             "共通フレームへ接続する前段として一回の要求のRuleExecutionを分離。6型の入力待ちをまたぐフレームと親子呼出は未実装。次はこの状態をサーバー側で画面寿命まで保持し、読込ルールの再実行による副作用を防ぐ接続を進める。",
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
-            "次は通常フォームとPROMPT_CALLを保持する実行へ統合し、単票ルールの非同期APIと六画面型へ接続する。"
+            "次は通常フォームとPROMPT_CALLを保持する実行へ統合し、単票ルールの非同期APIと六画面型へ接続する。",
+            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
+            "次は単票ルールのcallFunction/対話API、連続追加/登録後機能を共通の呼出へ接続する。通常一覧・一括編集のプロンプトや六型の親スタック全体は未完了。"
           ]
         },
         {
@@ -324,13 +352,20 @@
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "apps/web/src/ExecutionRecord.tsx"
+            "apps/web/src/ExecutionRecord.tsx",
+            "docs/record-prompt-runtime.md",
+            "packages/storage/src/application-record-prompt.test.ts",
+            "tests/e2e/record-prompt.spec.ts",
+            "apps/web/src/RecordForm.tsx"
           ],
           "commits": [
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
-            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。"
+            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
+            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。"
           ]
         },
         {
@@ -341,13 +376,20 @@
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "apps/web/src/ExecutionRecord.tsx"
+            "apps/web/src/ExecutionRecord.tsx",
+            "docs/record-prompt-runtime.md",
+            "packages/storage/src/application-record-prompt.test.ts",
+            "tests/e2e/record-prompt.spec.ts",
+            "apps/web/src/RecordForm.tsx"
           ],
           "commits": [
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
-            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。"
+            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
+            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。"
           ]
         },
         {
@@ -358,13 +400,21 @@
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "apps/web/src/ExecutionRecord.tsx"
+            "apps/web/src/ExecutionRecord.tsx",
+            "docs/record-prompt-runtime.md",
+            "packages/storage/src/application-record-prompt.test.ts",
+            "tests/e2e/record-prompt.spec.ts",
+            "apps/web/src/RecordForm.tsx"
           ],
           "commits": [
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
-            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。"
+            "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
+            "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
+            "コピー時の非自動キーを保持し、編集可否を初期化。原版固定ソースに合わせ、削除は照会から操作する。ContinueAdd/FunctionAfterInsertの未対応検査は追加/複写時だけに限定し、既存行のEDIT/照会を阻害しない。連続追加/登録後機能そのものは未対応。"
           ]
         }
       ]
@@ -648,18 +698,23 @@
           "status": "in_progress",
           "evidence": [
             "docs/platform-verification.json",
-            "tools/verify-application.ts"
+            "tools/verify-application.ts",
+            "tools/verify-record-frames.ts",
+            "docs/record-frame-verification.json",
+            "docs/record-prompt-runtime.md"
           ],
           "commits": [
             "549dade",
             "8c75431",
             "45a6dfc",
             "516910a",
-            "97ba68a"
+            "97ba68a",
+            "e294799"
           ],
           "notes": [
             "原本コピー58表744件の全値照合と初回読取を再実行。単票/一覧88成功・6未対応、見出し明細41成功・5データなし・2業務ルール拒否。原本不変。更新/取消/出力と45個のXF000の実行は本試験外であり合格ではない。",
-            "XF200参照初期化の順序修正後に原本コピーの全値/初回読取を再監査し、88成功/6未対応と見出し明細41成功/5データなし/2業務ルール拒否を維持。起動中データ58表744件と定義版2も不変。"
+            "XF200参照初期化の順序修正後に原本コピーの全値/初回読取を再監査し、88成功/6未対応と見出し明細41成功/5データなし/2業務ルール拒否を維持。起動中データ58表744件と定義版2も不変。",
+            "原本コピーの全47 XF200で先頭行EDIT（空表はADD）→取消を監査。43成功・4停止、全ケースで業務/採番/監査/更新版不変。AF013のJavaImporter、ZF083/LF011/LF021のADD時連続追加/後続機能が未対応。保存/全引数/原版GUI全比較は含めない。"
           ]
         },
         {
@@ -669,13 +724,18 @@
           "evidence": [
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
-            "docs/record-execution-runtime.md"
+            "docs/record-execution-runtime.md",
+            "tests/e2e/record-prompt.spec.ts",
+            "packages/storage/src/application-record-prompt.test.ts"
           ],
           "commits": [
-            "97ba68a"
+            "97ba68a",
+            "42a5077",
+            "e294799"
           ],
           "notes": [
-            "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。"
+            "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
+            "最終Vitest全132件成功、Edge全19件に成功し参照表示プロンプト対応後も関連3件成功。型/lint/format/ビルドと8プロジェクトの待機なしを確認して反映。起動中の既存候補/単票呼出/新しい単票候補の動作例を検証し、元の58表744件と版/ハッシュ不変。"
           ]
         },
         {
@@ -698,11 +758,11 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-20",
-    "implementationCommit": "97ba68a",
-    "originalReferenceCommit": "8a7704a",
+    "implementationCommit": "42a5077",
+    "originalReferenceCommit": "5b06dce",
     "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 128,
-    "browserRegressionCasesPassed": 18,
+    "vitestPassed": 132,
+    "browserRegressionCasesPassed": 19,
     "typecheckLintFormat": "pass",
     "build": "pass (existing bundle-size warning)",
     "inventoryConsistency": "pass",
@@ -726,11 +786,11 @@
       "reloadAndCancel": "新サーバーへ反映後も成功、ブラウザーエラー0",
       "pageErrors": 0
     },
-    "scope": "XF000からのXF200呼出・直接起動APIで入力待ちをまたぐ単票状態と動的UI/保存検査を接続。原版更新処理の共有確定を部分比較。通常フォーム/プロンプト/他型・全イベントは残り、M1完了証拠ではない。",
-    "liveServerCommit": "97ba68a",
+    "scope": "通常単票の入口とPROMPT_CALL/参照選択を保持する実行へ統合。原本コピー47単票の起動/取消を監査し43成功/4停止・業務/採番/監査/更新版不変。単票ルール内の非同期API・多段プロンプト・他型と全引数等は未完了。M1完了証拠ではない。",
+    "liveServerCommit": "e294799",
     "liveServerPort": 4317,
     "recordMobile390pxVerified": true,
-    "unitFollowup": "キー付きADD/予約引数の未対応を明示する追加ガード後、単票4件と型/lint/format/本番ビルドを再確認。最終Edge18件も成功。",
+    "unitFollowup": "最終状態で全22ファイル132件を一括実行して成功。",
     "liveRecordDemo": {
       "project": "f392b8d0-c6a6-4e77-b854-a079733e2d5e",
       "url": "http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run",
@@ -740,6 +800,25 @@
       "savedAmount": "999999999999999999.99",
       "name": "単票呼出と入力保持の動作例",
       "example": "examples/record-call.json"
+    },
+    "followupFixCommit": "e294799",
+    "browserFollowup": "参照表示項目の選択可否を分離した後に通常単票/単票呼出/候補復元の3件を再実行して成功。",
+    "recordFrameAudit": {
+      "report": "docs/record-frame-verification.json",
+      "openedAndCancelled": 43,
+      "blocked": 4,
+      "dataChangingCases": 0,
+      "scope": "First source row EDIT, empty table ADD, then cancellation; no save or original GUI comparison"
+    },
+    "liveRecordPromptDemo": {
+      "project": "6b687b78-bc15-4ac5-a8f0-2203ad123797",
+      "url": "http://127.0.0.1:4317/#/projects/6b687b78-bc15-4ac5-a8f0-2203ad123797/run",
+      "pageErrors": [],
+      "checks": "ordinary form/prompt/reload/reference prompt/cancel/check/save/filter retention",
+      "savedAmount": "999999999999999999.99",
+      "name": "単票と候補選択の動作例",
+      "example": "examples/record-prompt.json",
+      "followup": "e294799反映後の編集/参照表示からのプロンプト/取消も成功、ブラウザーエラー0。"
     }
   }
 }

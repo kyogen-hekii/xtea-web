@@ -1582,16 +1582,20 @@
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -1609,16 +1613,20 @@
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -1629,7 +1637,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
-      "remaining": "保持する単票で動的候補/色/編集可/有効/警告と改ざん防止を接続。通常フォーム統合、タブ構造、全特殊入力オプションは残る。",
+      "remaining": "通常フォームも動的入力制御/候補選択へ統合。タブ構造・全特殊入力オプションは残る。",
       "sources": [
         "driver/help/Function200.HTML",
         "driver/help/Table.HTML"
@@ -1637,16 +1645,20 @@
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -1940,7 +1952,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "渡す値・戻す値・取消・保護項目を一貫して処理する",
-      "remaining": "XF100単一選択以外、汎用parmMap、動的指定",
+      "remaining": "単票では同じ取引へ接続。XF100以外・InputDialog/多段プロンプト・一覧/一括編集の実行統合・汎用RETURN_TOは残る。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function200.HTML",
@@ -1949,15 +1961,19 @@
       "implementationEvidence": [
         "packages/model/src/prompt.ts",
         "apps/web/src/FunctionPrompt.tsx",
-        "docs/prompt-runtime.md"
+        "docs/prompt-runtime.md",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-prompt.test.ts",
-          "tests/e2e/prompt.spec.ts"
+          "tests/e2e/prompt.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -1968,7 +1984,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "XF000同士、XF100単一選択、XF000→XF200の保持する単票を接続。通常フォーム/PROMPT_CALL・単票ルール自身のcallFunction/対話・他画面型と全イベントの呼出は残る。",
+      "remaining": "通常単票の入口/候補選択を保持する実行へ統合。単票ルールの非同期callFunction/対話・候補画面からの多段呼出・他型の共通スタックと全イベントは残る。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -1979,7 +1995,9 @@
         "docs/execution-runtime.md",
         "apps/web/src/ScriptLauncher.tsx",
         "docs/record-execution-runtime.md",
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1987,9 +2005,11 @@
           "packages/storage/src/application-execution.test.ts",
           "tests/e2e/execution.spec.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2007,16 +2027,20 @@
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2110,7 +2134,9 @@
         "packages/storage/src/application-rule-execution.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2118,9 +2144,11 @@
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-rule-execution.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2131,7 +2159,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "保持するXF200の入力待ちまで接続。通常フォーム/他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "通常単票とプロンプト待ちまで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2141,7 +2169,9 @@
         "packages/storage/src/application-rule-execution.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2149,9 +2179,11 @@
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-rule-execution.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2162,7 +2194,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "保持するXF200の入力待ちまで接続。通常フォーム/他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "通常単票とプロンプト待ちまで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2175,7 +2207,9 @@
         "packages/storage/src/application-rule-execution.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2185,9 +2219,11 @@
           "tests/e2e/field-options.spec.ts",
           "packages/storage/src/application-rule-execution.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2198,7 +2234,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
-      "remaining": "保持するXF200の入力待ちまで接続。通常フォーム/他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "通常単票とプロンプト待ちまで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
@@ -2208,7 +2244,9 @@
         "packages/storage/src/application-rule-execution.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2216,9 +2254,11 @@
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-rule-execution.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2321,7 +2361,9 @@
         "docs/table-evaluator-runtime.md",
         "packages/storage/src/numbering-journal.ts",
         "docs/record-execution-runtime.md",
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2331,9 +2373,11 @@
           "packages/storage/src/application-table-evaluator.test.ts",
           "packages/storage/src/application-numbering.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
@@ -3211,16 +3255,20 @@
         "packages/storage/src/application-store.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/record-prompt-runtime.md",
+        "apps/web/src/RecordForm.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
-          "tests/e2e/record-execution.spec.ts"
+          "tests/e2e/record-execution.spec.ts",
+          "packages/storage/src/application-record-prompt.test.ts",
+          "tests/e2e/record-prompt.spec.ts"
         ],
-        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
