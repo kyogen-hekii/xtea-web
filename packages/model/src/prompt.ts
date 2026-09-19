@@ -1,0 +1,134 @@
+import {
+  optionTokens,
+  primaryKey,
+  sourceField,
+  type AppRecord,
+  type ModelDocument,
+  type ModelFunction,
+  type ModelTable,
+  type RecordValues,
+} from './application';
+
+export type PromptCall = {
+  functionId: string;
+  put: { from: string; to: string }[];
+  get: { from: string; to: string }[];
+};
+
+/** The four ordered exchange lists are independent of table/reference names. */
+export function promptCall(options: string): PromptCall | undefined {
+  const tokens = optionTokens(options).filter((token) => token.startsWith('PROMPT_CALL'));
+  if (!tokens.length) return undefined;
+  const values = new Map<string, string>();
+  for (const token of tokens) {
+    const match = /^(PROMPT_CALL(?:_TO_(?:PUT|PUT_TO|GET|GET_TO))?)\(([^()]*)\)$/.exec(token);
+    if (!match || values.has(match[1]!))
+      throw new Error('プロンプトの指定を確認してください: ' + token);
+    values.set(match[1]!, match[2]!.trim());
+  }
+  const functionId = values.get('PROMPT_CALL');
+  if (!functionId || /[;,]/.test(functionId))
+    throw new Error('プロンプトの呼び出し先を指定してください。');
+  function mapping(kind: 'PUT' | 'GET') {
+    const list = (key: string) =>
+      values
+        .get(key)
+        ?.split(';')
+        .map((value) => value.trim()) ?? [];
+    const from = list('PROMPT_CALL_TO_' + kind);
+    const to = list('PROMPT_CALL_TO_' + kind + '_TO');
+    if (from.length !== to.length || [...from, ...to].some((value) => !value))
+      throw new Error('プロンプトの交換項目数が一致しません: ' + kind);
+    if (new Set(to).size !== to.length)
+      throw new Error('プロンプトの受取先が重複しています: ' + kind);
+    return from.map((value, index) => ({ from: value, to: to[index]! }));
+  }
+  return { functionId, put: mapping('PUT'), get: mapping('GET') };
+}
+
+export function promptTarget(document: ModelDocument, call: PromptCall) {
+  const fn = document.functions.find((item) => item.id === call.functionId);
+  if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
+  if (fn.type !== 'XF100') throw new Error('このプロンプトの機能タイプは未対応です: ' + fn.type);
+  if (fn.attributes.DetailFunction || fn.buttons.some((button) => button.action === 'RETURN_ROWS'))
+    throw new Error('詳細呼び出し・複数行返信を含むプロンプトは未対応です。');
+  const table = document.tables.find((item) => item.id === fn.table);
+  if (!table) throw new Error('プロンプトの使用テーブルがありません。');
+  const returned =
+    fn.attributes.ParmType === 'COLUMNS'
+      ? fn.columns.map((column) => column.source)
+      : functionKeyFields(fn, table);
+  for (const pair of call.get)
+    if (!returned.includes(pair.from) && !call.put.some((put) => put.to === pair.from))
+      throw new Error('呼び出し先から返信されない項目です: ' + pair.from);
+  for (const pair of call.put)
+    if (!fn.filters.some((filter) => filter.source === pair.to))
+      throw new Error('検索条件以外への引数の受け渡しは未対応です: ' + pair.to);
+  return { fn, table };
+}
+
+export function functionKeyFields(fn: ModelFunction, table: ModelTable) {
+  return fn.attributes.KeyFields
+    ? fn.attributes.KeyFields.split(';')
+        .map((field) => field.trim())
+        .filter(Boolean)
+    : primaryKey(table);
+}
+
+export function promptParameters(
+  call: PromptCall,
+  read: (source: string) => string | null | undefined,
+): RecordValues {
+  return Object.fromEntries(
+    call.put.map(({ from, to }) => {
+      const value = read(from);
+      if (value === undefined) throw new Error('送信する項目がありません: ' + from);
+      return [to, value];
+    }),
+  );
+}
+
+export function selectionReturn(
+  fn: ModelFunction,
+  table: ModelTable,
+  record: AppRecord,
+  parameters: RecordValues = {},
+): RecordValues {
+  const entries =
+    fn.attributes.ParmType === 'COLUMNS'
+      ? fn.columns.map((column) => [column.source, record.values[column.source] ?? null])
+      : functionKeyFields(fn, table).map((key) => [
+          key,
+          record.values[table.id + '.' + key] ?? null,
+        ]);
+  return { ...parameters, ...Object.fromEntries(entries), RETURN_CODE: '00' };
+}
+
+export function promptResult(call: PromptCall, returned: RecordValues): RecordValues {
+  if (returned.RETURN_CODE !== '00') return {};
+  return Object.fromEntries(
+    call.get
+      .filter(({ from }) => returned[from] != null)
+      .map(({ from, to }) => [to, returned[from]!]),
+  );
+}
+
+/** Qualified reference values are display state; only local fields become write values. */
+export function applyFormPrompt(
+  document: ModelDocument,
+  table: ModelTable,
+  values: RecordValues,
+  mapped: RecordValues,
+  locked: string[],
+): RecordValues {
+  const result = { ...values };
+  for (const [source, value] of Object.entries(mapped)) {
+    const resolved = sourceField(document, table, source);
+    if (!resolved) throw new Error('受け取る項目がありません: ' + source);
+    const key = resolved.reference ? source : resolved.field.id;
+    if (!resolved.reference && locked.includes(key) && values[key] !== value)
+      throw new Error('変更できないキー項目です: ' + source);
+    result[key] = value;
+  }
+  return result;
+}

@@ -181,6 +181,7 @@ export const executeQuerySchema = z.object({
   sort: z.string().max(256).optional(),
   direction: z.enum(['asc', 'desc']).default('asc'),
   filters: z.string().max(20000).optional(),
+  parameters: z.string().max(20000).optional(),
 });
 export type ExecuteQuery = z.input<typeof executeQuerySchema>;
 export function optionTokens(options: string): string[] {

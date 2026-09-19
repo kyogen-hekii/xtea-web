@@ -31,3 +31,4 @@ export const definitionSchema = z.object({
   tables: z.array(z.object({ id: z.string(), name: z.string(), fields: z.array(fieldSchema) })),
 });
 export type Definition = z.infer<typeof definitionSchema>;
+export * from './prompt';

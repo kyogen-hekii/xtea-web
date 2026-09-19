@@ -6,6 +6,8 @@ import {
   optionTokens,
   filterInitialValue,
   functionFixedWhere,
+  promptCall,
+  promptTarget,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -27,6 +29,7 @@ export type RuntimeQuery = {
   sort?: string;
   direction?: 'asc' | 'desc';
   filters?: string;
+  parameters?: string;
 };
 export type EvaluatedQuery = {
   columns: { source: string; name: string; field: ModelField }[];
@@ -103,12 +106,33 @@ export function compileQuery(
       fail('定義にない検索条件です。');
   }
   const groups: { id: string; clauses: Clause[] }[] = [];
+  let parameters: Record<string, string | null> = {};
+  if (query.parameters) {
+    try {
+      parameters = z
+        .record(z.string().max(256), z.string().max(1000).nullable())
+        .parse(JSON.parse(query.parameters));
+    } catch {
+      fail('呼び出し引数の形式を確認してください。');
+    }
+    for (const key of Object.keys(parameters))
+      if (!fn.filters.some((filter) => filter.source === key))
+        fail('検索条件以外への引数の受け渡しは未対応です: ' + key);
+  }
   const filterDefaults: Record<string, string> = {};
   fn.filters.forEach((filter, index) => {
     const tokens = optionTokens(filter.options);
     const allowed =
       /^(?:EQ|SCAN|GENERIC|GE|GT|LE|LT|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
-    const unsupported = tokens.find((token) => !allowed.test(token));
+    try {
+      const call = promptCall(filter.options);
+      if (call) promptTarget(document, call);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+    const unsupported = tokens.find(
+      (token) => !allowed.test(token) && !token.startsWith('PROMPT_CALL'),
+    );
     if (unsupported) fail('未対応の検索オプションです: ' + unsupported);
     const operand =
       tokens.find((token) => ['EQ', 'SCAN', 'GENERIC', 'GE', 'GT', 'LE', 'LT'].includes(token)) ??
@@ -122,7 +146,11 @@ export function compileQuery(
     const hasValue = Object.hasOwn(supplied, String(index));
     const locked = tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(token));
     const initial =
-      !hasValue || locked ? resolveSessionValue(db, filterInitialValue(filter.options)) : '';
+      !hasValue || locked
+        ? Object.hasOwn(parameters, filter.source)
+          ? (parameters[filter.source] ?? '')
+          : resolveSessionValue(db, filterInitialValue(filter.options))
+        : '';
     if (!hasValue || locked) filterDefaults[String(index)] = initial;
     const value = hasValue ? (supplied[String(index)] ?? '') : initial;
     if (locked) {
