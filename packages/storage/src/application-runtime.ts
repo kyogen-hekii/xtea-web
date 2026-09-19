@@ -212,7 +212,7 @@ function references(
     );
     statement.setReadBigInts(true);
     const row = statement.get(...params);
-    for (const field of target.fields)
+    for (const field of target.fields.filter((field) => !field.virtual))
       result[(reference.alias || reference.target) + '.' + field.id] = row
         ? wire(row[field.id], field.type === 'CHAR')
         : null;
@@ -336,6 +336,8 @@ export function applicationRecord(db: DatabaseSync, functionId: string, key: Rec
         fn,
       ),
     );
+    for (const field of table.fields.filter((field) => field.virtual))
+      item.values[field.id] = prepared[field.id] ?? null;
     return {
       ...item,
       values: readValues(db, rules, document, table, fn, item.values, undefined, scope),
@@ -401,6 +403,8 @@ function loadHeader(
   if (!rows.length) throw new StorageError('見出しレコードが見つかりません。', 404);
   if (rows.length > 1) fail('見出しキーでレコードを一意に選択できません。');
   const item = record(db, document, table, rows[0]!);
+  for (const field of table.fields.filter((field) => field.virtual))
+    item.values[field.id] = prepared[field.id] ?? null;
   return {
     ...item,
     values: readValues(db, rules, document, table, fn, item.values, undefined, scope),

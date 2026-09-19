@@ -87,28 +87,34 @@ function setup(
 
 test('BR, reference phases and AR share field identities, variants, old snapshots and shared functions', () => {
   for (const prefix of ['Flow', 'Unrelated']) {
-    const f = setup(prefix, (row) => {
+    const f = setup(prefix, (row, owner) => {
+      owner.fields.push({ ...newField('COMPUTED', '参照先の仮想項目'), virtual: true });
       const cell = row.id + '_LABEL',
         trace = row.id + '_TRACE';
       row.scripts = [
         script(
           'BR',
           '',
-          `instance.setVariant('originalField',${cell}); ${cell}.setEditable(false);`,
+          `instance.setVariant('originalField',${cell}); ${cell}.setEditable(false);
+          ${trace}.value='before DB'; ${trace}.oldValue='old before DB';`,
         ),
         script(
           'AR',
           'BR()',
           `must(instance.getVariant('originalField')===${cell},'field identity');
+          must(${trace}.value==='before DB' && ${trace}.oldValue==='old before DB','virtual survives DB load');
           must(${cell}.oldValue==='before','DB baseline'); must(!${cell}.isEditable(),'BR control');
           ${cell}.setWarning('notice'); ${cell}.setError('temporary'); ${cell}.setValue('computed');
           ${trace}.setValue('first'); ${trace}.setOldValue('remembered');
           instance.setVariant('state',{list:['before'],field:${cell}});`,
         ),
+        script('AR', 'BR(owner)', "owner_COMPUTED.value='calculated reference';"),
         script(
           'AR',
           'AR(owner)',
-          `must(owner_LABEL.getOldValue()==='reference','reference baseline'); owner_LABEL.value='display';`,
+          `must(owner_LABEL.getOldValue()==='reference','reference baseline');
+          must(owner_COMPUTED.value==='calculated reference','virtual reference survives DB load');
+          owner_LABEL.value='display';`,
         ),
         script(
           'AR',
