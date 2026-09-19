@@ -6,6 +6,8 @@
 
 [全機能の棚卸し・残件](docs/inventory/README.md)、[実装順序](docs/inventory/roadmap.md)、[実装状況](docs/implementation-status.md)、[全機能再現基準](docs/full-feature-contract.md)を参照。
 
+次の継続ゴールは[M1：設計・実行・出力・復元を一巡できる段階](docs/milestones/m1-midpoint.md)。50%弱を狙う範囲と36の受入条件を定め、[進捗台帳](docs/milestones/progress.json)で追跡します。
+
 ## 今できること
 
 - 空のプロジェクトからテーブル、項目、主キー、参照関係を設計

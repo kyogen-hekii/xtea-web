@@ -1,0 +1,469 @@
+{
+  "format": "xtea-milestone-progress",
+  "version": 1,
+  "milestone": "M1",
+  "plan": "docs/milestones/m1-midpoint.md",
+  "created": "2026-09-19",
+  "baseline": {
+    "commit": "87b6e7b43904606c7f0dd8bd09ce88217c97e158",
+    "capabilities": {
+      "partial": 77,
+      "none": 65,
+      "implemented": 0,
+      "verified": 0
+    },
+    "vitestPassed": 98,
+    "browserCasesPassed": 15
+  },
+  "status": "planned",
+  "nextCriterion": "G00.1",
+  "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
+  "statusMeaning": {
+    "pending": "未着手",
+    "in_progress": "調査または実装中",
+    "verified": "このM1条件の証拠が揃った。台帳の広い作業全体の完了とは別",
+    "blocked": "具体的な外部依存で停止。理由をnotesに記録"
+  },
+  "groups": [
+    {
+      "id": "G00",
+      "title": "原版差分と比較用定義",
+      "capabilities": [
+        "S02",
+        "S09",
+        "O09",
+        "O10"
+      ],
+      "criteria": [
+        {
+          "id": "G00.1",
+          "summary": "配布版Modeler 1.4.50 / Editor・Driver 1.3.36と固定ソースの差のうち、M1対象の呼出・採番・Evaluator・イベント・帳票・関係判定を分類し、版とソース/ヘルプの位置を記録する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G00.2",
+          "summary": "XF000/100/110/200/300/310とTableEvaluatorについて、BR/AR/BC/AC/BU/AU/BD/AD・参照前後・AS・Holdの有効な組合せと期待する実行順を表にし、比較用の実行ログを得る。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G00.3",
+          "summary": "明示commit/rollback、取消、例外、RETURN_CODE、未確定終了、採番の取消/再設定、更新カウンタの省略/指定/なしを原版で確認する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G00.4",
+          "summary": "原本を変更せず、一時DB・専用定義で表示/返却値/全DB値/イベント/出力を採取する比較手順を用意する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G01",
+      "title": "DB API・採番・ルール",
+      "capabilities": [
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S14",
+        "S15",
+        "S16",
+        "S17"
+      ],
+      "criteria": [
+        {
+          "id": "G01.1",
+          "summary": "TableEvaluatorのキー・値・select/next・clear・フィールド取得・insert/update/delete/checkOnlyを実装する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G01.2",
+          "summary": "`getNextNumber` / `setNextNumber` / `AUTO_NUMBER`を定義された制御表から実行する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G01.3",
+          "summary": "操作名形式のTableOperatorとEvaluatorを、画面・スクリプト・子呼出の同じ取引に参加させる。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G01.4",
+          "summary": "対象6型でイベント表を適用し、variantの機能寿命、oldValue/valueChanged、編集可・有効・警告/エラー・色・候補を画面と保存検査に反映する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G02",
+      "title": "呼出・入力・一覧と単票",
+      "capabilities": [
+        "R05",
+        "R06",
+        "R07",
+        "R08",
+        "R12",
+        "R13",
+        "R14",
+        "R18",
+        "R25",
+        "R26",
+        "R27",
+        "R28",
+        "R29",
+        "R30",
+        "R31",
+        "S22",
+        "S23",
+        "S24"
+      ],
+      "criteria": [
+        {
+          "id": "G02.1",
+          "summary": "XF000/100/110/200/300/310の有効な呼出元・呼出先を共通の実行フレームへ接続する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G02.2",
+          "summary": "型別の予約引数と戻り値をG00で確定した範囲で実装する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G02.3",
+          "summary": "CheckListDialogの複数選択・初期選択・並べ替え・取消、InputDialog内のプロンプト、PROMPT_LIST0/1/2、動的候補/プロンプトを共通化する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G02.4",
+          "summary": "XF100の初期読込抑制/追加読込/単独行処理、ADD/CALL/EXIT、XF200の照会/追加/変更/複写/削除・連続追加/後続機能、XF300の見出し/明細からの呼出を定義どおり動かす。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G03",
+      "title": "一覧一括・見出し明細更新",
+      "capabilities": [
+        "R09",
+        "R10",
+        "R11",
+        "R17",
+        "R20",
+        "R21",
+        "R22"
+      ],
+      "criteria": [
+        {
+          "id": "G03.1",
+          "summary": "XF110の選択→編集→検査のみ→保存、PREV/NEXT・条件への復帰を実装する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G03.2",
+          "summary": "XF110のBatchTable/BatchFieldによるグループ集約とBatchRecordFunctionの後続呼出を実装する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G03.3",
+          "summary": "XF310のAddRowList・ADD_SELECTED・CALL_TO_ADD、見出し/明細同時更新、明細採番とAS集計、親削除と削除順を実装する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G03.4",
+          "summary": "XF300の最大20明細タブと抑制、XF110/310の対象イベント・入力制御・進捗/エラーをブラウザーで検証する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G04",
+      "title": "Editorの編集と診断",
+      "capabilities": [
+        "E05",
+        "E08",
+        "E09",
+        "E10",
+        "E11",
+        "E12",
+        "E13",
+        "E14",
+        "E15",
+        "E22"
+      ],
+      "criteria": [
+        {
+          "id": "G04.1",
+          "summary": "対象6型とXF290の、今回実行する属性・項目・明細・ボタン・呼出/交換・採番・候補・帳票句をWebで追加/編集/保存/適用できる。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G04.2",
+          "summary": "スクリプトの位置付き構文エラー、イベント順・Hold、参照切れ・不正な型/ボタン組合せ・未使用機能/使途を表示し、該当定義へ移動する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G04.3",
+          "summary": "対象要素の複写で内部IDを分離し、依存関係のある削除を検査する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G04.4",
+          "summary": "定義/スクリプトの全文検索と置換プレビュー、メニューの名称/順序/呼出、対象画面の配置・タブ・無効ボタンのプレビューを用意する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G05",
+      "title": "渡辺式ERとモデル編集",
+      "capabilities": [
+        "M04",
+        "M07",
+        "M08",
+        "M09",
+        "M10",
+        "M11",
+        "M12",
+        "M16",
+        "M35"
+      ],
+      "criteria": [
+        {
+          "id": "G05.1",
+          "summary": "共通ドメインの型・桁・小数と所属項目を編集する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G05.2",
+          "summary": "PK/SK/FK/XKと複合キー・昇降順、親子/派生/参照・条件付き存在を原版のキー/ドメイン規則で判定・描画・検査する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G05.3",
+          "summary": "テーブル/項目の追加・複写・削除・並べ替え、関連を持つ要素のUndo/Redo、幅・端点・複数移動・関係の表示切替を実装する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G05.4",
+          "summary": "SQLite向けDDLを型/キー/参照から生成してプレビューする。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G06",
+      "title": "単票PDF・Excel・資産",
+      "capabilities": [
+        "R15",
+        "R16",
+        "R32",
+        "I07",
+        "I08"
+      ],
+      "criteria": [
+        {
+          "id": "G06.1",
+          "summary": "XF290の単票PDFを、ページ設定・日本語フォント・Text/DataSource/SystemVariant/Date/DateTime・対象読取/出力イベントから生成し、FILE_NAMEを呼出元へ返す。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G06.2",
+          "summary": "Line/Rect/Image/DataSourceImage/Barcodeの単票句と、単票で使う書式を扱う。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G06.3",
+          "summary": "XF100/110の一覧とXF200の単票をOUTPUTからExcelへ出力する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G06.4",
+          "summary": "PDFは抽出文字/数値・ページ数/境界・画像で、Excelはセルの型/値/書式/順序で原版と比較する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G07",
+      "title": "バックアップと復元",
+      "capabilities": [
+        "O02",
+        "O03",
+        "O05",
+        "O07",
+        "I07"
+      ],
+      "criteria": [
+        {
+          "id": "G07.1",
+          "summary": "Web定義・版履歴・業務DB・登録資産をマニフェスト/形式版/ハッシュ付きでバックアップする。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G07.2",
+          "summary": "ファイルを検査して復元プレビューを表示し、新規プロジェクトへ復元できる。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G07.3",
+          "summary": "不正なパス・破損・ハッシュ不一致・未対応の形式版・欠けた資産・途中失敗を検出する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G07.4",
+          "summary": "Windowsで別の保存先へ復元し、再起動後に設計・入力・出力を再実行する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": "G08",
+      "title": "統合受入と現在地の更新",
+      "capabilities": [
+        "O01",
+        "O08",
+        "O09"
+      ],
+      "criteria": [
+        {
+          "id": "G08.1",
+          "summary": "IDだけでなく構造も異なる2つのアプリを、同じビルドで新規作成/インポートする。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G08.2",
+          "summary": "原本受注生産のコピーを再監査し、初期表示・引数付き実行・更新/取消・出力の成功/未対応/業務上の拒否を分けて記録する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G08.3",
+          "summary": "TypeScript/lint/format、既存と追加のVitest・本番ビルド・Edge E2Eをすべて通す。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        },
+        {
+          "id": "G08.4",
+          "summary": "36条件の証拠と未解決差を見直し、機能台帳と実装状況を更新する。",
+          "status": "pending",
+          "evidence": [],
+          "commits": [],
+          "notes": []
+        }
+      ]
+    }
+  ],
+  "evidenceRequirements": [
+    "実装または原典比較のファイル・位置",
+    "正常と適切な失敗/取消/競合の結果",
+    "確認した環境と未解決の差",
+    "関連コミット"
+  ],
+  "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。"
+}
