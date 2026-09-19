@@ -1,37 +1,8 @@
 /** Evaluator scripts share the caller's instance and VM; host handles own DB snapshots. */
 export const evaluatorEnvironment = `
-  class EvaluatorField {
+  class EvaluatorField extends ScriptField {
     constructor(definition, table, alias) {
-      this.definition=definition; this.table=table; this.alias=alias;
-      this.raw=null; this.previous=null; this.error=''; this.warning='';
-      this.editable=true; this.enabled=true; this.color='black'; this.valueList=[];
-    }
-    get value() { return this.raw === null ? this.getNullValue() : this.raw; }
-    set value(value) { this.raw=value === undefined ? null : value; }
-    get oldValue() { return this.previous === null ? this.getNullValue() : this.previous; }
-    set oldValue(value) { this.previous=value; }
-    get valueChanged() { return this.value !== this.oldValue; }
-    getValue() { return this.value; } setValue(value) { this.value=value; }
-    getOldValue() { return this.oldValue; } setOldValue(value) { this.oldValue=value; }
-    isValueChanged() { return this.valueChanged; }
-    getNullValue() { return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE'].includes(this.definition.type) ? 0 : ''; }
-    isNull() { return this.value === this.getNullValue(); }
-    getFieldID() { return this.definition.id; } getTableID() { return this.table; }
-    getDataSourceID() { return this.alias+'_'+this.definition.id; }
-    getTableAlias() { return this.alias; } getName() { return this.definition.name; }
-    getError() { return this.error; }
-    setError(value) { this.error=value === false ? '' : value === true ? '入力を確認してください。' : String(value); }
-    isError() { return !!this.error; }
-    getWarning() { return this.warning; } setWarning(value) { this.warning=String(value); }
-    isEditable() { return this.editable; } setEditable(value) { this.editable=!!value; }
-    isEnabled() { return this.enabled; } setEnabled(value) { this.enabled=!!value; }
-    getColor() { return this.color; } setColor(value) { this.color=String(value); }
-    getValueList() { return this.valueList; } setValueList(value) { this.valueList=Array.from(value); }
-    load(value) {
-      if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
-      if (value != null && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
-      // Keep large decimal strings exact; arithmetic must opt into a numeric conversion.
-      this.raw=value;
+      super(definition,table,alias,'evaluator');
     }
   }
   class TableEvaluator {
@@ -115,7 +86,7 @@ export const evaluatorEnvironment = `
       const event={insert:'C',update:'U',delete:'D'}[kind];
       const token=this.request('begin',!!checkOnly);
       try {
-        for (const field of Object.values(this.cells)) { field.error=''; field.warning=''; }
+        for (const field of Object.values(this.cells)) field.setError(false);
         this.references('B'+event);
         if (Object.values(this.cells).some(field=>field.isError())) { this.request('abort',token); return 0; }
         const result=this.request('persist',{kind,values:this.values()});

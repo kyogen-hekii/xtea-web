@@ -1,5 +1,6 @@
 /** Guest-side adapters shared by table rules and suspendable XF000 execution. */
 import { evaluatorEnvironment } from './application-evaluator-environment';
+import { fieldEnvironment } from './application-field-environment';
 
 export function scriptHostEnvironment(
   functionId: string,
@@ -7,6 +8,7 @@ export function scriptHostEnvironment(
   parameters: Record<string, unknown> = {},
 ): string {
   return `
+    ${fieldEnvironment}
     ${evaluatorEnvironment}
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };

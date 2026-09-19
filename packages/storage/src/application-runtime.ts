@@ -29,7 +29,7 @@ import {
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication } from './application-session';
-import { evaluateRules } from './application-rules';
+import { RuleExecution, withRules } from './application-rule-execution';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
@@ -143,6 +143,7 @@ function rawRecord(
 }
 function references(
   db: DatabaseSync,
+  rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   values: RecordValues,
@@ -151,21 +152,21 @@ function references(
   event = 'AR',
   previous?: RecordValues,
   scopeWrites?: RecordValues,
+  reuse?: RecordValues,
+  previousScope?: RecordValues,
 ): RecordValues {
-  const result: RecordValues = {
+  const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
     ...Object.fromEntries(
       Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
     ),
-  };
+  });
   const run = (phase: string) => {
     if (!fn) return;
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
     );
-    const output = evaluateRules(
-      db,
-      document,
+    const output = rules.evaluate(
       table,
       fn,
       input,
@@ -174,6 +175,7 @@ function references(
       previous,
       result,
       scopeWrites,
+      false,
     );
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
   };
@@ -182,6 +184,7 @@ function references(
     for (const field of target?.fields ?? [])
       result[(reference.alias || reference.target) + '.' + field.id] = null;
   }
+  if (fn) rules.initialize(table, values, result, previous, previousScope);
   run('BR()');
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
@@ -213,10 +216,18 @@ function references(
       result[(reference.alias || reference.target) + '.' + field.id] = row
         ? wire(row[field.id], field.type === 'CHAR')
         : null;
+    if (fn && event === 'AR')
+      rules.captureOld(
+        result,
+        target.fields
+          .filter((field) => !field.virtual)
+          .map((field) => (reference.alias || reference.target) + '.' + field.id),
+      );
     if (row) run('AR(' + (reference.alias || reference.target) + ')');
   }
   run('AR()');
   run('');
+  if (fn) rules.assertValid(result, table);
   return result;
 }
 export function applicationList(
@@ -225,19 +236,23 @@ export function applicationList(
   query: RuntimeQuery,
 ): AppPage {
   const { document, fn, table } = context(db, functionId);
-  return listRecords(
-    db,
-    document,
-    table,
-    fn,
-    query,
-    undefined,
-    undefined,
-    ['XF300', 'XF310'].includes(fn.type),
+  return withRules(db, document, fn, (rules) =>
+    listRecords(
+      db,
+      rules,
+      document,
+      table,
+      fn,
+      query,
+      undefined,
+      undefined,
+      ['XF300', 'XF310'].includes(fn.type),
+    ),
   );
 }
 function listRecords(
   db: DatabaseSync,
+  rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   fn: ModelFunction,
@@ -280,8 +295,8 @@ function listRecords(
       return {
         ...item,
         values: preview
-          ? references(db, document, table, item.values)
-          : readValues(db, document, table, fn, item.values, ambient),
+          ? references(db, rules, document, table, item.values)
+          : readValues(db, rules, document, table, fn, item.values, ambient),
       };
     });
   const choices = screenChoices(db, document, table, fn);
@@ -304,21 +319,39 @@ function listRecords(
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
   const { document, table, fn } = context(db, functionId);
-  if (['XF300', 'XF310'].includes(fn.type)) return loadHeader(db, document, table, fn, key);
-  const item = record(db, document, table, rawRecord(db, document, table, key, fn));
-  return {
-    ...item,
-    values: readValues(db, document, table, fn, item.values),
-    fieldChoices: screenChoices(db, document, table, fn),
-  };
+  return withRules(db, document, fn, (rules) => {
+    if (['XF300', 'XF310'].includes(fn.type))
+      return loadHeader(db, rules, document, table, fn, key);
+    const scope: RecordValues = {};
+    const prepared = rules.evaluate(table, fn, key, 'BR', '', undefined, scope);
+    const item = record(
+      db,
+      document,
+      table,
+      rawRecord(
+        db,
+        document,
+        table,
+        Object.fromEntries(primaryKey(table).map((id) => [id, prepared[id] ?? null])),
+        fn,
+      ),
+    );
+    return {
+      ...item,
+      values: readValues(db, rules, document, table, fn, item.values, undefined, scope),
+      fieldChoices: screenChoices(db, document, table, fn),
+    };
+  });
 }
 function readValues(
   db: DatabaseSync,
+  rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   fn: ReturnType<typeof context>['fn'],
   input: RecordValues,
   ambient?: RecordValues,
+  scope?: RecordValues,
 ) {
   const phases = [
     '',
@@ -336,10 +369,11 @@ function readValues(
       !phases.includes(script.phase)
     )
       fail('読取ルールの実行段階は未対応です: ' + script.phase);
-  return references(db, document, table, input, fn, ambient);
+  return references(db, rules, document, table, input, fn, ambient, 'AR', input, undefined, scope);
 }
 function loadHeader(
   db: DatabaseSync,
+  rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   fn: ModelFunction,
@@ -348,7 +382,8 @@ function loadHeader(
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
     fail('見出しのキーを入力してください。');
-  const prepared = evaluateRules(db, document, table, fn, key, 'BR', '');
+  const scope: RecordValues = {};
+  const prepared = rules.evaluate(table, fn, key, 'BR', '', undefined, scope);
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
   const statement = db.prepare(
     'SELECT * FROM ' +
@@ -368,7 +403,7 @@ function loadHeader(
   const item = record(db, document, table, rows[0]!);
   return {
     ...item,
-    values: readValues(db, document, table, fn, item.values),
+    values: readValues(db, rules, document, table, fn, item.values, undefined, scope),
     fieldChoices: screenChoices(db, document, table, fn),
   };
 }
@@ -427,18 +462,21 @@ export function applicationDetail(
 ) {
   return transaction(db, () => {
     const { document, fn, headerTable, table, detail } = detailContext(db, functionId, detailId);
-    const header = loadHeader(db, document, headerTable, fn, key);
-    const scoped = detailFunction(fn, detail);
-    evaluateRules(db, document, table, scoped, {}, 'BR', '', undefined, { ...header.values });
-    return listRecords(
-      db,
-      document,
-      table,
-      scoped,
-      query,
-      detailCondition(headerTable, table, detail, header.values),
-      header.values,
-    );
+    return withRules(db, document, fn, (rules) => {
+      const header = loadHeader(db, rules, document, headerTable, fn, key);
+      const scoped = detailFunction(fn, detail);
+      rules.evaluate(table, scoped, {}, 'BR', '', undefined, { ...header.values });
+      return listRecords(
+        db,
+        rules,
+        document,
+        table,
+        scoped,
+        query,
+        detailCondition(headerTable, table, detail, header.values),
+        header.values,
+      );
+    });
   });
 }
 export function writeApplicationRecord(
@@ -450,7 +488,9 @@ export function writeApplicationRecord(
   return transaction(db, () => {
     const ctx = context(db, functionId);
     if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
-    return persistWrite(db, ctx.document, prepareWrite(db, ctx, operation, input));
+    return withRules(db, ctx.document, ctx.fn, (rules) =>
+      persistWrite(db, rules, ctx.document, prepareWrite(db, rules, ctx, operation, input)),
+    );
   });
 }
 type WriteContext = ReturnType<typeof context>;
@@ -466,6 +506,7 @@ type PreparedWrite = {
 };
 function prepareWrite(
   db: DatabaseSync,
+  rules: RuleExecution,
   ctx: WriteContext,
   operation: PreparedWrite['operation'],
   input: RecordWrite,
@@ -537,6 +578,7 @@ function prepareWrite(
   const scopeWrites: RecordValues = {};
   scope = references(
     db,
+    rules,
     document,
     table,
     values,
@@ -545,6 +587,8 @@ function prepareWrite(
     'B' + event,
     before?.values,
     scopeWrites,
+    undefined,
+    before ? references(db, rules, document, table, before.values) : undefined,
   );
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
@@ -582,6 +626,7 @@ function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
 }
 function persistWrite(
   db: DatabaseSync,
+  rules: RuleExecution,
   document: ModelDocument,
   prepared: PreparedWrite,
   deferAfter = false,
@@ -652,8 +697,7 @@ function persistWrite(
       fail('キーの重複、必須項目、参照制約を確認してください。');
     throw error;
   }
-  if (!deferAfter)
-    evaluateRules(db, document, table, fn, values, 'A' + event, '', before?.values, scope);
+  if (!deferAfter) rules.evaluate(table, fn, values, 'A' + event, '', before?.values, scope);
   const keyText = JSON.stringify(
     primaryKey(table).map((id) =>
       table.fields.find((field) => field.id === id)?.type === 'CHAR'
@@ -692,6 +736,7 @@ function localValues(table: ModelTable, qualified: RecordValues): RecordValues {
 }
 function runScopedRule(
   db: DatabaseSync,
+  rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   fn: ModelFunction,
@@ -699,9 +744,7 @@ function runScopedRule(
   event: string,
   phase: string,
 ) {
-  const output = evaluateRules(
-    db,
-    document,
+  const output = rules.evaluate(
     table,
     fn,
     localValues(table, values),
@@ -712,14 +755,20 @@ function runScopedRule(
   );
   for (const [key, value] of Object.entries(output)) values[table.id + '.' + key] = value;
 }
-function loadAggregate(db: DatabaseSync, functionId: string, key: RecordValues): AppAggregate {
+function loadAggregate(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  functionId: string,
+  key: RecordValues,
+): AppAggregate {
   const { document, revision, fn, table, headerTable, detail } = aggregateContext(db, functionId);
-  const header = loadHeader(db, document, headerTable, fn, key);
-  runScopedRule(db, document, headerTable, fn, header.values, 'BU', 'AR()');
+  const header = loadHeader(db, rules, document, headerTable, fn, key);
+  runScopedRule(db, rules, document, headerTable, fn, header.values, 'BU', 'AR()');
   const scoped = detailFunction(fn, detail);
-  evaluateRules(db, document, table, scoped, {}, 'BR', '', undefined, { ...header.values });
+  rules.evaluate(table, scoped, {}, 'BR', '', undefined, { ...header.values });
   const rows = listRecords(
     db,
+    rules,
     document,
     table,
     scoped,
@@ -729,8 +778,9 @@ function loadAggregate(db: DatabaseSync, functionId: string, key: RecordValues):
     false,
     1000,
   ).records;
-  for (const row of rows) runScopedRule(db, document, table, scoped, row.values, 'BU', 'AR()');
-  runScopedRule(db, document, headerTable, fn, header.values, 'BU', 'AS()');
+  for (const row of rows)
+    runScopedRule(db, rules, document, table, scoped, row.values, 'BU', 'AR()');
+  runScopedRule(db, rules, document, headerTable, fn, header.values, 'BU', 'AS()');
   return {
     header,
     rows,
@@ -750,7 +800,10 @@ function loadAggregate(db: DatabaseSync, functionId: string, key: RecordValues):
   };
 }
 export function applicationAggregate(db: DatabaseSync, functionId: string, key: RecordValues) {
-  return transaction(db, () => loadAggregate(db, functionId, key));
+  return transaction(db, () => {
+    const { document, fn } = context(db, functionId);
+    return withRules(db, document, fn, (rules) => loadAggregate(db, rules, functionId, key));
+  });
 }
 export function writeApplicationAggregate(
   db: DatabaseSync,
@@ -760,137 +813,139 @@ export function writeApplicationAggregate(
   return transaction(db, () => {
     const ctx = aggregateContext(db, functionId);
     const { document, revision, fn, table, headerTable, detail } = ctx;
-    if (revision !== input.definitionRevision)
-      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
-    const current = loadAggregate(db, functionId, input.key);
-    if (input.revision !== current.revision)
-      throw new StorageError(
-        '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
-        409,
-      );
-    const header = prepareWrite(
-      db,
-      { ...ctx, table: headerTable },
-      'update',
-      {
-        definitionRevision: revision,
-        values: input.header,
-        key: current.header.key,
-        revision: current.header.revision,
-      },
-      {},
-      {},
-      true,
-    );
-    const mapping = detailKeyMapping(headerTable, table, detail);
-    const links = Object.fromEntries(
-      mapping.map((pair) => [
-        pair.detail,
-        current.header.values[headerTable.id + '.' + pair.header] ?? null,
-      ]),
-    );
-    function checkHeaderLinks() {
-      for (const pair of mapping)
-        if (
-          String(boundValue(headerTable, pair.header, header.values[pair.header] ?? null)) !==
-          String(
-            boundValue(
-              headerTable,
-              pair.header,
-              current.header.values[headerTable.id + '.' + pair.header] ?? null,
-            ),
-          )
-        )
-          fail('明細と対応する見出し項目は一括編集で変更できません。');
-    }
-    checkHeaderLinks();
-    const keyText = (key: RecordValues) =>
-      JSON.stringify(primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))));
-    const existing = new Map(current.rows.map((row) => [keyText(row.key), row]));
-    const seen = new Set<string>();
-    const prepared: PreparedWrite[] = [];
-    for (const row of input.rows) {
-      if (row.operation !== 'create') {
-        const identity = keyText(row.key ?? {});
-        if (!existing.has(identity)) fail('この見出しに属さない明細は更新・削除できません。');
-        if (seen.has(identity)) fail('同じ明細が重複しています。');
-        seen.add(identity);
-      } else if (row.key || row.revision)
-        fail('新しい明細に既存レコードのキー・版は指定できません。');
-      const scope = {
-        ...header.scope,
-        ...Object.fromEntries(
-          Object.entries(header.values).map(([key, value]) => [headerTable.id + '.' + key, value]),
-        ),
-      };
-      const entry = prepareWrite(
+    return withRules(db, document, fn, (rules) => {
+      if (revision !== input.definitionRevision)
+        throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+      const current = loadAggregate(db, rules, functionId, input.key);
+      if (input.revision !== current.revision)
+        throw new StorageError(
+          '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
+          409,
+        );
+      const header = prepareWrite(
         db,
-        { ...ctx, fn: detailFunction(fn, detail) },
-        row.operation,
-        { ...row, definitionRevision: revision },
-        scope,
-        links,
+        rules,
+        { ...ctx, table: headerTable },
+        'update',
+        {
+          definitionRevision: revision,
+          values: input.header,
+          key: current.header.key,
+          revision: current.header.revision,
+        },
+        {},
+        {},
         true,
       );
-      prepared.push(entry);
-      for (const field of headerTable.fields)
-        if (Object.hasOwn(entry.scopeWrites, headerTable.id + '.' + field.id))
-          header.values[field.id] = entry.scopeWrites[headerTable.id + '.' + field.id]!;
-    }
-    if (seen.size !== existing.size)
-      fail('読み込んだ明細が不足しています。削除する行は削除として指定してください。');
-    function summary(entry: PreparedWrite) {
-      if (entry.operation === 'delete') return;
-      entry.scope = {
-        ...entry.scope,
-        ...Object.fromEntries(
-          Object.entries(header.values).map(([key, value]) => [headerTable.id + '.' + key, value]),
-        ),
-      };
-      entry.values = evaluateRules(
-        db,
-        document,
-        entry.table,
-        entry.fn,
-        entry.values,
-        'B' + entry.event,
-        'AS()',
-        entry.before?.values,
-        entry.scope,
-        entry.scopeWrites,
+      const mapping = detailKeyMapping(headerTable, table, detail);
+      const links = Object.fromEntries(
+        mapping.map((pair) => [
+          pair.detail,
+          current.header.values[headerTable.id + '.' + pair.header] ?? null,
+        ]),
       );
-      if (entry !== header)
+      function checkHeaderLinks() {
+        for (const pair of mapping)
+          if (
+            String(boundValue(headerTable, pair.header, header.values[pair.header] ?? null)) !==
+            String(
+              boundValue(
+                headerTable,
+                pair.header,
+                current.header.values[headerTable.id + '.' + pair.header] ?? null,
+              ),
+            )
+          )
+            fail('明細と対応する見出し項目は一括編集で変更できません。');
+      }
+      checkHeaderLinks();
+      const keyText = (key: RecordValues) =>
+        JSON.stringify(
+          primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))),
+        );
+      const existing = new Map(current.rows.map((row) => [keyText(row.key), row]));
+      const seen = new Set<string>();
+      const prepared: PreparedWrite[] = [];
+      for (const row of input.rows) {
+        if (row.operation !== 'create') {
+          const identity = keyText(row.key ?? {});
+          if (!existing.has(identity)) fail('この見出しに属さない明細は更新・削除できません。');
+          if (seen.has(identity)) fail('同じ明細が重複しています。');
+          seen.add(identity);
+        } else if (row.key || row.revision)
+          fail('新しい明細に既存レコードのキー・版は指定できません。');
+        const scope = {
+          ...header.scope,
+          ...Object.fromEntries(
+            Object.entries(header.values).map(([key, value]) => [
+              headerTable.id + '.' + key,
+              value,
+            ]),
+          ),
+        };
+        const entry = prepareWrite(
+          db,
+          rules,
+          { ...ctx, fn: detailFunction(fn, detail) },
+          row.operation,
+          { ...row, definitionRevision: revision },
+          scope,
+          links,
+          true,
+        );
+        prepared.push(entry);
         for (const field of headerTable.fields)
           if (Object.hasOwn(entry.scopeWrites, headerTable.id + '.' + field.id))
             header.values[field.id] = entry.scopeWrites[headerTable.id + '.' + field.id]!;
-    }
-    summary(header);
-    for (const entry of prepared) summary(entry);
-    for (const entry of [header, ...prepared]) {
-      assertWriteKeys(entry, entry === header ? {} : links);
-      if (entry.operation !== 'delete') {
-        entry.values = { ...entry.values, ...normalized(entry.table, entry.values) };
-        validateReferences(db, document, entry.table, entry.values);
       }
-    }
-    checkHeaderLinks();
-    const savedHeader = persistWrite(db, document, header, true)!;
-    for (const entry of prepared.filter((item) => item.operation === 'delete'))
-      persistWrite(db, document, entry);
-    for (const entry of prepared.filter((item) => item.operation !== 'delete'))
-      persistWrite(db, document, entry);
-    evaluateRules(
-      db,
-      document,
-      headerTable,
-      fn,
-      header.values,
-      'AU',
-      '',
-      header.before?.values,
-      header.scope,
-    );
-    return { key: savedHeader.key, updated: true as const };
+      if (seen.size !== existing.size)
+        fail('読み込んだ明細が不足しています。削除する行は削除として指定してください。');
+      function summary(entry: PreparedWrite) {
+        if (entry.operation === 'delete') return;
+        const beforeScope = entry.scope;
+        entry.scope = {
+          ...entry.scope,
+          ...Object.fromEntries(
+            Object.entries(header.values).map(([key, value]) => [
+              headerTable.id + '.' + key,
+              value,
+            ]),
+          ),
+        };
+        rules.transferScope(beforeScope, entry.scope);
+        entry.values = rules.evaluate(
+          entry.table,
+          entry.fn,
+          entry.values,
+          'B' + entry.event,
+          'AS()',
+          entry.before?.values,
+          entry.scope,
+          entry.scopeWrites,
+        );
+        if (entry !== header)
+          for (const field of headerTable.fields)
+            if (Object.hasOwn(entry.scopeWrites, headerTable.id + '.' + field.id))
+              header.values[field.id] = entry.scopeWrites[headerTable.id + '.' + field.id]!;
+      }
+      summary(header);
+      for (const entry of prepared) summary(entry);
+      for (const entry of [header, ...prepared]) {
+        assertWriteKeys(entry, entry === header ? {} : links);
+        if (entry.operation !== 'delete') {
+          entry.values = { ...entry.values, ...normalized(entry.table, entry.values) };
+          validateReferences(db, document, entry.table, entry.values);
+        }
+      }
+      checkHeaderLinks();
+      const savedHeader = persistWrite(db, rules, document, header, true)!;
+      for (const entry of prepared.filter((item) => item.operation === 'delete'))
+        persistWrite(db, rules, document, entry);
+      for (const entry of prepared.filter((item) => item.operation !== 'delete'))
+        persistWrite(db, rules, document, entry);
+      rules.evaluate(headerTable, fn, header.values, 'AU', '', header.before?.values, header.scope);
+      return { key: savedHeader.key, updated: true as const };
+    });
   });
 }
 export function referenceOptions(
