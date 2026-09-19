@@ -10,7 +10,7 @@ import {
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { sessionApi } from './application-session';
-import { readTableOperator, type OperatorRequest } from './application-table-operator';
+import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 
 const quickJS = await getQuickJS();
 
@@ -90,7 +90,7 @@ function executeScripts(
   const bridge = vm.newFunction('__table', (request) => {
     if (++operations > 1000) throw new Error('スクリプトのDB操作回数が上限を超えました。');
     const input = JSON.parse(vm.getString(request)) as OperatorRequest;
-    return vm.newString(JSON.stringify(readTableOperator(db, document, input)));
+    return vm.newString(JSON.stringify(executeTableOperator(db, document, input, fn?.id)));
   });
   vm.setProp(vm.global, '__table', bridge);
   bridge.dispose();

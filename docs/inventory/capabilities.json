@@ -2165,17 +2165,22 @@
       "id": "S07",
       "area": "スクリプト・共通API",
       "title": "TableOperatorの更新・追加・削除",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P04",
       "acceptance": "キーと値から変更し親取引に参加する",
-      "remaining": "全更新APIと影響件数",
+      "remaining": "操作名形式のInsert/Update/Delete・件数・親取引参加は対応。生SQL・式・サブDB・原版全比較は未対応",
       "sources": [
         "driver/help/Instance.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-table-operator.ts",
+        "docs/table-operator-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-table-operator.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"

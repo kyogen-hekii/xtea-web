@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { newField, primaryKey, type ModelDocument } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
@@ -15,15 +16,17 @@ export type OperatorRequest = {
   order: string;
   fields: string;
   distinct: boolean;
+  values?: Record<string, string | number | boolean | null>;
 };
 
-export function readTableOperator(
+export function executeTableOperator(
   db: DatabaseSync,
   document: ModelDocument,
   input: OperatorRequest,
+  functionId = '',
 ) {
   const operation = input.operation.toLowerCase();
-  if (!['select', 'count'].includes(operation))
+  if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
     throw new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation);
   const table = document.tables.find((item) => item.id === input.table);
   if (!table) throw new Error('テーブルがありません: ' + input.table);
@@ -110,6 +113,90 @@ export function readTableOperator(
   if (depth || (conditions.length && expectingValue))
     throw new Error('TableOperatorの条件式が完結していません。');
   const where = conditions.length ? ' WHERE ' + conditions.join(' ') : '';
+  if (['insert', 'update', 'delete'].includes(operation)) {
+    if (!db.isTransaction)
+      throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
+    if (table.attributes.DB) throw new Error('サブDBへの更新はできません。');
+    if (input.fields || input.order || input.distinct)
+      throw new Error('更新操作に取得列や並べ替えは指定できません。');
+    const entries = Object.entries(input.values ?? {});
+    if (operation === 'insert' && input.keys.length)
+      throw new Error('Insertには検索キーではなくsetValueOfで値を指定してください。');
+    if (operation === 'delete' && entries.length)
+      throw new Error('Deleteには更新値を指定できません。');
+    if (operation !== 'delete' && !entries.length)
+      throw new Error('登録・更新する値を指定してください。');
+    const bound = entries.map(([id, raw]) => {
+      const column = field(id);
+      let value = raw === null ? null : String(raw);
+      if (value && /^'(?:[^']|'')*'$/.test(value)) value = value.slice(1, -1).replaceAll("''", "'");
+      if (['DATE', 'TIME', 'TIMESTAMP'].includes(column.type) && value?.trim() === '') value = null;
+      if (value === 'CURRENT_TIMESTAMP' && column.type === 'TIMESTAMP')
+        value = new Date().toISOString().replace('T', ' ').replace('Z', '');
+      return value === null ? null : bindQueryValue(column, value);
+    });
+    const wire = (row: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(row).map(([id, value]) => [
+          id,
+          value == null
+            ? null
+            : value instanceof Uint8Array
+              ? Buffer.from(value).toString('base64')
+              : String(value),
+        ]),
+      );
+    const read = db.prepare('SELECT * FROM ' + from + where + ' LIMIT 1001');
+    read.setReadBigInts(true);
+    const before = operation === 'insert' ? [] : read.all(...params).map(wire);
+    if (before.length > 1000)
+      throw new Error('TableOperatorの更新対象が1000件を超えています。条件を絞ってください。');
+    const sql =
+      operation === 'insert'
+        ? 'INSERT INTO ' +
+          from +
+          ' (' +
+          entries.map(([id]) => quote(id)).join(',') +
+          ') VALUES (' +
+          entries.map(() => '?').join(',') +
+          ')'
+        : operation === 'update'
+          ? 'UPDATE ' + from + ' SET ' + entries.map(([id]) => quote(id) + ' = ?').join(',') + where
+          : 'DELETE FROM ' + from + where;
+    // A caught statement failure must not leave a partial history/version update behind.
+    db.exec('SAVEPOINT xtea_operator');
+    try {
+      const statement = db.prepare(sql + ' RETURNING *');
+      statement.setReadBigInts(true);
+      const rows = statement.all(...bound, ...(operation === 'insert' ? [] : params)).map(wire);
+      const after = operation === 'delete' ? [] : rows;
+      for (const row of [...before, ...after]) {
+        const key = JSON.stringify(
+          primaryKey(table).map((id) =>
+            field(id).type === 'CHAR' ? (row[id]?.trimEnd() ?? null) : (row[id] ?? null),
+          ),
+        );
+        db.prepare(
+          'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+        ).run(document.id, table.id, key, randomUUID());
+      }
+      if (rows.length)
+        db.prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+          randomUUID(),
+          document.id,
+          functionId,
+          'operator-' + operation,
+          new Date().toISOString(),
+          JSON.stringify({ table: table.id, rows: before }),
+          JSON.stringify({ table: table.id, rows: after }),
+        );
+      db.exec('RELEASE xtea_operator');
+      return rows.length;
+    } catch (error) {
+      db.exec('ROLLBACK TO xtea_operator; RELEASE xtea_operator');
+      throw error;
+    }
+  }
   if (operation === 'count')
     return Number(db.prepare('SELECT COUNT(*) AS n FROM ' + from + where).get(...params)!.n);
   const selected = input.fields

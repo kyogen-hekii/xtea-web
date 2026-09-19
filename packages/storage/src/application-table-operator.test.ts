@@ -57,7 +57,7 @@ function fixture(prefix = 'LEDGER') {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   };
-  return { db, run, insert, table };
+  return { db, run, insert, table, physical };
 }
 
 test('TableOperator projects columns, sorts by multiple fields, preserves decimal precision and resets cursors', () => {
@@ -229,7 +229,93 @@ test('TableOperator refuses result truncation and still supports full Count resu
       run(
         `const update=session.createTableOperator('Update','${table.id}'); update.addValue('NOTE','変更'); update.execute();`,
       ),
-    ).toThrow('まだ実装されていません: Update');
+    ).toThrow('トランザクション');
+  } finally {
+    db.close();
+  }
+});
+
+test('typed TableOperator writes participate in the caller transaction and preserve exact values and history', () => {
+  for (const prefix of ['LEDGER', 'OtherRows']) {
+    const { db, run, table, physical } = fixture(prefix);
+    try {
+      const update = `const w=session.createTableOperator('Update','${table.id}');
+        w.addKeyValue('ID',1); w.setValueOf('AMOUNT','999999999999999999.99');
+        w.setValueOf('NOTE',"O'Brien"); w.setValueOf('DAY','');
+        session.setAttribute('Result',JSON.stringify(w.execute()));`;
+      expect(transaction(db, () => run(update))).toBe(1);
+      expect(db.prepare('SELECT AMOUNT,NOTE,DAY FROM ' + physical + ' WHERE ID=1').get()).toEqual({
+        AMOUNT: '999999999999999999.99',
+        NOTE: "O'Brien",
+        DAY: null,
+      });
+      const token = db
+        .prepare('SELECT token FROM xtea_app_versions WHERE record_key=?')
+        .get('["1"]')!.token;
+      transaction(db, () => run(update));
+      expect(
+        db.prepare('SELECT token FROM xtea_app_versions WHERE record_key=?').get('["1"]')!.token,
+      ).not.toBe(token);
+      expect(() => transaction(db, () => run(update + `throw new Error('途中で失敗');`))).toThrow(
+        '途中で失敗',
+      );
+      expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(2);
+      expect(
+        transaction(db, () =>
+          run(`const w=session.createTableOperator('Insert','${table.id}');
+        w.setValueOf('ID',6); w.setValueOf('CATEGORY','新'); w.setValueOf('AMOUNT','0.10');
+        w.setValueOf('NOTE',"' OR 1=1 --"); session.setAttribute('Result',JSON.stringify(w.execute()));`),
+        ),
+      ).toBe(1);
+      expect(
+        db.prepare('SELECT CATEGORY,AMOUNT,NOTE FROM ' + physical + ' WHERE ID=6').get(),
+      ).toEqual({
+        CATEGORY: '新    ',
+        AMOUNT: '0.10',
+        NOTE: "' OR 1=1 --",
+      });
+      expect(
+        transaction(db, () =>
+          run(`const w=session.createTableOperator('Delete','${table.id}');
+        w.addKeyValue('ID',6); session.setAttribute('Result',JSON.stringify(w.execute()));`),
+        ),
+      ).toBe(1);
+      expect(
+        transaction(db, () =>
+          run(`const w=session.createTableOperator('Delete','${table.id}');
+        w.addKeyValue('ID',6); session.setAttribute('Result',JSON.stringify(w.execute()));`),
+        ),
+      ).toBe(0);
+      expect(db.prepare('SELECT COUNT(*) n FROM ' + physical).get()!.n).toBe(5);
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test('write failures do not leave modified rows or version history even when scripts catch errors', () => {
+  const { db, run, table, physical } = fixture();
+  try {
+    transaction(db, () =>
+      run(`const w=session.createTableOperator('Update','${table.id}');
+      w.addKeyValue('ID',1); w.setValueOf('ID',2);
+      try { w.execute(); } catch (e) { session.setAttribute('Result',JSON.stringify('caught')); }`),
+    );
+    expect(db.prepare('SELECT COUNT(*) n FROM ' + physical).get()!.n).toBe(5);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(0);
+    expect(() =>
+      transaction(db, () =>
+        run(`const w=session.createTableOperator('Update','${table.id}');
+      w.setValueOf('VIRTUAL','x'); w.execute();`),
+      ),
+    ).toThrow('物理項目');
+    expect(() =>
+      transaction(db, () =>
+        run(`const w=session.createTableOperator('Update','${table.id}');
+      w.setValueOf('AMOUNT','0; DROP TABLE xtea_app_versions'); w.execute();`),
+      ),
+    ).toThrow();
   } finally {
     db.close();
   }

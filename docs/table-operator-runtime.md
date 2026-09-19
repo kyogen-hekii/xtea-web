@@ -1,4 +1,4 @@
-# TableOperatorの読取アダプター
+# TableOperatorの読取・更新アダプター
 
 2026-09-19。スクリプトからのDB読取を共通定義に対して実行する。アプリやサンプルのテーブルIDによる分岐はない。
 
@@ -21,8 +21,12 @@ Selectが1000件を超えると実行を止め、部分結果を返さない。C
 
 根拠は配布版 `driver/help/Instance.HTML` と[公開XFTableOperator.java](https://github.com/xead/XeadDriver/blob/master/src/xeadDriver/XFTableOperator.java)。ヘルプにはCHARの空白が残る旨がある一方、公開ソースのgetValueOfはStringをtrimしNULLを空文字にする。現在は取得済みの値について公開ソースの意味を採用している。これはスクリプト向けアダプター内の変換で、保存済みの値や一般のレコードAPIのNULLは変更しない。カーソルが行を指していない場合はnull、実行前のgetRowCountは0を返す。配布版との全ケース比較は未完了。
 
-TableOperatorはテーブルの参照結合やテーブルルールを自動実行しない。公開仕様に従い、生のDB操作として扱う。Insert / Update / Deleteは未対応として失敗する。setValueOf / addValueは値を受け取れるが、未対応のexecuteを成功扱いしない。単一SQL文字列、addWhere、setSqlText、任意SQL式、getSqlText、全API、サブDBは実装待ち。DISTINCTの取得列にない列による並べ替えは、曖昧な結果を返さず拒否する。
+TableOperatorはテーブルの参照結合やテーブルルールを自動実行しない。公開仕様に従い、生のDB操作として扱う。操作名形式のInsert / Update / DeleteはsetValueOf / addValueと型付き条件を使い、影響件数を返す。親の実行取引に参加し、独自にコミットしない。更新履歴・競合トークンも同じ取引で更新する。文の失敗をスクリプト側で捕捉した場合も、その文の履歴や変更を残さない。更新カウンターは通常の値として明示設定する。TableOperatorでは自動加算しない。
+
+取引外の更新・サブDB更新・1000件を超える一括変更を拒否する。単一SQL文字列、addWhere、setSqlText、任意SQL式、getSqlText、全API、サブDBは実装待ち。DISTINCTの取得列にない列による並べ替えは、曖昧な結果を返さず拒否する。
 
 ## 検証
+
+追加した更新検証では、異なるIDのテーブルで登録/更新/削除・0件、20桁小数・日本語・NULL・引用符の保存、呼出元失敗時の全取消、捕捉された一意制約エラーと履歴の原子性、同値更新時の競合トークン更新を確認した。6テスト成功。
 
 `application-table-operator.test.ts` でQuickJSから実際に呼び出し、異なるテーブルID、取得列、重複除去、複数ソート、20桁小数、複合条件、引用符/SQL注入文字列、NULL、大小文字と日本語のLIKE、カーソル、カウンター、上限超過を確認する。テスト用の一時プロジェクトだけを変更する。原本の受注生産は別途 `tools/verify-application.ts` で新規の検証用プロジェクトへ取り込んで確認する。
