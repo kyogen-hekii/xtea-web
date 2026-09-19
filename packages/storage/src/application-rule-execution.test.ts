@@ -113,7 +113,7 @@ test('BR, reference phases and AR share field identities, variants, old snapshot
           'AR',
           'AR(owner)',
           `must(owner_LABEL.getOldValue()==='reference','reference baseline');
-          must(owner_COMPUTED.value==='calculated reference','virtual reference survives DB load');
+          must(owner_COMPUTED.value==='','virtual reference cleared after BR(alias)');
           owner_LABEL.value='display';`,
         ),
         script(

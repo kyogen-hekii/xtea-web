@@ -7,6 +7,7 @@ import {
   type ModelTable,
   type RecordValues,
   type ModelScript,
+  type ScriptParameters,
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { sessionApi } from './application-session';
@@ -42,6 +43,7 @@ export class RuleExecution {
     private db: DatabaseSync,
     private document: ModelDocument,
     private functionId = '',
+    private parameters: ScriptParameters = {},
   ) {}
 
   private context() {
@@ -80,7 +82,7 @@ export class RuleExecution {
     this.eval(`
       let __cells=Object.create(null);
       const __scopes=Object.create(null);
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods))}
+      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters)}
       function __activate(id,entries) {
         for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
         __cells=__scopes[id] ??= Object.create(null);
@@ -217,6 +219,23 @@ export class RuleExecution {
     }
   }
 
+  clearErrors(scope: RecordValues) {
+    this.deadline = Date.now() + 750;
+    this.eval(
+      `for (const field of Object.values(__scopes[${this.id(scope)}] ?? {})) field.setError(false)`,
+    ).dispose();
+  }
+
+  returnMap(): ScriptParameters {
+    this.deadline = Date.now() + 750;
+    const result = this.eval('JSON.stringify(instance.returnMap)');
+    try {
+      return JSON.parse(this.vm!.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
   assertValid(scope: RecordValues, table?: ModelTable) {
     for (const [binding, field] of Object.entries(this.states(scope))) {
       const source =
@@ -252,7 +271,6 @@ export class RuleExecution {
     this.bind(table, values, scope, previous);
     this.run(scripts, event + '/' + phase);
     const final = this.states(scope);
-    if (checkErrors) this.assertValid(scope, table);
     const changed = { ...values };
     for (const [source] of Object.entries(scope)) {
       const cell = final[source.replace('.', '_')];
@@ -265,6 +283,7 @@ export class RuleExecution {
       const cell = final[table.id + '_' + field.id];
       if (cell) changed[field.id] = cell.value === null ? null : String(cell.value);
     }
+    if (checkErrors) this.assertValid(scope, table);
     return changed;
   }
 

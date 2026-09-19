@@ -6,11 +6,13 @@ import type {
   ModelDocument,
   ModelFunction,
   RecordValues,
+  RecordDialog,
   ScriptParameters,
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
+import { ExecutionRecord } from './ExecutionRecord';
 
 export function ScriptLauncher({
   id,
@@ -58,9 +60,11 @@ export function ScriptLauncher({
     }
     setState(next);
     setValues(
-      Object.fromEntries(
-        next.pending?.dialog.fields.map((field) => [field.key, field.value]) ?? [],
-      ),
+      next.pending?.dialog.kind === 'record'
+        ? next.pending.dialog.values
+        : Object.fromEntries(
+            next.pending?.dialog.fields.map((field) => [field.key, field.value]) ?? [],
+          ),
     );
   }
   useEffect(() => {
@@ -116,17 +120,19 @@ export function ScriptLauncher({
     [base, state?.id, pending?.stepId],
   );
   const selection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
+  const record = pending?.dialog.kind === 'record' ? pending.dialog : undefined;
   const selectionFunction =
     selection && document.functions.find((item) => item.id === selection.functionId);
   const selectionTable =
     selectionFunction && document.tables.find((item) => item.id === selectionFunction.table);
   const running = state && ['running', 'waiting'].includes(state.status);
-  const reply = (cancel: boolean, choice?: number) => {
+  const reply = (cancel: boolean, choice?: number, action?: RecordDialog['actions'][number]) => {
     if (state && pending)
       void act('/runs/' + state.id + '/reply', 'POST', {
         stepId: pending.stepId,
         cancel,
         choice,
+        action,
         values,
       });
   };
@@ -206,7 +212,21 @@ export function ScriptLauncher({
           }}
         />
       )}
-      {pending && !selection && (
+      {pending && record && (
+        <ExecutionRecord
+          dialog={record}
+          document={document}
+          values={values}
+          busy={busy}
+          error={error}
+          onChange={setValues}
+          onAction={(action) => reply(false, undefined, action)}
+          onClose={() => {
+            if (!busy) reply(true);
+          }}
+        />
+      )}
+      {pending && !selection && !record && (
         <Modal
           title={pending.dialog.title}
           onClose={() => {

@@ -2,6 +2,7 @@ import {
   fail,
   wire,
   normalized,
+  normalizeFieldValue,
   boundValue,
   keyCondition,
   validateReferences,
@@ -26,6 +27,8 @@ import {
   type RecordWrite,
   type AggregateWrite,
   type AppAggregate,
+  type ScriptParameters,
+  type RecordDialog,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication } from './application-session';
@@ -154,6 +157,8 @@ function references(
   scopeWrites?: RecordValues,
   reuse?: RecordValues,
   previousScope?: RecordValues,
+  retained = false,
+  checkErrors = true,
 ): RecordValues {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -182,9 +187,13 @@ function references(
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     for (const field of target?.fields ?? [])
-      result[(reference.alias || reference.target) + '.' + field.id] = null;
+      if (
+        fn?.type !== 'XF200' ||
+        !Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id)
+      )
+        result[(reference.alias || reference.target) + '.' + field.id] = null;
   }
-  if (fn) rules.initialize(table, values, result, previous, previousScope);
+  if (fn && !retained) rules.initialize(table, values, result, previous, previousScope);
   run('BR()');
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
@@ -199,6 +208,11 @@ function references(
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
     run('BR(' + (reference.alias || reference.target) + ')');
+    // XF200 clears the reference fields after BR(alias), including virtual fields.
+    // Primary-table virtual values set by BR are retained by the primary DB load.
+    if (fn?.type === 'XF200')
+      for (const field of target.fields)
+        result[(reference.alias || reference.target) + '.' + field.id] = null;
     const params = reference.fields.map((id, index) => {
       const value = result[id.includes('.') ? id : table.id + '.' + id] ?? null;
       return value === null ? null : boundValue(target, keys[index]!, value);
@@ -216,7 +230,7 @@ function references(
       result[(reference.alias || reference.target) + '.' + field.id] = row
         ? wire(row[field.id], field.type === 'CHAR')
         : null;
-    if (fn && event === 'AR')
+    if (fn && event === 'AR' && !retained)
       rules.captureOld(
         result,
         target.fields
@@ -227,7 +241,7 @@ function references(
   }
   run('AR()');
   run('');
-  if (fn) rules.assertValid(result, table);
+  if (fn && checkErrors) rules.assertValid(result, table);
   return result;
 }
 export function applicationList(
@@ -344,6 +358,274 @@ export function applicationRecord(db: DatabaseSync, functionId: string, key: Rec
       fieldChoices: screenChoices(db, document, table, fn),
     };
   });
+}
+
+/** A server-owned single-record invocation. Its VM survives every browser input wait. */
+export class RecordInvocation {
+  private ctx: WriteContext;
+  readonly rules: RuleExecution;
+  private scope: RecordValues = {};
+  private before: AppRecord | null = null;
+  private mode: RecordDialog['mode'];
+  private supplied = new Set<string>();
+
+  constructor(
+    private db: DatabaseSync,
+    functionId: string,
+    private parameters: ScriptParameters,
+  ) {
+    this.ctx = context(db, functionId);
+    const { document, fn, table } = this.ctx;
+    if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
+    this.rules = new RuleExecution(db, document, fn.id, parameters);
+    const completeKey = primaryKey(table).every(
+      (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
+    );
+    const requested = parameters.INSTANCE_MODE;
+    for (const option of ['DISABLED_BUTTON_LIST', 'DISABLED_TAB_LIST', 'FOCUS_TAB', 'RETURN_TO'])
+      if (parameters[option] != null) fail('この単票呼出で未対応の予約引数です: ' + option);
+    if (fn.attributes.ContinueAdd === 'T' || fn.attributes.FunctionAfterInsert)
+      fail('この単票呼出の連続追加・登録後機能は未対応です。');
+    if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
+      fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
+    if (requested && requested !== 'ADD' && !completeKey) fail('単票を開くキーが不足しています。');
+    if (requested === 'ADD' && completeKey)
+      fail('キー付きADDによる原版の読出・複写はこの経路では未対応です。照会から複写してください。');
+    this.mode =
+      requested === 'ADD' || !completeKey ? 'ADD' : requested === 'EDIT' ? 'EDIT' : 'DISPLAY';
+  }
+
+  open() {
+    const { document, fn, table } = this.ctx;
+    const input: RecordValues = {};
+    for (const field of table.fields) {
+      const source = table.id + '.' + field.id;
+      const value = this.parameters[source] ?? this.parameters[field.id];
+      if (value != null) {
+        if (!['string', 'number', 'boolean'].includes(typeof value))
+          fail('項目への引数を確認してください: ' + source);
+        input[field.id] = String(value);
+        this.supplied.add(source);
+      } else input[field.id] = null;
+    }
+    if (this.mode !== 'ADD') {
+      const prepared = this.rules.evaluate(table, fn, input, 'BR', '', undefined, this.scope);
+      this.before = record(
+        this.db,
+        document,
+        table,
+        rawRecord(
+          this.db,
+          document,
+          table,
+          Object.fromEntries(primaryKey(table).map((id) => [id, prepared[id] ?? null])),
+          fn,
+        ),
+      );
+      const values = { ...this.before.values };
+      for (const field of table.fields.filter((field) => field.virtual))
+        values[field.id] = prepared[field.id] ?? null;
+      this.scope = readValues(
+        this.db,
+        this.rules,
+        document,
+        table,
+        fn,
+        values,
+        undefined,
+        this.scope,
+      );
+    } else {
+      const choices = screenChoices(this.db, document, table, fn);
+      for (const field of table.fields) {
+        const choice = choices[table.id + '.' + field.id];
+        if (input[field.id] === null && choice && !autoNumberId(field))
+          input[field.id] =
+            choice.kind === 'boolean'
+              ? choice.items[1]!.value
+              : field.nullable
+                ? null
+                : choice.items[0]!.value;
+      }
+      this.scope = Object.fromEntries(
+        Object.entries(input).map(([key, value]) => [table.id + '.' + key, value]),
+      );
+      this.rules.initialize(table, input, this.scope);
+    }
+    if (this.mode !== 'DISPLAY') this.initializeInput();
+    this.rules.clearErrors(this.scope);
+  }
+
+  private initializeInput() {
+    const { document, fn, table } = this.ctx;
+    references(
+      this.db,
+      this.rules,
+      document,
+      table,
+      localValues(table, this.scope),
+      fn,
+      {},
+      this.mode === 'EDIT' ? 'BU' : 'BC',
+      this.before?.values,
+      undefined,
+      this.scope,
+      undefined,
+      true,
+      false,
+    );
+  }
+
+  dialog(message = '', messageKind: RecordDialog['messageKind'] = 'error'): RecordDialog {
+    const { document, fn, table } = this.ctx;
+    const states = this.rules.states(this.scope);
+    const choices = screenChoices(this.db, document, table, fn);
+    const controls: RecordDialog['controls'] = {};
+    for (const item of fn.fields) {
+      const resolved = sourceField(document, table, item.source);
+      if (!resolved) continue;
+      const state = states[item.source.replace('.', '_')];
+      const local = !resolved.reference && resolved.table.id === table.id;
+      controls[item.source] = {
+        editable:
+          this.mode !== 'DISPLAY' &&
+          item.visible &&
+          local &&
+          !resolved.field.virtual &&
+          !/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
+          !(this.mode === 'EDIT' && primaryKey(table).includes(resolved.field.id)) &&
+          !(
+            (this.mode === 'ADD' || this.mode === 'COPY') &&
+            (autoNumberId(resolved.field) || this.supplied.has(item.source))
+          ) &&
+          (state?.editable ?? true),
+        enabled: state?.enabled ?? true,
+        warning: state?.warning ?? '',
+        error: state?.error ?? '',
+        color: state?.color ?? 'black',
+      };
+      if (state?.valueList !== null && state?.valueList !== undefined)
+        choices[item.source] = {
+          kind: 'values',
+          items: state.valueList.map((value) => ({
+            value:
+              resolved.field.type === 'CHAR'
+                ? value.trimEnd()
+                : (normalizeFieldValue(resolved.field, value) ?? ''),
+            label: value,
+          })),
+        };
+    }
+    const writable =
+      !['T', 'true'].includes(table.attributes.NoUpdate ?? '') &&
+      this.parameters.INSTANCE_MODE !== 'INQ';
+    return {
+      kind: 'record',
+      functionId: fn.id,
+      title: fn.name,
+      message: message || String(this.parameters.INITIAL_MESSAGE ?? ''),
+      messageKind,
+      options: [],
+      fields: [],
+      mode: this.mode,
+      values: { ...this.scope },
+      controls,
+      choices,
+      actions: !writable
+        ? []
+        : this.mode === 'DISPLAY'
+          ? ['edit', 'copy', 'delete']
+          : ['check', 'save'],
+    };
+  }
+
+  accept(values: ScriptParameters) {
+    const offered = this.dialog();
+    const accepted: RecordValues = {};
+    for (const [source, value] of Object.entries(values)) {
+      if (!Object.hasOwn(this.scope, source) || (value !== null && typeof value !== 'string'))
+        fail('入力項目の形式を確認してください: ' + source, source);
+      const control = offered.controls[source];
+      if (!control?.editable || !control.enabled) {
+        if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
+        continue;
+      }
+      accepted[source] = value as string | null;
+    }
+    // The whole request is checked before applying any value.
+    Object.assign(this.scope, accepted);
+  }
+
+  transition(action: 'edit' | 'copy') {
+    if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    const { table } = this.ctx;
+    this.mode = action === 'copy' ? 'COPY' : 'EDIT';
+    if (action === 'copy') {
+      this.supplied.clear();
+      for (const field of table.fields)
+        if (primaryKey(table).includes(field.id) || autoNumberId(field))
+          this.scope[table.id + '.' + field.id] = null;
+    }
+    this.initializeInput();
+    this.rules.clearErrors(this.scope);
+  }
+
+  write(action: 'save' | 'check' | 'delete') {
+    if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    const { table } = this.ctx;
+    this.rules.clearErrors(this.scope);
+    const operation = action === 'delete' ? 'delete' : this.mode === 'EDIT' ? 'update' : 'create';
+    // Input protections were checked against the server's offered state. Rule-owned fields
+    // remain in the retained scope and need not be forged back as browser edits.
+    const prepared = prepareWrite(
+      this.db,
+      this.rules,
+      this.ctx,
+      operation,
+      {
+        definitionRevision: this.ctx.revision,
+        values: {},
+        ...(operation !== 'create'
+          ? { key: this.before!.key, revision: this.before!.revision }
+          : {}),
+      },
+      this.scope,
+      {},
+      false,
+      true,
+    );
+    this.scope = prepared.scope;
+    const offered = this.dialog();
+    if (operation !== 'delete')
+      for (const field of table.fields.filter((field) => !field.virtual)) {
+        const state = this.rules.states(this.scope)[table.id + '_' + field.id];
+        const choice = offered.choices[table.id + '.' + field.id];
+        if (state?.valueList == null || !choice) continue;
+        const value = normalizeFieldValue(field, prepared.values[field.id] ?? null);
+        if (
+          !(field.nullable && (value === null || value === '')) &&
+          !choice.items.some((item) => normalizeFieldValue(field, item.value) === value)
+        )
+          fail('候補から選択してください。', table.id + '.' + field.id);
+      }
+    if (action === 'check') return null;
+    const saved = persistWrite(this.db, this.rules, this.ctx.document, prepared);
+    return {
+      ...this.rules.returnMap(),
+      ...(saved?.key ?? this.before?.key),
+      RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30',
+    };
+  }
+
+  cancelled() {
+    return {
+      ...this.rules.returnMap(),
+      RETURN_CODE: this.mode === 'DISPLAY' ? '01' : this.mode === 'EDIT' ? '21' : '11',
+    };
+  }
+  close() {
+    this.rules.close();
+  }
 }
 function readValues(
   db: DatabaseSync,
@@ -517,6 +799,7 @@ function prepareWrite(
   scope: RecordValues = {},
   links: RecordValues = {},
   summary = false,
+  retained = false,
 ): PreparedWrite {
   const { document, revision: definitionRevision, fn, table } = ctx;
   if (['T', 'true'].includes(table.attributes.NoUpdate ?? '')) fail('このテーブルは更新禁止です。');
@@ -532,7 +815,14 @@ function prepareWrite(
       409,
     );
   let values =
-    operation === 'delete' ? before!.values : { ...before?.values, ...input.values, ...links };
+    operation === 'delete'
+      ? before!.values
+      : {
+          ...before?.values,
+          ...(retained ? localValues(table, scope) : {}),
+          ...input.values,
+          ...links,
+        };
   if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
     fail('登録済みの主キーは変更できません。');
   for (const field of Object.keys(input.values)) {
@@ -591,8 +881,9 @@ function prepareWrite(
     'B' + event,
     before?.values,
     scopeWrites,
-    undefined,
-    before ? references(db, rules, document, table, before.values) : undefined,
+    retained ? scope : undefined,
+    before && !retained ? references(db, rules, document, table, before.values) : undefined,
+    retained,
   );
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),

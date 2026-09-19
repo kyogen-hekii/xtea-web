@@ -1,0 +1,228 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "RecordCall",
+      "kind": "runtime",
+      "name": "入力を保ったまま単票を呼び出す",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "Notes",
+          "name": "メモ",
+          "code": "Notes",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "VARCHAR",
+              "size": 20,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TITLE",
+              "name": "件名",
+              "type": "VARCHAR",
+              "size": 80,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "STATE",
+              "name": "状態",
+              "type": "VARCHAR",
+              "size": 20,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "OWNER",
+              "name": "管理値",
+              "type": "VARCHAR",
+              "size": 40,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "AMOUNT",
+              "name": "金額",
+              "type": "DECIMAL",
+              "size": 20,
+              "scale": 2,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TRACE",
+              "name": "今回の検査回数",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": true,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [
+            {
+              "id": "read",
+              "name": "read",
+              "event": "AR",
+              "phase": "AR()",
+              "text": "instance.setVariant('original', { title: Notes_TITLE.oldValue });",
+              "attributes": {}
+            },
+            {
+              "id": "controls",
+              "name": "controls",
+              "event": "BC;BU",
+              "phase": "BR()",
+              "text": "\n   var count=(instance.getVariant('count')||0)+1;\n   instance.setVariant('count',count);\n   Notes_TRACE.value=String(count);\n   Notes_STATE.setValueList(['下書き','確認済み']);\n   Notes_STATE.setColor('blue');\n   Notes_OWNER.value='個人用';\n   Notes_OWNER.setEditable(false);\n   Notes_TITLE.setWarning('内容を確認して保存してください');\n ",
+              "attributes": {}
+            },
+            {
+              "id": "validate",
+              "name": "validate",
+              "event": "BC;BU",
+              "phase": "AR()",
+              "text": "if(Notes_TITLE.value==='NG') Notes_TITLE.setError('件名がNGのままでは保存できません。修正してください。');",
+              "attributes": {}
+            },
+            {
+              "id": "saved",
+              "name": "saved",
+              "event": "AC;AU",
+              "phase": "",
+              "text": "instance.returnMap.put('SAVED_TITLE',Notes_TITLE.value);",
+              "attributes": {}
+            }
+          ],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "OpenNote",
+          "name": "単票を呼び出す",
+          "type": "XF000",
+          "group": "",
+          "table": "Notes",
+          "headerKeys": [],
+          "details": [],
+          "description": "単票で件名・状態・金額を編集し、保存するとこの処理に戻ります。件名をNGにすると入力検査を試せます。",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "open",
+              "name": "open",
+              "event": "execute",
+              "phase": "",
+              "text": "\n  instance.setVariant('parent', { message:'単票から戻りました。' });\n  var find=instance.createTableOperator('Select','Notes');\n  find.addKeyValue('ID','NOTE-1');\n  if(!find.next()) {\n    var create=instance.createTableOperator('Insert','Notes');\n    create.addValue('ID','NOTE-1');create.addValue('TITLE','はじめのメモ');\n    create.addValue('STATE','下書き');create.addValue('OWNER','個人用');\n    create.addValue('AMOUNT','999999999999999999.99');create.execute();\n  }\n  instance.parmMap.put('ID','NOTE-1');\n  instance.parmMap.put('INSTANCE_MODE','EDIT');\n  instance.callFunction('EditNote');\n  if(instance.returnMap.get('RETURN_CODE')==='21') {\n    instance.rollback();\n    instance.returnMap.put('RETURN_MESSAGE','単票を取り消しました。');\n  } else {\n    instance.returnMap.put('RETURN_MESSAGE',instance.getVariant('parent').message+' 件名: '+instance.returnMap.get('SAVED_TITLE'));\n  }\n",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "EditNote",
+          "name": "メモを確認して保存",
+          "type": "XF200",
+          "group": "",
+          "table": "Notes",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "Notes.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Notes.TITLE",
+              "caption": "件名",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Notes.STATE",
+              "caption": "状態",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Notes.OWNER",
+              "caption": "管理値",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Notes.AMOUNT",
+              "caption": "金額",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "Notes.TRACE",
+              "caption": "今回の検査回数",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "main",
+          "name": "メニュー",
+          "functions": ["OpenNote", "EditNote"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

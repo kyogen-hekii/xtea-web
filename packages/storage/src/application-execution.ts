@@ -1,5 +1,6 @@
 import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { newAsyncContext } from 'quickjs-emscripten';
 import {
@@ -19,9 +20,9 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
-import { applicationList } from './application-runtime';
+import { applicationList, RecordInvocation } from './application-runtime';
 import { endTransaction } from './sqlite';
-import { numberingChanges, recoverNumbering } from './numbering-journal';
+import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -38,7 +39,7 @@ export class ScriptExecution {
   state: ExecutionState;
   private next = deferred<ExecutionState>();
   private pending?: ReturnType<typeof deferred<ExecutionReply>>;
-  private replies = new Map<string, Promise<ExecutionState>>();
+  private replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
   private stopped = false;
   private dirty = false;
   private operations = 0;
@@ -46,6 +47,7 @@ export class ScriptExecution {
   private checkpoint: RuntimeSession;
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
+  private recordFrame?: RecordInvocation;
 
   private rowKey(key: AppRecord['key']) {
     return JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
@@ -112,13 +114,23 @@ export class ScriptExecution {
 
   reply(input: ExecutionReply): Promise<ExecutionState> {
     const repeated = this.replies.get(input.stepId);
-    if (repeated) return repeated;
+    if (repeated) {
+      if (!isDeepStrictEqual(input, repeated.input))
+        throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
+      return repeated.result;
+    }
     const pending = this.state.pending;
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
     const values: ScriptParameters = {};
     if (!input.cancel) {
+      if (dialog.kind === 'record') {
+        if (!dialog.actions.includes(input.action ?? 'save'))
+          throw new StorageError('この単票では実行できない操作です。', 422);
+        this.recordFrame!.accept(input.values);
+        Object.assign(values, input.values);
+      }
       if (dialog.kind === 'selection') {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
@@ -183,7 +195,7 @@ export class ScriptExecution {
     this.state = { ...this.state, status: 'running', pending: undefined };
     this.next = deferred<ExecutionState>();
     const result = this.next.promise;
-    this.replies.set(input.stepId, result);
+    this.replies.set(input.stepId, { input: structuredClone(input), result });
     waiter.resolve({ ...input, values });
     return result;
   }
@@ -224,6 +236,84 @@ export class ScriptExecution {
   }
   private resetSession() {
     Object.assign(this.session, structuredClone(this.checkpoint));
+  }
+  private commit() {
+    if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
+    endTransaction(this.db, true);
+    this.dirty = false;
+    this.state.commits++;
+    this.checkpoint = structuredClone(this.session);
+    this.publishSession(structuredClone(this.session));
+    this.db.exec('BEGIN IMMEDIATE');
+  }
+
+  private async record(functionId: string, parameters: ScriptParameters) {
+    const frame = new RecordInvocation(this.db, functionId, parameters);
+    const checkpoint = structuredClone(this.session);
+    const boundary = 'record_' + randomUUID().replaceAll('-', '');
+    this.db.exec('SAVEPOINT ' + boundary);
+    this.recordFrame = frame;
+    try {
+      frame.open();
+      let message = '';
+      let checked = false;
+      for (;;) {
+        const reply = await this.dialog(frame.dialog(message, checked ? 'success' : 'error'));
+        this.guard();
+        if (reply.cancel) {
+          this.db.exec('ROLLBACK TO ' + boundary + '; RELEASE ' + boundary);
+          recoverNumbering(this.db);
+          Object.assign(this.session, checkpoint);
+          return { parameters, returnMap: frame.cancelled() };
+        }
+        const action = reply.action ?? 'save';
+        const attempt = 'record_attempt_' + randomUUID().replaceAll('-', '');
+        const session = structuredClone(this.session);
+        const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
+        this.db.exec('SAVEPOINT ' + attempt);
+        let released = false;
+        try {
+          if (action === 'edit' || action === 'copy') {
+            frame.transition(action);
+            this.db.exec('RELEASE ' + attempt);
+            message = '';
+            checked = false;
+            continue;
+          }
+          const result = frame.write(action);
+          if (action === 'check') {
+            this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
+            Object.assign(this.session, session);
+            message = '入力内容を確認しました。まだ保存していません。';
+            checked = true;
+          } else {
+            this.db.exec('RELEASE ' + attempt + '; RELEASE ' + boundary);
+            released = true;
+            // XF200 completes its own save by committing the shared Session transaction.
+            this.commit();
+            return { parameters, returnMap: result! };
+          }
+        } catch (error) {
+          if (released) throw error;
+          this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
+          recoverNumbering(this.db);
+          Object.assign(this.session, session);
+          if (
+            !(error instanceof StorageError) ||
+            error.status !== 422 ||
+            error.message.startsWith('ルールの実行を取り消しました:')
+          )
+            throw error;
+          message = error.message;
+          checked = false;
+        } finally {
+          endPreview?.();
+        }
+      }
+    } finally {
+      this.recordFrame = undefined;
+      frame.close();
+    }
   }
   private async run() {
     try {
@@ -278,6 +368,7 @@ export class ScriptExecution {
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
+    if (fn.type === 'XF200') return this.record(functionId, parameters);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] });
       const filters = Object.fromEntries(
@@ -370,13 +461,7 @@ export class ScriptExecution {
           break;
         }
         case 'commit':
-          if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
-          endTransaction(this.db, true);
-          this.dirty = false;
-          this.state.commits++;
-          this.checkpoint = structuredClone(this.session);
-          this.publishSession(structuredClone(this.session));
-          this.db.exec('BEGIN IMMEDIATE');
+          this.commit();
           break;
         case 'rollback':
           endTransaction(this.db, false);

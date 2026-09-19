@@ -1,0 +1,91 @@
+import { test, expect } from '@playwright/test';
+import { recordExecutionFixture } from '../fixtures/record-execution';
+
+test('a suspended record shows dynamic controls, keeps rejected input through reload and resumes its parent after save', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const model = recordExecutionFixture('BrowserRecord');
+  model.root.scripts[0]!.text += `
+    var inspect=instance.createTableOperator('Select','${model.table.id}');inspect.addKeyValue('ID','A');inspect.next();
+    instance.returnMap.put('SAVED_TITLE',inspect.getValueOf('TITLE'));
+    instance.returnMap.put('SAVED_EXACT',inspect.getValueOf('EXACT'));
+  `;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '単票の状態保持' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: model.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: model.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        data: {
+          definitionRevision: 1,
+          values: {
+            ID: 'A',
+            TITLE: 'before',
+            LOCKED: 'old server',
+            STATE: 'new',
+            EXACT: '999999999999999999.99',
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + model.root.id + '/start'),
+  );
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const initial = await (await started).json();
+  let dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
+  await expect(dialog.getByLabel('ルール管理値', { exact: true })).toBeDisabled();
+  await expect(dialog.getByLabel('ルール管理値', { exact: true })).toHaveValue('server');
+  await expect(dialog.getByLabel('実行状態', { exact: true })).toHaveValue('read=1; checks=1');
+  await expect(dialog.getByLabel('状態', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
+  await dialog.getByLabel('件名', { exact: true }).fill('reject');
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('登録できません');
+  await page.reload();
+  dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
+  await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
+  await expect(dialog.getByLabel('実行状態', { exact: true })).toHaveValue('read=1; checks=2');
+  await dialog.getByLabel('件名', { exact: true }).fill('入力待ちから保存');
+  await dialog.getByLabel('状態', { exact: true }).selectOption({ label: 'done' });
+  await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('まだ保存していません');
+  await expect(dialog.getByLabel('正確な金額', { exact: true })).toHaveValue(
+    '999999999999999999.99',
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({ path: '.scratch/record-execution-desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: '.scratch/record-execution-mobile.png', fullPage: true });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('単票から戻りました');
+  const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+  expect(saved.commits).toBe(1);
+  expect(saved.result).toMatchObject({
+    RETURN_CODE: '20',
+    SAVED_TITLE: '入力待ちから保存',
+    SAVED_EXACT: '999999999999999999.99',
+  });
+  expect(errors).toEqual([]);
+});

@@ -181,7 +181,7 @@ export function ApplicationRunner({
                 ← 前の画面に戻る
               </button>
             )}
-            {fn.type === 'XF000' ? (
+            {fn.type === 'XF000' || active.execution?.functionId === fn.id ? (
               <ScriptLauncher
                 key={fn.id}
                 id={id}

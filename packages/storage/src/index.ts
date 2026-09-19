@@ -428,8 +428,12 @@ export class ProjectStore {
     const active = this.activeApplication(id, client);
     if (active.revision !== input.definitionRevision)
       throw new StorageError('実行定義が変更されています。再読み込みしてください。', 409);
-    if (!active.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF000'))
-      throw new StorageError('起動できるScriptランチャーがありません。', 422);
+    if (
+      !active.document.functions.some(
+        (fn) => fn.id === functionId && ['XF000', 'XF200'].includes(fn.type),
+      )
+    )
+      throw new StorageError('この経路で起動できる機能がありません。', 422);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));

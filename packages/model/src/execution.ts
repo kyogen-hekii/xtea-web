@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { executeQuerySchema, recordValuesSchema, type RecordValues } from './application';
+import type { FieldChoiceMap } from './field-options';
 
 export const scriptParametersSchema = z.record(z.string().max(128), z.json());
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
@@ -47,7 +48,29 @@ export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' 
   value: unknown;
   items: { label: string; value: unknown }[];
 };
+export type RecordControl = {
+  editable: boolean;
+  enabled: boolean;
+  warning: string;
+  error: string;
+  color: string;
+};
+export type RecordDialog = {
+  kind: 'record';
+  functionId: string;
+  title: string;
+  message: string;
+  messageKind: 'error' | 'success';
+  options: string[];
+  fields: ScriptDialogField[];
+  mode: 'DISPLAY' | 'EDIT' | 'ADD' | 'COPY';
+  values: RecordValues;
+  controls: Record<string, RecordControl>;
+  choices: FieldChoiceMap;
+  actions: ('edit' | 'copy' | 'delete' | 'check' | 'save')[];
+};
 export type ScriptDialog =
+  | RecordDialog
   | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
   | {
       kind: 'selection';
@@ -68,6 +91,7 @@ export const executionReplySchema = z
   .object({
     stepId: z.uuid(),
     cancel: z.boolean().default(false),
+    action: z.enum(['save', 'check', 'edit', 'copy', 'delete']).optional(),
     choice: z.number().int().min(0).max(199).optional(),
     selection: z
       .object({ key: recordValuesSchema, revision: z.string().max(256) })
