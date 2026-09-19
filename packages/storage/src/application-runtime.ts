@@ -51,7 +51,23 @@ function normalized(table: ModelTable, values: RecordValues): RecordValues {
   for (const key of Object.keys(values))
     if (!table.fields.some((field) => field.id === key)) fail('定義にない項目です: ' + key);
   for (const field of table.fields.filter((field) => !field.virtual)) {
-    const value = values[field.id] ?? null;
+    let value = values[field.id] ?? null;
+    if (
+      value !== null &&
+      ['DECIMAL', 'NUMERIC'].includes(field.type) &&
+      /^-?\d+(\.\d+)?$/.test(value)
+    ) {
+      const [whole, fraction = ''] = value.split('.');
+      if (fraction.length <= field.scale)
+        value = whole + (field.scale ? '.' + fraction.padEnd(field.scale, '0') : '');
+    }
+    if (
+      value !== null &&
+      ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type) &&
+      field.size > 0 &&
+      value.replace(/^-/, '').length > field.size
+    )
+      fail(field.name + ': 入力桁数を超えています。', field.id);
     if (
       (!field.nullable || primaryKey(table).includes(field.id)) &&
       (value === null || !value.trim())
@@ -202,6 +218,8 @@ export function applicationList(
   if (fn.filters.some((filter) => !/^(SCAN|CAPTION\([^)]*\)|,|\s)*$/.test(filter.options)))
     fail('未対応の検索オプションがあるため実行できません。');
   const search = query.search ?? '';
+  if (search && fn.filters.length && !searchFields.length)
+    fail('参照先を使った検索条件はまだ実行できません。');
   const where =
     search && searchFields.length
       ? ' WHERE ' +
@@ -214,7 +232,21 @@ export function applicationList(
   if (query.sort && (!sort || sort.table.id !== table.id)) fail('並べ替え項目を確認してください。');
   const ordering = sort
     ? [quote(sort.field.id) + (query.direction === 'desc' ? ' DESC' : ' ASC')]
-    : primaryKey(table).map(quote);
+    : fn.attributes.OrderBy
+      ? fn.attributes.OrderBy.split(';')
+          .filter(Boolean)
+          .map((entry) => {
+            const match = /^(.*?)(?:\((A|D)\)|\s+(ASC|DESC))?$/.exec(entry.trim())!;
+            const resolved = sourceField(document, table, match[1]!);
+            if (!resolved || resolved.table.id !== table.id)
+              fail('定義の並べ替え項目は未対応です: ' + entry);
+            return (
+              quote(resolved.field.id) +
+              (match[2] === 'D' || match[3] === 'DESC' ? ' DESC' : ' ASC')
+            );
+          })
+      : [];
+  ordering.push(...primaryKey(table).map(quote));
   const physical = quote(physicalTable(db, document.id, table.id));
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
@@ -241,6 +273,9 @@ function readValues(
   fn: ReturnType<typeof context>['fn'],
   input: RecordValues,
 ) {
+  for (const script of [...table.scripts, ...fn.scripts])
+    if (script.event.split(';').includes('AR') && !['', 'BR()', 'AR()'].includes(script.phase))
+      fail('読取ルールの実行段階は未対応です: ' + script.phase);
   let values = evaluateRules(db, document, table, fn, input, 'AR', 'BR()');
   values = evaluateRules(db, document, table, fn, values, 'AR', 'AR()');
   values = evaluateRules(db, document, table, fn, values, 'AR', '');
@@ -262,6 +297,31 @@ function validateReferences(
     const params = local.map((id, index) =>
       boundValue(target, targetKeys[index]!, values[id] ?? null),
     );
+    if (reference.attributes.Acyclic === 'true' && target.id === table.id) {
+      const visited = new Set([JSON.stringify(targetKeys.map((id) => values[id] ?? null))]);
+      let next = local.map((id) => values[id] ?? null);
+      while (next.every((value) => value != null && value !== '')) {
+        const key = JSON.stringify(next);
+        if (visited.has(key)) fail('参照関係が循環しています。', local[0]);
+        visited.add(key);
+        const statement = db.prepare(
+          'SELECT ' +
+            local.map(quote).join(',') +
+            ' FROM ' +
+            quote(physicalTable(db, document.id, table.id)) +
+            ' WHERE ' +
+            targetKeys.map((id) => quote(id) + ' = ?').join(' AND '),
+        );
+        statement.setReadBigInts(true);
+        const row = statement.get(
+          ...next.map((value, index) => boundValue(table, targetKeys[index]!, value)),
+        );
+        if (!row) break;
+        next = local.map((id) =>
+          wire(row[id], table.fields.find((field) => field.id === id)?.type === 'CHAR'),
+        );
+      }
+    }
     if (
       !db
         .prepare(
@@ -338,6 +398,9 @@ export function writeApplicationRecord(
         !['', 'BR()', 'AR()'].includes(script.phase)
       )
         fail('このイベントの実行段階は未対応です: ' + script.phase);
+    for (const script of [...table.scripts, ...fn.scripts])
+      if (script.event.split(';').includes('A' + event) && script.phase)
+        fail('更新後ルールの実行段階は未対応です: ' + script.phase);
     values = evaluateRules(db, document, table, fn, values, 'B' + event, 'BR()', before?.values);
     values = evaluateRules(db, document, table, fn, values, 'B' + event, '', before?.values);
     if (operation !== 'delete') {

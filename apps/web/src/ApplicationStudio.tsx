@@ -67,13 +67,25 @@ export function ApplicationStudio({
       active = false;
     };
   }, [project.id]);
-  const dirty = !!state && !!draft && JSON.stringify(state.definition) !== JSON.stringify(draft);
+  const dirty = !!state && !!draft && state.definition !== draft;
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (dirty) event.preventDefault();
     };
     window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
+    const leave = (event: MouseEvent) => {
+      const link = (event.target as Element).closest?.('a[href]');
+      if (!dirty || !link) return;
+      const href = link.getAttribute('href') ?? '';
+      if (href.startsWith('#/projects/' + project.id) || !href.startsWith('#/')) return;
+      if (!window.confirm('未保存の設計変更があります。保存せずに移動しますか？'))
+        event.preventDefault();
+    };
+    window.document.addEventListener('click', leave, true);
+    return () => {
+      window.removeEventListener('beforeunload', guard);
+      window.document.removeEventListener('click', leave, true);
+    };
   }, [dirty]);
   const document = draft?.documents.find((item) => item.id === documentId);
   async function save() {

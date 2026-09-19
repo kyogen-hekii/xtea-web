@@ -49,7 +49,7 @@ export function applicationFromV1(
         targetFields: table.keys[0]!.fields,
         displayFields: [],
         enforce: true,
-        attributes: {},
+        attributes: { Acyclic: 'true' },
       }));
     table.attributes.UpdateCounter = '*NONE';
     return table;

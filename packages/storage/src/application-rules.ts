@@ -31,7 +31,11 @@ export function evaluateRules(
   previous?: RecordValues,
 ): RecordValues {
   const scripts = [...table.scripts, ...fn.scripts].filter(
-    (script) => script.event.split(';').includes(event) && (script.phase || '') === phase,
+    (script) =>
+      script.event
+        .split(';')
+        .map((value) => value.trim())
+        .includes(event) && (script.phase || '') === phase,
   );
   if (!scripts.length) return values;
   const vm = quickJS.newContext();
@@ -71,19 +75,26 @@ export function evaluateRules(
           from +
           where +
           (order.length ? ' ORDER BY ' + order.join(', ') : '') +
-          ' LIMIT 1000',
+          ' LIMIT 1001',
       );
       statement.setReadBigInts(true);
-      result = statement
-        .all(...params)
-        .map((row) =>
-          Object.fromEntries(
-            Object.entries(row).map(([key, value]) => [
-              key,
-              value === null ? null : String(value).trimEnd(),
-            ]),
-          ),
-        );
+      const rows = statement.all(...params);
+      if (rows.length > 1000)
+        throw new Error('TableOperatorの検索結果が1000件を超えています。条件を絞ってください。');
+      result = rows.map((row) =>
+        Object.fromEntries(
+          Object.entries(row).map(([key, value]) => [
+            key,
+            value === null
+              ? null
+              : value instanceof Uint8Array
+                ? Buffer.from(value).toString('base64')
+                : target.fields.find((field) => field.id === key)?.type === 'CHAR'
+                  ? String(value).trimEnd()
+                  : String(value),
+          ]),
+        ),
+      );
     } else throw new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation);
     return vm.newString(JSON.stringify(result));
   });
@@ -96,7 +107,7 @@ export function evaluateRules(
   for (const field of table.fields)
     cells[table.id + '_' + field.id] = {
       value: values[field.id] ?? null,
-      oldValue: previous?.[field.id] ?? values[field.id] ?? null,
+      oldValue: previous ? (previous[field.id] ?? null) : (values[field.id] ?? null),
       error: '',
       editable: true,
     };
@@ -139,8 +150,8 @@ export function evaluateRules(
       return result.value;
     };
     evaluate(boot).dispose();
-    const shared = document.scripts.find((script) => script.event === 'ScriptFunctions');
-    if (shared) evaluate(shared.text).dispose();
+    for (const shared of document.scripts.filter((script) => script.event === 'ScriptFunctions'))
+      evaluate(shared.text).dispose();
     for (const script of scripts) evaluate(script.text).dispose();
     const output = evaluate('JSON.stringify(__cells)');
     const final = JSON.parse(vm.getString(output)) as typeof cells;

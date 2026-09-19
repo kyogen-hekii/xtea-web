@@ -60,22 +60,24 @@ export function applicationFromLegacy(
         name: document.systemName,
         sourceHash: document.sha256,
         sourceTree: tree ? JSON.stringify(tree) : '',
-        diagrams: child(tree, 'Subsystem').map((subsystem) => ({
-          id: subsystem.attributes.ID ?? subsystem.id,
-          name: subsystem.attributes.Name ?? '',
-          attributes: subsystem.attributes,
-          nodes: child(subsystem, 'SubsystemTable').map((item) => {
-            const xy = (item.attributes.BoxPosition ?? '').split(',');
-            return {
-              table: item.attributes.TableID ?? '',
-              x: number(xy[0], 0),
-              y: number(xy[1], 0),
-              visible: item.attributes.ShowOnModel !== 'false',
-              instance: item.attributes.Instance ?? '',
-              attributes: item.attributes,
-            };
-          }),
-        })),
+        diagrams: child(tree, 'Subsystem')
+          .filter((subsystem) => child(subsystem, 'SubsystemTable').length > 0)
+          .map((subsystem) => ({
+            id: subsystem.attributes.ID ?? subsystem.id,
+            name: subsystem.attributes.Name ?? '',
+            attributes: subsystem.attributes,
+            nodes: child(subsystem, 'SubsystemTable').map((item) => {
+              const xy = (item.attributes.BoxPosition ?? '').split(',');
+              return {
+                table: item.attributes.TableID ?? '',
+                x: number(xy[0], 0) * 1.5,
+                y: number(xy[1], 0) * 2,
+                visible: item.attributes.ShowOnModel !== 'false',
+                instance: item.attributes.Instance ?? '',
+                attributes: item.attributes,
+              };
+            }),
+          })),
         attributes: tree?.attributes ?? {},
         scripts: ['LoginScript', 'ScriptFunctions'].flatMap((key) =>
           tree?.attributes[key]?.trim()
@@ -103,8 +105,11 @@ export function applicationFromLegacy(
             fields: table.fields.map((field) => ({
               id: field.id,
               name: field.name,
-              type: field.dataType || 'VARCHAR',
-              size: number(field.length, 100),
+              type: field.dataType === 'DATETIME' ? 'TIMESTAMP' : field.dataType || 'VARCHAR',
+              size:
+                field.dataType === 'LONG VARCHAR' && !Number(field.length)
+                  ? 32700
+                  : number(field.length, 100),
               scale: number(field.decimals, 0),
               nullable: field.nullable ?? true,
               virtual: field.virtual,

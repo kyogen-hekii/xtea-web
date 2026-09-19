@@ -30,6 +30,10 @@ CONCEPTWAREは本体に読み込むコンテンツ。本体の対応が揃えば
 python tools/inventory-xtea-help.py "$env:LOCALAPPDATA\XTeaLab" docs/xtea-help-source-index.json
 ```
 
+## 共通基盤への置き換え状況
+
+2026-09-19に部門専用の本体コードを撤去し、共通のモデル編集・定義保存・XF100/XF200基本実行へ置き換えた。原本の全58テーブルの移行も照合済み。以下は原典監査の分類表であり、最新の実装と検証範囲は[実装状況](implementation-status.md)を正とする。全機能監査・互換性完了とはしない。
+
 ## 機能領域ごとの監査表
 
 以下は原典からの初期分類。細分化前の一覧であり、全機能の確定リストではない。「要精査」は対象外という意味ではなく、原典を読み、個別要件・実装・テストへ分解する必要があるという状態。
@@ -38,7 +42,7 @@ python tools/inventory-xtea-help.py "$env:LOCALAPPDATA\XTeaLab" docs/xtea-help-s
 | --- | --- | --- | --- |
 | M01 | プロジェクト、ファイル操作、基本設定、保守履歴 | modeler/help/Index.html、MainMenu.HTML、System.HTML | 原本取り込み・保存の一部のみ。要精査 |
 | M02 | アプリケーション/DB構成、テーブル、項目、キー、データ型、データ例、内部/外部利用 | modeler/help/Subsystem.HTML、Table.HTML、TableField.HTML、TableKey.HTML | 定義閲覧の一部のみ。要精査 |
-| M03 | 渡辺式ER図、関係、インスタンス、配置、表示と図の操作 | modeler/help/Table.HTML | 未実装、記法/操作を要精査 |
+| M03 | 渡辺式ER図、関係、インスタンス、配置、表示と図の操作 | modeler/help/Table.HTML | 横長のモデル図・基本編集を実装。記法/全操作は要精査 |
 | M04 | 業務フロー、職種・担当業務、手順、利用機能、スライド | modeler/help/SubjectArea.HTML、Role.HTML | 未実装、要精査 |
 | M05 | 機能モデル、機能間参照、フォーム/Web/帳票/テーブル入出力の定義 | modeler/help/Function.HTML、FunctionIO.HTML | 閲覧の一部のみ。要精査 |
 | M06 | 検索・編集補助、要素間の追跡、マトリックス、各種一覧 | modeler/help/MainMenu.HTML、AddList.HTML、Table.HTML | 閲覧・検索の一部のみ。要精査 |
@@ -50,15 +54,15 @@ python tools/inventory-xtea-help.py "$env:LOCALAPPDATA\XTeaLab" docs/xtea-help-s
 | E04 | 走査/置換、しおり、関連性検査、DB接続・モジュール作成・SQLコンソール・データ保守 | driver/help/MainMenu.HTML、Table.HTML | 未実装、要精査 |
 | E05 | システム設定、主/副DB、ログイン、共通関数、起動方法 | driver/help/System.HTML、Index.html、driver/Readme.txt | 未実装、要精査 |
 | D000 | XF000の処理起動・スクリプト実行 | driver/help/Function000.HTML | 汎用実行は未実装 |
-| D100 | XF100の一覧表示・検索・選択・呼出 | driver/help/Function100.HTML | 部門専用試作のみ。汎用実行は未実装 |
+| D100 | XF100の一覧表示・検索・選択・呼出 | driver/help/Function100.HTML | 汎用基本処理を実装。全オプション・互換性検証は未完了 |
 | D110 | XF110の一覧更新 | driver/help/Function110.HTML | 汎用実行は未実装 |
-| D200 | XF200の単票表示・追加・更新・削除 | driver/help/Function200.HTML | 部門専用試作のみ。汎用実行は未実装 |
+| D200 | XF200の単票表示・追加・更新・削除 | driver/help/Function200.HTML | 汎用基本処理を実装。全オプション・互換性検証は未完了 |
 | D290 | XF290の単票帳票 | driver/help/Function290.HTML | 汎用実行は未実装 |
 | D300 | XF300の見出し・明細表示 | driver/help/Function300.HTML | 汎用実行は未実装 |
 | D310 | XF310の見出し・明細更新 | driver/help/Function310.HTML | 汎用実行は未実装 |
 | D390 | XF390の見出し・明細帳票 | driver/help/Function390.HTML | 汎用実行は未実装 |
 | D01 | 各機能タイプの属性・オプション・イベント順・引数/戻り値・連続呼出 | driver/help/Function*.HTML、Instance.HTML | 要精査。タイプ名への対応だけでは完了にしない |
-| D02 | TableOperator、TableEvaluator、トランザクション、検証・導出・競合 | driver/help/Instance.HTML、Table.HTML | 部門専用試作のみ。共通APIは未実装 |
+| D02 | TableOperator、TableEvaluator、トランザクション、検証・導出・競合 | driver/help/Instance.HTML、Table.HTML | 共通CRUD・競合・一部ルールを実装。全APIは未完了 |
 | D03 | session/instance/フィールドAPI、採番・区分値・日付・ダイアログ・進捗・状態 | driver/help/Session.HTML、Instance.HTML | 未実装、API単位で要精査 |
 | D04 | ファイル・画像・表計算・帳票・書式・外部呼出などの入出力 | driver/help/Session.HTML、EditCodes.HTML、Function*.HTML | 未実装、要精査 |
 | X01 | XML仕様・文字コード・型・旧形式の入出力/マージと出自保持 | modeler/help/XeadFileFormat.pdf、driver/help/XeafFileFormat.pdf、DataTypeTable.pdf、両Index.html | 原本保持の一部のみ。形式全体は未精査 |

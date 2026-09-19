@@ -46,7 +46,7 @@ function fixture(prefix: string): ApplicationDefinition {
   ];
   return { formatVersion: 2, documents: [document], mappings: [] };
 }
-test('the same runtime executes different imported definitions, composite keys, precision and references', () => {
+test('the same runtime executes renamed definitions, composite keys, precision and references', () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-generic-'));
   const store = new ProjectStore(root);
   for (const prefix of ['A', 'Different']) {
@@ -79,6 +79,61 @@ test('the same runtime executes different imported definitions, composite keys, 
     expect(new ProjectStore(root).application(project.id).activeDocument).toBe(prefix + '_APP');
     expect(readdirSync(join(root, project.id, 'backups')).length).toBe(1);
   }
+});
+
+test('a structurally different one-table calendar application runs without any application-specific code', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-calendar-')));
+  const project = store.create({ name: '予定' });
+  const document = newDocument('runtime', 'schedule', '個人の予定');
+  const table = newTable('events', '予定');
+  table.fields = [
+    { ...newField('when', '日付'), type: 'DATE', size: 10, nullable: false },
+    { ...newField('done', '完了'), type: 'BOOLEAN', size: 5 },
+    { ...newField('note', '記録'), size: 500 },
+  ];
+  table.keys = [{ type: 'PK', fields: ['when'] }];
+  document.tables = [table];
+  document.functions = [
+    newFunction('calendar', table, 'XF100'),
+    newFunction('appointment', table, 'XF200'),
+  ];
+  store.saveApplication(project.id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+  store.applyApplication(project.id, 1, document.id);
+  store.writeApplicationRecord(project.id, 'appointment', 'create', {
+    definitionRevision: 1,
+    values: { when: '2028-02-29', done: 'false', note: '複数行\n日本語と🫖' },
+  });
+  expect(store.applicationList(project.id, 'calendar', {}).records[0]!.values).toEqual({
+    'events.when': '2028-02-29',
+    'events.done': 'false',
+    'events.note': '複数行\n日本語と🫖',
+  });
+  expect(() =>
+    store.writeApplicationRecord(project.id, 'appointment', 'create', {
+      definitionRevision: 1,
+      values: { when: '2027-02-29', done: 'false', note: null },
+    }),
+  ).toThrow('型・桁数');
+});
+
+test('secondary unique keys are enforced and invalid key migrations leave the prior version active', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-unique-')));
+  const project = store.create({ name: 'ユニークキー' });
+  const definition = fixture('Unique');
+  definition.documents[0]!.tables[0]!.keys.push({ type: 'SK', fields: ['LABEL'] });
+  store.saveApplication(project.id, 0, definition);
+  store.applyApplication(project.id, 1, 'Unique_APP');
+  store.writeApplicationRecord(project.id, 'Unique_FORM', 'create', {
+    definitionRevision: 1,
+    values: { ID: 'A', LABEL: '同じ名称' },
+  });
+  expect(() =>
+    store.writeApplicationRecord(project.id, 'Unique_FORM', 'create', {
+      definitionRevision: 1,
+      values: { ID: 'B', LABEL: '同じ名称' },
+    }),
+  ).toThrow('重複');
+  expect(store.applicationList(project.id, 'Unique_LIST', {}).total).toBe(1);
 });
 test('draft changes do not change the active runtime, and conflicting edits preserve both revisions', () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-drafts-')));

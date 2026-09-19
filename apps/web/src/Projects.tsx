@@ -195,7 +195,7 @@ export function Projects() {
         )}
       </section>
       <p className="page-footnote">
-        旧X-TEAの定義は閲覧と検索に対応しています。取り込んだ業務アプリの実行は、今後の開発で対応します。
+        開発プレビュー：モデルと画面の設計、基本的な一覧・単票の実行に対応しています。旧X-TEAの全機能との互換性は実装中です。
       </p>
       {dialog && <NewProject onClose={() => setDialog(false)} onCreate={create} />}
       {importing && <ImportProject onClose={() => setImporting(false)} />}

@@ -1,0 +1,601 @@
+{
+  "verifiedAt": "2026-09-19T05:05:21.647Z",
+  "scope": "Import, value equality, schema activation and first-page reads only. Not full application compatibility.",
+  "sourceHashes": {
+    "runtime": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
+    "data": "2cbfa9ea6f566483c89c827e77952fcab787ae4a9a6fba8226c256feade73ada",
+    "design": "31af1fe317c661f57c94c69285b7b3e91c7c2fcad940cd7639956aff781088a9"
+  },
+  "sourceFilesUnchanged": true,
+  "tables": 58,
+  "rows": 744,
+  "valuesMatched": true,
+  "documents": [
+    {
+      "kind": "runtime",
+      "tables": 58,
+      "functions": 203,
+      "diagrams": 0
+    },
+    {
+      "kind": "design",
+      "tables": 56,
+      "functions": 227,
+      "diagrams": 12
+    }
+  ],
+  "readSmoke": [
+    {
+      "id": "AF010",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "AF012",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "AF013",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "AF020",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "AF022",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "AF023",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+    },
+    {
+      "id": "AF024",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+    },
+    {
+      "id": "AF100",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "AF110",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "ZF010",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 7
+    },
+    {
+      "id": "ZF011",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 7
+    },
+    {
+      "id": "ZF020",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "ZF021",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "ZF030",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 20
+    },
+    {
+      "id": "ZF031",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 20
+    },
+    {
+      "id": "ZF040",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 105
+    },
+    {
+      "id": "ZF041",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 105
+    },
+    {
+      "id": "ZF050",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "ZF060",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "ZF061",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 3
+    },
+    {
+      "id": "ZF052",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 0
+    },
+    {
+      "id": "ZF080",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "ZF081",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 6
+    },
+    {
+      "id": "ZF082",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "ZF083",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 0
+    },
+    {
+      "id": "ZF070",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "ZF071",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 475
+    },
+    {
+      "id": "AF030",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "AF031",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "AF040",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "AF041",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "AF120",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "BF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "BF100",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+    },
+    {
+      "id": "MF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "MF011",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "KF020",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "KF021",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 'BT010_VLKANZAN' is not defined"
+    },
+    {
+      "id": "FF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "FF012",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 5
+    },
+    {
+      "id": "FF100",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "FF101",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 17
+    },
+    {
+      "id": "HF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "HF011",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "HF014",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 'BT010_VLKANZAN' is not defined"
+    },
+    {
+      "id": "HF020",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "HF024",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "EF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "EF012",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "EF013",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "EF100",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "EF101",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 3
+    },
+    {
+      "id": "EF110",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "EF120",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "EF121",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 0
+    },
+    {
+      "id": "EF800",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "DF010",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "DF012",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "DF100",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "DF101",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 7
+    },
+    {
+      "id": "DF110",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "DF114",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "DF120",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "DF800",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "BF110",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+    },
+    {
+      "id": "BF120",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+    },
+    {
+      "id": "BF130",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+    },
+    {
+      "id": "BF011",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 3
+    },
+    {
+      "id": "JF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "JF011",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "JF013",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "BF050",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 3
+    },
+    {
+      "id": "BF052",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 3
+    },
+    {
+      "id": "BF060",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 6
+    },
+    {
+      "id": "JF031",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "HF027",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 'BT010_VLKANZAN' is not defined"
+    },
+    {
+      "id": "HF021A",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "DF111A",
+      "type": "XF100",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "EF114",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 0
+    },
+    {
+      "id": "MF020",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "MF021",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "MF025",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 2
+    },
+    {
+      "id": "MF030",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "MF031",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "MF027A",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "MF027B",
+      "type": "XF200",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "MF035B",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "KF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "KF011",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 1
+    },
+    {
+      "id": "LF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "LF011",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 0
+    },
+    {
+      "id": "LF020",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    },
+    {
+      "id": "LF021",
+      "type": "XF200",
+      "status": "read-succeeded",
+      "total": 0
+    },
+    {
+      "id": "YF010",
+      "type": "XF100",
+      "status": "blocked",
+      "reason": "未対応の検索オプションがあるため実行できません。"
+    }
+  ],
+  "unimplementedFunctionTypes": {
+    "XF300": 34,
+    "XF000": 45,
+    "XF310": 14,
+    "XF290": 3,
+    "XF110": 3,
+    "XF390": 10
+  }
+}

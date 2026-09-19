@@ -60,6 +60,11 @@ export function ApplicationRunner({
   const menu = active.document.menus.find((item) => item.id === menuId);
   return (
     <section>
+      {active.document.scripts.some((script) => script.event === 'LoginScript') && (
+        <p className="runtime-scope-note">
+          この定義のログイン処理はまだ実行されません。現在は基本操作の確認用プレビューです。
+        </p>
+      )}
       <div className="studio-toolbar">
         <div>
           <p className="eyebrow">DRIVER</p>
@@ -182,10 +187,11 @@ function FunctionRunner({
       : document.functions.find((item) => item.type === 'XF200' && item.table === table.id);
   const columns = (fn.type === 'XF100' ? fn.columns : fn.fields).filter((field) => field.visible);
   const calls = fn.buttons
-    .map((button) => ({ ...button, target: /^CALL\(([^;,)]+)/.exec(button.action)?.[1] }))
-    .filter(
-      (button) => button.target && document.functions.some((item) => item.id === button.target),
-    );
+    .map((button) => ({ ...button, target: /^CALL\(([^;,()]+)\)$/.exec(button.action)?.[1] }))
+    .map((button) => ({
+      ...button,
+      available: !!button.target && document.functions.some((item) => item.id === button.target),
+    }));
   return (
     <div className="function-runtime">
       <div className="section-heading">
@@ -229,9 +235,17 @@ function FunctionRunner({
             <button
               key={index}
               className="button secondary small"
-              onClick={() => onNavigate(button.target!)}
+              disabled={!button.available}
+              title={button.available ? undefined : 'この操作の実行は未対応です: ' + button.action}
+              onClick={() => {
+                const target = document.functions.find((item) => item.id === button.target)!;
+                if (target.type === 'XF200' && target.table === fn.table)
+                  setEditing({ fn: target });
+                else onNavigate(target.id);
+              }}
             >
               {button.caption}
+              {!button.available && '（未対応）'}
             </button>
           ))}
         </div>
@@ -458,31 +472,65 @@ function RecordForm({
                     {item.caption || field.name}
                     {!field.nullable && local && <span className="required">必須</span>}
                     <div className="reference-input">
-                      <input
-                        aria-label={item.caption || field.name}
-                        value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
-                        disabled={disabled}
-                        required={!field.nullable && local && !disabled}
-                        maxLength={
-                          field.size > 0 && ['CHAR', 'VARCHAR'].includes(field.type)
-                            ? field.size
-                            : undefined
-                        }
-                        inputMode={
-                          ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(
-                            field.type,
-                          )
-                            ? 'decimal'
-                            : undefined
-                        }
-                        onChange={(event) =>
-                          setValues({
-                            ...values,
-                            [field.id]: event.target.value || (field.nullable ? null : ''),
-                          })
-                        }
-                        aria-invalid={!!fields[field.id]}
-                      />
+                      {field.type === 'BOOLEAN' ? (
+                        <select
+                          aria-label={item.caption || field.name}
+                          value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                          disabled={disabled}
+                          required={!field.nullable && local && !disabled}
+                          onChange={(event) =>
+                            setValues({ ...values, [field.id]: event.target.value || null })
+                          }
+                        >
+                          <option value="">選択してください</option>
+                          <option value="true">はい</option>
+                          <option value="false">いいえ</option>
+                        </select>
+                      ) : field.type === 'LONG VARCHAR' ||
+                        (field.type === 'VARCHAR' && field.size > 150) ? (
+                        <textarea
+                          aria-label={item.caption || field.name}
+                          rows={3}
+                          value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                          disabled={disabled}
+                          required={!field.nullable && local && !disabled}
+                          maxLength={field.size || undefined}
+                          onChange={(event) =>
+                            setValues({
+                              ...values,
+                              [field.id]: event.target.value || (field.nullable ? null : ''),
+                            })
+                          }
+                          aria-invalid={!!fields[field.id]}
+                        />
+                      ) : (
+                        <input
+                          aria-label={item.caption || field.name}
+                          type={field.type === 'DATE' ? 'date' : 'text'}
+                          value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                          disabled={disabled}
+                          required={!field.nullable && local && !disabled}
+                          maxLength={
+                            field.size > 0 && ['CHAR', 'VARCHAR'].includes(field.type)
+                              ? field.size
+                              : undefined
+                          }
+                          inputMode={
+                            ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(
+                              field.type,
+                            )
+                              ? 'decimal'
+                              : undefined
+                          }
+                          onChange={(event) =>
+                            setValues({
+                              ...values,
+                              [field.id]: event.target.value || (field.nullable ? null : ''),
+                            })
+                          }
+                          aria-invalid={!!fields[field.id]}
+                        />
+                      )}
                       {reference && !disabled && (
                         <button
                           type="button"

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
-import { importLegacyFiles } from './index';
+import { importLegacyFiles, applicationFromLegacy } from './index';
 
 const fixture = (name: string) => ({
   name,
@@ -11,6 +11,26 @@ const fixture = (name: string) => ({
 const file = (text: string, name = 'test.xeaf') => ({
   name,
   base64: Buffer.from(text).toString('base64'),
+});
+
+test('editable definitions preserve complete unknown source trees through a JSON round trip', () => {
+  const { bundle, sources } = importLegacyFiles({
+    name: '編集用モデル',
+    files: [fixture('mini.xead'), fixture('mini.xeaf')],
+  });
+  const definition = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  const copy = JSON.parse(JSON.stringify(definition));
+  for (const source of sources)
+    expect(
+      JSON.parse(
+        copy.documents.find((document: { id: string }) => document.id === source.document.id)
+          .sourceTree,
+      ),
+    ).toEqual(source.tree);
+  expect(definition.mappings.every((mapping) => !mapping.confirmed)).toBe(true);
 });
 
 test('keeps design/runtime IDs separate, resolves dictionary types and emits unconfirmed mapping candidates', () => {

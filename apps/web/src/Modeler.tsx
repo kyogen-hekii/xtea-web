@@ -13,6 +13,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { newField, newTable, primaryKey, type ModelDocument, type ModelTable } from '@xtea/model';
 import { Icon, Modal } from './components';
+import { ScriptEditor } from './ScriptEditor';
 
 type TableNode = Node<{ table: ModelTable }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -56,7 +57,7 @@ export function Modeler({
 }) {
   const [selected, setSelected] = useState<string>();
   const [search, setSearch] = useState('');
-  const [group, setGroup] = useState(document.diagrams[0]?.id ?? '');
+  const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<Connection>();
   const tables = document.tables.filter(
@@ -225,10 +226,24 @@ export function Modeler({
           onClick={() =>
             onChange({
               ...document,
-              tables: document.tables.map((table, index) => ({
-                ...table,
-                position: { x: (index % 3) * 660, y: Math.floor(index / 3) * 150 },
-              })),
+              tables: diagram
+                ? document.tables
+                : document.tables.map((table, index) => ({
+                    ...table,
+                    position: { x: (index % 3) * 660, y: Math.floor(index / 3) * 150 },
+                  })),
+              diagrams: document.diagrams.map((item) =>
+                item.id === diagram?.id
+                  ? {
+                      ...item,
+                      nodes: item.nodes.map((node, index) => ({
+                        ...node,
+                        x: (index % 2) * 1100,
+                        y: Math.floor(index / 2) * 180,
+                      })),
+                    }
+                  : item,
+              ),
             })
           }
         >
@@ -293,7 +308,13 @@ export function Modeler({
           >
             <Background gap={24} color="#dbe4e2" />
             <Controls />
-            <MiniMap nodeColor="#c1dad1" pannable zoomable />
+            <MiniMap
+              nodeColor="#789e8d"
+              maskColor="#34443a18"
+              style={{ width: 140, height: 90 }}
+              pannable
+              zoomable
+            />
           </ReactFlow>
           {!document.tables.length && (
             <div className="canvas-empty">
@@ -596,6 +617,11 @@ function TableEditor({
       ) : (
         <p className="muted">図でキーから関連先へ線を引いて追加します。</p>
       )}
+      <h3>テーブルのルール</h3>
+      <ScriptEditor
+        scripts={table.scripts}
+        onChange={(scripts) => onChange({ ...table, scripts })}
+      />
       <button className="text-button danger" onClick={onDelete}>
         テーブル定義を削除
       </button>

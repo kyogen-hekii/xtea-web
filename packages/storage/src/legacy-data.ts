@@ -186,10 +186,17 @@ function checkTables(tables: DataTable[], bundle: LegacyBundle, definitionHash: 
       const column = table.columns.find((item) => item.name === field.id);
       if (
         !column ||
-        column.type !== field.dataType.toUpperCase() ||
+        column.type !==
+          (field.dataType.toUpperCase() === 'DATETIME'
+            ? 'TIMESTAMP'
+            : field.dataType.toUpperCase()) ||
         (field.nullable !== null && field.nullable !== column.nullable) ||
-        (field.length && Number(field.length) !== column.size) ||
-        (field.decimals && Number(field.decimals) !== column.scale)
+        (['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(column.type) &&
+          field.length &&
+          Number(field.length) !== column.size) ||
+        (['DECIMAL', 'NUMERIC'].includes(column.type) &&
+          field.decimals &&
+          Number(field.decimals) !== column.scale)
       )
         invalid(table.name + '.' + field.id + ': 実DBと実行仕様の項目定義が一致しません。');
     }

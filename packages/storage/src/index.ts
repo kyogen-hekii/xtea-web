@@ -122,7 +122,30 @@ export class ProjectStore {
       db.close();
     }
     writeExtras?.(staging);
-    renameSync(staging, this.directory(project.id));
+    const destination = this.directory(project.id);
+    // Windows scanners may briefly hold a newly written source/SQLite file after close.
+    // Retry only transient sharing errors; never replace an existing project.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(staging, destination);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (
+          process.platform !== 'win32' ||
+          attempt >= 7 ||
+          !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '') ||
+          existsSync(destination)
+        )
+          throw error;
+        Atomics.wait(
+          new Int32Array(new SharedArrayBuffer(4)),
+          0,
+          0,
+          Math.min(25 * 2 ** attempt, 250),
+        );
+      }
+    }
     return project;
   }
 

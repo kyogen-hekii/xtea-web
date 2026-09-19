@@ -151,3 +151,22 @@ test('schema preview rejects incompatible existing data and preserves the active
   );
   expect(store.activeApplication(id).revision).toBe(1);
 });
+
+test('NULL and exhausted update counters cannot silently disable optimistic updates', () => {
+  for (const counter of [null, 2147483647]) {
+    const { store, id } = setup();
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    db.prepare("UPDATE legacy_AT010 SET UPDCOUNTER=? WHERE CDBUMON='00001'").run(counter);
+    db.close();
+    const before = store.applicationRecord(id, 'AF012', { CDBUMON: '00001' });
+    expect(() =>
+      store.writeApplicationRecord(id, 'AF012', 'update', {
+        definitionRevision: 1,
+        key: before.key,
+        revision: before.revision,
+        values: { TXBUMON: '更新しない' },
+      }),
+    ).toThrow('更新カウンター');
+    expect(store.applicationRecord(id, 'AF012', before.key).values).toEqual(before.values);
+  }
+});

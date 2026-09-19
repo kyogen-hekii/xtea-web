@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { newFunction, type ModelDocument, type ModelFunction, type ScreenField } from '@xtea/model';
 import { Icon } from './components';
+import { ScriptEditor } from './ScriptEditor';
 
 export function DefinitionEditor({
   document,
@@ -221,23 +222,10 @@ export function DefinitionEditor({
               メニューを追加
             </button>
             <h3>機能のルール</h3>
-            {fn.scripts.map((script) => (
-              <label key={script.id}>
-                {script.name || script.event}
-                <textarea
-                  className="code-editor"
-                  value={script.text}
-                  onChange={(event) =>
-                    replace({
-                      ...fn,
-                      scripts: fn.scripts.map((item) =>
-                        item.id === script.id ? { ...script, text: event.target.value } : item,
-                      ),
-                    })
-                  }
-                />
-              </label>
-            ))}
+            <ScriptEditor
+              scripts={fn.scripts}
+              onChange={(scripts) => replace({ ...fn, scripts })}
+            />
             <details>
               <summary>保持している元の設定</summary>
               <pre>{JSON.stringify(fn.attributes, null, 2)}</pre>

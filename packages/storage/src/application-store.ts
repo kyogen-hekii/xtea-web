@@ -6,6 +6,7 @@ import {
   applicationSchema,
   validateApplication,
   primaryKey,
+  dataColumnSchema,
   type ApplicationDefinition,
   type ApplicationState,
   type ModelDocument,
@@ -157,6 +158,9 @@ export function planApplication(
       .filter((field) => !existing.some((column) => column.name === field.id))
       .map((field) => field.id);
     const errors: string[] = [];
+    for (const field of fields)
+      if (!dataColumnSchema.shape.type.safeParse(field.type).success)
+        errors.push(field.name + ': 未対応のデータ型です: ' + field.type);
     if (!primaryKey(table).length) errors.push('主キーが必要です。');
     if (primaryKey(table).some((id) => !fields.some((field) => field.id === id)))
       errors.push('主キーに物理項目を指定してください。');
@@ -206,6 +210,22 @@ export function planApplication(
           Number(db.prepare('SELECT COUNT(*) AS n FROM ' + quoteIdentifier(physical)).get()!.n)
         )
           errors.push(field.name + ': 既存データがあるため、必須項目には初期値の設定が必要です。');
+      }
+      for (const key of table.keys.filter((key) => key.type === 'SK' && key.fields.length)) {
+        if (!key.fields.every((field) => existing.some((column) => column.name === field)))
+          continue;
+        if (
+          db
+            .prepare(
+              'SELECT 1 FROM ' +
+                quoteIdentifier(physical) +
+                ' GROUP BY ' +
+                key.fields.map(quoteIdentifier).join(', ') +
+                ' HAVING COUNT(*) > 1 LIMIT 1',
+            )
+            .get()
+        )
+          errors.push('ユニークキーの重複があります: ' + key.fields.join(', '));
       }
     }
     return {
@@ -306,6 +326,38 @@ export function applyApplication(
       db.prepare(
         'INSERT INTO xtea_table_bindings VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id) DO UPDATE SET definition=excluded.definition',
       ).run(documentId, table.id, physical, JSON.stringify(table));
+      const indexPrefix =
+        'xtea_idx_' +
+        createHash('sha256')
+          .update(documentId + '\0' + table.id)
+          .digest('hex')
+          .slice(0, 16) +
+        '_';
+      const indexes = table.keys
+        .filter((key) => key.type !== 'PK' && key.fields.length)
+        .map((key) => ({
+          name:
+            indexPrefix +
+            createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 16),
+          key,
+        }));
+      for (const item of db.prepare('PRAGMA index_list(' + quoteIdentifier(physical) + ')').all()) {
+        const name = String(item.name);
+        if (name.startsWith(indexPrefix) && !indexes.some((index) => index.name === name))
+          db.exec('DROP INDEX ' + quoteIdentifier(name));
+      }
+      for (const { name, key } of indexes)
+        db.exec(
+          'CREATE ' +
+            (key.type === 'SK' ? 'UNIQUE ' : '') +
+            'INDEX IF NOT EXISTS ' +
+            quoteIdentifier(name) +
+            ' ON ' +
+            quoteIdentifier(physical) +
+            ' (' +
+            key.fields.map(quoteIdentifier).join(', ') +
+            ')',
+        );
     }
     db.prepare('UPDATE xtea_application SET active=?, document=? WHERE id=1').run(
       expected,
