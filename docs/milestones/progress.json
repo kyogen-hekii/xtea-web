@@ -15,7 +15,7 @@
     "vitestPassed": 98,
     "browserCasesPassed": 15
   },
-  "status": "planned",
+  "status": "in_progress",
   "nextCriterion": "G00.1",
   "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
   "statusMeaning": {
@@ -38,34 +38,62 @@
         {
           "id": "G00.1",
           "summary": "配布版Modeler 1.4.50 / Editor・Driver 1.3.36と固定ソースの差のうち、M1対象の呼出・採番・Evaluator・イベント・帳票・関係判定を分類し、版とソース/ヘルプの位置を記録する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/inventory/driver-db-reference.md",
+            "docs/inventory/driver-db-reference.json",
+            "tools/verify-driver-reference.ts",
+            "tools/reference-probe/DriverProbe.java"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+          ]
         },
         {
           "id": "G00.2",
           "summary": "XF000/100/110/200/300/310とTableEvaluatorについて、BR/AR/BC/AC/BU/AU/BD/AD・参照前後・AS・Holdの有効な組合せと期待する実行順を表にし、比較用の実行ログを得る。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/inventory/driver-db-reference.md",
+            "docs/inventory/driver-db-reference.json",
+            "tools/verify-driver-reference.ts",
+            "tools/reference-probe/DriverProbe.java"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+          ]
         },
         {
           "id": "G00.3",
           "summary": "明示commit/rollback、取消、例外、RETURN_CODE、未確定終了、採番の取消/再設定、更新カウンタの省略/指定/なしを原版で確認する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/inventory/driver-db-reference.md",
+            "docs/inventory/driver-db-reference.json",
+            "tools/verify-driver-reference.ts",
+            "tools/reference-probe/DriverProbe.java"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+          ]
         },
         {
           "id": "G00.4",
           "summary": "原本を変更せず、一時DB・専用定義で表示/返却値/全DB値/イベント/出力を採取する比較手順を用意する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/inventory/driver-db-reference.md",
+            "docs/inventory/driver-db-reference.json",
+            "tools/verify-driver-reference.ts",
+            "tools/reference-probe/DriverProbe.java"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+          ]
         }
       ]
     },

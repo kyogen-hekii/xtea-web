@@ -1,0 +1,191 @@
+package xeadDriver;
+
+import java.io.ByteArrayInputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.script.ScriptEngineManager;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import sun.misc.Unsafe;
+
+/** Calls installed Driver methods, not copies of their algorithms. Uses only a fresh temporary DB. */
+public final class DriverProbe {
+  static final List<String> trace = new ArrayList<String>();
+  static void set(Object target, String name, Object value) throws Exception {
+    Field field = target.getClass().getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(target, value);
+  }
+  static Map<String, Object> map(Object... pairs) {
+    Map<String, Object> map = new LinkedHashMap<String, Object>();
+    for (int i = 0; i < pairs.length; i += 2) map.put(String.valueOf(pairs[i]), pairs[i + 1]);
+    return map;
+  }
+  static List<Map<String, Object>> rows(Connection connection, String sql) throws Exception {
+    List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+    try (Statement statement = connection.createStatement(); ResultSet result = statement.executeQuery(sql)) {
+      while (result.next()) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        for (int i = 1; i <= result.getMetaData().getColumnCount(); i++)
+          row.put(result.getMetaData().getColumnName(i), result.getObject(i));
+        rows.add(row);
+      }
+    }
+    return rows;
+  }
+  static String field(String id, String type, int size, int order) {
+    return "<Field ID='" + id + "' Name='" + id + "' Type='" + type + "' Size='" + size
+      + "' Decimal='0' Nullable='F' Order='" + order + "'/>";
+  }
+  static String table(String id, String counter) {
+    StringBuilder xml = new StringBuilder("<Table ID='" + id + "' Name='" + id + "' UpdateCounter='" + counter + "'>");
+    xml.append(field("ID", "CHAR", 8, 0)).append(field("QUANTITY", "INTEGER", 8, 1)).append(field("LABEL", "VARCHAR", 60, 2));
+    xml.append("<Key Type='PK' Fields='ID'/>");
+    int order = 0;
+    for (String event : Arrays.asList("BR", "AR", "BC", "AC", "BU", "AU", "BD", "AD")) {
+      List<String> phases = Arrays.asList("");
+      if (Arrays.asList("BC", "BU", "BD", "AR").contains(event)) phases = Arrays.asList("BR()", "AR()");
+      for (String phase : phases) {
+        String label = event + "/" + phase;
+        xml.append("<Script Name='").append(label).append("' EventP='").append(event)
+          .append("' EventR='").append(phase).append("' Order='").append(order++)
+          .append("' Text=\"instance.setProcessLog('").append(label).append("');\"/>");
+        xml.append("<Script Name='held' Hold='T' EventP='").append(event)
+          .append("' EventR='").append(phase).append("' Order='").append(order++)
+          .append("' Text=\"throw new Error('Hold script must not run');\"/>");
+      }
+    }
+    return xml.append("</Table>").toString();
+  }
+  static String json(Object value) {
+    if (value == null) return "null";
+    if (value instanceof Number || value instanceof Boolean) return String.valueOf(value);
+    if (value instanceof Map) {
+      List<String> entries = new ArrayList<String>();
+      for (Object item : ((Map<?, ?>) value).entrySet()) {
+        Map.Entry<?, ?> entry = (Map.Entry<?, ?>) item;
+        entries.add(json(String.valueOf(entry.getKey())) + ":" + json(entry.getValue()));
+      }
+      return "{" + String.join(",", entries) + "}";
+    }
+    if (value instanceof Iterable) {
+      List<String> entries = new ArrayList<String>();
+      for (Object item : (Iterable<?>) value) entries.add(json(item));
+      return "[" + String.join(",", entries) + "]";
+    }
+    StringBuilder text = new StringBuilder("\"");
+    for (char c : String.valueOf(value).toCharArray()) {
+      if (c == '"' || c == '\\') text.append('\\').append(c);
+      else if (c < 32) text.append(String.format("\\u%04x", (int) c));
+      else text.append(c);
+    }
+    return text.append('"').toString();
+  }
+  public static void main(String[] args) throws Exception {
+    Class.forName("org.apache.derby.jdbc.EmbeddedDriver");
+    String url = "jdbc:derby:" + Files.createTempDirectory("xtea-driver-probe-").resolve("db").toString() + ";create=true";
+    try (Connection auto = DriverManager.getConnection(url); Connection manual = DriverManager.getConnection(url)) {
+      manual.setAutoCommit(false);
+      try (Statement statement = auto.createStatement()) {
+        statement.execute("CREATE TABLE PROBE_NUMBERS (IDNUMBER VARCHAR(16) PRIMARY KEY, NRCURRENT INT, NRNUMDIGIT INT, TXPREFIX VARCHAR(8), FGWITHCD CHAR(1), UPDCOUNTER INT)");
+        statement.execute("INSERT INTO PROBE_NUMBERS VALUES ('PLAIN',9,1,'P','F',0),('CHECK',0,3,'C','T',0)");
+        statement.execute("CREATE TABLE PROBE_PENDING (ID INT PRIMARY KEY)");
+        for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE"))
+          statement.execute("CREATE TABLE " + name + " (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60)" +
+            (name.equals("PROBE_NONE") ? "" : "," + (name.equals("PROBE_ROWS") ? "UPDCOUNTER" : "VERSION") + " INT DEFAULT 0") + ")");
+      }
+      String xml = "<System><Table ID='PROBE_NUMBERS'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE") + "</System>";
+      DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+      factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+      Document document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+      // Bypass only the Swing constructor and login. DB/numbering/evaluator methods remain original.
+      Field unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
+      unsafeField.setAccessible(true);
+      Session session = (Session) ((Unsafe) unsafeField.get(null)).allocateInstance(Session.class);
+      for (Field field : Session.class.getDeclaredFields())
+        if (!Modifier.isStatic(field.getModifiers()) && field.getType() == String.class) set(session, field.getName(), "");
+      set(session, "domDocument", document);
+      set(session, "tableList", document.getElementsByTagName("Table"));
+      set(session, "databaseName", url);
+      set(session, "numberingTable", "PROBE_NUMBERS");
+      set(session, "connectionAutoCommit", auto);
+      set(session, "connectionManualCommit", manual);
+      set(session, "scriptEngineManager", new ScriptEngineManager());
+      set(session, "sessionID", "probe");
+      XFScriptable instance = (XFScriptable) Proxy.newProxyInstance(DriverProbe.class.getClassLoader(), new Class<?>[] { XFScriptable.class }, (proxy, method, values) -> {
+        String name = method.getName();
+        if (name.equals("getSession")) return session;
+        if (name.equals("createTableOperator")) return values.length == 1
+          ? new XFTableOperator(session, null, (String) values[0])
+          : new XFTableOperator(session, null, (String) values[0], (String) values[1]);
+        if (name.equals("setProcessLog")) { trace.add(String.valueOf(values[0])); return null; }
+        if (name.equals("getExceptionStream")) return System.err;
+        if (name.startsWith("cancel") || name.equals("setErrorAndCloseFunction")) throw new IllegalStateException(name + ": " + Arrays.toString(values));
+        if (name.equals("getFunctionID")) return "PROBE";
+        if (name.equals("getProcessLog")) return new StringBuffer();
+        if (name.equals("toString")) return "DriverProbe";
+        throw new UnsupportedOperationException("Probe does not provide " + name);
+      });
+      Map<String, Object> output = map("database", "fresh temporary Derby", "scope", "original methods; GUI constructor bypassed",
+        "version", DialogAbout.class.getField("VERSION").get(null));
+      List<Object> numbers = new ArrayList<Object>();
+      try (Statement statement = manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 1"); }
+      numbers.add(map("case", "wrap-first", "value", session.getNextNumber("PLAIN")));
+      numbers.add(map("case", "wrap-next", "value", session.getNextNumber("PLAIN")));
+      numbers.add(map("case", "check-zero", "value", session.getNextNumber("CHECK")));
+      manual.rollback();
+      numbers.add(map("case", "after-business-rollback", "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS ORDER BY IDNUMBER"), "businessRows", rows(auto, "SELECT * FROM PROBE_PENDING")));
+      session.setNextNumber("PLAIN", 27);
+      manual.rollback();
+      numbers.add(map("case", "reset-beyond-width", "value", session.getNextNumber("PLAIN"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      output.put("numbering", numbers);
+      List<Object> evaluations = new ArrayList<Object>();
+      for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE")) {
+        XFTableEvaluator evaluator = new XFTableEvaluator(instance, name);
+        evaluator.setValueOf(name + "_ID", "A"); evaluator.setValueOf(name + "_QUANTITY", 3); evaluator.setValueOf(name + "_LABEL", "initial");
+        trace.clear();
+        int count = evaluator.insert(true);
+        evaluations.add(map("table", name, "operation", "insert(true)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        trace.clear(); count = evaluator.insert(false);
+        evaluations.add(map("table", name, "operation", "insert(false)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.commit();
+        evaluator.clear(); evaluator.addKeyValue("ID", "A");
+        trace.clear(); count = evaluator.select(); boolean next = evaluator.next();
+        evaluations.add(map("table", name, "operation", "select/next", "count", count, "next", next, "trace", new ArrayList<String>(trace), "valueType", evaluator.getValueOf(name + "_QUANTITY").getClass().getName()));
+        evaluator.setValueOf(name + "_QUANTITY", 4);
+        trace.clear(); count = evaluator.update(true);
+        evaluations.add(map("table", name, "operation", "update(true)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        trace.clear(); count = evaluator.update(false);
+        evaluations.add(map("table", name, "operation", "update(false)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.commit();
+        evaluator.clear(); evaluator.addKeyValue("ID", "A"); evaluator.select(); evaluator.next();
+        trace.clear(); count = evaluator.delete(false);
+        evaluations.add(map("table", name, "operation", "delete(false)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.rollback();
+        evaluator.clear(); evaluator.addKeyValue("ID", "A"); evaluator.select(); evaluator.next();
+        trace.clear(); count = evaluator.delete(true);
+        evaluations.add(map("table", name, "operation", "delete(true)", "count", count, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM " + name)));
+        manual.rollback();
+      }
+      output.put("evaluator", evaluations);
+      XFTableEvaluator retained = new XFTableEvaluator(instance, "PROBE_ROWS");
+      retained.addKeyValue("ID", "A"); retained.clear(); retained.addKeyValue("ID", "B");
+      output.put("clear", map("sqlAfterClear", retained.getSQLToSelect(), "selected", retained.select()));
+      manual.rollback();
+      Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
+    }
+  }
+}

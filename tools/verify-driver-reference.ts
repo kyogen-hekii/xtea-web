@@ -1,0 +1,151 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+
+// Research only: no dependency on Java in the Web application or its ordinary tests.
+const [labArg, sourceArg, outputArg] = process.argv.slice(2);
+if (!labArg || !sourceArg || !outputArg)
+  throw new Error(
+    'Usage: tsx tools/verify-driver-reference.ts <XTeaLab> <Driver source root> <output.json>',
+  );
+const lab = resolve(labArg),
+  source = resolve(sourceArg),
+  output = resolve(outputArg);
+const work = mkdtempSync(join(tmpdir(), 'xtea-reference-'));
+const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const jars = readdirSync(join(lab, 'driver'))
+  .filter((name) => name.endsWith('.jar'))
+  .sort();
+const jarHashes = Object.fromEntries(jars.map((name) => [name, hash(join(lab, 'driver', name))]));
+const sourceDirectory = join(source, 'src', 'xeadDriver');
+const sourceNames = readdirSync(sourceDirectory)
+  .filter((name) => name.endsWith('.java'))
+  .sort();
+const sourceHashes = Object.fromEntries(
+  sourceNames.map((name) => [name, hash(join(sourceDirectory, name))]),
+);
+function run(tool: string, args: string[]) {
+  const result = spawnSync(
+    join(lab, 'runtime', 'bin', tool + (process.platform === 'win32' ? '.exe' : '')),
+    args,
+    {
+      cwd: work,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 60000,
+      maxBuffer: 4 * 1024 * 1024,
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(tool + ': ' + result.stderr + result.stdout);
+  writeFileSync(join(work, tool + '-' + logs.length + '.log'), result.stdout + result.stderr);
+  logs.push({ tool, warnings: result.stderr.trim() });
+}
+const logs: { tool: string; warnings: string }[] = [];
+const harness = fileURLToPath(new URL('./reference-probe/DriverProbe.java', import.meta.url));
+const binaryClasses = join(work, 'binary-classes'),
+  sourceClasses = join(work, 'source-classes');
+mkdirSync(binaryClasses);
+mkdirSync(sourceClasses);
+const dependencyPath = join(lab, 'driver', '*');
+run('javac', [
+  '-J-Dfile.encoding=UTF-8',
+  '-encoding',
+  'UTF-8',
+  '-cp',
+  dependencyPath,
+  '-d',
+  binaryClasses,
+  harness,
+]);
+function probe(classes: string[], name: string) {
+  const result = join(work, name + '.json');
+  run('java', [
+    '-Djava.awt.headless=true',
+    '-Dfile.encoding=UTF-8',
+    '-Dderby.stream.error.file=' + join(work, name + '-derby.log'),
+    '-cp',
+    [...classes, dependencyPath].join(delimiter),
+    'xeadDriver.DriverProbe',
+    result,
+  ]);
+  return JSON.parse(readFileSync(result, 'utf8')) as Record<string, unknown>;
+}
+const binary = probe([binaryClasses], 'binary');
+// The pinned repository mixes UTF-8 and CP932 Java files. Decode each strictly and compile
+// temporary UTF-8 copies. Keep the original bytes and their individual hashes unchanged.
+const normalized = join(work, 'source');
+mkdirSync(normalized);
+const encodings: Record<string, string> = {};
+for (const name of sourceNames) {
+  const bytes = readFileSync(join(sourceDirectory, name));
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    encodings[name] = 'UTF-8';
+  } catch {
+    text = new TextDecoder('shift_jis', { fatal: true }).decode(bytes);
+    encodings[name] = 'CP932';
+  }
+  writeFileSync(join(normalized, name), text);
+}
+run('javac', [
+  '-J-Dfile.encoding=UTF-8',
+  '-encoding',
+  'UTF-8',
+  '-cp',
+  dependencyPath,
+  '-d',
+  sourceClasses,
+  ...sourceNames.map((name) => join(normalized, name)),
+]);
+const pinned = probe([sourceClasses, binaryClasses], 'source');
+const same = isDeepStrictEqual({ ...binary, version: null }, { ...pinned, version: null });
+for (const name of jars)
+  if (hash(join(lab, 'driver', name)) !== jarHashes[name])
+    throw new Error('Original JAR changed: ' + name);
+for (const name of sourceNames)
+  if (hash(join(sourceDirectory, name)) !== sourceHashes[name])
+    throw new Error('Original source changed: ' + name);
+writeFileSync(
+  output,
+  JSON.stringify(
+    {
+      format: 'xtea-driver-reference-probe',
+      version: 1,
+      environment: {
+        platform: process.platform,
+        architecture: process.arch,
+        java: readFileSync(join(lab, 'runtime', 'release'), 'utf8'),
+      },
+      probeSha256: hash(harness),
+      jarHashes,
+      sourceHashes,
+      encodings,
+      originalFilesUnchanged: true,
+      comparedBehaviorEqual: same,
+      binary,
+      pinned,
+      limitations: [
+        'Swing constructor and login bypassed',
+        'No original application DB opened',
+        'Only authored basic evaluator and numbering cases; no screen, refer, output or concurrency evidence',
+      ],
+    },
+    null,
+    2,
+  ) + '\n',
+);
+console.log(
+  JSON.stringify({
+    output,
+    work,
+    binaryVersion: binary.version,
+    sourceVersion: pinned.version,
+    comparedBehaviorEqual: same,
+  }),
+);
