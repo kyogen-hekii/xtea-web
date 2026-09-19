@@ -25,6 +25,7 @@ import {
   type ApplicationDefinition,
   type RecordValues,
   type RecordWrite,
+  type AggregateWrite,
 } from '@xtea/model';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import {
@@ -39,6 +40,8 @@ import {
   applicationList,
   applicationRecord,
   applicationDetail,
+  applicationAggregate,
+  writeApplicationAggregate,
   writeApplicationRecord,
   referenceOptions,
 } from './application-runtime';
@@ -296,6 +299,12 @@ export class ProjectStore {
   }
   applicationRecord(id: string, functionId: string, key: RecordValues) {
     return this.withApplication(id, (db) => applicationRecord(db, functionId, key));
+  }
+  applicationAggregate(id: string, functionId: string, key: RecordValues) {
+    return this.withApplication(id, (db) => applicationAggregate(db, functionId, key));
+  }
+  writeApplicationAggregate(id: string, functionId: string, input: AggregateWrite) {
+    return this.withApplication(id, (db) => writeApplicationAggregate(db, functionId, input));
   }
   applicationDetail(
     id: string,

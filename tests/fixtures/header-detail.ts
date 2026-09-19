@@ -73,5 +73,16 @@ export function headerDetailFixture(prefix = 'PLAN'): ApplicationDefinition {
     newFunction(prefix + '_TASK_EDIT', detail, 'XF200'),
     newFunction(prefix + '_NOTE_EDIT', note, 'XF200'),
   ];
+  const edit = structuredClone(inquiry);
+  edit.id = prefix + '_BATCH';
+  edit.name = 'プロジェクトと作業を一括編集';
+  edit.type = 'XF310';
+  edit.details = [structuredClone(inquiry.details[0]!)];
+  edit.details[0]!.buttons = [];
+  edit.buttons = [
+    { caption: '保存する', action: 'UPDATE' },
+    { caption: '行を追加', action: 'ADD_ROW' },
+  ];
+  document.functions.push(edit);
   return { formatVersion: 2, documents: [document], mappings: [] };
 }

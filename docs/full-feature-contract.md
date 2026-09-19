@@ -59,7 +59,7 @@ python tools/inventory-xtea-help.py "$env:LOCALAPPDATA\XTeaLab" docs/xtea-help-s
 | D200 | XF200の単票表示・追加・更新・削除 | driver/help/Function200.HTML | 汎用基本処理を実装。全オプション・互換性検証は未完了 |
 | D290 | XF290の単票帳票 | driver/help/Function290.HTML | 汎用実行は未実装 |
 | D300 | XF300の見出し・明細表示 | driver/help/Function300.HTML | 見出しキー選択、複数タブ、親キーによる検索、明細機能呼出を共通実装。全互換は未完了。詳細はheader-detail-runtime.md |
-| D310 | XF310の見出し・明細更新 | driver/help/Function310.HTML | 汎用実行は未実装 |
+| D310 | XF310の見出し・明細更新 | driver/help/Function310.HTML | 1明細テーブルの一括保存、更新前/後ルール、全取消、明細集合の競合を実装。採番・選択支援等は未完了 |
 | D390 | XF390の見出し・明細帳票 | driver/help/Function390.HTML | 汎用実行は未実装 |
 | D01 | 各機能タイプの属性・オプション・イベント順・引数/戻り値・連続呼出 | driver/help/Function*.HTML、Instance.HTML | 要精査。タイプ名への対応だけでは完了にしない |
 | D02 | TableOperator、TableEvaluator、トランザクション、検証・導出・競合 | driver/help/Instance.HTML、Table.HTML | 共通CRUD・競合・一部ルールを実装。全APIは未完了 |

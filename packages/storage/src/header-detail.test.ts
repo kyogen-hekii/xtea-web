@@ -2,7 +2,7 @@ import { test, expect } from 'vitest';
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newField, validateApplication } from '@xtea/model';
+import { newField, validateApplication, type AggregateWrite, type AppAggregate } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -169,4 +169,219 @@ test('older saved versions gain detail metadata without losing the active/draft 
   const verify = openDatabase(join(root, id, 'data.sqlite3'));
   expect(verify.prepare('SELECT COUNT(*) AS n FROM xtea_definition_versions').get()!.n).toBe(4);
   verify.close();
+});
+function batchInput(snapshot: AppAggregate): AggregateWrite {
+  return {
+    definitionRevision: snapshot.definitionRevision,
+    key: snapshot.header.key,
+    revision: snapshot.revision,
+    header: {},
+    rows: snapshot.rows.map((row) => ({
+      operation: 'update',
+      values: {},
+      key: row.key,
+      revision: row.revision,
+    })),
+  };
+}
+test('one atomic save updates the header, edits/adds/removes details and leaves other parents untouched', () => {
+  const { store, id } = setup();
+  const before = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'A' });
+  const input = batchInput(before);
+  input.header = { TITLE: 'まとめて更新' };
+  input.rows[0]!.values = { LABEL: '更新済み', COST: '123456789012345678.12' };
+  input.rows[1]!.operation = 'delete';
+  input.rows.push({ operation: 'create', values: { SEQ: '3', LABEL: '追加済み', COST: '1.25' } });
+  store.writeApplicationAggregate(id, 'PLAN_BATCH', input);
+  const after = store.applicationAggregate(id, 'PLAN_BATCH', before.header.key);
+  expect(after.header.values['PLAN_PROJECT.TITLE']).toBe('まとめて更新');
+  expect(after.rows.map((row) => row.key.SEQ)).toEqual(['1', '3']);
+  expect(after.rows[0]!.values['PLAN_TASK.COST']).toBe('123456789012345678.12');
+  expect(after.rows[1]!.key.OWNER).toBe('A');
+  expect(
+    store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'B' }).rows,
+  ).toHaveLength(2);
+  expect(after.revision).not.toBe(before.revision);
+});
+test('a late after-update rule failure rolls back the header, children, history and revision tokens', () => {
+  const { store, id, root, definition } = setup();
+  definition.documents[0]!.tables[1]!.scripts = [
+    {
+      id: 'reject',
+      name: '',
+      event: 'AU',
+      phase: '',
+      text: "if (PLAN_TASK_LABEL.value === 'reject') throw new Error('明細ルールで取消');",
+      attributes: {},
+    },
+  ];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  const before = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'A' });
+  const input = batchInput(before);
+  input.header = { TITLE: '保存されない' };
+  input.rows[0]!.values = { LABEL: 'reject' };
+  input.rows[1]!.operation = 'delete';
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  const count = db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n;
+  db.close();
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', input)).toThrow(
+    '明細ルールで取消',
+  );
+  expect(store.applicationAggregate(id, 'PLAN_BATCH', before.header.key)).toEqual(before);
+  const verify = openDatabase(join(root, id, 'data.sqlite3'));
+  expect(verify.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(count);
+  verify.close();
+});
+test('aggregate revisions detect child edits, phantom additions, and delete/recreate even with identical values', () => {
+  const { store, id } = setup();
+  const key = { TENANT: '2026', CODE: 'A' };
+  let before = store.applicationAggregate(id, 'PLAN_BATCH', key);
+  const row = before.rows[0]!;
+  store.writeApplicationRecord(id, 'PLAN_TASK_EDIT', 'update', {
+    definitionRevision: 1,
+    key: row.key,
+    revision: row.revision,
+    values: { LABEL: '他画面' },
+  });
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', batchInput(before))).toThrow(
+    '別の画面',
+  );
+  before = store.applicationAggregate(id, 'PLAN_BATCH', key);
+  store.writeApplicationRecord(id, 'PLAN_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '10', LABEL: '外部追加' },
+  });
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', batchInput(before))).toThrow(
+    '別の画面',
+  );
+  before = store.applicationAggregate(id, 'PLAN_BATCH', key);
+  const current = store.applicationRecord(id, 'PLAN_TASK_EDIT', row.key);
+  store.writeApplicationRecord(id, 'PLAN_TASK_EDIT', 'delete', {
+    definitionRevision: 1,
+    key: current.key,
+    revision: current.revision,
+    values: {},
+  });
+  store.writeApplicationRecord(id, 'PLAN_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: Object.fromEntries(
+      Object.entries(current.values)
+        .filter(([source]) => source.startsWith('PLAN_TASK.'))
+        .map(([source, value]) => [source.slice('PLAN_TASK.'.length), value]),
+    ),
+  });
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', batchInput(before))).toThrow(
+    '別の画面',
+  );
+});
+test('an aggregate cannot change another parent, omit existing rows, or override forced child links', () => {
+  const { store, id } = setup();
+  const before = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'A' });
+  const other = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'B' });
+  const foreign = batchInput(before);
+  foreign.rows[0]!.key = other.rows[0]!.key;
+  foreign.rows[0]!.revision = other.rows[0]!.revision;
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', foreign)).toThrow('属さない');
+  const omitted = batchInput(before);
+  omitted.rows.pop();
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', omitted)).toThrow('不足');
+  const moved = batchInput(before);
+  moved.rows.push({
+    operation: 'create',
+    values: { YEAR: '2026', OWNER: 'B', SEQ: '3', LABEL: '別の所属' },
+  });
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', moved)).toThrow('移すこと');
+  expect(store.applicationAggregate(id, 'PLAN_BATCH', before.header.key)).toEqual(before);
+});
+test('all before-update rules run before SQL and header after-update runs after child writes', () => {
+  const { store, id, definition } = setup();
+  definition.documents[0]!.tables[1]!.scripts = [
+    {
+      id: 'before',
+      name: '',
+      event: 'BU',
+      phase: '',
+      text: "var op=instance.createTableOperator('Select','PLAN_PROJECT'); op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A'); if (op.next() && !op.getValueOf('TITLE').equals('A計画')) throw new Error('早すぎる書込み');",
+      attributes: {},
+    },
+  ];
+  definition.documents[0]!.functions.at(-1)!.scripts = [
+    {
+      id: 'after',
+      name: '',
+      event: 'AU',
+      phase: '',
+      text: "var op=instance.createTableOperator('Count','PLAN_TASK'); op.addKeyValue('LABEL','after'); if (op.execute() !== 2) throw new Error('明細より早い見出し後処理');",
+      attributes: {},
+    },
+  ];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  const before = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'A' });
+  const input = batchInput(before);
+  input.header = { TITLE: '保存後' };
+  for (const row of input.rows) row.values = { LABEL: 'after' };
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', input)).not.toThrow();
+  expect(
+    store.applicationRecord(id, 'PLAN_PROJECT_EDIT', before.header.key).values[
+      'PLAN_PROJECT.TITLE'
+    ],
+  ).toBe('保存後');
+});
+test('rules cannot move a child to another parent or mutate an existing primary key', () => {
+  const { store, id, definition } = setup();
+  definition.documents[0]!.tables[1]!.scripts = [
+    {
+      id: 'move',
+      name: '',
+      event: 'BC',
+      phase: 'AS()',
+      text: "PLAN_TASK_OWNER.value = 'B';",
+      attributes: {},
+    },
+  ];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  const before = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'A' });
+  const input = batchInput(before);
+  input.rows.push({ operation: 'create', values: { SEQ: '3', LABEL: '移動不可' } });
+  expect(() => store.writeApplicationAggregate(id, 'PLAN_BATCH', input)).toThrow('所属');
+  expect(store.applicationAggregate(id, 'PLAN_BATCH', before.header.key)).toEqual(before);
+  definition.documents[0]!.tables[1]!.scripts = [
+    {
+      id: 'key',
+      name: '',
+      event: 'BU',
+      phase: '',
+      text: "PLAN_TASK_SEQ.value = '999';",
+      attributes: {},
+    },
+  ];
+  store.saveApplication(id, 2, definition);
+  store.applyApplication(id, 3, 'PLAN');
+  const current = store.applicationRecord(id, 'PLAN_TASK_EDIT', before.rows[0]!.key);
+  expect(() =>
+    store.writeApplicationRecord(id, 'PLAN_TASK_EDIT', 'update', {
+      definitionRevision: 3,
+      key: current.key,
+      revision: current.revision,
+      values: {},
+    }),
+  ).toThrow('主キー');
+});
+test('saving a newer draft after only the active version is migrated never reuses a revision number', () => {
+  const { store, id, root } = setup();
+  const definition = store.application(id).definition;
+  store.saveApplication(id, 1, definition);
+  const raw = structuredClone(definition);
+  for (const fn of raw.documents[0]!.functions) Reflect.deleteProperty(fn, 'details');
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+    JSON.stringify(raw),
+  );
+  db.close();
+  expect(store.application(id).activeRevision).toBe(3);
+  expect(store.application(id).revision).toBe(2);
+  expect(store.saveApplication(id, 2, definition).revision).toBe(4);
 });

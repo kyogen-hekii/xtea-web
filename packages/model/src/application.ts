@@ -195,6 +195,34 @@ export const detailQuerySchema = z
     query: executeQuerySchema.default({ search: '', offset: 0, direction: 'asc' }),
   })
   .strict();
+export const aggregateWriteSchema = z
+  .object({
+    definitionRevision: z.number().int().positive(),
+    key: recordValuesSchema,
+    revision: z.string().length(64),
+    header: recordValuesSchema,
+    rows: z
+      .array(
+        z
+          .object({
+            operation: z.enum(['create', 'update', 'delete']),
+            values: recordValuesSchema,
+            key: recordValuesSchema.optional(),
+            revision: z.string().length(64).optional(),
+          })
+          .strict(),
+      )
+      .max(1000),
+  })
+  .strict();
+export type AggregateWrite = z.infer<typeof aggregateWriteSchema>;
+export type AppAggregate = {
+  header: AppRecord;
+  detailId: string;
+  rows: AppRecord[];
+  revision: string;
+  definitionRevision: number;
+};
 export type ModelField = z.infer<typeof modelFieldSchema>;
 export type ModelReference = z.infer<typeof modelReferenceSchema>;
 export type ModelTable = z.infer<typeof modelTableSchema>;

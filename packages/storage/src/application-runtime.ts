@@ -12,6 +12,8 @@ import {
   type ModelDetail,
   type RecordValues,
   type RecordWrite,
+  type AggregateWrite,
+  type AppAggregate,
 } from '@xtea/model';
 import { activeApplication, physicalTable, quoteIdentifier as quote } from './application-store';
 import { evaluateRules } from './application-rules';
@@ -179,6 +181,9 @@ function references(
   values: RecordValues,
   fn?: ModelFunction,
   ambient: RecordValues = {},
+  event = 'AR',
+  previous?: RecordValues,
+  scopeWrites?: RecordValues,
 ): RecordValues {
   const result: RecordValues = {
     ...ambient,
@@ -191,7 +196,18 @@ function references(
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
     );
-    const output = evaluateRules(db, document, table, fn, input, 'AR', phase, undefined, result);
+    const output = evaluateRules(
+      db,
+      document,
+      table,
+      fn,
+      input,
+      event,
+      phase,
+      previous,
+      result,
+      scopeWrites,
+    );
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
   };
   for (const reference of table.references) {
@@ -256,6 +272,7 @@ function listRecords(
   condition?: { sql: string; params: SQLInputValue[] },
   ambient?: RecordValues,
   preview = false,
+  limit = 50,
 ): AppPage {
   const fields = table.fields.filter((field) => !field.virtual);
   const searchFields = fn.filters.length
@@ -304,11 +321,13 @@ function listRecords(
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
   );
+  if (limit === 1000 && total > limit)
+    fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
   const statement = db.prepare(
-    'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering.join(', ') + ' LIMIT 50 OFFSET ?',
+    'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering.join(', ') + ' LIMIT ? OFFSET ?',
   );
   statement.setReadBigInts(true);
-  const records = statement.all(...params, query.offset ?? 0).map((row) => {
+  const records = statement.all(...params, limit, query.offset ?? 0).map((row) => {
     const item = record(db, document, table, row);
     return {
       ...item,
@@ -317,7 +336,7 @@ function listRecords(
         : readValues(db, document, table, fn, item.values, ambient),
     };
   });
-  return { records, total, offset: query.offset ?? 0, limit: 50 };
+  return { records, total, offset: query.offset ?? 0, limit };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
   const { document, table, fn } = context(db, functionId);
@@ -528,136 +547,420 @@ export function writeApplicationRecord(
   input: RecordWrite,
 ): AppRecord | null {
   return transaction(db, () => {
-    const { document, revision: definitionRevision, fn, table } = context(db, functionId);
-    if (fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
-    if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
-      fail('このテーブルは更新禁止です。');
-    if (input.definitionRevision !== definitionRevision)
-      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
-    const before =
-      operation !== 'create'
-        ? record(db, document, table, rawRecord(db, document, table, input.key ?? {}))
-        : null;
-    if (before && input.revision !== before.revision)
-      throw new StorageError(
-        '別の画面でデータが変更されています。入力を保持したまま最新版を確認してください。',
-        409,
-      );
-    let values = operation === 'delete' ? before!.values : { ...before?.values, ...input.values };
-    if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
-      fail('登録済みの主キーは変更できません。');
-    for (const field of Object.keys(input.values)) {
-      const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
-      if (!spec || /(?:^|,)NO_EDIT(?:,|$)/.test(spec.options)) {
-        if (!before || input.values[field] !== before.values[field])
-          fail('この画面では変更できない項目です: ' + field, field);
-      }
-    }
-    const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
-    for (const script of [...table.scripts, ...fn.scripts])
+    const ctx = context(db, functionId);
+    if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
+    return persistWrite(db, ctx.document, prepareWrite(db, ctx, operation, input));
+  });
+}
+type WriteContext = ReturnType<typeof context>;
+type PreparedWrite = {
+  table: ModelTable;
+  fn: ModelFunction;
+  operation: 'create' | 'update' | 'delete';
+  values: RecordValues;
+  before: AppRecord | null;
+  event: string;
+  scope: RecordValues;
+  scopeWrites: RecordValues;
+};
+function prepareWrite(
+  db: DatabaseSync,
+  ctx: WriteContext,
+  operation: PreparedWrite['operation'],
+  input: RecordWrite,
+  scope: RecordValues = {},
+  links: RecordValues = {},
+  summary = false,
+): PreparedWrite {
+  const { document, revision: definitionRevision, fn, table } = ctx;
+  if (['T', 'true'].includes(table.attributes.NoUpdate ?? '')) fail('このテーブルは更新禁止です。');
+  if (input.definitionRevision !== definitionRevision)
+    throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+  const before =
+    operation !== 'create'
+      ? record(db, document, table, rawRecord(db, document, table, input.key ?? {}))
+      : null;
+  if (before && input.revision !== before.revision)
+    throw new StorageError(
+      '別の画面でデータが変更されています。入力を保持したまま最新版を確認してください。',
+      409,
+    );
+  let values =
+    operation === 'delete' ? before!.values : { ...before?.values, ...input.values, ...links };
+  if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
+    fail('登録済みの主キーは変更できません。');
+  for (const field of Object.keys(input.values)) {
+    if (Object.hasOwn(links, field)) {
       if (
-        script.event.split(';').some((value) => ['B' + event, 'A' + event].includes(value)) &&
-        !['', 'BR()', 'AR()'].includes(script.phase)
+        String(boundValue(table, field, input.values[field]!)) !==
+        String(boundValue(table, field, links[field]!))
       )
-        fail('このイベントの実行段階は未対応です: ' + script.phase);
-    for (const script of [...table.scripts, ...fn.scripts])
-      if (script.event.split(';').includes('A' + event) && script.phase)
-        fail('更新後ルールの実行段階は未対応です: ' + script.phase);
-    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'BR()', before?.values);
-    values = evaluateRules(db, document, table, fn, values, 'B' + event, '', before?.values);
-    if (operation !== 'delete') {
-      values = normalized(table, values);
-      validateReferences(db, document, table, values);
-    } else guardDelete(db, document, table, values);
-    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'AR()', before?.values);
-    if (operation !== 'delete') {
-      values = normalized(table, values);
-      validateReferences(db, document, table, values);
+        fail('明細を別の見出しに移すことはできません。', field);
+      continue;
     }
-    const key = Object.fromEntries(
-      primaryKey(table).map((id) => [id, values[id]!]),
-    ) as RecordValues;
-    const physical = quote(physicalTable(db, document.id, table.id));
-    const fields = table.fields.filter((field) => !field.virtual);
-    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-    const counterExists =
-      counter !== '*NONE' &&
-      db
-        .prepare('PRAGMA table_info(' + physical + ')')
-        .all()
-        .some((column) => column.name === counter);
-    try {
-      if (operation === 'create') {
-        const extra =
-          counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
-        db.prepare(
-          'INSERT INTO ' +
-            physical +
-            ' (' +
-            [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
-            ') VALUES (' +
-            [...fields, ...extra].map(() => '?').join(', ') +
-            ')',
-        ).run(
-          ...fields.map((field) => boundValue(table, field.id, values[field.id]!)),
-          ...extra.map(() => 0),
+    const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
+    if (!spec || /(?:^|,)NO_EDIT(?:,|$)/.test(spec.options)) {
+      if (!before || input.values[field] !== before.values[field])
+        fail('この画面では変更できない項目です: ' + field, field);
+    }
+  }
+  const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
+  for (const script of [...table.scripts, ...fn.scripts])
+    if (
+      script.event.split(';').some((value) => ['B' + event, 'A' + event].includes(value)) &&
+      ![
+        '',
+        'BR()',
+        'AR()',
+        ...(summary ? ['AS()'] : []),
+        ...table.references.flatMap((ref) => [
+          'BR(' + (ref.alias || ref.target) + ')',
+          'AR(' + (ref.alias || ref.target) + ')',
+        ]),
+      ].includes(script.phase)
+    )
+      fail('このイベントの実行段階は未対応です: ' + script.phase);
+  for (const script of [...table.scripts, ...fn.scripts])
+    if (script.event.split(';').includes('A' + event) && script.phase)
+      fail('更新後ルールの実行段階は未対応です: ' + script.phase);
+  const scopeWrites: RecordValues = {};
+  scope = references(
+    db,
+    document,
+    table,
+    values,
+    fn,
+    scope,
+    'B' + event,
+    before?.values,
+    scopeWrites,
+  );
+  values = Object.fromEntries(
+    table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
+  );
+  if (operation !== 'delete') {
+    values = { ...values, ...normalized(table, values) };
+    validateReferences(db, document, table, values);
+  } else guardDelete(db, document, table, values);
+  const prepared = { table, fn, operation, values, before, event, scope, scopeWrites };
+  assertWriteKeys(prepared, links);
+  return prepared;
+}
+function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
+  const { table, before, values } = prepared;
+  if (
+    before &&
+    primaryKey(table).some(
+      (id) =>
+        String(boundValue(table, id, values[id] ?? null)) !==
+        String(boundValue(table, id, before.values[id] ?? null)),
+    )
+  )
+    fail('ルールで登録済みの主キーを変更することはできません。');
+  for (const [id, value] of Object.entries(links))
+    if (String(boundValue(table, id, values[id] ?? null)) !== String(boundValue(table, id, value)))
+      fail('ルールで明細の所属を変更することはできません。');
+}
+function persistWrite(
+  db: DatabaseSync,
+  document: ModelDocument,
+  prepared: PreparedWrite,
+  deferAfter = false,
+): AppRecord | null {
+  const { table, fn, operation, values, before, event, scope } = prepared;
+  const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
+  const physical = quote(physicalTable(db, document.id, table.id));
+  const fields = table.fields.filter((field) => !field.virtual);
+  const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+  const counterExists =
+    counter !== '*NONE' &&
+    db
+      .prepare('PRAGMA table_info(' + physical + ')')
+      .all()
+      .some((column) => column.name === counter);
+  try {
+    if (operation === 'create') {
+      const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
+      db.prepare(
+        'INSERT INTO ' +
+          physical +
+          ' (' +
+          [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
+          ') VALUES (' +
+          [...fields, ...extra].map(() => '?').join(', ') +
+          ')',
+      ).run(
+        ...fields.map((field) => boundValue(table, field.id, values[field.id]!)),
+        ...extra.map(() => 0),
+      );
+    } else {
+      const condition = keyCondition(table, before!.key);
+      if (operation === 'delete')
+        db.prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql).run(...condition.params);
+      else {
+        if (counterExists) {
+          const raw = rawRecord(db, document, table, before!.key);
+          if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
+            fail('更新カウンターがNULLまたは上限に達しているため更新できません。');
+        }
+        const updateFields = fields.filter(
+          (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
         );
-      } else {
-        const condition = keyCondition(table, before!.key);
-        if (operation === 'delete')
-          db.prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql).run(
+        const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
+        if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
+        if (assignments.length)
+          db.prepare(
+            'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
+          ).run(
+            ...updateFields.map((field) => boundValue(table, field.id, values[field.id]!)),
             ...condition.params,
           );
-        else {
-          if (counterExists) {
-            const raw = rawRecord(db, document, table, before!.key);
-            if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
-              fail('更新カウンターがNULLまたは上限に達しているため更新できません。');
-          }
-          const updateFields = fields.filter(
-            (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
-          );
-          const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
-          if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
-          if (assignments.length)
-            db.prepare(
-              'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
-            ).run(
-              ...updateFields.map((field) => boundValue(table, field.id, values[field.id]!)),
-              ...condition.params,
-            );
-        }
       }
-    } catch (error) {
-      if (error instanceof Error && /constraint/i.test(error.message))
-        fail('キーの重複、必須項目、参照制約を確認してください。');
-      throw error;
     }
-    evaluateRules(db, document, table, fn, values, 'A' + event, '');
-    const keyText = JSON.stringify(
-      primaryKey(table).map((id) =>
-        table.fields.find((field) => field.id === id)?.type === 'CHAR'
-          ? (values[id]?.trimEnd() ?? null)
-          : (values[id] ?? null),
-      ),
+  } catch (error) {
+    if (error instanceof Error && /constraint/i.test(error.message))
+      fail('キーの重複、必須項目、参照制約を確認してください。');
+    throw error;
+  }
+  if (!deferAfter)
+    evaluateRules(db, document, table, fn, values, 'A' + event, '', before?.values, scope);
+  const keyText = JSON.stringify(
+    primaryKey(table).map((id) =>
+      table.fields.find((field) => field.id === id)?.type === 'CHAR'
+        ? (values[id]?.trimEnd() ?? null)
+        : (values[id] ?? null),
+    ),
+  );
+  db.prepare(
+    'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+  ).run(document.id, table.id, keyText, randomUUID());
+  const after =
+    operation === 'delete'
+      ? null
+      : record(db, document, table, rawRecord(db, document, table, key));
+  db.prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    randomUUID(),
+    document.id,
+    fn.id,
+    operation,
+    new Date().toISOString(),
+    before ? JSON.stringify(before) : null,
+    after ? JSON.stringify(after) : null,
+  );
+  return after;
+}
+function aggregateContext(db: DatabaseSync, functionId: string) {
+  const ctx = context(db, functionId);
+  if (ctx.fn.type !== 'XF310' || ctx.fn.details.length !== 1)
+    fail('一括編集にはXF310と1つの明細定義が必要です。');
+  return detailContext(db, functionId, ctx.fn.details[0]!.id);
+}
+function localValues(table: ModelTable, qualified: RecordValues): RecordValues {
+  return Object.fromEntries(
+    table.fields.map((field) => [field.id, qualified[table.id + '.' + field.id] ?? null]),
+  );
+}
+function runScopedRule(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  values: RecordValues,
+  event: string,
+  phase: string,
+) {
+  const output = evaluateRules(
+    db,
+    document,
+    table,
+    fn,
+    localValues(table, values),
+    event,
+    phase,
+    undefined,
+    values,
+  );
+  for (const [key, value] of Object.entries(output)) values[table.id + '.' + key] = value;
+}
+function loadAggregate(db: DatabaseSync, functionId: string, key: RecordValues): AppAggregate {
+  const { document, revision, fn, table, headerTable, detail } = aggregateContext(db, functionId);
+  const header = loadHeader(db, document, headerTable, fn, key);
+  runScopedRule(db, document, headerTable, fn, header.values, 'BU', 'AR()');
+  const scoped = detailFunction(fn, detail);
+  evaluateRules(db, document, table, scoped, {}, 'BR', '', undefined, { ...header.values });
+  const rows = listRecords(
+    db,
+    document,
+    table,
+    scoped,
+    {},
+    detailCondition(headerTable, table, detail, header.values),
+    header.values,
+    false,
+    1000,
+  ).records;
+  for (const row of rows) runScopedRule(db, document, table, scoped, row.values, 'BU', 'AR()');
+  runScopedRule(db, document, headerTable, fn, header.values, 'BU', 'AS()');
+  return {
+    header,
+    rows,
+    detailId: detail.id,
+    definitionRevision: revision,
+    revision: createHash('sha256')
+      .update(
+        JSON.stringify([
+          revision,
+          fn.id,
+          detail.id,
+          header.revision,
+          rows.map((row) => [row.key, row.revision]),
+        ]),
+      )
+      .digest('hex'),
+  };
+}
+export function applicationAggregate(db: DatabaseSync, functionId: string, key: RecordValues) {
+  return transaction(db, () => loadAggregate(db, functionId, key));
+}
+export function writeApplicationAggregate(
+  db: DatabaseSync,
+  functionId: string,
+  input: AggregateWrite,
+) {
+  return transaction(db, () => {
+    const ctx = aggregateContext(db, functionId);
+    const { document, revision, fn, table, headerTable, detail } = ctx;
+    if (revision !== input.definitionRevision)
+      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+    const current = loadAggregate(db, functionId, input.key);
+    if (input.revision !== current.revision)
+      throw new StorageError(
+        '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
+        409,
+      );
+    const header = prepareWrite(
+      db,
+      { ...ctx, table: headerTable },
+      'update',
+      {
+        definitionRevision: revision,
+        values: input.header,
+        key: current.header.key,
+        revision: current.header.revision,
+      },
+      {},
+      {},
+      true,
     );
-    db.prepare(
-      'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
-    ).run(document.id, table.id, keyText, randomUUID());
-    const after =
-      operation === 'delete'
-        ? null
-        : record(db, document, table, rawRecord(db, document, table, key));
-    db.prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      randomUUID(),
-      document.id,
-      functionId,
-      operation,
-      new Date().toISOString(),
-      before ? JSON.stringify(before) : null,
-      after ? JSON.stringify(after) : null,
+    const mapping = detailKeyMapping(headerTable, table, detail);
+    const links = Object.fromEntries(
+      mapping.map((pair) => [
+        pair.detail,
+        current.header.values[headerTable.id + '.' + pair.header] ?? null,
+      ]),
     );
-    return after;
+    function checkHeaderLinks() {
+      for (const pair of mapping)
+        if (
+          String(boundValue(headerTable, pair.header, header.values[pair.header] ?? null)) !==
+          String(
+            boundValue(
+              headerTable,
+              pair.header,
+              current.header.values[headerTable.id + '.' + pair.header] ?? null,
+            ),
+          )
+        )
+          fail('明細と対応する見出し項目は一括編集で変更できません。');
+    }
+    checkHeaderLinks();
+    const keyText = (key: RecordValues) =>
+      JSON.stringify(primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))));
+    const existing = new Map(current.rows.map((row) => [keyText(row.key), row]));
+    const seen = new Set<string>();
+    const prepared: PreparedWrite[] = [];
+    for (const row of input.rows) {
+      if (row.operation !== 'create') {
+        const identity = keyText(row.key ?? {});
+        if (!existing.has(identity)) fail('この見出しに属さない明細は更新・削除できません。');
+        if (seen.has(identity)) fail('同じ明細が重複しています。');
+        seen.add(identity);
+      } else if (row.key || row.revision)
+        fail('新しい明細に既存レコードのキー・版は指定できません。');
+      const scope = {
+        ...header.scope,
+        ...Object.fromEntries(
+          Object.entries(header.values).map(([key, value]) => [headerTable.id + '.' + key, value]),
+        ),
+      };
+      const entry = prepareWrite(
+        db,
+        { ...ctx, fn: detailFunction(fn, detail) },
+        row.operation,
+        { ...row, definitionRevision: revision },
+        scope,
+        links,
+        true,
+      );
+      prepared.push(entry);
+      for (const field of headerTable.fields)
+        if (Object.hasOwn(entry.scopeWrites, headerTable.id + '.' + field.id))
+          header.values[field.id] = entry.scopeWrites[headerTable.id + '.' + field.id]!;
+    }
+    if (seen.size !== existing.size)
+      fail('読み込んだ明細が不足しています。削除する行は削除として指定してください。');
+    function summary(entry: PreparedWrite) {
+      if (entry.operation === 'delete') return;
+      entry.scope = {
+        ...entry.scope,
+        ...Object.fromEntries(
+          Object.entries(header.values).map(([key, value]) => [headerTable.id + '.' + key, value]),
+        ),
+      };
+      entry.values = evaluateRules(
+        db,
+        document,
+        entry.table,
+        entry.fn,
+        entry.values,
+        'B' + entry.event,
+        'AS()',
+        entry.before?.values,
+        entry.scope,
+        entry.scopeWrites,
+      );
+      if (entry !== header)
+        for (const field of headerTable.fields)
+          if (Object.hasOwn(entry.scopeWrites, headerTable.id + '.' + field.id))
+            header.values[field.id] = entry.scopeWrites[headerTable.id + '.' + field.id]!;
+    }
+    summary(header);
+    for (const entry of prepared) summary(entry);
+    for (const entry of [header, ...prepared]) {
+      assertWriteKeys(entry, entry === header ? {} : links);
+      if (entry.operation !== 'delete') {
+        entry.values = { ...entry.values, ...normalized(entry.table, entry.values) };
+        validateReferences(db, document, entry.table, entry.values);
+      }
+    }
+    checkHeaderLinks();
+    const savedHeader = persistWrite(db, document, header, true)!;
+    for (const entry of prepared.filter((item) => item.operation === 'delete'))
+      persistWrite(db, document, entry);
+    for (const entry of prepared.filter((item) => item.operation !== 'delete'))
+      persistWrite(db, document, entry);
+    evaluateRules(
+      db,
+      document,
+      headerTable,
+      fn,
+      header.values,
+      'AU',
+      '',
+      header.before?.values,
+      header.scope,
+    );
+    return { key: savedHeader.key, updated: true as const };
   });
 }
 export function referenceOptions(

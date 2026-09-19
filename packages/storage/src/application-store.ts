@@ -127,7 +127,10 @@ export function saveApplication(
         409,
       );
     initialize(db);
-    const revision = expected + 1;
+    const revision =
+      Number(
+        db.prepare('SELECT COALESCE(MAX(revision), 0) AS n FROM xtea_definition_versions').get()!.n,
+      ) + 1;
     db.prepare('INSERT INTO xtea_definition_versions VALUES (?, ?, ?)').run(
       revision,
       JSON.stringify(parsed),

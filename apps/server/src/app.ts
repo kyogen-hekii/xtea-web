@@ -16,6 +16,7 @@ import {
   recordValuesSchema,
   recordWriteSchema,
   detailQuerySchema,
+  aggregateWriteSchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -72,13 +73,20 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     maxSize: LEGACY_DATA_BODY_LIMIT,
     onError: (c) => c.json({ error: 'データファイルは10MB以内で選んでください。' }, 413),
   });
+  const aggregateLimit = bodyLimit({
+    maxSize: 2 * 1024 * 1024,
+    onError: (c) => c.json({ error: '一括編集の入力が2MBを超えています。' }, 413),
+  });
   app.use('/api/*', (c, next) =>
     (c.req.path === '/api/imports' && c.req.method === 'POST') ||
     (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
       ? importLimit(c, next)
       : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
         ? dataLimit(c, next)
-        : standardLimit(c, next),
+        : /^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate$/.test(c.req.path) &&
+            c.req.method === 'PUT'
+          ? aggregateLimit(c, next)
+          : standardLimit(c, next),
   );
   app.onError((error, c) => {
     if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
@@ -135,6 +143,24 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       ),
     )
     .get('/api/projects/:id/execute', (c) => c.json(store.activeApplication(c.req.param('id'))))
+    .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) =>
+      c.json(
+        store.applicationAggregate(
+          c.req.param('id'),
+          c.req.param('functionId'),
+          c.req.valid('json'),
+        ),
+      ),
+    )
+    .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) =>
+      c.json(
+        store.writeApplicationAggregate(
+          c.req.param('id'),
+          c.req.param('functionId'),
+          c.req.valid('json'),
+        ),
+      ),
+    )
     .get(
       '/api/projects/:id/execute/:functionId/records',
       zValidator('query', executeQuerySchema, (result, c) => {

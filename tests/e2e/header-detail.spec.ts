@@ -1,6 +1,90 @@
 import { test, expect } from '@playwright/test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 
+test('batch editor saves header/detail changes atomically and retains every input on a concurrent child edit', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '一括編集' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  await page.request.put(base + '/application', {
+    data: { revision: 0, definition: headerDetailFixture('WORK') },
+  });
+  await page.request.post(base + '/application/apply', {
+    data: { revision: 1, documentId: 'WORK' },
+  });
+  await page.request.post(base + '/execute/WORK_PROJECT_EDIT/records', {
+    data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '元の名前' } },
+  });
+  await page.request.post(base + '/execute/WORK_TASK_EDIT/records', {
+    data: {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: '元の作業' },
+    },
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: /プロジェクトと作業を一括編集.*WORK_BATCH/ }).click();
+  await page.getByRole('button', { name: /2026 \/ A \/ 元の名前/ }).click();
+  await page.getByLabel('プロジェクト名', { exact: true }).fill('一括編集の名前');
+  await page
+    .getByRole('region', { name: '明細行 1', exact: true })
+    .getByLabel('作業名', { exact: true })
+    .fill('一括編集の作業');
+  await page.getByRole('button', { name: '行を追加', exact: true }).click();
+  const added = page.getByRole('region', { name: '明細行 2', exact: true });
+  await expect(added.getByLabel('所属コード', { exact: true })).toHaveValue('A');
+  await expect(added.getByLabel('所属コード', { exact: true })).toBeDisabled();
+  await added.getByLabel('作業番号', { exact: true }).fill('2');
+  await added.getByLabel('作業名', { exact: true }).fill('追加の作業');
+  await added.getByLabel('費用', { exact: true }).fill('999999999999999999.12');
+  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('まとめて保存しました');
+  await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('一括編集の名前');
+  await expect(added.getByLabel('費用', { exact: true })).toHaveValue('999999999999999999.12');
+  const aggregate = await (
+    await page.request.post(base + '/execute/WORK_BATCH/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+    })
+  ).json();
+  await page.getByLabel('プロジェクト名', { exact: true }).fill('競合しても残る見出し');
+  await added.getByLabel('作業名', { exact: true }).fill('競合しても残る明細');
+  const first = aggregate.rows[0];
+  await page.request.put(base + '/execute/WORK_TASK_EDIT/records', {
+    data: {
+      definitionRevision: 1,
+      key: first.key,
+      revision: first.revision,
+      values: { LABEL: '他画面の変更' },
+    },
+  });
+  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('別の画面');
+  await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+    '競合しても残る見出し',
+  );
+  await expect(added.getByLabel('作業名', { exact: true })).toHaveValue('競合しても残る明細');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('button', { name: /プロジェクト一覧.*WORK_LIST/ }).click();
+  await expect(added.getByLabel('作業名', { exact: true })).toHaveValue('競合しても残る明細');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
+  await expect(
+    page
+      .getByRole('region', { name: '明細行 1', exact: true })
+      .getByLabel('作業名', { exact: true }),
+  ).toHaveValue('他画面の変更');
+  await added.getByRole('button', { name: '行を削除', exact: true }).click();
+  await expect(added).toContainText('削除予定');
+  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(page.getByRole('region', { name: '明細行 2', exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: '.scratch/aggregate-mobile.png', fullPage: true });
+});
+
 test('native definitions open header tabs from a list, edit a child and retain parent context', async ({
   page,
 }) => {

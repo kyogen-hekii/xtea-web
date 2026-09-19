@@ -30,6 +30,7 @@ export function evaluateRules(
   phase: string,
   previous?: RecordValues,
   scope?: RecordValues,
+  scopeWrites?: RecordValues,
 ): RecordValues {
   const scripts = [...table.scripts, ...fn.scripts].filter(
     (script) =>
@@ -148,13 +149,15 @@ export function evaluateRules(
     const session = { createTableOperator: instance.createTableOperator };
   `;
   try {
-    const evaluate = (source: string) => {
+    const evaluate = (source: string, label = '') => {
       const result = vm.evalCode(source);
       if (result.error) {
         const error = vm.dump(result.error) as { message?: string };
         result.error.dispose();
         throw new StorageError(
-          'ルールの実行を取り消しました: ' + (error.message ?? '実行エラー'),
+          'ルールの実行を取り消しました: ' +
+            (label ? label + ': ' : '') +
+            (error.message ?? '実行エラー'),
           422,
         );
       }
@@ -162,8 +165,12 @@ export function evaluateRules(
     };
     evaluate(boot).dispose();
     for (const shared of document.scripts.filter((script) => script.event === 'ScriptFunctions'))
-      evaluate(shared.text).dispose();
-    for (const script of scripts) evaluate(script.text).dispose();
+      evaluate(shared.text, shared.name || shared.id).dispose();
+    for (const script of scripts)
+      evaluate(
+        script.text,
+        (script.name || script.id) + ' [' + event + '/' + phase + ']',
+      ).dispose();
     const output = evaluate('JSON.stringify(__cells)');
     const final = JSON.parse(vm.getString(output)) as typeof cells;
     output.dispose();
@@ -173,7 +180,9 @@ export function evaluateRules(
       const cell = final[source.slice(0, separator) + '_' + source.slice(separator + 1)];
       if (!cell) continue;
       if (cell.error) throw new StorageError(cell.error, 422, source);
-      scope![source] = cell.value === null ? null : String(cell.value);
+      const value = cell.value === null ? null : String(cell.value);
+      if (scopeWrites && value !== scope![source]) scopeWrites[source] = value;
+      scope![source] = value;
     }
     for (const field of table.fields) {
       const cell = final[table.id + '_' + field.id]!;

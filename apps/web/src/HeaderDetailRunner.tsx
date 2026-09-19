@@ -13,6 +13,7 @@ import {
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
 import { RecordForm } from './ApplicationRunner';
+import { AggregateEditor } from './AggregateEditor';
 
 export function HeaderDetailRunner({
   id,
@@ -144,7 +145,10 @@ export function HeaderDetailRunner({
       )}
       {error && <Notice>{error}</Notice>}
       {selected && !header && !error && <Loading />}
-      {header && (
+      {header && fn.type === 'XF310' && (
+        <AggregateEditor id={id} document={document} fn={fn} headerKey={selected!} />
+      )}
+      {header && fn.type !== 'XF310' && (
         <>
           <dl className="record-summary">
             {fn.fields
@@ -162,9 +166,6 @@ export function HeaderDetailRunner({
           </dl>
           {fn.attributes.StructureTable && (
             <Notice>構成ツリーの表示は未実装です。定義は保持しています。</Notice>
-          )}
-          {fn.type === 'XF310' && (
-            <Notice>見出し・明細の読取プレビューです。一括編集は準備中です。</Notice>
           )}
           <div className="detail-tabs" role="tablist" aria-label="明細">
             {fn.details.map((item) => (

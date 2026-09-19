@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T05:05:21.647Z",
+  "verifiedAt": "2026-09-19T06:35:38.529Z",
   "scope": "Import, value equality, schema activation and first-page reads only. Not full application compatibility.",
   "sourceHashes": {
     "runtime": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
@@ -251,7 +251,7 @@
       "id": "KF021",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 'BT010_VLKANZAN' is not defined"
+      "reason": "ルールの実行を取り消しました: not a function"
     },
     {
       "id": "FF010",
@@ -293,7 +293,7 @@
       "id": "HF014",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 'BT010_VLKANZAN' is not defined"
+      "reason": "ルールの実行を取り消しました: not a function"
     },
     {
       "id": "HF020",
@@ -479,7 +479,7 @@
       "id": "HF027",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 'BT010_VLKANZAN' is not defined"
+      "reason": "ルールの実行を取り消しました: not a function"
     },
     {
       "id": "HF021A",
@@ -590,10 +590,593 @@
       "reason": "未対応の検索オプションがあるため実行できません。"
     }
   ],
+  "headerDetailSmoke": [
+    {
+      "id": "AF011",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n1030",
+          "table": "AT011",
+          "status": "read-succeeded",
+          "total": 0
+        },
+        {
+          "id": "n1039",
+          "table": "AT021",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "AF021",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n1091",
+          "table": "AT021",
+          "status": "blocked",
+          "reason": "ルールの実行を取り消しました: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+        }
+      ]
+    },
+    {
+      "id": "ZF051",
+      "type": "XF300",
+      "status": "no-data"
+    },
+    {
+      "id": "MF012",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n1489",
+          "table": "FT100",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
+    },
+    {
+      "id": "KF023",
+      "type": "XF300",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "FF011",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n1620",
+          "table": "FT100",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "HF012",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "HF013",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n1756",
+          "table": "HT011",
+          "status": "blocked",
+          "reason": "ルールの実行を取り消しました: not a function"
+        }
+      ]
+    },
+    {
+      "id": "EF011",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n1854",
+          "table": "ET011",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n1838",
+          "table": "ET100",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n1863",
+          "table": "ET110",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n1884",
+          "table": "ET120",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n1896",
+          "table": "YT100",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
+    },
+    {
+      "id": "EF113",
+      "type": "XF300",
+      "status": "no-data"
+    },
+    {
+      "id": "EF122",
+      "type": "XF300",
+      "status": "no-data"
+    },
+    {
+      "id": "DF011",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n2162",
+          "table": "DT100",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n2180",
+          "table": "DT110",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n2193",
+          "table": "YT200",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
+    },
+    {
+      "id": "DF112",
+      "type": "XF300",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "BF030",
+      "type": "XF310",
+      "status": "read-succeeded",
+      "rows": 3
+    },
+    {
+      "id": "BF040",
+      "type": "XF310",
+      "status": "read-succeeded",
+      "rows": 2
+    },
+    {
+      "id": "BF020",
+      "type": "XF310",
+      "status": "read-succeeded",
+      "rows": 3
+    },
+    {
+      "id": "BF012",
+      "type": "XF300",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "JF012",
+      "type": "XF300",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "JF020",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "JF030",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "JF040",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "BF051",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n2820",
+          "table": "BT060",
+          "status": "read-succeeded",
+          "total": 2
+        }
+      ]
+    },
+    {
+      "id": "BF140",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n2856",
+          "table": "BT030",
+          "status": "read-succeeded",
+          "total": 3
+        }
+      ]
+    },
+    {
+      "id": "BF061",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n2861",
+          "table": "JT030",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "JF032",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "JF041",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "HF025",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3029",
+          "table": "HT011",
+          "status": "blocked",
+          "reason": "ルールの実行を取り消しました: not a function"
+        }
+      ]
+    },
+    {
+      "id": "HF026",
+      "type": "XF300",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "HF023",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "DF121",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: not a function"
+    },
+    {
+      "id": "MF022",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n3247",
+          "table": "MT021",
+          "status": "read-succeeded",
+          "total": 2
+        },
+        {
+          "id": "n3262",
+          "table": "FT100",
+          "status": "read-succeeded",
+          "total": 2
+        }
+      ]
+    },
+    {
+      "id": "MF026",
+      "type": "XF310",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 確定済の棚卸指示に対する結果報告はできません。"
+    },
+    {
+      "id": "MF032",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n3368",
+          "table": "MT031",
+          "status": "read-succeeded",
+          "total": 2
+        },
+        {
+          "id": "n3383",
+          "table": "FT100",
+          "status": "read-succeeded",
+          "total": 4
+        }
+      ]
+    },
+    {
+      "id": "MF033",
+      "type": "XF310",
+      "status": "read-succeeded",
+      "rows": 2
+    },
+    {
+      "id": "MF035A",
+      "type": "XF310",
+      "status": "read-succeeded",
+      "rows": 2
+    },
+    {
+      "id": "KF012",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n3484",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
+    },
+    {
+      "id": "LF012",
+      "type": "XF300",
+      "status": "no-data"
+    },
+    {
+      "id": "LF023",
+      "type": "XF300",
+      "status": "no-data"
+    },
+    {
+      "id": "YF020",
+      "type": "XF300",
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n3693",
+          "table": "YT020",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3707",
+          "table": "YT020",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3714",
+          "table": "YT020",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
+    },
+    {
+      "id": "YF100",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3730",
+          "table": "YT100",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3739",
+          "table": "YT110",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n3750",
+          "table": "ET100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF110",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3771",
+          "table": "YT110",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3781",
+          "table": "ET100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF120",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3804",
+          "table": "ET100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF200",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3821",
+          "table": "YT200",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3829",
+          "table": "YT210",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n3841",
+          "table": "DT100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF220",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3863",
+          "table": "DT100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF300",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3879",
+          "table": "YT300",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n3898",
+          "table": "YT310",
+          "status": "blocked",
+          "reason": "未対応の検索オプションがあるため実行できません。"
+        },
+        {
+          "id": "n3913",
+          "table": "FT100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF310",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3935",
+          "table": "YT310",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n3948",
+          "table": "FT100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        },
+        {
+          "id": "n3962",
+          "table": "ET100",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3974",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 0
+        }
+      ]
+    },
+    {
+      "id": "YF320",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n3993",
+          "table": "FT100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    },
+    {
+      "id": "YF210",
+      "type": "XF300",
+      "status": "partial",
+      "tabs": [
+        {
+          "id": "n4010",
+          "table": "YT210",
+          "status": "read-succeeded",
+          "total": 4
+        },
+        {
+          "id": "n4019",
+          "table": "DT100",
+          "status": "blocked",
+          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+        }
+      ]
+    }
+  ],
   "unimplementedFunctionTypes": {
-    "XF300": 34,
     "XF000": 45,
-    "XF310": 14,
     "XF290": 3,
     "XF110": 3,
     "XF390": 10
