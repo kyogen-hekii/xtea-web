@@ -16,7 +16,7 @@
     "browserCasesPassed": 15
   },
   "status": "in_progress",
-  "nextCriterion": "G01.2",
+  "nextCriterion": "G01.4",
   "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
   "statusMeaning": {
     "pending": "未着手",
@@ -46,10 +46,12 @@
             "tools/reference-probe/DriverProbe.java"
           ],
           "commits": [
-            "34a4921"
+            "34a4921",
+            "432fa3b"
           ],
           "notes": [
-            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
+            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。"
           ]
         },
         {
@@ -63,10 +65,12 @@
             "tools/reference-probe/DriverProbe.java"
           ],
           "commits": [
-            "34a4921"
+            "34a4921",
+            "432fa3b"
           ],
           "notes": [
-            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
+            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。"
           ]
         },
         {
@@ -80,10 +84,12 @@
             "tools/reference-probe/DriverProbe.java"
           ],
           "commits": [
-            "34a4921"
+            "34a4921",
+            "432fa3b"
           ],
           "notes": [
-            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
+            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。"
           ]
         },
         {
@@ -97,10 +103,12 @@
             "tools/reference-probe/DriverProbe.java"
           ],
           "commits": [
-            "34a4921"
+            "34a4921",
+            "432fa3b"
           ],
           "notes": [
-            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
+            "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
+            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。"
           ]
         }
       ]
@@ -130,22 +138,38 @@
           "evidence": [
             "docs/table-evaluator-runtime.md",
             "packages/storage/src/application-table-evaluator.test.ts",
-            "packages/storage/src/application-execution.test.ts"
+            "packages/storage/src/application-execution.test.ts",
+            "packages/storage/src/application-numbering.test.ts"
           ],
           "commits": [
-            "60fcdf7"
+            "60fcdf7",
+            "8f2df51"
           ],
           "notes": [
-            "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。自動採番・全型/オプション・全画面取引と全原版比較は残る。"
+            "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。全型/オプション・全画面取引と全原版比較は残る。",
+            "AUTO_NUMBER・独立確定済み採番のrollback後の再反映を接続。checkOnlyの明示採番は仮実行でDB/監査不変。原版deleteの戻り方等の差は残す。"
           ]
         },
         {
           "id": "G01.2",
           "summary": "`getNextNumber` / `setNextNumber` / `AUTO_NUMBER`を定義された制御表から実行する。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "docs/numbering-runtime.md",
+            "docs/adr/0004-independent-number-reservations.md",
+            "docs/inventory/driver-db-reference.json",
+            "packages/storage/src/application-numbering.test.ts",
+            "tests/e2e/numbering.spec.ts"
+          ],
+          "commits": [
+            "432fa3b",
+            "8f2df51"
+          ],
+          "notes": [
+            "getNextNumber/setNextNumber/AUTO_NUMBER、定義からの制御表解決、UI編集/新規/複写、独立SQLite記録と復旧を実装。番号だけの子検索を未確定更新と誤判定しない。",
+            "配布版の通常/境界/AUTO結果と照合。Webは実プロセス終了・再起動・3プロセス同時要求・反映失敗・取消・確定後の後続失敗を試験。",
+            "負数チェック文字で原版は空文字、Webは入力エラー。この異常系の差と原版の不正設定/全型への適用の比較は残すため、条件全体をverifiedにしない。全6画面の取引はG01.3/G01.4、完全な移送復元はG07で継続。"
+          ]
         },
         {
           "id": "G01.3",
@@ -154,13 +178,16 @@
           "evidence": [
             "docs/table-evaluator-runtime.md",
             "packages/storage/src/application-table-evaluator.test.ts",
-            "packages/storage/src/application-execution.test.ts"
+            "packages/storage/src/application-execution.test.ts",
+            "packages/storage/src/application-numbering.test.ts"
           ],
           "commits": [
-            "60fcdf7"
+            "60fcdf7",
+            "8f2df51"
           ],
           "notes": [
-            "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。自動採番・全型/オプション・全画面取引と全原版比較は残る。"
+            "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。全型/オプション・全画面取引と全原版比較は残る。",
+            "AUTO_NUMBER・独立確定済み採番のrollback後の再反映を接続。checkOnlyの明示採番は仮実行でDB/監査不変。原版deleteの戻り方等の差は残す。"
           ]
         },
         {
@@ -306,10 +333,18 @@
         {
           "id": "G04.1",
           "summary": "対象6型とXF290の、今回実行する属性・項目・明細・ボタン・呼出/交換・採番・候補・帳票句をWebで追加/編集/保存/適用できる。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "apps/web/src/DefinitionEditor.tsx",
+            "apps/web/src/Modeler.tsx",
+            "tests/e2e/numbering.spec.ts"
+          ],
+          "commits": [
+            "8f2df51"
+          ],
+          "notes": [
+            "採番制御表の選択と項目AUTO_NUMBERの編集を保存/適用/実行まで接続。対象6型/XF290の全編集項目は未完了。"
+          ]
         },
         {
           "id": "G04.2",
@@ -529,11 +564,13 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-19",
-    "implementationCommit": "60fcdf7",
+    "implementationCommit": "8f2df51",
+    "originalReferenceCommit": "432fa3b",
     "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 105,
-    "browserRegressionCasesPassed": 15,
-    "evaluatorBrowserCasePassed": true,
+    "vitestPassed": 115,
+    "browserRegressionCasesPassed": 16,
+    "numberingBrowserCasePassed": true,
+    "numberingMobile390pxVerified": true,
     "typecheckLintFormat": "pass",
     "build": "pass (existing bundle-size warning)",
     "inventoryConsistency": "pass",
@@ -545,6 +582,17 @@
       "active": 2,
       "unchanged": true
     },
-    "scope": "G00とG01の部分実装の証拠。36条件全体の合格を示すものではない。"
+    "liveNumberingDemo": {
+      "project": "cf094af6-085f-4698-80d0-8a187e1826e3",
+      "name": "採番付き記録の動作例",
+      "url": "http://127.0.0.1:4317/#/projects/cf094af6-085f-4698-80d0-8a187e1826e3",
+      "recordsCreatedThroughUI": [
+        "REC-0001",
+        "REC-0002"
+      ],
+      "reload": "pass",
+      "pageErrors": 0
+    },
+    "scope": "G00/G01の部分比較・実装とG04.1の採番UIの証拠。原版の異常系など差が残り、36条件全体の合格を示すものではない。"
   }
 }
