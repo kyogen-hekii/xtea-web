@@ -1,0 +1,5807 @@
+{
+  "format": "xtea-manual-routing",
+  "version": 1,
+  "pages": [
+    {
+      "source": "modeler/help/AddList.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M15"
+      ],
+      "candidateCount": 1,
+      "sections": [
+        {
+          "label": "一覧形式での追加",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/Function.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M24",
+        "M25",
+        "M26"
+      ],
+      "candidateCount": 8,
+      "sections": [
+        {
+          "label": "機能構成",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「機能名」、「ＩＤ」、「タイプ（機能タイプ）」等の使い方",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「入出力一覧」の使い方",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「この機能が利用する機能」の使い方",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「この機能を利用する機能」の使い方",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「この機能を利用する業務」の使い方",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/FunctionIO.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M27",
+        "M28",
+        "M29",
+        "M30",
+        "M31",
+        "M34"
+      ],
+      "candidateCount": 9,
+      "sections": [
+        {
+          "label": "入出力定義",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フォーム入出力」",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "WEBページ入出力」",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「帳票出力」",
+          "line": 67,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「テーブル入出力」",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■矩形選択について",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/ImportSQL.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M36"
+      ],
+      "candidateCount": 4,
+      "sections": [
+        {
+          "label": "CREATE TABLE文のインポート",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■実行確認用フォームの使い方",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■対応可能なデータタイプ",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "以下のいずれかが指定されていない行は、フィールド定義行とはみなされずに無視されます。ご注意ください。",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/ImportXead.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M37"
+      ],
+      "candidateCount": 7,
+      "sections": [
+        {
+          "label": "モデル定義要素のインポート",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■実行確認用フォームの使い方",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■インポート処理の制約について",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■サブシステム（テーブル定義群と機能定義群）のインポート",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "対象定義要素として「テーブル定義と機能定義」を選択しない",
+          "line": 95,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■職務（機能定義群）のインポート",
+          "line": 98,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■業務フロー（サブジェクトエリア）のインポート",
+          "line": 133,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/Index.html",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M39"
+      ],
+      "candidateCount": 21,
+      "sections": [
+        {
+          "label": "X-TEA Modeler 操作援助",
+          "line": 14,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■ツールの概要",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Modeler",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■ファイル様式について",
+          "line": 18,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■バンドルソフトについて",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■プロパティファイルの使い方",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■各部の名称と目次",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「チュートリアル」はこちら",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "①メインメニュー",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "②メインツリービュー",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "③「システム」のノード",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "④「業務フロー」のノード群",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "⑤「職種別担当業務」のノード群",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "⑥「アプリケーション」のノード群",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「ＤＢ構成」のノード群",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「フィールド構成」のノード群",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「ＫＥＹ構成」のノード群",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「機能構成」のノード群",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「入出力構成」のノード群",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "⑦コンテンツペイン",
+          "line": 69,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "⑧ジャンプボタン",
+          "line": 72,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/MainMenu.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M01",
+        "M04",
+        "M16",
+        "M17",
+        "M21",
+        "M32",
+        "M33",
+        "M34",
+        "M35"
+      ],
+      "candidateCount": 13,
+      "sections": [
+        {
+          "label": "メインメニュー",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■ファイル",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■編集",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■検索",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■ツール",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「業務一覧出力」、「テーブル一覧出力」、「フィールド一覧出力」、「機能一覧出力」",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「DDLの設定と出力」",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「注釈付項目の一覧出力」",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「マトリックスリスト出力」",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「設計書出力」",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「データタイプの整理」",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「指定ＵＲＬへジャンプ」",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■ヘルプ",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/Role.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M22",
+        "M23",
+        "M24",
+        "M39"
+      ],
+      "candidateCount": 8,
+      "sections": [
+        {
+          "label": "職種別担当業務",
+          "line": 18,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―職種（ ＸＸＸＸ）の設定項目",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―担当業務（ ＸＸＸＸ）の設定項目",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "◎プロトコル（）",
+          "line": 67,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "◎このアクションで利用される機能／入出力定義",
+          "line": 74,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "◎このアクションでの操作方法",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/SubjectArea.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M18",
+        "M19",
+        "M20",
+        "M21"
+      ],
+      "candidateCount": 24,
+      "sections": [
+        {
+          "label": "業務フロー",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「名称」、「ＩＤ」、「説明」の使い方",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―図面の編集方法",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "システム境界",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロセスノード",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "紺色の楕円",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ストレージノード",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "台帳",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ドラム（データベース）",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "置き場（棚）",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "置き場（床）",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "バスケット",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "トレー",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "書類入れ",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "金庫",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "キャッシャー",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "待合室",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "主体・システム",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "その内部で何らかの処理がなされる",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・データフロー",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フローが「順序」や「作用の方向」などではなく、「何かが流れる方向」を表すことに注意してください。",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「スライド順序」と「スライドショー」について",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/Subsystem.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M06",
+        "M14",
+        "M26"
+      ],
+      "candidateCount": 3,
+      "sections": [
+        {
+          "label": "アプリケーション（サブシステム）",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/System.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M01",
+        "M02",
+        "M03",
+        "M04",
+        "M05",
+        "M35",
+        "M38"
+      ],
+      "candidateCount": 13,
+      "sections": [
+        {
+          "label": "システム",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「システムの説明」、「バージョン」",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「参照元ファイル」",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「外部資料Path様式」",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「部門一覧」",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「業務タイプ一覧」",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「テーブルタイプ一覧」",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「データタイプ一覧」",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「機能タイプ一覧」",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「用語とルール」",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「保守履歴」",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/Table.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M07",
+        "M10",
+        "M11",
+        "M12",
+        "M13",
+        "M14",
+        "M34",
+        "M38"
+      ],
+      "candidateCount": 17,
+      "sections": [
+        {
+          "label": "ＤＢ構成",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペインでの操作（概要）",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "当該サブシステムにおけるCRUD状況",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "当該サブシステム以外でのCRUD状況",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「 ＤＢ構成」のコンテンツペインでの操作",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「内部テーブル一覧」の使い方",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「外部テーブル一覧」の使い方",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「データモデル」の使い方",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "インスタンスの編集",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル関連",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "キー項目（ＰＫかＳＫ）",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「 テーブル定義」のコンテンツペインでの操作",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「名称」、「ＩＤ」、「エイリアス」、「（テーブル）タイプ」、「説明」の使い方",
+          "line": 72,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「一次識別子」の使い方",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「参照先ファイル」の使い方",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「CREATE文」、「内部利用機能一覧」、「外部利用機能一覧」、「参照元ファイル一覧」の使い方",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TableField.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M04",
+        "M08",
+        "M14"
+      ],
+      "candidateCount": 7,
+      "sections": [
+        {
+          "label": "フィールド構成",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "一覧上で行を上下にドラッグすることで並び順を変更できます。",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「フィールド名」、「ＩＤ（alias）」、「タイプ」等の使い方",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「内部利用機能一覧」の使い方",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「外部利用機能一覧」の使い方",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TableKey.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "M09",
+        "M10"
+      ],
+      "candidateCount": 8,
+      "sections": [
+        {
+          "label": "ＫＥＹ構成",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「KEYタイプ」、「一覧順」の使い方",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「フィールド構成」の使い方",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―「テーブル関連一覧」の使い方",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・PK/SKにPK/SKをドラッグ＆ドロップした場合",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・PK/SKにFKをドラッグ＆ドロップした場合（または、FKにPK/SKをドラッグ＆ドロップした場合）",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TutorialIndex.html",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "M01",
+        "M10",
+        "M22",
+        "M27",
+        "M37"
+      ],
+      "candidateCount": 8,
+      "sections": [
+        {
+          "label": "X-TEA Modeler チュートリアル",
+          "line": 14,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "プロジェクトを新規追加してから始めてください。",
+          "line": 18,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "なお、コンテンツファイル(拡張子は\".xead\")のファイル名には日本語は使えません。",
+          "line": 18,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．「業務定義」と「業務フロー」を登録する",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２．「テーブル定義」と「データモデル」を登録する",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３．「機能定義」と「機能階層ビュー」を登録する",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．「業務定義」の「プロトコル」を編集する",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．定義要素間のクロスレファレンスを確認する",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TutorialSection1.html",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "M01",
+        "M10",
+        "M22",
+        "M27",
+        "M37"
+      ],
+      "candidateCount": 12,
+      "sections": [
+        {
+          "label": "１．「業務定義」と「業務フロー」を登録する",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．「システム名」を入力する",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２．「部門」を定義する",
+          "line": 27,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３．「職種」を定義する",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．「担当業務」を定義する",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．「業務フロー」を定義する",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "６．「業務フロー」の内容を編集する（１）",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "７．「業務フロー」の内容を編集する（２）",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "８．「業務フロー」の内容を編集する（３）",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "９．「業務フロー」の内容を編集する（４）",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１０．「業務フロー」の内容を編集する（５）",
+          "line": 65,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１１．「スライドショー」を設定／実行する",
+          "line": 69,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TutorialSection2.html",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "M01",
+        "M10",
+        "M22",
+        "M27",
+        "M37"
+      ],
+      "candidateCount": 29,
+      "sections": [
+        {
+          "label": "２．「テーブル定義」と「データモデル」を登録する",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．「テーブルタイプ定義」を追加する",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２．「データタイプ定義」を追加する",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３．「サブシステム」を定義する",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．「顧客テーブル」を定義する",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．「顧客テーブル」にフィールド定義を組み込む",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加後に、各フィールドの「タイプ（データタイプ）」にそれぞれ「コード」、「テキスト」、「金額」をセットしてください。",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "６．「顧客テーブル」のフィールド一覧をExcelで確認する",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "７．「顧客テーブル」にキー定義を組み込む",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "８．「受注見出しテーブル」を定義する",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "９．「受注見出しテーブル」にフィールド定義を組み込む",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加後に、フィールドの「タイプ（データタイプ）」にそれぞれ「識別番号」、「コード」、「日付」をセットしてください。",
+          "line": 67,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１０．「受注見出しテーブル」にキー定義を組み込む",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１１．「受注見出しテーブル」と「顧客テーブル」との関連定義を組み込む",
+          "line": 74,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１２．「受注明細テーブル」を定義する",
+          "line": 82,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１３．「受注明細テーブル」にフィールド定義を組み込む",
+          "line": 86,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加後に、フィールドの「タイプ（データタイプ）」にそれぞれ「識別番号」、「行番号」、「コード」、「数量」、「日付」をセットしてください。",
+          "line": 87,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１４．「受注明細テーブル」にキー定義を組み込む",
+          "line": 90,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１５．「受注明細テーブル」と「受注見出しテーブル」との関連定義を組み込む",
+          "line": 94,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１６．「商品テーブル」を定義する",
+          "line": 102,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１７．「商品テーブル」にフィールド定義を組み込む",
+          "line": 106,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加後に、フィールドの「タイプ（データタイプ）」にそれぞれ「コード」、「テキスト」、「金額」、「金額」、「テキスト」をセットしてください。",
+          "line": 107,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１８．「商品テーブル」にキー定義を組み込む",
+          "line": 110,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１９．「商品テーブル」と「受注明細テーブル」との関連定義を組み込む",
+          "line": 114,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２０．「データモデル」を表示・編集する",
+          "line": 120,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "多重度が１のテーブル（親や参照先）を左側",
+          "line": 123,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "多重度が複数のテーブル（子や参照元）を右側",
+          "line": 123,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２１．インスタンスの時系列変化をスライドショーで眺める",
+          "line": 128,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "チュートリアルのトップへ戻る ３．「機能定義」と「機能階層ビュー」を登録する",
+          "line": 135,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TutorialSection3.html",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "M01",
+        "M10",
+        "M22",
+        "M27",
+        "M37"
+      ],
+      "candidateCount": 16,
+      "sections": [
+        {
+          "label": "３．「機能定義」と「機能階層ビュー」を登録する",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．「機能タイプ定義」を追加する",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２．「受注一覧機能」を定義する",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３．「受注一覧機能」にテーブル入出力定義を組み込む",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．「受注一覧機能」にパネル入出力定義を組み込む",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「入出力構成」",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．「受注保守機能」を定義する",
+          "line": 68,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "６．「受注保守機能」にテーブル入出力定義を組み込む",
+          "line": 73,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "７．「受注保守機能」にパネル入出力定義を組み込む",
+          "line": 79,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "８．「出荷指示機能」を定義する",
+          "line": 104,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "９．「出荷指示機能」にテーブル入出力定義を組み込む",
+          "line": 108,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１０．「出荷指示機能」にパネル入出力定義を組み込む",
+          "line": 112,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１１．機能間の「呼び出し関係」を組み込む",
+          "line": 138,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１２．「機能階層ビュー」を確認する",
+          "line": 144,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "チュートリアルのトップへ戻る",
+          "line": 151,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．「業務定義」の「プロトコル」を編集する",
+          "line": 151,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TutorialSection4.html",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "M01",
+        "M10",
+        "M22",
+        "M27",
+        "M37"
+      ],
+      "candidateCount": 7,
+      "sections": [
+        {
+          "label": "４．「業務定義」の「プロトコル」を編集する",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．「受注受付業務」のプロトコルにアクションを追加する",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２．「受注受付業務」のアクションに入出力定義を組み込む",
+          "line": 27,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３．「出荷指示業務」のプロトコルにアクションを追加する",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．「出荷指示業務」のアクションに入出力定義を組み込む",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "チュートリアルのトップへ戻る",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．定義要素間のクロスレファレンスを確認する",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "modeler/help/TutorialSection5.html",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "M01",
+        "M10",
+        "M22",
+        "M27",
+        "M37"
+      ],
+      "candidateCount": 7,
+      "sections": [
+        {
+          "label": "５．定義要素間のクロスレファレンスを確認する",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．特定のデータタイプが指定されているフィールドの一覧を確認する",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２．特定のテーブルを利用している機能の一覧を確認する",
+          "line": 27,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３．特定のフィールドを利用している機能の一覧を確認する",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４．特定の機能を利用している機能の一覧を確認する",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．特定の機能を利用している業務の一覧を確認する",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "６．定義要素間のマトリックスとして対応を確認する",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/EditCodes.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "R16",
+        "S17",
+        "I08",
+        "O07"
+      ],
+      "candidateCount": 4,
+      "sections": [
+        {
+          "label": "日付・数字の様式とバーコードタイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "日付の表示・印刷様式",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "数値の印刷様式（パネル上の表示様式はロケールに従う）",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "バーコードタイプ",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function000.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "R01",
+        "R02",
+        "R03",
+        "R29",
+        "S01",
+        "S09",
+        "I06"
+      ],
+      "candidateCount": 18,
+      "sections": [
+        {
+          "label": "「Scriptランチャー(XF000)」の機能タイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例 - コンソール付き",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 27,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・コンソール",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・時刻初期値",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・メッセージ",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ スクリプト＞",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "対話型処理のコーディング例",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "DB更新処理のコーディング例とコミット操作について",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Webサービスのコーディング例",
+          "line": 164,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "その他のコーディング上のヒント",
+          "line": 216,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 221,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function100.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "E12",
+        "R04",
+        "R05",
+        "R06",
+        "R07",
+        "R08",
+        "R25",
+        "R26",
+        "R27",
+        "R28",
+        "R31",
+        "R32",
+        "S30",
+        "O08"
+      ],
+      "candidateCount": 52,
+      "sections": [
+        {
+          "label": "「明細一括表示(XF100)」の機能タイプ",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 25,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "基本属性＞",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・固定Where",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細選択時",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・交換値",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期検索件数",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・起動時に一覧表示する",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・１行だけなら明細処理実行",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細フィールド＞",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・テーブル",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フィールド",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・配置オプション",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・表示幅",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・行数",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・キャプション",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 検索条件＞",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・間隔",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・入力オプション",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・検査オプション",
+          "line": 77,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "EQ",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "SCAN",
+          "line": 79,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "GENERIC",
+          "line": 80,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "LE",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "LT",
+          "line": 82,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "GE",
+          "line": 83,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "GT",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "REFLECT",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期値",
+          "line": 87,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "VALUE:value",
+          "line": 88,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "USER_ATTRIBUTE:type",
+          "line": 89,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "SESSION_ATTRIBUTE:id",
+          "line": 90,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロンプト",
+          "line": 91,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "AND",
+          "line": 100,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "OR",
+          "line": 103,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 118,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 121,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能キー№",
+          "line": 122,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アクション",
+          "line": 123,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 127,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 131,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function110.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "R09",
+        "R10",
+        "R11",
+        "S02"
+      ],
+      "candidateCount": 66,
+      "sections": [
+        {
+          "label": "「明細一括更新(XF110)」の機能タイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例 - 売上明細を一次テーブル、請求見出しをバッチテーブルとした例",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 27,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・固定Where",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・起動時に一覧表示する",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期検索件数",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・更新前メッセージ",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細フィールド＞",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・テーブル",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フィールド",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・配置オプション",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・表示幅",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・行数",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・キャプション",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロンプタ",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 検索条件＞",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・間隔",
+          "line": 72,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・入力オプション",
+          "line": 73,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・検査オプション",
+          "line": 74,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＥＱ",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＳＣＡＮ",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＧＥＮＥＲＩＣ",
+          "line": 77,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＬＥ",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＬＴ",
+          "line": 79,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＧＥ",
+          "line": 80,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＧＴ",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＲＥＦＬＥＣＴ",
+          "line": 82,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期値",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "VALUE:value",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "USER_ATTRIBUTE:type",
+          "line": 86,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "SESSION_ATTRIBUTE:id",
+          "line": 87,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロンプト",
+          "line": 88,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "AND",
+          "line": 97,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "OR",
+          "line": 100,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ バッチテーブル＞",
+          "line": 115,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・バッチテーブル",
+          "line": 118,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・バッチ機能ＩＤ",
+          "line": 119,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・実行確認Check",
+          "line": 120,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・バッチフィールド一覧",
+          "line": 121,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―テーブル",
+          "line": 122,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―タイプ（テーブルタイプ）",
+          "line": 123,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―フィールド",
+          "line": 124,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―タイプ（フィールドタイプ）",
+          "line": 125,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―配置オプション",
+          "line": 126,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―表示幅",
+          "line": 127,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―行数",
+          "line": 128,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―間隔",
+          "line": 129,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―キャプション",
+          "line": 130,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・コメント",
+          "line": 132,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】バッチテーブルの指定例",
+          "line": 136,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 139,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 142,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能キー№",
+          "line": 143,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アクション",
+          "line": 144,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 147,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 151,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function200.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "E12",
+        "R12",
+        "R13",
+        "R14",
+        "R28",
+        "R32"
+      ],
+      "candidateCount": 41,
+      "sections": [
+        {
+          "label": "「単票表示保守(XF200)」の機能タイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "照会モード",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "編集モード",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "複写モード",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加モード",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "モードパラメータ(INSTANCE_MODE)",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "削除キーやモード移行キーを含まない照会モード",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ID",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・固定Where",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・追加処理後",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・更新専用",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・継続追加",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・データ名",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ フィールド＞",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・テーブル",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フィールド",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・配置オプション",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・表示幅",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・行数",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・間隔",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・キャプション",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロンプタ",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・コメント",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ タブ別フィールド＞",
+          "line": 71,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能キー№",
+          "line": 79,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アクション",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 89,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function290.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "R15",
+        "R16",
+        "I07"
+      ],
+      "candidateCount": 35,
+      "sections": [
+        {
+          "label": "「単票印刷(XF290)」の機能タイプ",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・用紙サイズ",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・用紙方向",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・左右上下マージン",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ページ番号出力",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ フィールド＞",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ブロック",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アラインメント",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・左右マージン",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・後スペース",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フレーズ式",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【利用可能なKeyword一覧】",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Text(text)",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&DataSource(name;format)",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&DataSourceImage(name;x;y;w;h)",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Line(x1;y1;x2;y2)",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Rect(x1;y1;x2;y2)",
+          "line": 67,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&SystemVariant(id)",
+          "line": 68,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Date(format)",
+          "line": 69,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&DateTime(format)",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Image(name;x;y;w;h)",
+          "line": 71,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Barcode(name, type)",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フォント",
+          "line": 79,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・サイズ",
+          "line": 80,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・スタイル",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 83,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 87,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function300.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "R17",
+        "R18",
+        "R19",
+        "R25",
+        "R31",
+        "R32",
+        "S30"
+      ],
+      "candidateCount": 62,
+      "sections": [
+        {
+          "label": "「見出し明細表示(XF300)」の機能タイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 25,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・見出しテーブル",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・固定Where",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・見出し処理機能ＩＤ",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 見出しフィールド＞",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・テーブル",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フィールド",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・配置オプション",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・表示幅",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・行数",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・間隔",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・キャプション",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・コメント",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細タブ＞",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細テーブル",
+          "line": 65,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細選択時",
+          "line": 68,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・交換値",
+          "line": 69,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・起動時に一覧表示する",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細タブ／ 明細フィールド＞",
+          "line": 72,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細タブ／ 検索条件＞",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・入力オプション",
+          "line": 94,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・検査オプション",
+          "line": 95,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＥＱ",
+          "line": 96,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＳＣＡＮ",
+          "line": 97,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＧＥＮＥＲＩＣ",
+          "line": 98,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＬＥ",
+          "line": 99,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＬＴ",
+          "line": 100,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＧＥ",
+          "line": 101,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＧＴ",
+          "line": 102,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＲＥＦＬＥＣＴ",
+          "line": 103,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期値",
+          "line": 105,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "VALUE:value",
+          "line": 106,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "USER_ATTRIBUTE:type",
+          "line": 107,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "SESSION_ATTRIBUTE:id",
+          "line": 108,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロンプト",
+          "line": 109,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "AND",
+          "line": 118,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "OR",
+          "line": 121,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細タブ／ 機能キー＞",
+          "line": 129,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 132,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能キー№",
+          "line": 133,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アクション",
+          "line": 135,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 構成ツリー＞",
+          "line": 138,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・構成テーブル",
+          "line": 141,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ルートテキスト",
+          "line": 142,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ノードテキスト",
+          "line": 143,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ノードアイコン",
+          "line": 144,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ツリービュー幅",
+          "line": 145,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ツリービューキャプション",
+          "line": 146,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 148,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 152,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function310.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "E12",
+        "R20",
+        "R21",
+        "R22",
+        "R28",
+        "R31",
+        "R32",
+        "S02"
+      ],
+      "candidateCount": 34,
+      "sections": [
+        {
+          "label": "「見出し明細保守(XF310)」の機能タイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・見出しテーブル",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・固定Where",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細テーブル",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細行が0件ならば追加処理から開始",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 見出しフィールド＞",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・テーブル",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フィールド",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・配置オプション",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・表示幅",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・行数",
+          "line": 59,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・間隔",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・キャプション",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・プロンプタ",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・コメント",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細フィールド＞",
+          "line": 69,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 82,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能キー№",
+          "line": 86,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アクション",
+          "line": 88,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 90,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 95,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Function390.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "R23",
+        "R24",
+        "I07"
+      ],
+      "candidateCount": 52,
+      "sections": [
+        {
+          "label": "「見出し明細印刷(XF390)」の機能タイプ",
+          "line": 16,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・機能名",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・見出しテーブル",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・用紙サイズ",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・用紙方向",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・左右上下マージン",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ページ番号出力",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 見出しフィールド＞",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・ブロック",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・アラインメント",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・左右マージン",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・後スペース",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フレーズ式",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【利用可能なKeyword一覧】",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Text(text)",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&DataSource(name;format)",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&DataSourceImage(name;x;y;w;h)",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Line(x1;y1;x2;y2)",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Rect(x1;y1;x2;y2)",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&SystemVariant(id)",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Date(format)",
+          "line": 63,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&DateTime(format)",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Image(name;x;y;w;h)",
+          "line": 65,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "&Barcode(name, type)",
+          "line": 69,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フォント",
+          "line": 73,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・サイズ",
+          "line": 74,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・スタイル",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細フィールド／表ブロック定義＞",
+          "line": 77,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・キャプション",
+          "line": 80,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・（キャプションの）サイズ",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・（キャプションの）スタイル",
+          "line": 82,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細テーブル",
+          "line": 83,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・固定Where",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・行№幅比率",
+          "line": 89,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 明細フィールド／カラム定義＞",
+          "line": 95,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・テーブル",
+          "line": 98,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 99,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・フィールド",
+          "line": 100,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 101,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・幅比率",
+          "line": 103,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・編集コード",
+          "line": 105,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・バーコードタイプ",
+          "line": 106,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・合計出力",
+          "line": 107,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 109,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 112,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/FunctionList.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E11",
+        "E15"
+      ],
+      "candidateCount": 10,
+      "sections": [
+        {
+          "label": "「機能一覧」のノード群",
+          "line": 14,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "機能一覧",
+          "line": 18,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Scriptランチャー(XF000)",
+          "line": 25,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "明細一括表示(XF100)",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "明細一括更新(XF110)",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "単票表示保守(XF200)",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "単票印刷(XF290)",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "見出し明細表示(XF300)",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "見出し明細保守(XF310)",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "見出し明細印刷(XF390)",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Index.html",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E22",
+        "I01",
+        "I02",
+        "O01",
+        "O03",
+        "O06",
+        "O08",
+        "O09",
+        "O10"
+      ],
+      "candidateCount": 21,
+      "sections": [
+        {
+          "label": "X-TEA Editor/Driver HELP 概要と目次",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Editor/Driver HELP 概要と目次 ツールの概要",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editor",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Modeler",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ファイル様式",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "複数ユーザでの利用",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "各部の名称と目次",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１メインメニュー",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "２メインツリービュー",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "３「システム」のノード",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "４「メニュー一覧」のノード群",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５「サブシステム一覧」のノード群",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「テーブル一覧」のノード群",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「機能一覧」のノード群",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "６コンテンツペイン",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "７ジャンプボタン",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "プロパティファイルの使い方",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "その他のページ",
+          "line": 71,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Instance.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "R06",
+        "R29",
+        "R30",
+        "S05",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S25"
+      ],
+      "candidateCount": 67,
+      "sections": [
+        {
+          "label": "スクリプト内での機能インスタンスの利用",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.callFunction(String id)",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "内部機能",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "外部機能",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.cancelWithMessage(String message)",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.commit()",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.setVariant(String id, Object value)",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.getVariant(String id)",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.createTableOperator(String sql)",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.createTableOperator(String operation, String tableID)",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#setValueOf(String fieldID, Object value)",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#addKeyValue(String fieldID, Object value)",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―TableOperator#addKeyValue(String prefix, String fieldID, Object value, String postfix)",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#addWhere(String text)",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―TableOperator#setSelectFields(String text)",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#setDistinctFields(String text)",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#setOrderBy(String text)",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#setSqlText(String text)",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#getSqlText()",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#next()",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―TableOperator#previous()",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―TableOperator#resetCursor()",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#execute()",
+          "line": 68,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableOperator#getValueOf(String fieldID)",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―TableOperator#getRowCount()",
+          "line": 73,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例１＞",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例２＞",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例３＞",
+          "line": 91,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例４＞",
+          "line": 102,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例５＞",
+          "line": 110,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例６＞",
+          "line": 121,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例７＞",
+          "line": 136,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例８＞",
+          "line": 143,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜使用例９＞",
+          "line": 152,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.createTableEvaluator(String tableID)",
+          "line": 158,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#setValueOf(String dataSourceID, Object value)",
+          "line": 161,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#addKeyValue(String fieldID, Object value)",
+          "line": 164,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―TableEvaluator#addKeyValue(String prefix, String fieldID, Object value, String postfix)",
+          "line": 166,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#setOrderBy(String text)",
+          "line": 169,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#select()",
+          "line": 171,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#next()",
+          "line": 173,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#insert(boolean isCheckOnly)",
+          "line": 175,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#update(boolean isCheckOnly)",
+          "line": 177,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#delete(boolean isCheckOnly)",
+          "line": 179,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#getValueOf(String dataSourceID)",
+          "line": 181,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#getFieldOf(String dataSourceID)",
+          "line": 183,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#getFieldCount()",
+          "line": 187,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#getFieldAt(int index)",
+          "line": 189,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#clear()",
+          "line": 193,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "TableEvaluator#getTableName()",
+          "line": 195,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.executeScript(String text)",
+          "line": 304,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.functionID",
+          "line": 307,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.getFieldObjectByID(String tableID, String fieldID)",
+          "line": 310,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.parmMap",
+          "line": 313,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―フィールドID",
+          "line": 317,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データソース名",
+          "line": 319,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "'INITIAL_MESSAGE'",
+          "line": 321,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "'INSTANCE_MODE'",
+          "line": 323,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.returnMap",
+          "line": 326,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フィールドID",
+          "line": 330,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "'RETURN_CODE'",
+          "line": 334,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "'RETURN_MESSAGE'",
+          "line": 344,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "'FILE_NAME'",
+          "line": 346,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instance.rollback()",
+          "line": 359,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".setProcessLog(String process)",
+          "line": 362,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".setStatusMessage(String message, boolean isToReplaceLastLine)",
+          "line": 365,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/MainMenu.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E01",
+        "E02",
+        "E03",
+        "E13",
+        "E14",
+        "E15",
+        "E16",
+        "E17",
+        "E18",
+        "E22",
+        "I01",
+        "I02",
+        "O02"
+      ],
+      "candidateCount": 22,
+      "sections": [
+        {
+          "label": "メインメニュー",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ファイル",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "新規作成",
+          "line": 25,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜モデル情報ファイル（*.xead）からのインポート＞",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜システム定義ファイル（*.xeaf）からのインポート＞",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加または置換",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加またはマージ",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "編集",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "検索",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "文字列の走査・置換",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フィールド定義の走査",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "しおりの設定と解除",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "しおりへジャンプ",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ツール",
+          "line": 67,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル定義作成",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルモジュール",
+          "line": 74,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データベース接続",
+          "line": 83,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "モジュールの一括作成",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "SQLコンソール",
+          "line": 87,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "機能関連性検査",
+          "line": 93,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Modelerの起動",
+          "line": 95,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ヘルプ",
+          "line": 97,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Menu.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E05",
+        "S12",
+        "S13",
+        "O04"
+      ],
+      "candidateCount": 9,
+      "sections": [
+        {
+          "label": "「メニュー一覧」のノード群",
+          "line": 15,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■実行例",
+          "line": 23,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■定義例 ■定義要素の説明",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "メニュー一覧",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "メニュー定義",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「メニューオプション」のタブ",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「メニューツリー」のタブ",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】「機能のプリロード」について",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】パスワードと最初のログインについて",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Server.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "I05",
+        "O05"
+      ],
+      "candidateCount": 17,
+      "sections": [
+        {
+          "label": "複数ユーザでシステムを利用する X-TEA Driver",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■スタンドアロン型",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■DBと仕様書の共有",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】JavaDBをクライアント・サーバで利用する際の注意",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "-h 0.0.0.0",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■「配布機構」の組込み",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "配布機構",
+          "line": 64,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（１）仕様書フォルダの設定",
+          "line": 70,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（２）ログイン方法の通知",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "■「DBサーバ」の組込み",
+          "line": 89,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Server",
+          "line": 93,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（１）システム定義の設定",
+          "line": 97,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（２）Tomcatの設定",
+          "line": 101,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（３）実行と確認",
+          "line": 130,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "セキュリティ上の注意",
+          "line": 137,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Session.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "S10",
+        "S11",
+        "S12",
+        "S14",
+        "S15",
+        "S16",
+        "S17",
+        "S18",
+        "S19",
+        "S20",
+        "S21",
+        "S22",
+        "S23",
+        "S24",
+        "S25",
+        "S26",
+        "S27",
+        "S28",
+        "S29",
+        "I09"
+      ],
+      "candidateCount": 152,
+      "sections": [
+        {
+          "label": "スクリプト内でのセッションオブジェクトの利用",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．セッション情報の操作 ２．テーブルの操作 ３．ファイルの操作 ４．システム制御テーブルの操作 ５．日付・時刻処理 ６．機能の呼び出し ７．進捗バーの制御 ８．ダイアログの制御 ９．WEBサービスの操作",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "セッション情報の操作",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.databaseName",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.databaseUser",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.databasePassword",
+          "line": 37,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.fileFolder",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.fileName",
+          "line": 39,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.imageFileFolder",
+          "line": 40,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.logFileFolder",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.outputFolder",
+          "line": 42,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.adminEmail",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.sessionID",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.userEmployeeNo",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.userEmailAddress",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.userID",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.userName",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getAttribute(String ID)",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.setAttribute(String ID, String value)",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getFunctionName(String ID)",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.subDBListSize",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSubDBName(int index)",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSubDBUser(int index)",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSubDBPassword(int index)",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSystemProperty(String ID)",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルの操作",
+          "line": 60,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".compressTable(String tableID)",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".copyTableRecords(String fromTable, String intoTable, String type, int count, boolean isToCommitEachTime)",
+          "line": 62,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createTableOperator(String sqlText) -",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createTableOperator(String operation, String tableID)",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.commit() -",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".decodeBase64StringToByteArray(String value)",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".encodeByteArrayToBase64String(byte[] byteArray)",
+          "line": 86,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".getTableName(String tableID)",
+          "line": 87,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".getFieldName(String tableID, String fieldID)",
+          "line": 88,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".getFieldType(String tableID, String fieldID)",
+          "line": 89,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".getFieldSize(String tableID, String fieldID)",
+          "line": 90,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": ".getFieldDecimal(String tableID, String fieldID)",
+          "line": 91,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ファイルの操作",
+          "line": 93,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.showDialogToChooseFile(String fileExtention, String directory, String defaultFile)",
+          "line": 94,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.copyFile(String originalName, String newName)",
+          "line": 96,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.existsFile(String fileName)",
+          "line": 97,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.deleteFile(String fileName)",
+          "line": 98,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.renameFile(String currentName, String newName)",
+          "line": 99,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createExcelFileOperator(String fileName)",
+          "line": 100,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "cloneSheet(int sheetIndex)",
+          "line": 102,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setSheetNameAt(int sheetIndex, string value)",
+          "line": 104,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getLastRowIndex(int sheetIndex)",
+          "line": 106,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getValueAt(int sheetIndex, int rowIndex, int columnIndex)",
+          "line": 108,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setValueAt(int sheetIndex, int rowIndex, int columnIndex, Object value)",
+          "line": 110,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "removeRowAt(int sheetIndex, int rowIndex)",
+          "line": 112,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "removeRowsBetween(int sheetIndex, int rowIndexFrom, int rowIndexThru)",
+          "line": 114,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "commit()",
+          "line": 116,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createTextFileOperator(String operation, String fileName, String separator, String charset)",
+          "line": 131,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getValueAt(int index)",
+          "line": 136,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getColumnCount()",
+          "line": 139,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getRowIndex()",
+          "line": 141,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "next()",
+          "line": 143,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "previous()",
+          "line": 145,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "addValue(Object value)",
+          "line": 147,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "addRow()",
+          "line": 149,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "execute()",
+          "line": 152,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "resetCursor()",
+          "line": 155,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "システム制御テーブルの操作",
+          "line": 172,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getAnnualExchangeRate(String currency, int fYear, String type)",
+          "line": 173,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getMonthlyExchangeRate(String currency, int fYear, int mSeq, String type)",
+          "line": 174,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getMonthlyExchangeRate(String currency, String date, String type)",
+          "line": 175,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getNextNumber(String ID)",
+          "line": 176,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.setNextNumber(String ID, String value)",
+          "line": 177,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSystemVariantFloat(String ID)",
+          "line": 178,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSystemVariantInteger(String ID)",
+          "line": 179,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getSystemVariantString(String ID)",
+          "line": 180,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.setSystemVariant(String ID, String value)",
+          "line": 184,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getTaxAmount(String date, int amount)",
+          "line": 185,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getTaxAmount(String date, int amount, String kbKazei)",
+          "line": 186,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getUserVariantDescription(String ID, String value)",
+          "line": 187,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "日付・時刻処理",
+          "line": 189,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getDaysBetweenDates(String dateFrom, String dateThru, int countType, String kbCalendar)",
+          "line": 190,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getMinutesBetweenTimes(String timeFrom, String timeThru)",
+          "line": 192,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getOffsetDate(String date, int days, int countType, String kbCalendar)",
+          "line": 193,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getOffsetDateTime(String date, String time, int minutes int countType, String kbCalendar)",
+          "line": 196,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.formatDate(String date, String format)",
+          "line": 198,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.formatTime(String time)",
+          "line": 199,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getLastDateOfTheYearMonth(String yearMonth)",
+          "line": 200,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getMonthsBetweenYearMonths(String yearMonthFrom, String yearMonthThru)",
+          "line": 201,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getOffsetYearMonth(String yearMonth, int months)",
+          "line": 202,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getTimeStamp()",
+          "line": 203,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getThisMonth()",
+          "line": 207,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getToday()",
+          "line": 210,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.isOffDate(String date, String kbCalendar)",
+          "line": 213,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.isValidDate(String date)",
+          "line": 214,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.isValidDateFormat(String date, String separator)",
+          "line": 215,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.isValidTime(String time, String format)",
+          "line": 216,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getFYearOfDate(String date)",
+          "line": 217,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getMSeqOfDate(String date)",
+          "line": 218,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getErrorOfAccountDate(String date)",
+          "line": 219,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getYearMonthOfFYearMSeq(String fYearMSeq)",
+          "line": 220,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "機能の呼び出し",
+          "line": 226,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.executeProgram(String programName)",
+          "line": 227,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "外部機能",
+          "line": 227,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "内部機能",
+          "line": 227,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.browseFile(String fileName)",
+          "line": 229,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.editFile(String fileName)",
+          "line": 230,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "進捗バーの制御",
+          "line": 235,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.startProgress(String text, int max)",
+          "line": 236,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.incrementProgress()",
+          "line": 237,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.endProgress()",
+          "line": 238,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ダイアログの制御",
+          "line": 240,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getOptionDialog()",
+          "line": 241,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getInputDialog()",
+          "line": 264,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "addField(String キャプション値, String 入力タイプ, int 表示域, String パラメータID)",
+          "line": 265,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "request(String タイトル値)",
+          "line": 267,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setMessage(String メッセージ値)",
+          "line": 268,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setMessageHeight(int メッセージ領域の高さ)",
+          "line": 269,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setWidth(int ダイアログの幅)",
+          "line": 270,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setEditable(boolean 編集可フラグ)",
+          "line": 273,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "isEditable()",
+          "line": 274,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getParmID()",
+          "line": 275,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setSize(int 桁)",
+          "line": 276,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setDecimal(int 小数桁)",
+          "line": 277,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setValue(Object フィールド値)",
+          "line": 278,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getValue()",
+          "line": 279,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "addItem(String 表現値, Object 内部値)",
+          "line": 280,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getItemCount()",
+          "line": 281,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setFileChooser(String ファイル選択ダイアログのタイトル, String 拡張子, String 初期フォルダ)",
+          "line": 285,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setDirectoryChooser(String ファイル選択ダイアログのタイトル, String 初期フォルダ)",
+          "line": 287,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setComment(String 文字列)",
+          "line": 288,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getCheckListDialog()",
+          "line": 356,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "addRow(String Key値, String 表現値, boolean 選択済として追加)",
+          "line": 357,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "sortList(boolean 昇順でソートする)",
+          "line": 358,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setWidth(int 幅)",
+          "line": 359,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "setListSelected(String keyList)",
+          "line": 361,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "getListSelected()",
+          "line": 362,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "isSelected(String Key値)",
+          "line": 363,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "WEBサービスの操作",
+          "line": 390,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getDigestedValue(String value, String algorithm, int expand, String salt)",
+          "line": 391,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getRandomString(int length, String characters)",
+          "line": 394,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.requestWebService(String uri, String encoding)",
+          "line": 396,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createWebServiceRequest(String uri, String encoding)",
+          "line": 398,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.parseStringToGetXmlDocument(String data, String encoding)",
+          "line": 403,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.parseXmlDocumentToGetString(Document document)",
+          "line": 405,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createXmlDocument(String name)",
+          "line": 407,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createXmlNode(Document document, String name)",
+          "line": 409,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getXmlNode(Element node, String name)",
+          "line": 411,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getXmlNodeList(Element node, String name)",
+          "line": 414,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getXmlNodeContent(Element node, String name)",
+          "line": 416,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createJsonObject(String text)",
+          "line": 418,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.createJsonArray(String text)",
+          "line": 420,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getJsonArray(JsonObject object, String key)",
+          "line": 422,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getJsonObject(JsonObject object, String key)",
+          "line": 424,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "session.getJsonObject(JsonArray array, int index)",
+          "line": 427,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Subsystem.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E04"
+      ],
+      "candidateCount": 10,
+      "sections": [
+        {
+          "label": "「サブシステム一覧」のノード群",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "サブシステム一覧",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "サブシステム定義",
+          "line": 27,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "アプリケーション",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "サブシステム",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "機能",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】 サブシステム構成の重大さ",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "凝集度",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "結合度",
+          "line": 33,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/System.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E01",
+        "E04",
+        "E09",
+        "E16",
+        "E22",
+        "R26",
+        "S11",
+        "S12",
+        "S13",
+        "I03",
+        "I04",
+        "I05",
+        "I07",
+        "I09",
+        "O04",
+        "O07"
+      ],
+      "candidateCount": 13,
+      "sections": [
+        {
+          "label": "「システム」のノード",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 24,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜システム名とバージョン＞",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "システム起動ボタン＞",
+          "line": 29,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ システムの説明＞",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ データベース設定＞",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "JavaDB, H2, MySQL(MariaDB), PostgreSQL, Oracle, MS SQLServer, MS Access",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】ＤＢＭＳ切替時の注意",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ ログインスクリプト＞",
+          "line": 95,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "instanceオブジェクトは使えません。",
+          "line": 109,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ スクリプト関数＞",
+          "line": 111,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ その他の設定＞",
+          "line": 115,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 保守履歴＞",
+          "line": 169,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Table.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "E06",
+        "E07",
+        "E08",
+        "E09",
+        "E10",
+        "E13",
+        "E15",
+        "E16",
+        "E17",
+        "E19",
+        "E20",
+        "E21",
+        "R14",
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S16",
+        "S30",
+        "I03",
+        "I04",
+        "O02",
+        "O05",
+        "O07"
+      ],
+      "candidateCount": 104,
+      "sections": [
+        {
+          "label": "「テーブル一覧」のノード群",
+          "line": 20,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "両者を動的に統合して",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル一覧",
+          "line": 31,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル定義",
+          "line": 36,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 38,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 41,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "基本属性",
+          "line": 43,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フィールド",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ＫＥＹ",
+          "line": 45,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "結合テーブル",
+          "line": 46,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "スクリプト",
+          "line": 47,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "使途要素",
+          "line": 48,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データ",
+          "line": 49,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 51,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID",
+          "line": 52,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル名",
+          "line": 53,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "モジュールID",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "一次識別子",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データベース",
+          "line": 56,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "排他項目制御",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "楽観的ロック制御",
+          "line": 57,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「モジュールチェック」のボタン",
+          "line": 58,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "説明",
+          "line": 66,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ フィールド＞",
+          "line": 72,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フィールドID",
+          "line": 75,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「物理フィールド」のチェックボックス",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "仮想フィールド",
+          "line": 76,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データタイプ",
+          "line": 77,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "桁数･小数桁数・マイナス可・編集タイプ",
+          "line": 78,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ファイルタイプフィールド",
+          "line": 79,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フィールド名",
+          "line": 81,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "カラム名",
+          "line": 82,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「Null可」のチェックボックス",
+          "line": 83,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「更新不可」のチェックボックス",
+          "line": 84,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「拡張データタイプ」のラジオボタン",
+          "line": 85,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―指定なし",
+          "line": 86,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―漢字",
+          "line": 88,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―半角カナ",
+          "line": 90,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―自動採番値",
+          "line": 92,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―ＵＲＬ",
+          "line": 94,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―郵便番号",
+          "line": 96,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―〒連動住所",
+          "line": 98,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―電話番号",
+          "line": 101,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―年月",
+          "line": 103,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―年度",
+          "line": 105,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―月序",
+          "line": 107,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―画像ファイル",
+          "line": 109,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―区分値",
+          "line": 111,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―ブール値",
+          "line": 113,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "―リスト値",
+          "line": 115,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】 「区分値」、「ブール値」、「リスト値」の使い分け",
+          "line": 118,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】 バイナリデータの登録",
+          "line": 123,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "フィールド使途要素",
+          "line": 127,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ ＫＥＹ＞",
+          "line": 136,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "最後のフィールドを行番号として処理する",
+          "line": 139,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "一次識別子を作り変えるための手順",
+          "line": 143,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 結合テーブル＞",
+          "line": 155,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "静的結合",
+          "line": 158,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "動的結合",
+          "line": 158,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "エイリアス",
+          "line": 163,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "同一のテーブルに対する複数の結合を設定する",
+          "line": 163,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "親子関係をなす２つのテーブルが同一のテーブルに対する結合を持つ場合でも、それぞれの結合定義に異なるエイリアスを与える",
+          "line": 166,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "結合先KEY項目",
+          "line": 167,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "結合元KEY項目",
+          "line": 168,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "レコード検索順",
+          "line": 169,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "レコード存在条件",
+          "line": 170,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "結合フィールド",
+          "line": 171,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "スクリプトで値を設定しないのであれば仮想フィールドを結合フィールドとして選択する意味はありません",
+          "line": 171,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "順序",
+          "line": 173,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】 結合フィールドとスクリプトの使い分け",
+          "line": 175,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ スクリプト＞",
+          "line": 179,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "業務ロジック",
+          "line": 180,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "仕様書としての可読性",
+          "line": 180,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "名称",
+          "line": 184,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "実行タイミング",
+          "line": 185,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.value",
+          "line": 190,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.oldValue",
+          "line": 191,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.valueChanged",
+          "line": 192,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.color",
+          "line": 193,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.enabled",
+          "line": 194,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.editable",
+          "line": 195,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.valueList",
+          "line": 196,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.prompter",
+          "line": 197,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.error",
+          "line": 198,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.warning",
+          "line": 199,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "文字変数値の比較については、 項目１==項目２ とするより 項目１.equals(項目２) とするほうが確実",
+          "line": 267,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "スクリプトの構文検査",
+          "line": 270,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ 使途要素＞",
+          "line": 278,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "＜ データ＞",
+          "line": 282,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データ保守ユーティリティ",
+          "line": 283,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Select Where",
+          "line": 285,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Order By",
+          "line": 285,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "一覧",
+          "line": 285,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "EXCEL出力",
+          "line": 285,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "ID⇔名称",
+          "line": 287,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "削除",
+          "line": 290,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "編集モード",
+          "line": 290,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "追加モード",
+          "line": 290,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "コミット",
+          "line": 290,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "COMPRESS",
+          "line": 292,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "操作ログ",
+          "line": 294,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "インポート",
+          "line": 299,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "タブ区切ファイル",
+          "line": 299,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "【メモ】 データ保守ユーティリティ利用上の注意",
+          "line": 301,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/Tutorial.HTML",
+      "classification": "walkthrough-cross-check",
+      "capabilityIds": [
+        "E01",
+        "R04",
+        "R12"
+      ],
+      "candidateCount": 12,
+      "sections": [
+        {
+          "label": "チュートリアル",
+          "line": 19,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "１．データベースの開始とEditorの起動 ２．Hello-Worldプログラムの開発と実行 ３．データ処理プログラムの開発と実行(1) ４．メニュー定義の登録と実行",
+          "line": 22,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "５．データベース設定の確認 ６．テーブル定義の登録 ７．データ処理プログラムの開発と実行(2)",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データベースの開始とEditorの起動",
+          "line": 30,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "Hello-Worldプログラムの開発と実行",
+          "line": 35,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データ処理プログラムの開発と実行(1)",
+          "line": 88,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "メニュー定義の登録と実行",
+          "line": 105,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データベース設定の確認",
+          "line": 119,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "テーブル定義の登録",
+          "line": 128,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "データ処理プログラムの開発と実行(2)",
+          "line": 154,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    },
+    {
+      "source": "driver/help/WebService.HTML",
+      "classification": "capability-source",
+      "capabilityIds": [
+        "R03",
+        "I06"
+      ],
+      "candidateCount": 13,
+      "sections": [
+        {
+          "label": "Webサービスを公開する",
+          "line": 17,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "「Webサービス」とは",
+          "line": 21,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・既存のWebサービスを利用する",
+          "line": 26,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 28,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・新たなWebサービスを公開する",
+          "line": 32,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Server",
+          "line": 34,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "・Webサービスと社内サーバを連係させる",
+          "line": 44,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA ServerをWebサービスコントローラとして組み込む手順",
+          "line": 50,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（１）Webサービス用機能定義の開発",
+          "line": 54,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 55,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（２）アプリサーバの設定",
+          "line": 61,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "（３）実行と確認",
+          "line": 99,
+          "disposition": "source-location, not a completed feature"
+        },
+        {
+          "label": "セキュリティ上の注意",
+          "line": 107,
+          "disposition": "source-location, not a completed feature"
+        }
+      ]
+    }
+  ]
+}

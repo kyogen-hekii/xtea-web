@@ -1,0 +1,1237 @@
+{
+  "format": "xtea-source-manifest",
+  "version": 1,
+  "distribution": {
+    "Modeler": "1.4.50",
+    "Editor": "1.3.36",
+    "Driver": "1.3.36"
+  },
+  "publicSourcePins": {
+    "XeadModeler": {
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "version": "1.4.49"
+    },
+    "XeadEditor": {
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "version": "1.3.34"
+    },
+    "XeadDriver": {
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "version": "1.3.34"
+    }
+  },
+  "items": [
+    {
+      "id": "modeler/help/AddList.HTML",
+      "sha256": "80fd617ccfe4db553c839ef47df1ea640d4801992fc6485a502d8a304d65d100",
+      "bytes": 2219,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/Function.HTML",
+      "sha256": "5155b166df49bc4f883a3b471f74912464a92cd9d14c11f6798911746b2eceb8",
+      "bytes": 5187,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/FunctionIO.HTML",
+      "sha256": "77093150cb23ec92faaba879ed5a781dced19ca6f7efa41656a202d1cbfd5ba0",
+      "bytes": 11581,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/ImportSQL.HTML",
+      "sha256": "3e8437965bed2e131233e7d0c6f6fce78b7ee4b16ad4c59f88b318afc2b65f42",
+      "bytes": 3089,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/ImportXead.HTML",
+      "sha256": "aa2b0fe8033f079a3bbd8b954c73999b12d6877fdcc0cabb8fdf5b551b4a331e",
+      "bytes": 15555,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/Index.html",
+      "sha256": "3ec415ff51fdd061e1f2427fac9b6f2c18638d1772ed24b378b23e8cd56c6fab",
+      "bytes": 6364,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/MainMenu.HTML",
+      "sha256": "a4aff99dc05bf523f9a8f551d71c52ac3f53cbbdd2576d831e877f2d6d82e26f",
+      "bytes": 7632,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/Role.HTML",
+      "sha256": "7027b88cf64573cac442a1b3b507689389ce0051fb206046c5eeb0c4f522a224",
+      "bytes": 6323,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/SubjectArea.HTML",
+      "sha256": "b2f342826fcef36b74ca2d819385209958f00998358138d63bf0cec661b71e0c",
+      "bytes": 7195,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/Subsystem.HTML",
+      "sha256": "ac66d8f47dcd6b5bd206be0e849fdfeb426444663e034737f8a0958a55bf4224",
+      "bytes": 4377,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/System.HTML",
+      "sha256": "b652a8bffa5dcac9a5e4c3ab64587c5ee659a38755e3ca28fe4c42b421412bb8",
+      "bytes": 5845,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/Table.HTML",
+      "sha256": "14fdb7aaf9df45d2978a5827a1e5beb07f5ba28ebd015f83888f0d222619f648",
+      "bytes": 8493,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TableField.HTML",
+      "sha256": "4a9ea5d72a44ba031fa7c8218a8b86a4be4825198dbd934470ca79ca4374d6e7",
+      "bytes": 4812,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TableKey.HTML",
+      "sha256": "74e738a502292cacc6298c484d5b754945d5211f8928d68158d81ea3b68af6b3",
+      "bytes": 8529,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TutorialIndex.html",
+      "sha256": "563745574c276a0d0e2e7421ab81c4893c57f4fdd45941fadcf994c47c9c8950",
+      "bytes": 1903,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TutorialSection1.html",
+      "sha256": "9c5fba70e6fd36bc476d82573d1d6f7df95363a279f9c22dab1ab4ed7d612d49",
+      "bytes": 5618,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TutorialSection2.html",
+      "sha256": "e0297f26974de1229a6c9219f90ea9acf5f747294121c39db9336242a90e346d",
+      "bytes": 12201,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TutorialSection3.html",
+      "sha256": "c684c282f3c358a5330853d87c01b27338e3e5029d7ad0b7ec233d72e3ea5f8b",
+      "bytes": 10269,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TutorialSection4.html",
+      "sha256": "2f064967a111cfe8501c62ca3e8ff515c413576828d8bcadcae9cdbd5a8748e0",
+      "bytes": 3922,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/TutorialSection5.html",
+      "sha256": "bf26dc9c2ecb9797581db721c9ed0152fbb8c2f1aee61ef6ba337cecafe9cf43",
+      "bytes": 4029,
+      "kind": "html",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/help/XeadFileFormat.pdf",
+      "sha256": "8d6b18c347e2c72a7f1e4925bd4c952981f09f3d782e34ff47f195dd355e7e4c",
+      "bytes": 216810,
+      "kind": "pdf",
+      "baseline": "1.4.50",
+      "pages": 4
+    },
+    {
+      "id": "modeler/Readme.txt",
+      "sha256": "7c4c0fa90b6996145c0f652f0ca590f597c1981951f37f0022c5d2832f8c6829",
+      "bytes": 5293,
+      "kind": "txt",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "modeler/Licence.txt",
+      "sha256": "e529907263500294ced0c65fe8e89bf6f750b8e8af21bd9c17b4fbe6844b692c",
+      "bytes": 1563,
+      "kind": "txt",
+      "baseline": "1.4.50",
+      "encoding": "utf-8-sig"
+    },
+    {
+      "id": "modeler/manualServer/README.txt",
+      "sha256": "f5b51cc03f66f92de18d4c843e486b150876b2f295c36ad4cfe2f27b058d00bd",
+      "bytes": 3180,
+      "kind": "txt",
+      "baseline": "1.4.50",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/DataTypeTable.pdf",
+      "sha256": "79e256773aa9d21d96ce6d14a56e8d01c90ad06f02df6bf71dd68093a6753ab7",
+      "bytes": 48091,
+      "kind": "pdf",
+      "baseline": "1.3.36",
+      "pages": 1
+    },
+    {
+      "id": "driver/help/EditCodes.HTML",
+      "sha256": "dbe591246e70e1ab54932adbb5bc8f5fd33dfa2036375deaad5e06f938a8cad6",
+      "bytes": 3004,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function000.HTML",
+      "sha256": "06430109427d0d28ec0201bd4977f06a93e6727aa077a37098a5ad809f3c633f",
+      "bytes": 18351,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function100.HTML",
+      "sha256": "1953b5f8ee5d6e6ed770522e167d18bee8ca0b64c54a41940f0d164a4ac781ae",
+      "bytes": 19156,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function110.HTML",
+      "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+      "bytes": 29254,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function200.HTML",
+      "sha256": "977d2caf8a3f990637babfae71d8e81237cd568a9239c7792d77eeff28b4fc2b",
+      "bytes": 19036,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function290.HTML",
+      "sha256": "855df18944a6c20ce39838d33660ec8ca944164e4ecb8770c1620b10ae4bae7f",
+      "bytes": 8858,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function300.HTML",
+      "sha256": "db88db3207faa2148066052acdd9de5f17a5e691eadc76a2db1ae33b67021a94",
+      "bytes": 25096,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function310.HTML",
+      "sha256": "378e79c0b52f8b498e703e6ab3844cd1ea13845c47e9bb6dde086966518e086c",
+      "bytes": 20452,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Function390.HTML",
+      "sha256": "9ce503ec4e2ac84336461f73df36bfbb66a71b4e81382ac0a7905fa1bd738828",
+      "bytes": 15454,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/FunctionList.HTML",
+      "sha256": "3a567ec6cd1f0cdaab032de9f26f54e4a0d9e62326f58b6794866392cd7bdd2d",
+      "bytes": 4324,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Index.html",
+      "sha256": "9d32c5f46682c84c9d4ea50cebd7e2d68bb42e247c285325357d4760f81ea5fc",
+      "bytes": 7111,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Instance.HTML",
+      "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+      "bytes": 26557,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/MainMenu.HTML",
+      "sha256": "73c42629007029c58a7ca9230aabcd46daba554b18cbf7e6cb72badce8a23f1b",
+      "bytes": 11363,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Menu.HTML",
+      "sha256": "22df000a64a1a709a36e4ed04515eb75d96355b10447fe4d6941c0bed084e033",
+      "bytes": 7416,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Server.HTML",
+      "sha256": "62a48a0a28b687752fe860a8d1ef05fc15ebbc7466ff5284adaef62ea550a6eb",
+      "bytes": 13033,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Session.HTML",
+      "sha256": "f990ce1e5f35de76f68dbeb1e6147fb759de0c21344e7f7fa24ea77453b54a32",
+      "bytes": 54347,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Subsystem.HTML",
+      "sha256": "cc9b0f3dc9d0602ed93fe4526cb81f39a4c5d7686358edf09884927ee20cc9cc",
+      "bytes": 3015,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/System.HTML",
+      "sha256": "d7a5cfd4ecf7eb0a91f8f1c0b15abbf5051e28cd6667cada7d599abe8a688440",
+      "bytes": 19182,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Table.HTML",
+      "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+      "bytes": 47563,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/Tutorial.HTML",
+      "sha256": "ee5a39ce29295d1494b5bcc5a983d5ffe41c500c44f3935ddce65175fa6566af",
+      "bytes": 17649,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/WebService.HTML",
+      "sha256": "3cd3550298c463237171479eb1726e69f50f7e4b667f50ed92543516424a940d",
+      "bytes": 9507,
+      "kind": "html",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/help/XeafFileFormat.pdf",
+      "sha256": "d1dde1263b03c44d02ab2bbcb2963bf45c3c55e11b4e2a42349f218fd58835ef",
+      "bytes": 280185,
+      "kind": "pdf",
+      "baseline": "1.3.36",
+      "pages": 5
+    },
+    {
+      "id": "driver/Readme.txt",
+      "sha256": "aff6d5e9bc91160b012b9f1fb317d9519d82cc8e3135fe322fe98d6685bd5f36",
+      "bytes": 8490,
+      "kind": "txt",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "driver/Licence.txt",
+      "sha256": "60b32bc236cf80d69574e5aa7e750fb67f147cb28e5604674b8438acde5d8a79",
+      "bytes": 1634,
+      "kind": "txt",
+      "baseline": "1.3.36",
+      "encoding": "cp932"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/Application.java",
+      "sha256": "d89dbc9efa76a285e516e1ce1bad83ae27d532f5b159a8138da7fa6aaafe1e20",
+      "bytes": 3966,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/Application.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogAbout.java",
+      "sha256": "04fdcde99c8531e62eb1a04551647d85ce793a19827d84dcccc6cedc70d7609a",
+      "bytes": 24926,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogAbout.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogAddList.java",
+      "sha256": "7357779be4c1cf0fd0ff2881af5c6a6ed4a394de945ee2326b7bd08423605d25",
+      "bytes": 18549,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogAddList.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogAddRelationshipOnDatamodel.java",
+      "sha256": "1d9648ab077fd5782c9d0397aed1915ee0a5723e01d295c086fac8e516965a6a",
+      "bytes": 30162,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogAddRelationshipOnDatamodel.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogConfigColors.java",
+      "sha256": "327ed0c5c6fe3d968e2a694c31516430ad085b40834bd77191cc615e5715b4c7",
+      "bytes": 12115,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogConfigColors.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogCreateTableStatement.java",
+      "sha256": "7075fa8f62dfca4d067c435b98475eadc0e906bb869f98c3f8ef851285def122",
+      "bytes": 13273,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogCreateTableStatement.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogDataflowLine.java",
+      "sha256": "0d5b1491e85a44d83b47b21c8c9f6517dbf80325b33d20609b85054a67f96e91",
+      "bytes": 30967,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogDataflowLine.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogDataflowNode.java",
+      "sha256": "e851b12aedee57996be77f111450664a3b02a5e6d2e046fb70788a392d52c0a5",
+      "bytes": 18627,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogDataflowNode.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogDocuments.java",
+      "sha256": "579f05edf473937a8d3982da6621e18905f754b3b75c22ee6b30da109353c883",
+      "bytes": 143219,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogDocuments.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogEditInstanceOnDatamodel.java",
+      "sha256": "d4245f9e1238fb0e134d4f67aff5e338df667780bbf0a54fcd7bbae3368b7f59",
+      "bytes": 11368,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogEditInstanceOnDatamodel.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogImportSQL.java",
+      "sha256": "cf4c588cf1ad4594ddc39ba81f2b9591a35b7ef945a089b91ce0c2154db5251d",
+      "bytes": 54211,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogImportSQL.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogImportXEAD.java",
+      "sha256": "1217eb273e24f857de5777740bd51c121078e2131febcd0f41f1dcff149bab08",
+      "bytes": 133255,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogImportXEAD.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogImportXEAF.java",
+      "sha256": "7c37c15bdca908ee8e5efad14506bd13007fb522a5fd92ac8618dc53ceb4491a",
+      "bytes": 62239,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogImportXEAF.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogMatrixList.java",
+      "sha256": "a6134a72f81511c5f9e008e04cd4678392000e9399c5d70cef4d62f6371d6ab9",
+      "bytes": 54460,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogMatrixList.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogReorganizeDataTypes.java",
+      "sha256": "f4467b29a4ada91485c6ba5cb0f24d75b370c0a4d23a54e1f84e143bcc996e75",
+      "bytes": 39776,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogReorganizeDataTypes.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogScan.java",
+      "sha256": "f447c8646bac247dde1e84019369a6f0e4d99d13175b9a8398e0f37b9b059a4e",
+      "bytes": 94430,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogScan.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogTableSynchronize.java",
+      "sha256": "075d33e65dd66de1c04b4110a78935d585b24791de44dbc1790af34321889d3a",
+      "bytes": 36967,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogTableSynchronize.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/DialogToListChangesOfFiles.java",
+      "sha256": "5c91d75519cad348bee05a7ee430797fc38a9c48b3323edde3a6f56fdcddb246",
+      "bytes": 120597,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogToListChangesOfFiles.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/Modeler.java",
+      "sha256": "7cbbefe8115b20e2ba13fcfdb21ef9c5ae596debf673b6afaf21ab6b20a3edef",
+      "bytes": 1883807,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/Modeler.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/Res.java",
+      "sha256": "4700fe9ad8bf3e2fd2ee400822734c8039da0ed6219a437e7ec965f9cf6df895",
+      "bytes": 63535,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/Res.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/Res_ja.java",
+      "sha256": "b67f366cc76fc447543fe27fb5466abef5dc084a35001d4ea60e004cde590197",
+      "bytes": 66662,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/Res_ja.java"
+    },
+    {
+      "id": "XeadModeler/src/xeadModeler/Res_ko.java",
+      "sha256": "fb469220afe9589524595be785cfd8c4c404f7df80aacca88469225b6f334ced",
+      "bytes": 72760,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "url": "https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/Res_ko.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/Application.java",
+      "sha256": "4c4314ccbc53f47eeac81df2d34086c53a3b03808bbd34a5e06c517a5281f9f4",
+      "bytes": 4617,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/Application.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAbout.java",
+      "sha256": "ad69cdb7afd5af8297a74570a899a2dab7dfd13a03191ef725e7786ebe4dee05",
+      "bytes": 31228,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAbout.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAddDetailTable.java",
+      "sha256": "20174fa61373199889fb8bf345990746d2ec6795025359add06ca7e07243a063",
+      "bytes": 23926,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAddDetailTable.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAddFieldToFunction.java",
+      "sha256": "905cce454017aacc4ef9d410ec2a921929774714333cb468232fdff6d972e70e",
+      "bytes": 23732,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAddFieldToFunction.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAddFunction.java",
+      "sha256": "b8133a813ce658029f1c2d4ca1ba60f67a2e04187729907ecf2d9d7ffe776386",
+      "bytes": 66805,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAddFunction.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAddList.java",
+      "sha256": "a100dda55b01040ae0e77021473308d83dc90174084560da13aca5ddc85716a9",
+      "bytes": 18862,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAddList.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAddReferTable.java",
+      "sha256": "f5ccb58d16b2d71058ac2f27969f3dec83286bf1bad7bf22dcf8946462a88ea4",
+      "bytes": 26145,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAddReferTable.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogAssistList.java",
+      "sha256": "3e019af465b7e7c59a499a4751321f213b2a069eb9c897eb0bd1af49ea484bf7",
+      "bytes": 22392,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogAssistList.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogCheckFunctionsCalled.java",
+      "sha256": "827a5fe0f5949014ad57535c9f8e3ea2c82a220bda3a3e6b1707a80c5c84a1ef",
+      "bytes": 29594,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogCheckFunctionsCalled.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogCheckHashFormat.java",
+      "sha256": "c0b19f56bd788ff9557dbbbcab2806e187761e2a1d0a16c8a90c97e01a600240",
+      "bytes": 9274,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogCheckHashFormat.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogCheckLayout.java",
+      "sha256": "9b200994bb18dafa15742c380030dbde139bc9e56962446be7c798047955ed30",
+      "bytes": 102516,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogCheckLayout.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogCheckTableModule.java",
+      "sha256": "09ce55315f092643520a022a9cad9f4105d028487a84bcc1c3b637d92e24a05c",
+      "bytes": 94601,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogCheckTableModule.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogCreateTable.java",
+      "sha256": "e0ad420500e6735e37b8b1802f93305bf5a861394071951204008e67e7ad29a7",
+      "bytes": 24643,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogCreateTable.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogEditDetailTableKey.java",
+      "sha256": "9a237696a60416a223684192b0a01fe81a456ec3b61cb56aaaeb852382f565b1",
+      "bytes": 24613,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogEditDetailTableKey.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogEditPrimaryTableKey.java",
+      "sha256": "af44b242ae451a9fa5c571a2418e890e4aaf549a218c1e3825d42d8fe4a6baa7",
+      "bytes": 17751,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogEditPrimaryTableKey.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogEditScript.java",
+      "sha256": "62a0645f250ede25b7cca5f27ac809a008452b69aea352dd78e35dad3198f15e",
+      "bytes": 20990,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogEditScript.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogEditTableKeyFields.java",
+      "sha256": "c459d1633341867cc3848a23a5336dd3a05de8b75d57ee28f3ae5b3013e8596f",
+      "bytes": 26445,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogEditTableKeyFields.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogImport.java",
+      "sha256": "3b08621f4a01285de0975f040111f7894e8372827a179df9c9782f93635d2a7e",
+      "bytes": 82176,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogImport.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogImportModel.java",
+      "sha256": "08e723bbf9570857834bf1630d4474f46b4dc341a21f8d1d4bedcf78855e40b5",
+      "bytes": 122122,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogImportModel.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogListLog.java",
+      "sha256": "3647e26bd10265f769cf08f435dec678b7f3059fd0b7ceac94fb441a66b0c7a9",
+      "bytes": 33229,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogListLog.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogScan.java",
+      "sha256": "2434d6e09a230e2e638bd0e10d48a16aa5f9f1e26e0fb2d4407bf6836f739043",
+      "bytes": 89824,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogScan.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogScanField.java",
+      "sha256": "d291926d7259325f055512f9046a688dad873dd1a2bb31d290918e403f7bf870",
+      "bytes": 23492,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogScanField.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogSQL.java",
+      "sha256": "b08549f6c100abb8da4f29946b32c31286913dc99655693ad1b62eec369d4383",
+      "bytes": 15112,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogSQL.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/DialogToListChangesOfFiles.java",
+      "sha256": "53ada1ce0368dd49b2681f7464d2dec57f44413bfafe68503453082c922052e3",
+      "bytes": 94900,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogToListChangesOfFiles.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/Editor.java",
+      "sha256": "ac8301ce9092f20c4186ec8578b3769a86fb035e9b595fb7ca66c291053909a4",
+      "bytes": 2479259,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/Editor.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/Res.java",
+      "sha256": "9d171fe6e597b0a92469ff42d643ac3ff2643e5198b362fbf0d03055412f05e0",
+      "bytes": 65299,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/Res.java"
+    },
+    {
+      "id": "XeadEditor/src/xeadEditor/Res_ja.java",
+      "sha256": "58e53a420bd7288f6b89ea6847a614248b086a2e1c3e578b745e00e677eea486",
+      "bytes": 68521,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "ee19a27609b2749110ec39b62d4540693347fe09",
+      "url": "https://github.com/xead/XeadEditor/blob/ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/Res_ja.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/Application.java",
+      "sha256": "79cfc6364b324a3d2a5153b384c0bc2e6a489e38f9b705dbb816642499c51ca8",
+      "bytes": 3893,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/Application.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/DialogAbout.java",
+      "sha256": "5ab56faf53520488d30e940784fec1dd92afe9b0ae7b78bd367351e098003ebd",
+      "bytes": 38548,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/DialogAbout.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/DialogCheckRead.java",
+      "sha256": "89b2fe703250f61d2db7543eb862b0298145774ca37734857a2520a4c75735bf",
+      "bytes": 8891,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/DialogCheckRead.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/DialogLogin.java",
+      "sha256": "1e63e97fa633f723cfc74c3c3eb89ebd5ae3ba1810e6adc2376edb4a23249d88",
+      "bytes": 16537,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/DialogLogin.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/DialogModifyPassword.java",
+      "sha256": "e4235141e71e9c677ccfa6215895bf6d34457d5d58159322d4241b6957dd562c",
+      "bytes": 10522,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/DialogModifyPassword.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/ReferChecker.java",
+      "sha256": "a361ccc48bdfda10a4a6a38077ae3f05457c4463158faa02a2521be3962c8892",
+      "bytes": 55861,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/ReferChecker.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/Res.java",
+      "sha256": "9ab98d920b6e7107a6923d4c5d105c6cd22f8ce54d13e5917ef65308ace9fc94",
+      "bytes": 20219,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/Res.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/Res_ja.java",
+      "sha256": "055c1757757ce9bc546f302114e420a3ed00c3b58d6a87271c7318c7992fe347",
+      "bytes": 20698,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/Res_ja.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/Session.java",
+      "sha256": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d",
+      "bytes": 152213,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/Session.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF000.java",
+      "sha256": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb",
+      "bytes": 44255,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF000.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF100.java",
+      "sha256": "c24bab99f8afc5149ddf06a66dc01ee54a6949bb47bee710612146d1cf5ebd57",
+      "bytes": 224143,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF100.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF110.java",
+      "sha256": "d98a8338b7e38389cccececabf1b5be58a09d746362857dd99287ff983450059",
+      "bytes": 211853,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF110.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF110_SubList.java",
+      "sha256": "dfd76dd134ca21fe2e859fa4e84ab93e50a87c5df2e8686ec4224f64d7d1e717",
+      "bytes": 315376,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF110_SubList.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF200.java",
+      "sha256": "a1d6cdcccf6a1880035b9cbd6963f08c4ba537d704bc7f2a5c38fec360cd26c4",
+      "bytes": 167523,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF200.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF290.java",
+      "sha256": "6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60",
+      "bytes": 64448,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF290.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF300.java",
+      "sha256": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b",
+      "bytes": 343905,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF300.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF310.java",
+      "sha256": "1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4",
+      "bytes": 373915,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF310.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XF390.java",
+      "sha256": "05caa90a7ada374aa9978464318e9df1c9d07de0c83cf7d0f0fff4f7645c38f7",
+      "bytes": 125412,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XF390.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFCheckListDialog.java",
+      "sha256": "c72715c2f01d0ea2edd73c70647e63a2ec7b92313f01c6cbf1a3763581935ebb",
+      "bytes": 12768,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFCheckListDialog.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFColumnScriptable.java",
+      "sha256": "55d8cefe1da9751ce7d3ab9bdb22746518f8744c817bafb8ce30edf0d5f94b79",
+      "bytes": 3104,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFColumnScriptable.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFExcelFileOperator.java",
+      "sha256": "4f46069f9ffb5e93e1fcaa951d18fac6051936b517e8843bc3c5a85a53dc55ae",
+      "bytes": 6190,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFExcelFileOperator.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFExecutable.java",
+      "sha256": "250ae7bfe0fe90947969d441287ade82405c84a7c1d2ea3f3be6657dc17e8300",
+      "bytes": 2258,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFExecutable.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFFieldScriptable.java",
+      "sha256": "a6f02c517a96d28c00281f1076403cae160b39f05ed387e8672cb42920b33c76",
+      "bytes": 3971,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFFieldScriptable.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFHttpRequest.java",
+      "sha256": "dbac1930aff470f04429736341f86b7aec41c5289f9837d9f09f9980e116c84d",
+      "bytes": 5147,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFHttpRequest.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFInputDialog.java",
+      "sha256": "b11b2ba08714baac5f68594944b288a9d9d29db6eb04ba8be95746cf431c01b5",
+      "bytes": 12793,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFInputDialog.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFInputDialogField.java",
+      "sha256": "e56ff9ccdba5a437e4fc1dea8168a80c54537b38caa5bd7db4b7df04c3afcbe7",
+      "bytes": 23992,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFInputDialogField.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFLongTextEditor.java",
+      "sha256": "1e46535532d16ebed93c37bab32b4d6e7445a81f210847aacfd05d1c11e924b3",
+      "bytes": 6101,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFLongTextEditor.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFOptionDialog.java",
+      "sha256": "500fce860aafef738d387119f7b34ca40856adc0d2d248e1a56aa5eaf131b425",
+      "bytes": 5904,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFOptionDialog.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFScriptable.java",
+      "sha256": "e65b25262d9f782cb52f6432045e8d1a7f6703667b8112e681f67a5d8bb676a6",
+      "bytes": 3153,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFScriptable.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFTableEvaluator.java",
+      "sha256": "8ffabe5f2e2b03454cdf345b55043debe919f207ae992c248e70ff57c055f0e2",
+      "bytes": 55462,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFTableEvaluator.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFTableOperator.java",
+      "sha256": "8620ea73ce7a3d036ef36a5c5801bf3ad7c7f83df7dc34a51c92dae71fa1e18e",
+      "bytes": 38971,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFTableOperator.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFTextFileOperator.java",
+      "sha256": "8e3c54b2e0e1809ef9380f72ea8fbe68a705a79d0fdaf95019bb27126c4bc0a8",
+      "bytes": 6660,
+      "kind": "java",
+      "encoding": "utf-8-sig",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFTextFileOperator.java"
+    },
+    {
+      "id": "XeadDriver/src/xeadDriver/XFUtility.java",
+      "sha256": "4ace0c3b3e3a4e6ff8ad25c7d12fd8833c85dbd0da772c320b9686e2d03767b1",
+      "bytes": 236275,
+      "kind": "java",
+      "encoding": "cp932",
+      "baseline": "1.3.34",
+      "commit": "6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "url": "https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFUtility.java"
+    }
+  ]
+}

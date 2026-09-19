@@ -1,0 +1,3098 @@
+{
+  "format": "xtea-capabilities",
+  "version": 1,
+  "baselineDate": "2026-09-19",
+  "statusMeaning": {
+    "none": "対応実装なし（原本保持だけでは対応に数えない）",
+    "partial": "一部実装あり。remainingと受入条件の未達がある",
+    "implemented": "全受入条件を実装済み、原版比較は別管理",
+    "verified": "原版比較と失敗系を含む証跡で受入条件を満たす"
+  },
+  "items": [
+    {
+      "id": "M01",
+      "area": "Modeler",
+      "title": "設計プロジェクトの新規・保存・別名保存",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "空の設計から保存・再読込して全要素を維持する",
+      "remaining": "旧形式への再出力と全モデル要素の編集",
+      "sources": [
+        "modeler/help/MainMenu.HTML",
+        "modeler/help/System.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M02",
+      "area": "Modeler",
+      "title": "システム説明・版・用語とルール・外部資料",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "名称・版・改行・URLと資料リンクを編集して再表示する",
+      "remaining": "用語・外部資料の編集とリンク解決",
+      "sources": [
+        "modeler/help/System.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M03",
+      "area": "Modeler",
+      "title": "部門・業務種別・テーブル種別・機能種別",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "分類を追加変更し参照元へ反映、使用中削除を検査する",
+      "remaining": "分類辞書全体",
+      "sources": [
+        "modeler/help/System.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M04",
+      "area": "Modeler",
+      "title": "ドメイン型・桁・小数・DDL型",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "共通ドメインの変更を全フィールドへ反映し関係を再検査する",
+      "remaining": "共有ドメインとSQLExpression・一括型変更",
+      "sources": [
+        "modeler/help/System.HTML",
+        "modeler/help/TableField.HTML",
+        "modeler/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M05",
+      "area": "Modeler",
+      "title": "保守履歴の記録",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "変更対象・記録文を保存し履歴として再読込する",
+      "remaining": "設計上の保守履歴",
+      "sources": [
+        "modeler/help/System.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M06",
+      "area": "Modeler",
+      "title": "アプリケーション・DBの構成",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "サブシステムを追加編集しテーブル・機能を所属させる",
+      "remaining": "階層編集、外部利用数・結合度表示",
+      "sources": [
+        "modeler/help/Subsystem.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M07",
+      "area": "Modeler",
+      "title": "テーブルの追加・複写・削除・分類",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "依存要素のある削除を検査し、複写後の内部IDを分離する",
+      "remaining": "全属性と依存検査・複写",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M08",
+      "area": "Modeler",
+      "title": "フィールドの追加・並替・属性編集",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "ID・別名・型・必須・更新不可・説明・表示を編集する",
+      "remaining": "由来属性・共通ドメイン・PK強制表示の全規則",
+      "sources": [
+        "modeler/help/TableField.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M09",
+      "area": "Modeler",
+      "title": "PK・SK・FK・XKと昇降順",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "複合キーを編集し関係使用中の構成変更を検査する",
+      "remaining": "全キー種別の意味と関係制約",
+      "sources": [
+        "modeler/help/TableKey.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M10",
+      "area": "Modeler",
+      "title": "渡辺式：親子・派生・参照関係",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "名前や並びでなくキーとドメインの対応で関係を判定・描画する",
+      "remaining": "渡辺式の判定規則と原版比較。現在は基本的な関係図",
+      "sources": [
+        "modeler/help/Table.HTML",
+        "modeler/help/TableKey.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M11",
+      "area": "Modeler",
+      "title": "条件付き存在・関係の型整合検査",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "任意の参照・派生を表現し不一致を警告、DDLへ正しく反映する",
+      "remaining": "条件付き関係の意味と検査",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M12",
+      "area": "Modeler",
+      "title": "ER図の配置・幅・線端点・複数移動",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "図を操作してアプリケーション別の位置と幅を保存する",
+      "remaining": "端点・一括移動・関係非表示等の全操作",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M13",
+      "area": "Modeler",
+      "title": "ER図のデータ例・スライド",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "複数テーブルの例を関連づけて順に表示し中断できる",
+      "remaining": "例データ編集と再生",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M14",
+      "area": "Modeler",
+      "title": "テーブル・項目の内部外部CRUD追跡",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "IOTableの利用から使途を集計し元の機能へ移動する",
+      "remaining": "CRUD派生計算と双方向追跡",
+      "sources": [
+        "modeler/help/Table.HTML",
+        "modeler/help/TableField.HTML",
+        "modeler/help/Subsystem.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M15",
+      "area": "Modeler",
+      "title": "設計要素の一覧追加・TXT追加更新",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "ID優先・名前照合で追加更新し空欄と衝突を処理する",
+      "remaining": "一括追加・TSV照合規則",
+      "sources": [
+        "modeler/help/AddList.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M16",
+      "area": "Modeler",
+      "title": "ノード単位のUndo・Redo・復帰",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "複数要素の編集と取消を一貫した単位で往復する",
+      "remaining": "全モデルを対象とした編集履歴",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M17",
+      "area": "Modeler",
+      "title": "全文走査・置換・しおり",
+      "status": "partial",
+      "workPackage": "P10",
+      "acceptance": "全要素の本文を検索置換し参照位置へ移動できる",
+      "remaining": "現状の一覧検索から全文置換・しおりへ拡張",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M18",
+      "area": "Modeler",
+      "title": "業務フローの境界・説明",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "境界位置と大きさ、表題を編集し保存再表示する",
+      "remaining": "業務フローキャンバス",
+      "sources": [
+        "modeler/help/SubjectArea.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M19",
+      "area": "Modeler",
+      "title": "業務フローのプロセス・保管場所",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "業務リンクと各保管場所記号を区別して編集する",
+      "remaining": "全ノード種と参照整合",
+      "sources": [
+        "modeler/help/SubjectArea.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M20",
+      "area": "Modeler",
+      "title": "業務フローの矢印・物の種類",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "流れの方向・端点・名称・図記号を保存する",
+      "remaining": "フロー編集と図記号",
+      "sources": [
+        "modeler/help/SubjectArea.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M21",
+      "area": "Modeler",
+      "title": "業務フローのスライド・印刷",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "表示順を指定して再生・中断・印刷する",
+      "remaining": "再生とページ設定・印刷",
+      "sources": [
+        "modeler/help/SubjectArea.HTML",
+        "modeler/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M22",
+      "area": "Modeler",
+      "title": "職種・担当業務・イベント",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "部門・権限・業務種別・開始条件を関連づける",
+      "remaining": "職種と業務の定義編集",
+      "sources": [
+        "modeler/help/Role.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M23",
+      "area": "Modeler",
+      "title": "業務手順の条件・アクション階層",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "条件分岐・順序・部分木複写を保持し手順を表示する",
+      "remaining": "プロトコルツリー",
+      "sources": [
+        "modeler/help/Role.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M24",
+      "area": "Modeler",
+      "title": "業務手順から機能・入出力を参照",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "手順の操作説明と使用画面を結びつけ追跡する",
+      "remaining": "手順と機能の双方向リンク",
+      "sources": [
+        "modeler/help/Role.HTML",
+        "modeler/help/Function.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M25",
+      "area": "Modeler",
+      "title": "設計機能の追加・分類・資料",
+      "status": "partial",
+      "workPackage": "P11",
+      "acceptance": "機能ID・型・説明・外部資料を保存する",
+      "remaining": "設計専用の機能分類・外部資料",
+      "sources": [
+        "modeler/help/Function.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M26",
+      "area": "Modeler",
+      "title": "機能呼出・呼出元・利用業務の階層",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "トリガー付き呼出を登録し逆参照と階層を導く",
+      "remaining": "呼出グラフと逆参照",
+      "sources": [
+        "modeler/help/Function.HTML",
+        "modeler/help/Subsystem.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M27",
+      "area": "Modeler",
+      "title": "IOPanelの画面設計",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "入力・必須・表示・GUI項目と文字配置を保存する",
+      "remaining": "パネルの設計キャンバス",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M28",
+      "area": "Modeler",
+      "title": "IOSpoolの帳票設計",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "矩形選択・書式・罫線・配置・順序を保存する",
+      "remaining": "帳票の設計キャンバス",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M29",
+      "area": "Modeler",
+      "title": "IOWebPageのHTML参照",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "相対パス・URLを解決し設計に関連づけて表示する",
+      "remaining": "Webページ入出力モデル",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M30",
+      "area": "Modeler",
+      "title": "IOTableのCRUD・項目操作",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "テーブルとの項目連動と各操作を定義し使途へ反映する",
+      "remaining": "テーブル入出力モデル",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M31",
+      "area": "Modeler",
+      "title": "入出力画像と技術説明の扱い",
+      "status": "none",
+      "workPackage": "P11",
+      "acceptance": "画像命名規則・優先順位・説明境界を解釈する",
+      "remaining": "画像関連付けと説明表示",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M32",
+      "area": "Modeler",
+      "title": "業務・機能・テーブルの5種マトリックス",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "定義から対応表とCRUD表を算出する",
+      "remaining": "対応表表示・出力",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M33",
+      "area": "Modeler",
+      "title": "一覧CSV・設計書Excel",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "業務・テーブル・項目・機能を注記と画像付きで出力する",
+      "remaining": "CSV・設計書の全出力",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M34",
+      "area": "Modeler",
+      "title": "図・パネル・帳票の印刷",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "用紙・縮尺を設定し欠落なく複数ページ出力する",
+      "remaining": "印刷レイアウトと確認",
+      "sources": [
+        "modeler/help/MainMenu.HTML",
+        "modeler/help/FunctionIO.HTML",
+        "modeler/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M35",
+      "area": "Modeler",
+      "title": "DDL生成",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "型・別名・キー・参照制約と設定をCREATE文へ変換する",
+      "remaining": "DDL生成・条件付き参照の除外",
+      "sources": [
+        "modeler/help/MainMenu.HTML",
+        "modeler/help/System.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M36",
+      "area": "Modeler",
+      "title": "SQLから設計定義を生成",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "型変換・ドメイン生成・監査項目非表示と不明行診断を行う",
+      "remaining": "SQLインポート",
+      "sources": [
+        "modeler/help/ImportSQL.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M37",
+      "area": "Modeler",
+      "title": "モデル間の選択インポート・マージ",
+      "status": "partial",
+      "workPackage": "P01",
+      "acceptance": "可視IDで照合し内部IDを再割当、宛先固有要素を保持する",
+      "remaining": "現状は新規取込。要素別マージ・ログ・取消は未対応",
+      "sources": [
+        "modeler/help/ImportXead.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/Modeler.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M38",
+      "area": "Modeler",
+      "title": "外部モデル参照・テーブル同期",
+      "status": "none",
+      "workPackage": "P10",
+      "acceptance": "変更を検出し宛先追加要素と関係を守って同期する",
+      "remaining": "RefFiles・SynchFileの同期",
+      "sources": [
+        "modeler/help/System.HTML",
+        "modeler/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "M39",
+      "area": "Modeler",
+      "title": "業務マニュアルのブラウザ公開",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "職種から業務・手順・画面画像を閲覧する",
+      "remaining": "同梱manualServer相当の生成・公開",
+      "sources": [
+        "modeler/help/Index.html",
+        "modeler/help/Role.HTML",
+        "modeler/manualServer/README.txt"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E01",
+      "area": "Editor",
+      "title": "実行定義の新規・保存・起動",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "空定義から作成し有効版を選択して実行する",
+      "remaining": "全属性を編集可能にし再出力する",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/System.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E02",
+      "area": "Editor",
+      "title": "Modeler定義から実行定義へ変換",
+      "status": "partial",
+      "workPackage": "P01",
+      "acceptance": "機能型とPrimary/Header/Detail指定から実行構造を作る",
+      "remaining": "取込保持だけでなく意味変換・検査",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E03",
+      "area": "Editor",
+      "title": "xeafの選択マージ・置換",
+      "status": "partial",
+      "workPackage": "P01",
+      "acceptance": "表は規則に従いマージし機能を置換、PK衝突等を診断する",
+      "remaining": "新規取込以外の結合・差分確認・取消",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E04",
+      "area": "Editor",
+      "title": "システム・サブシステムの編集",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "名前・説明・所属・関係と定義順を保存する",
+      "remaining": "システム属性全体と構成編集",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Subsystem.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E05",
+      "area": "Editor",
+      "title": "メニューの配置・名称・機能リンク",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "メニュー項目・表示順・表題・ヘルプを登録する",
+      "remaining": "位置・権限・先読み・呼出階層",
+      "sources": [
+        "driver/help/Menu.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E06",
+      "area": "Editor",
+      "title": "テーブル・項目の型と制約編集",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "物理型・桁・小数・必須・更新不可をDBと照合する",
+      "remaining": "全データ型と拡張属性の編集",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E07",
+      "area": "Editor",
+      "title": "仮想項目・画像・バイナリの属性",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "非物理項目と画像・バイナリを適切な編集UIで扱う",
+      "remaining": "仮想値の一部以外の表示・入力・型規則",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E08",
+      "area": "Editor",
+      "title": "キー・結合・別名・参照順序",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
+      "remaining": "全参照オプションと参照編集",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E09",
+      "area": "Editor",
+      "title": "スクリプト編集・検査・名称表示",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "コードを編集して位置付き構文エラーを表示する",
+      "remaining": "構文検査・名称モード・全文編集補助",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/System.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E10",
+      "area": "Editor",
+      "title": "スクリプト順序・イベント・保留",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "イベント順と保留を設定して実行対象を確認する",
+      "remaining": "イベント全体・Hold・関連読取と集計タイミング",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E11",
+      "area": "Editor",
+      "title": "8機能タイプの全定義編集",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "各型の属性と子要素を追加編集し不正組合せを検査する",
+      "remaining": "定義の一部のみ。詳細はXML属性台帳",
+      "sources": [
+        "driver/help/FunctionList.HTML",
+        "driver/help/Function000.HTML",
+        "driver/help/Function100.HTML",
+        "driver/help/Function110.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function290.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Function310.HTML",
+        "driver/help/Function390.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E12",
+      "area": "Editor",
+      "title": "画面配置・タブ・機能キーのプレビュー",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "配置・サイズ・非表示・ボタン動作を起動前に確認する",
+      "remaining": "実行画面以外のプレビューと全配置属性",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E13",
+      "area": "Editor",
+      "title": "定義のUndo・Redo・複写・一括編集",
+      "status": "none",
+      "workPackage": "P02",
+      "acceptance": "変更の取消・復帰と依存参照を伴う複写を行う",
+      "remaining": "ノード単位の編集操作",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E14",
+      "area": "Editor",
+      "title": "走査・置換・項目検索・しおり",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "不変IDを守りながら検索置換し該当箇所へ移動する",
+      "remaining": "現状は限定検索。全定義の置換等は未対応",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E15",
+      "area": "Editor",
+      "title": "未使用・壊れた呼出・使途の検査",
+      "status": "none",
+      "workPackage": "P02",
+      "acceptance": "参照されない機能や不明IDを一覧し定義へ移動する",
+      "remaining": "全定義の静的検査",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/FunctionList.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E16",
+      "area": "Editor",
+      "title": "DB接続・定義と実体の照合",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "不足表・型・桁・キーの差を一覧して適用可否を判断する",
+      "remaining": "旧DB群の照合と対話的修正",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/System.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E17",
+      "area": "Editor",
+      "title": "DBモジュールの作成・変更・削除",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "変更前差分を示し失敗時にデータを維持する",
+      "remaining": "SQLite追加変更以外のスキーマ移行",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E18",
+      "area": "Editor",
+      "title": "SQLコンソール・SQL定義インポート",
+      "status": "none",
+      "workPackage": "P02",
+      "acceptance": "問い合わせ結果・更新件数を示しDDLから表定義を作る",
+      "remaining": "コンソールと型変換",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E19",
+      "area": "Editor",
+      "title": "データ保守の閲覧・追加・更新・削除",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "型・キーを守りデータを編集してコミット・取消する",
+      "remaining": "DB保守の全操作と操作ログ",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E20",
+      "area": "Editor",
+      "title": "データ保守の並替・再採番・圧縮",
+      "status": "none",
+      "workPackage": "P02",
+      "acceptance": "選択範囲と採番を確認し失敗時に元データを守る",
+      "remaining": "再採番・圧縮等の保守ツール",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E21",
+      "area": "Editor",
+      "title": "データ保守のTSV入出力・Excel",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "文字コード・NULL・改行・型を維持して交換する",
+      "remaining": "全入出力モードと原版比較",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "E22",
+      "area": "Editor",
+      "title": "Editor設定・Driver起動・関連設計を開く",
+      "status": "partial",
+      "workPackage": "P02",
+      "acceptance": "有効定義をプレビューし対応する設計へ移動する",
+      "remaining": "旧起動設定をWebで意味対応させる",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/MainMenu.HTML",
+        "driver/help/Index.html"
+      ],
+      "implementationEvidence": [
+        "apps/web/src/DefinitionEditor.tsx"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R01",
+      "area": "実行画面・呼出",
+      "title": "XF000の汎用スクリプト実行",
+      "status": "none",
+      "workPackage": "P06",
+      "acceptance": "機能定義のコードを引数付きで開始し結果を返す",
+      "remaining": "ランチャー全体",
+      "sources": [
+        "driver/help/Function000.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R02",
+      "area": "実行画面・呼出",
+      "title": "XF000のタイマー・コンソール",
+      "status": "none",
+      "workPackage": "P06",
+      "acceptance": "予約・反復実行を開始中断し結果とエラーを記録する",
+      "remaining": "スケジューラと出力",
+      "sources": [
+        "driver/help/Function000.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R03",
+      "area": "実行画面・呼出",
+      "title": "XF000の取引・取消・外部提供",
+      "status": "none",
+      "workPackage": "P06",
+      "acceptance": "内外呼出の取引境界と終了コードを再現する",
+      "remaining": "コミット境界とサービス実行",
+      "sources": [
+        "driver/help/Function000.HTML",
+        "driver/help/WebService.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R04",
+      "area": "実行画面・呼出",
+      "title": "XF100の読込・検索・並替",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "物理・結合・導出値の検索順序と件数を一貫させる",
+      "remaining": "全フィルタ・大量件数・旧版照合",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-query.ts",
+        "docs/query-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-query.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R05",
+      "area": "実行画面・呼出",
+      "title": "XF100の初期読込・単独行・追加読込",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "初期抑制と読み増し・単独行処理を定義どおりに行う",
+      "remaining": "InitialReadCount・ProcessRowIfOnlyOne等",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R06",
+      "area": "実行画面・呼出",
+      "title": "XF100の単一選択とKEYS/COLUMNS",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "選択項目を呼出元へ型とNULLを保持して返す",
+      "remaining": "一般呼出・追加パラメータ・全モード",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R07",
+      "area": "実行画面・呼出",
+      "title": "XF100の複数選択・NULL戻り",
+      "status": "none",
+      "workPackage": "P06",
+      "acceptance": "RETURN_ROWSとNULLの返却規則を処理する",
+      "remaining": "複数行選択と戻り値契約",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R08",
+      "area": "実行画面・呼出",
+      "title": "XF100のボタン・明細機能呼出",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "EXIT・ADD・CALL等で状態と引数を引き継ぐ",
+      "remaining": "全ボタンと継続実行",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R09",
+      "area": "実行画面・呼出",
+      "title": "XF110の選択・確認・編集",
+      "status": "none",
+      "workPackage": "P07",
+      "acceptance": "対象抽出から編集へ進み戻って条件を変更できる",
+      "remaining": "一覧更新UIと状態遷移",
+      "sources": [
+        "driver/help/Function110.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R10",
+      "area": "実行画面・呼出",
+      "title": "XF110の検査・一括更新",
+      "status": "none",
+      "workPackage": "P07",
+      "acceptance": "全行検査後に更新し一件失敗なら取消する",
+      "remaining": "一覧更新取引とイベント順",
+      "sources": [
+        "driver/help/Function110.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R11",
+      "area": "実行画面・呼出",
+      "title": "XF110のバッチ集約・後続機能",
+      "status": "none",
+      "workPackage": "P07",
+      "acceptance": "グループ単位でバッチ表を生成し後続機能を呼ぶ",
+      "remaining": "BatchTable・BatchRecordFunction",
+      "sources": [
+        "driver/help/Function110.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R12",
+      "area": "実行画面・呼出",
+      "title": "XF200の照会・追加・変更・削除",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "必須・重複・参照・競合を検査してCRUDする",
+      "remaining": "全型・イベント・旧版の更新結果比較",
+      "sources": [
+        "driver/help/Function200.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R13",
+      "area": "実行画面・呼出",
+      "title": "XF200の複写・連続追加・後続処理",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "COPY・連続作成・作成後機能を引数付きで実行する",
+      "remaining": "基本複写は実装。連続追加・作成後呼出・各モードの引数契約は未対応",
+      "sources": [
+        "driver/help/Function200.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R14",
+      "area": "実行画面・呼出",
+      "title": "XF200のタブ・入力制御",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
+      "remaining": "タブ構成と全入力オプション",
+      "sources": [
+        "driver/help/Function200.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R15",
+      "area": "実行画面・呼出",
+      "title": "XF290の単票PDF帳票",
+      "status": "none",
+      "workPackage": "P08",
+      "acceptance": "データと句を用紙へ組み版してPDFを生成する",
+      "remaining": "レイアウト・フォント・ページ設定",
+      "sources": [
+        "driver/help/Function290.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R16",
+      "area": "実行画面・呼出",
+      "title": "XF290の図形・画像・バーコード",
+      "status": "none",
+      "workPackage": "P08",
+      "acceptance": "文字書式と図形・画像・バーコードを正しい位置へ出力する",
+      "remaining": "全句命令とEditCodes",
+      "sources": [
+        "driver/help/Function290.HTML",
+        "driver/help/EditCodes.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R17",
+      "area": "実行画面・呼出",
+      "title": "XF300の見出し・複数明細表示",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
+      "remaining": "全20タブ・抑制指定・旧版照合",
+      "sources": [
+        "driver/help/Function300.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts",
+        "docs/header-detail-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/header-detail.test.ts",
+          "tests/e2e/header-detail.spec.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R18",
+      "area": "実行画面・呼出",
+      "title": "XF300の見出し・明細機能呼出",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "親子キーと列値を正しく渡し復帰時に再表示する",
+      "remaining": "呼出状態と全ボタン・引数",
+      "sources": [
+        "driver/help/Function300.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts",
+        "docs/header-detail-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/header-detail.test.ts",
+          "tests/e2e/header-detail.spec.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R19",
+      "area": "実行画面・呼出",
+      "title": "XF300の構成ツリー・逆展開",
+      "status": "none",
+      "workPackage": "P06",
+      "acceptance": "再帰関係を正逆展開し選択ノードの見出しへ切り替える",
+      "remaining": "構成ツリー全体と循環処理",
+      "sources": [
+        "driver/help/Function300.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R20",
+      "area": "実行画面・呼出",
+      "title": "XF310の見出し明細同時更新",
+      "status": "partial",
+      "workPackage": "P07",
+      "acceptance": "追加変更削除を一取引にまとめ集合の競合で取消する",
+      "remaining": "全制約・全イベントと原版比較",
+      "sources": [
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts",
+        "docs/header-detail-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/header-detail.test.ts",
+          "tests/e2e/header-detail.spec.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R21",
+      "area": "実行画面・呼出",
+      "title": "XF310の行追加リスト・外部追加",
+      "status": "none",
+      "workPackage": "P07",
+      "acceptance": "条件付き候補から複数行を対応付けて追加する",
+      "remaining": "AddRowList・ADD_SELECTED・CALL_TO_ADD",
+      "sources": [
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R22",
+      "area": "実行画面・呼出",
+      "title": "XF310の採番・集計・親削除",
+      "status": "partial",
+      "workPackage": "P07",
+      "acceptance": "明細処理後の集計・行番号・削除順を再現する",
+      "remaining": "採番・全ASイベントと削除規則",
+      "sources": [
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts",
+        "docs/header-detail-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/header-detail.test.ts",
+          "tests/e2e/header-detail.spec.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R23",
+      "area": "実行画面・呼出",
+      "title": "XF390の見出し明細PDF帳票",
+      "status": "none",
+      "workPackage": "P08",
+      "acceptance": "複数明細ブロック・集計・改ページを出力する",
+      "remaining": "PDF帳票エンジン",
+      "sources": [
+        "driver/help/Function390.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R24",
+      "area": "実行画面・呼出",
+      "title": "XF390の旧形式・出力イベント",
+      "status": "none",
+      "workPackage": "P08",
+      "acceptance": "旧単一明細と新複数明細を同じ出力モデルへ変換する",
+      "remaining": "旧形式互換と出力イベント順",
+      "sources": [
+        "driver/help/Function390.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R25",
+      "area": "実行画面・呼出",
+      "title": "共通フィルタの条件・グループ",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "比較・前方一致・部分一致・連続OR・グループANDを評価する",
+      "remaining": "REFLECT・IGNORE_IF_ZEROと全型",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function300.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-query.ts",
+        "docs/query-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-query.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R26",
+      "area": "実行画面・呼出",
+      "title": "検索初期値・ユーザ値・履歴",
+      "status": "partial",
+      "workPackage": "P09",
+      "acceptance": "固定値・セッション・ユーザ属性と保存検索値を復元する",
+      "remaining": "USER_ATTRIBUTEとユーザ別検索履歴",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/System.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R27",
+      "area": "実行画面・呼出",
+      "title": "PROMPT_LIST0/1/2候補選択",
+      "status": "none",
+      "workPackage": "P06",
+      "acceptance": "前方一致・省略可・強制選択を区別する",
+      "remaining": "現在はトークン受理のみで候補UIはない",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R28",
+      "area": "実行画面・呼出",
+      "title": "PROMPT_CALLの入力交換",
+      "status": "partial",
+      "workPackage": "P05",
+      "acceptance": "渡す値・戻す値・取消・保護項目を一貫して処理する",
+      "remaining": "XF100単一選択以外、汎用parmMap、動的指定",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/model/src/prompt.ts",
+        "apps/web/src/FunctionPrompt.tsx",
+        "docs/prompt-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-prompt.test.ts",
+          "tests/e2e/prompt.spec.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R29",
+      "area": "実行画面・呼出",
+      "title": "機能間の同期呼出・中断・再開",
+      "status": "none",
+      "workPackage": "P05",
+      "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
+      "remaining": "instance.callFunctionと継続実行の仕組み",
+      "sources": [
+        "driver/help/Instance.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R30",
+      "area": "実行画面・呼出",
+      "title": "引数・戻り値・実行モードの全契約",
+      "status": "partial",
+      "workPackage": "P05",
+      "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
+      "remaining": "Java Map互換と全予約キー",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R31",
+      "area": "実行画面・呼出",
+      "title": "機能キー・タブ抑制・キーボード操作",
+      "status": "partial",
+      "workPackage": "P06",
+      "acceptance": "定義したボタンと無効指定を全画面型で適用する",
+      "remaining": "DISABLED_*・全操作とフォーカス",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-runtime.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/runtime.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "R32",
+      "area": "実行画面・呼出",
+      "title": "一覧・単票のExcel出力",
+      "status": "none",
+      "workPackage": "P08",
+      "acceptance": "表示対象・列順・書式をExcelへ出力する",
+      "remaining": "OUTPUTと出力ファイル返却",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S01",
+      "area": "スクリプト・共通API",
+      "title": "汎用JavaScriptエンジンと例外",
+      "status": "partial",
+      "workPackage": "P03",
+      "acceptance": "定義内コードを隔離実行し制限超過・例外で取消する",
+      "remaining": "Java相互運用・互換構文・実行制限調整",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-rules.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S02",
+      "area": "スクリプト・共通API",
+      "title": "全イベントの順序と対象",
+      "status": "partial",
+      "workPackage": "P03",
+      "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
+      "remaining": "型別のイベント行列と全対象・Hold",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/Function110.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-rules.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S03",
+      "area": "スクリプト・共通API",
+      "title": "フィールドのvalue・oldValue・変更判定",
+      "status": "partial",
+      "workPackage": "P03",
+      "acceptance": "NULLと空文字・型・更新前後値を区別する",
+      "remaining": "全型と全画面でのプロパティ互換",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-rules.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S04",
+      "area": "スクリプト・共通API",
+      "title": "フィールドの色・有効・編集・警告・候補",
+      "status": "partial",
+      "workPackage": "P03",
+      "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
+      "remaining": "色・enabled・warning・valueList・prompter等",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-rules.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S05",
+      "area": "スクリプト・共通API",
+      "title": "instanceの値・状態・動的スクリプト",
+      "status": "partial",
+      "workPackage": "P03",
+      "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
+      "remaining": "variant寿命・executeScriptと全メソッド",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-rules.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S06",
+      "area": "スクリプト・共通API",
+      "title": "TableOperatorの読取・件数・カーソル",
+      "status": "partial",
+      "workPackage": "P04",
+      "acceptance": "射影・重複除外・条件・順序とカーソルを再現する",
+      "remaining": "生SQL・全条件・1000件上限の解決",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-table-operator.ts",
+        "docs/table-operator-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-table-operator.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S07",
+      "area": "スクリプト・共通API",
+      "title": "TableOperatorの更新・追加・削除",
+      "status": "none",
+      "workPackage": "P04",
+      "acceptance": "キーと値から変更し親取引に参加する",
+      "remaining": "全更新APIと影響件数",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S08",
+      "area": "スクリプト・共通API",
+      "title": "TableEvaluatorの全CRUDと検査のみ",
+      "status": "none",
+      "workPackage": "P04",
+      "acceptance": "参照・イベント・入力検査込みで表を操作する",
+      "remaining": "評価器とcheckOnly",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S09",
+      "area": "スクリプト・共通API",
+      "title": "ネストした取引・commit・rollback",
+      "status": "partial",
+      "workPackage": "P04",
+      "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
+      "remaining": "API経由の明示取引とランチャー境界",
+      "sources": [
+        "driver/help/Instance.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-rules.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S10",
+      "area": "スクリプト・共通API",
+      "title": "セッションID・属性・機能名",
+      "status": "partial",
+      "workPackage": "P09",
+      "acceptance": "利用者と定義版毎の状態を分離し失敗時に復帰する",
+      "remaining": "公開プロパティ・寿命・全属性",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-session.ts",
+        "docs/session-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-session.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S11",
+      "area": "スクリプト・共通API",
+      "title": "ログイン・終了スクリプト・共用関数",
+      "status": "partial",
+      "workPackage": "P03",
+      "acceptance": "開始と正常終了・異常終了で指定処理を実行する",
+      "remaining": "END/ERR・getStatus・認証属性",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-session.ts",
+        "docs/session-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-session.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S12",
+      "area": "スクリプト・共通API",
+      "title": "利用者・認証・許可メニュー",
+      "status": "none",
+      "workPackage": "P09",
+      "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
+      "remaining": "ユーザ管理、許可とパスワード移行",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Menu.HTML",
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S13",
+      "area": "スクリプト・共通API",
+      "title": "パスワード変更・再発行・LOGIN制御",
+      "status": "none",
+      "workPackage": "P09",
+      "acceptance": "ログイン禁止・変更・回復を運用できる",
+      "remaining": "安全なWeb対応と旧ハッシュ取込",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Menu.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S14",
+      "area": "スクリプト・共通API",
+      "title": "システム変数の読取・更新",
+      "status": "partial",
+      "workPackage": "P09",
+      "acceptance": "型付き変数取得・更新と特殊値展開を再現する",
+      "remaining": "setSystemVariant・CURRENT等の展開",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-session.ts",
+        "docs/session-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-session.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S15",
+      "area": "スクリプト・共通API",
+      "title": "税額・通貨レート・区分値",
+      "status": "partial",
+      "workPackage": "P09",
+      "acceptance": "日付と区分に応じた税額・レート・説明を返す",
+      "remaining": "税額以外のAPI・全丸め境界",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-session.ts",
+        "docs/session-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-session.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S16",
+      "area": "スクリプト・共通API",
+      "title": "採番・再設定・同時要求",
+      "status": "none",
+      "workPackage": "P04",
+      "acceptance": "桁・接頭辞・周期を守り重複せず採番する",
+      "remaining": "getNextNumber・setNextNumber・AUTO_NUMBER",
+      "sources": [
+        "driver/help/Session.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S17",
+      "area": "スクリプト・共通API",
+      "title": "日付・時刻・休日・会計期間",
+      "status": "partial",
+      "workPackage": "P09",
+      "acceptance": "境界・閏日・休日・会計月を原版と同じ規則で扱う",
+      "remaining": "getOffsetDateTime・formatDate・全書式",
+      "sources": [
+        "driver/help/Session.HTML",
+        "driver/help/EditCodes.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-session.ts",
+        "docs/session-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-session.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S18",
+      "area": "スクリプト・共通API",
+      "title": "DBメタデータ・表複写・圧縮",
+      "status": "none",
+      "workPackage": "P04",
+      "acceptance": "名前・型・桁を取得し複写モードと取引を適用する",
+      "remaining": "メタデータAPIと複写・圧縮",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S19",
+      "area": "スクリプト・共通API",
+      "title": "ファイル選択・コピー・移動・削除",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "作業領域内のファイルをAPI経由で操作する",
+      "remaining": "Webファイル権限と全API",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S20",
+      "area": "スクリプト・共通API",
+      "title": "ExcelFileOperator",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "シート複写・名前・セル・行を編集し保存する",
+      "remaining": "全メソッドと型・書式維持",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S21",
+      "area": "スクリプト・共通API",
+      "title": "TextFileOperator",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "区切りと文字コードを指定し行・列・カーソルを操作する",
+      "remaining": "全メソッドと文字コード",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S22",
+      "area": "スクリプト・共通API",
+      "title": "選択肢ダイアログ",
+      "status": "none",
+      "workPackage": "P05",
+      "acceptance": "選択肢を組み立て同期的な結果と取消を返す",
+      "remaining": "OptionDialogと継続実行",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S23",
+      "area": "スクリプト・共通API",
+      "title": "入力ダイアログと入力フィールド",
+      "status": "none",
+      "workPackage": "P05",
+      "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
+      "remaining": "InputDialog・入力型・ファイル選択",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S24",
+      "area": "スクリプト・共通API",
+      "title": "チェックリストダイアログ",
+      "status": "none",
+      "workPackage": "P05",
+      "acceptance": "複数選択・整列・初期選択と取消を扱う",
+      "remaining": "CheckListDialog全体",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S25",
+      "area": "スクリプト・共通API",
+      "title": "進捗・状態メッセージ・処理ログ",
+      "status": "none",
+      "workPackage": "P09",
+      "acceptance": "実行中の進捗と追記置換・終了ログを表示する",
+      "remaining": "公開APIとセッションログ",
+      "sources": [
+        "driver/help/Session.HTML",
+        "driver/help/Instance.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S26",
+      "area": "スクリプト・共通API",
+      "title": "外部プログラム・閲覧・編集・メール",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "共通アダプター経由で外部処理を実行し結果を返す",
+      "remaining": "executeProgram・browse/edit・sendMail",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S27",
+      "area": "スクリプト・共通API",
+      "title": "HTTP要求・ヘッダ・パラメータ",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "文字コード指定の要求を送り失敗を通知する",
+      "remaining": "requestWebService・HttpRequest",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S28",
+      "area": "スクリプト・共通API",
+      "title": "XML・JSON・Base64",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "構築・解析・要素取得・バイト列変換を再現する",
+      "remaining": "APIオブジェクトの互換層",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S29",
+      "area": "スクリプト・共通API",
+      "title": "ハッシュ・ランダム文字・システム情報",
+      "status": "none",
+      "workPackage": "P09",
+      "acceptance": "公開APIの入力と結果を互換化し秘密値の扱いを設計する",
+      "remaining": "digest・random・SystemProperty・DB設定値",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "S30",
+      "area": "スクリプト・共通API",
+      "title": "FixedWhereとSQL方言",
+      "status": "partial",
+      "workPackage": "P04",
+      "acceptance": "定義の固定条件を型付きで評価し失敗を明示する",
+      "remaining": "SQL関数・演算・副問い合わせ・参照先条件",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-fixed-where.ts",
+        "docs/fixed-where-runtime.md"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-fixed-where.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I01",
+      "area": "入出力・連携",
+      "title": "xead/xeaf解析・文字コード・未知属性保持",
+      "status": "partial",
+      "workPackage": "P01",
+      "acceptance": "原本の未知要素を失わず取込し不明項目を診断する",
+      "remaining": "全要素の意味対応と書戻し",
+      "sources": [
+        "driver/help/Index.html",
+        "driver/help/MainMenu.HTML",
+        "modeler/help/XeadFileFormat.pdf",
+        "driver/help/XeafFileFormat.pdf"
+      ],
+      "implementationEvidence": [
+        "packages/legacy-import/src/application.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/import.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I02",
+      "area": "入出力・連携",
+      "title": "旧形式へのエクスポートと往復",
+      "status": "none",
+      "workPackage": "P01",
+      "acceptance": "編集後の全要素を出力して旧版で読み意味を比較する",
+      "remaining": "シリアライザと全要素の往復検証",
+      "sources": [
+        "driver/help/Index.html",
+        "driver/help/MainMenu.HTML",
+        "modeler/help/XeadFileFormat.pdf",
+        "driver/help/XeafFileFormat.pdf"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I03",
+      "area": "入出力・連携",
+      "title": "旧DBからデータ移行",
+      "status": "partial",
+      "workPackage": "P13",
+      "acceptance": "型・NULL・複合キー・行数・全値を照合する",
+      "remaining": "JavaDB以外、添付・バイナリ・全型",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/DataTypeTable.pdf"
+      ],
+      "implementationEvidence": [
+        "packages/legacy-import/src/application.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/import.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I04",
+      "area": "入出力・連携",
+      "title": "主DB・読取専用サブDB",
+      "status": "none",
+      "workPackage": "P13",
+      "acceptance": "異なる表の接続先を解決し副DBへの書込を防ぐ",
+      "remaining": "外部DBアダプターと取引境界",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I05",
+      "area": "入出力・連携",
+      "title": "DBサーバ構成・接続管理",
+      "status": "none",
+      "workPackage": "P13",
+      "acceptance": "接続再利用・セッション終了・障害時の取引を管理する",
+      "remaining": "旧Serverの機能をJavaなしで置換",
+      "sources": [
+        "driver/help/Server.HTML",
+        "driver/help/System.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I06",
+      "area": "入出力・連携",
+      "title": "XF000 Webサービス公開",
+      "status": "none",
+      "workPackage": "P13",
+      "acceptance": "FUNCTIONと引数を受けRESULT・失敗を返す",
+      "remaining": "認証・非対話実行・公開API",
+      "sources": [
+        "driver/help/WebService.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I07",
+      "area": "入出力・連携",
+      "title": "画像・フォント・添付・相対パス",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "定義と共に資産を移動し参照を維持する",
+      "remaining": "資産取り込み・フォント・CURRENT",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Function290.HTML",
+        "driver/help/Function390.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I08",
+      "area": "入出力・連携",
+      "title": "日付16様式・数値6様式・バーコード6種",
+      "status": "none",
+      "workPackage": "P08",
+      "acceptance": "表示値と帳票出力を形式ごとに照合する",
+      "remaining": "EditCodesの全コード",
+      "sources": [
+        "driver/help/EditCodes.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "I09",
+      "area": "入出力・連携",
+      "title": "出力・ログファイルの寿命",
+      "status": "none",
+      "workPackage": "P12",
+      "acceptance": "出力先・保持・一時ファイル削除とログ分割を管理する",
+      "remaining": "output/log属性と終了時処理",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Session.HTML"
+      ],
+      "implementationEvidence": [],
+      "verification": {
+        "status": "pending",
+        "relatedTests": [],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O01",
+      "area": "運用・移行・品質",
+      "title": "新規定義とインポートの共通実行",
+      "status": "partial",
+      "workPackage": "P15",
+      "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
+      "remaining": "全機能に対する汎用性検証",
+      "sources": [
+        "driver/help/Index.html"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O02",
+      "area": "運用・移行・品質",
+      "title": "下書き・有効版・DB適用",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "有効版を固定し差分検査後にDBへ適用する",
+      "remaining": "全変更種と依存関係・取消",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O03",
+      "area": "運用・移行・品質",
+      "title": "バックアップ・復元・保存形式移行",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "定義・業務データ・添付を復元し全値を照合する",
+      "remaining": "復元UI・破損時の回復・添付込み検証",
+      "sources": [
+        "driver/help/Index.html"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O04",
+      "area": "運用・移行・品質",
+      "title": "セッション・機能履歴・エラーログ",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "誰が何を実行しどこで失敗したか追跡する",
+      "remaining": "旧制御表との意味対応と管理画面",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Menu.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O05",
+      "area": "運用・移行・品質",
+      "title": "複数タブ・同時更新・中断復帰",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "他の利用者・定義版と混線せず競合を通知する",
+      "remaining": "長い処理と中断復帰・全画面",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/Server.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O06",
+      "area": "運用・移行・品質",
+      "title": "Windows/Macの導入・起動・更新",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "Javaと外部DBの導入なしに起動し保存を引き継ぐ",
+      "remaining": "Mac実機・配布・更新検証",
+      "sources": [
+        "driver/help/Index.html",
+        "modeler/Readme.txt",
+        "driver/Readme.txt"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O07",
+      "area": "運用・移行・品質",
+      "title": "型・精度・時刻・日本語・大容量",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "全型の境界・文字・大量データを入出力して照合する",
+      "remaining": "全型・件数上限・性能予算とタイムアウト",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/EditCodes.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O08",
+      "area": "運用・移行・品質",
+      "title": "現代的UI・キーボード・表示幅",
+      "status": "partial",
+      "workPackage": "P14",
+      "acceptance": "狭幅とデスクトップで主要操作を完了し入力状態を守る",
+      "remaining": "全画面型・支援技術・長文大量行",
+      "sources": [
+        "driver/help/Index.html",
+        "driver/help/Function100.HTML"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O09",
+      "area": "運用・移行・品質",
+      "title": "互換性テスト・原版比較",
+      "status": "partial",
+      "workPackage": "P15",
+      "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
+      "remaining": "全台帳項目と未使用機能の専用定義",
+      "sources": [
+        "driver/help/Index.html"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    },
+    {
+      "id": "O10",
+      "area": "運用・移行・品質",
+      "title": "配布物・ライセンス・出自",
+      "status": "partial",
+      "workPackage": "P01",
+      "acceptance": "原本の版・ハッシュ・利用条件と改変履歴を追跡する",
+      "remaining": "配布パッケージの帰属表示とライセンス整理",
+      "sources": [
+        "driver/help/Index.html",
+        "modeler/Licence.txt",
+        "driver/Licence.txt"
+      ],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts"
+      ],
+      "verification": {
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application.test.ts"
+        ],
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+      },
+      "compatibility": "unverified"
+    }
+  ]
+}
