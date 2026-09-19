@@ -1,0 +1,388 @@
+{
+  "verifiedAt": "2026-09-19T16:03:57.496Z",
+  "scope": "Web XF200 first source row EDIT, or empty table ADD, followed by cancel. No save, no original GUI comparison, no whole-application compatibility claim.",
+  "sourceHashes": {
+    "runtime": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
+    "data": "2cbfa9ea6f566483c89c827e77952fcab787ae4a9a6fba8226c256feade73ada"
+  },
+  "sourceFilesUnchanged": true,
+  "importValuesMatched": true,
+  "results": [
+    {
+      "id": "AF012",
+      "table": "AT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "AF013",
+      "table": "AT011",
+      "mode": "EDIT",
+      "status": "blocked",
+      "reason": "ルールの実行を取り消しました: 上位部門のエラー検査 [BU/AR()]: 'JavaImporter' is not defined",
+      "changedTables": []
+    },
+    {
+      "id": "AF022",
+      "table": "AT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "AF023",
+      "table": "AT021",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "AF024",
+      "table": "AT021",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF011",
+      "table": "ZT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF021",
+      "table": "ZT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF031",
+      "table": "ZT030",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF041",
+      "table": "ZT040",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF061",
+      "table": "ZT060",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF052",
+      "table": "ZT051",
+      "mode": "ADD",
+      "status": "opened-and-cancelled",
+      "returnCode": "11",
+      "changedTables": []
+    },
+    {
+      "id": "ZF081",
+      "table": "ZT080",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "ZF083",
+      "table": "ZT081",
+      "mode": "ADD",
+      "status": "blocked",
+      "reason": "この単票呼出の連続追加・登録後機能は未対応です。",
+      "changedTables": []
+    },
+    {
+      "id": "ZF071",
+      "table": "ZT070",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "AF031",
+      "table": "AT030",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "AF041",
+      "table": "AT040",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "MF011",
+      "table": "MT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "KF021",
+      "table": "KT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "FF012",
+      "table": "FT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "FF101",
+      "table": "FT100",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "HF011",
+      "table": "HT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "HF014",
+      "table": "HT011",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "HF024",
+      "table": "HT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "EF012",
+      "table": "ET010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "EF013",
+      "table": "ET011",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "EF101",
+      "table": "ET100",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "EF121",
+      "table": "ET120",
+      "mode": "ADD",
+      "status": "opened-and-cancelled",
+      "returnCode": "11",
+      "changedTables": []
+    },
+    {
+      "id": "DF012",
+      "table": "DT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "DF101",
+      "table": "DT100",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "DF114",
+      "table": "DT110",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "BF011",
+      "table": "BT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "JF011",
+      "table": "JT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "JF013",
+      "table": "JT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "BF052",
+      "table": "BT050",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "BF060",
+      "table": "BT060",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "JF031",
+      "table": "JT030",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "HF027",
+      "table": "HT011",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "EF114",
+      "table": "ET110",
+      "mode": "ADD",
+      "status": "opened-and-cancelled",
+      "returnCode": "11",
+      "changedTables": []
+    },
+    {
+      "id": "MF021",
+      "table": "MT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "MF025",
+      "table": "MT021",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "MF031",
+      "table": "MT030",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "MF027A",
+      "table": "MT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "MF027B",
+      "table": "MT020",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "MF035B",
+      "table": "MT030",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "KF011",
+      "table": "KT010",
+      "mode": "EDIT",
+      "status": "opened-and-cancelled",
+      "returnCode": "21",
+      "changedTables": []
+    },
+    {
+      "id": "LF011",
+      "table": "LT010",
+      "mode": "ADD",
+      "status": "blocked",
+      "reason": "この単票呼出の連続追加・登録後機能は未対応です。",
+      "changedTables": []
+    },
+    {
+      "id": "LF021",
+      "table": "LT020",
+      "mode": "ADD",
+      "status": "blocked",
+      "reason": "この単票呼出の連続追加・登録後機能は未対応です。",
+      "changedTables": []
+    }
+  ]
+}

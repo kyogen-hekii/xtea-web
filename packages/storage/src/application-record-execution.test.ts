@@ -16,8 +16,9 @@ const original = JSON.parse(
   ),
 );
 
-function setup(prefix = 'Entry', rootText?: string) {
+function setup(prefix = 'Entry', rootText?: string, attributes: Record<string, string> = {}) {
   const model = recordExecutionFixture(prefix);
+  Object.assign(model.form.attributes, attributes);
   if (rootText) model.root.scripts[0]!.text = rootText;
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-record-run-')));
   const id = store.create({ name: prefix }).id;
@@ -227,4 +228,20 @@ test('direct record calls support add, inspect, copy and delete with mode guards
   expect(state.status, state.error).toBe('completed');
   expect(state.result?.RETURN_CODE).toBe('30');
   expect(f.rows().map((row) => row.ID)).toEqual(['A', 'B']);
+});
+
+test('insert-only features do not block an existing record edit or inquiry', async () => {
+  const f = setup('Later', undefined, { ContinueAdd: 'T', FunctionAfterInsert: 'Later_Start' });
+  let state = await f.start(f.form.id, { ID: 'A', INSTANCE_MODE: 'EDIT' });
+  expect(record(state).mode).toBe('EDIT');
+  await f.store.cancelExecution(f.id, state.id, 'owner');
+  state = await f.start(f.form.id, { ID: 'A' });
+  expect(record(state).mode).toBe('DISPLAY');
+  state = await f.reply(state, 'copy');
+  expect(record(state).message).toContain('連続追加・登録後機能');
+  expect(record(state).mode).toBe('DISPLAY');
+  await f.store.cancelExecution(f.id, state.id, 'owner');
+  const add = await f.start(f.form.id, { INSTANCE_MODE: 'ADD' });
+  expect(add.status).toBe('failed');
+  expect(add.error).toContain('連続追加・登録後機能');
 });

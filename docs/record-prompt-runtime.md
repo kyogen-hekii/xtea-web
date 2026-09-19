@@ -31,3 +31,15 @@
 ## 残件
 
 単票ルール内の非同期callFunction/InputDialog/明示commit・rollback、候補画面自身からの多段プロンプト、InputDialogのプロンプト、XF100以外へのPROMPT_CALL、六型の画面スタック、全予約引数・イベント・初期化、PROMPT_LISTと複数行返却は未完了。通常一覧と一括編集の既存PromptButtonはまだ別経路であり、今回の単票統合を全プロンプト統合とは数えない。G02全条件の合格ではない。
+
+## 原本コピーの単票監査
+
+[verify-record-frames.ts](../tools/verify-record-frames.ts)は、新規一時プロジェクトへ原本定義と業務JSONを取り込み、XF200全件について元表の先頭行をEDITで開く。空表の場合はADDを使い、開けた画面を取り消す。対象行の選び方は機能の業務シナリオを再現したものではなく、保存・全引数・全ルール・原版GUIとの一致も本監査には含めない。
+
+初回は32件が起動/取消、15件が停止した。ContinueAdd/FunctionAfterInsertを持つという理由だけでEDITまで止める判定が11件を妨げていたため、原版でこの属性を使う追加処理だけに検査を限定した。最終的に47件中43件が起動/取消、4件が停止。AF013はJavaImporter未対応、ZF083/LF011/LF021は空表からのADDで連続追加/登録後機能が未対応。未対応を削除して成功扱いしていない。
+
+全ケースの前後で業務表（採番制御表を含む）・監査履歴・更新版の値を照合する。[結果JSON](record-frame-verification.json)に停止理由と変更検出を残す。元の定義/業務JSONはハッシュ不変。実際に起動中のユーザープロジェクトはこの監査では開かない。
+
+```sh
+node --import tsx tools/verify-record-frames.ts runtime.xeaf data.json report.json
+```

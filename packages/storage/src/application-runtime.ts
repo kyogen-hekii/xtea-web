@@ -388,8 +388,6 @@ export class RecordInvocation {
     const requested = parameters.INSTANCE_MODE;
     for (const option of ['DISABLED_BUTTON_LIST', 'DISABLED_TAB_LIST', 'FOCUS_TAB', 'RETURN_TO'])
       if (parameters[option] != null) fail('この単票呼出で未対応の予約引数です: ' + option);
-    if (fn.attributes.ContinueAdd === 'T' || fn.attributes.FunctionAfterInsert)
-      fail('この単票呼出の連続追加・登録後機能は未対応です。');
     if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
       fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
     if (requested && requested !== 'ADD' && !completeKey) fail('単票を開くキーが不足しています。');
@@ -397,6 +395,13 @@ export class RecordInvocation {
       fail('キー付きADDによる原版の読出・複写はこの経路では未対応です。照会から複写してください。');
     this.mode =
       requested === 'ADD' || !completeKey ? 'ADD' : requested === 'EDIT' ? 'EDIT' : 'DISPLAY';
+    if (this.mode === 'ADD') this.assertCreationSupported();
+  }
+
+  private assertCreationSupported() {
+    const { fn } = this.ctx;
+    if (fn.attributes.ContinueAdd === 'T' || fn.attributes.FunctionAfterInsert)
+      fail('この単票呼出の連続追加・登録後機能は未対応です。');
   }
 
   open() {
@@ -635,6 +640,7 @@ export class RecordInvocation {
 
   transition(action: 'edit' | 'copy') {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    if (action === 'copy') this.assertCreationSupported();
     const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'copy') {
