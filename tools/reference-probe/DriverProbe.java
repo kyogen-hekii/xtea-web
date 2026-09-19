@@ -103,11 +103,13 @@ public final class DriverProbe {
         statement.execute("CREATE TABLE PROBE_NUMBERS (IDNUMBER VARCHAR(16) PRIMARY KEY, NRCURRENT INT, NRNUMDIGIT INT, TXPREFIX VARCHAR(8), FGWITHCD CHAR(1), UPDCOUNTER INT)");
         statement.execute("INSERT INTO PROBE_NUMBERS VALUES ('PLAIN',9,1,'P','F',0),('CHECK',0,3,'C','T',0)");
         statement.execute("CREATE TABLE PROBE_PENDING (ID INT PRIMARY KEY)");
+        statement.execute("CREATE TABLE PROBE_AUTO (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60), UPDCOUNTER INT DEFAULT 0)");
         for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE"))
           statement.execute("CREATE TABLE " + name + " (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60)" +
             (name.equals("PROBE_NONE") ? "" : "," + (name.equals("PROBE_ROWS") ? "UPDCOUNTER" : "VERSION") + " INT DEFAULT 0") + ")");
       }
-      String xml = "<System><Table ID='PROBE_NUMBERS'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE") + "</System>";
+      String xml = "<System><Table ID='PROBE_NUMBERS'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE")
+        + table("PROBE_AUTO", "").replace("ID='ID' Name='ID'", "ID='ID' Name='ID' TypeOptions='AUTO_NUMBER(PLAIN)'") + "</System>";
       DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
       factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
       Document document = factory.newDocumentBuilder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
@@ -152,6 +154,32 @@ public final class DriverProbe {
       manual.rollback();
       numbers.add(map("case", "reset-beyond-width", "value", session.getNextNumber("PLAIN"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
       output.put("numbering", numbers);
+      List<Object> numberEdges = new ArrayList<Object>();
+      for (Object[] edge : new Object[][] {
+        {"WIDTH0",9,0,"W","F",0}, {"NEGATIVE",-9,3,"N","F",0},
+        {"MAXIMUM",2147483647,10,"X","F",0}, {"WRAP3",999,3,"R","F",0},
+        {"NEGATIVECD",-1,2,"C","T",0}, {"COUNTERMAX",5,3,"U","F",2147483647}
+      }) {
+        try (java.sql.PreparedStatement statement = auto.prepareStatement("INSERT INTO PROBE_NUMBERS VALUES (?,?,?,?,?,?)")) {
+          for (int i=0; i<edge.length; i++) statement.setObject(i+1, edge[i]);
+          statement.executeUpdate();
+        }
+        String id = String.valueOf(edge[0]);
+        List<Map<String,Object>> before = rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='" + id + "'");
+        String first = session.getNextNumber(id), second = session.getNextNumber(id);
+        numberEdges.add(map("id", id, "before", before, "values", Arrays.asList(first, second), "after", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='" + id + "'")));
+      }
+      output.put("numberEdges", numberEdges);
+      XFTableEvaluator automatic = new XFTableEvaluator(instance, "PROBE_AUTO");
+      automatic.setValueOf("PROBE_AUTO_QUANTITY", 3); automatic.setValueOf("PROBE_AUTO_LABEL", "auto");
+      Map<String,Object> autoNumber = map("before", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'"));
+      trace.clear(); int checked = automatic.insert(true);
+      autoNumber.put("check", map("count", checked, "trace", new ArrayList<String>(trace), "rows", rows(manual, "SELECT * FROM PROBE_AUTO"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      trace.clear(); int created = automatic.insert(false);
+      autoNumber.put("create", map("count", created, "trace", new ArrayList<String>(trace), "value", automatic.getValueOf("PROBE_AUTO_ID"), "rows", rows(manual, "SELECT * FROM PROBE_AUTO"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      manual.rollback();
+      autoNumber.put("rollback", map("rows", rows(auto, "SELECT * FROM PROBE_AUTO"), "controlRows", rows(auto, "SELECT * FROM PROBE_NUMBERS WHERE IDNUMBER='PLAIN'")));
+      output.put("autoNumber", autoNumber);
       List<Object> evaluations = new ArrayList<Object>();
       for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE")) {
         XFTableEvaluator evaluator = new XFTableEvaluator(instance, name);

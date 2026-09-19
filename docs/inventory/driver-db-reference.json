@@ -6,7 +6,7 @@
     "architecture": "x64",
     "java": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"\n"
   },
-  "probeSha256": "c25af8e12f86a6f415e83a715daa7175e0cd68684725b21024fc9ff95f8bdf08",
+  "probeSha256": "671d631761ea7df29359ea64a9fefd0a0a21d051df2f8dbbaec60760fa866ba2",
   "jarHashes": {
     "activation.jar": "31c68a8743f42ac43b439a382e9b4c9116ba392dbb2d30bdebfb3529c23c753a",
     "commons-codec-1.4.jar": "6aa4234c74f3a1035751a25822545867c8c3727125a642b6e049665d1863631b",
@@ -168,6 +168,240 @@
         ]
       }
     ],
+    "numberEdges": [
+      {
+        "id": "WIDTH0",
+        "before": [
+          {
+            "IDNUMBER": "WIDTH0",
+            "NRCURRENT": 9,
+            "NRNUMDIGIT": 0,
+            "TXPREFIX": "W",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "W9",
+          "W10"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "WIDTH0",
+            "NRCURRENT": 11,
+            "NRNUMDIGIT": 0,
+            "TXPREFIX": "W",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "NEGATIVE",
+        "before": [
+          {
+            "IDNUMBER": "NEGATIVE",
+            "NRCURRENT": -9,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "N",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "N-009",
+          "N-008"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "NEGATIVE",
+            "NRCURRENT": -7,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "N",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "MAXIMUM",
+        "before": [
+          {
+            "IDNUMBER": "MAXIMUM",
+            "NRCURRENT": 2147483647,
+            "NRNUMDIGIT": 10,
+            "TXPREFIX": "X",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "X2147483647",
+          "X-2147483648"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "MAXIMUM",
+            "NRCURRENT": -2147483647,
+            "NRNUMDIGIT": 10,
+            "TXPREFIX": "X",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "WRAP3",
+        "before": [
+          {
+            "IDNUMBER": "WRAP3",
+            "NRCURRENT": 999,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "R",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "R999",
+          "R001"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "WRAP3",
+            "NRCURRENT": 2,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "R",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "NEGATIVECD",
+        "before": [
+          {
+            "IDNUMBER": "NEGATIVECD",
+            "NRCURRENT": -1,
+            "NRNUMDIGIT": 2,
+            "TXPREFIX": "C",
+            "FGWITHCD": "T",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "",
+          ""
+        ],
+        "after": [
+          {
+            "IDNUMBER": "NEGATIVECD",
+            "NRCURRENT": -1,
+            "NRNUMDIGIT": 2,
+            "TXPREFIX": "C",
+            "FGWITHCD": "T",
+            "UPDCOUNTER": 0
+          }
+        ]
+      },
+      {
+        "id": "COUNTERMAX",
+        "before": [
+          {
+            "IDNUMBER": "COUNTERMAX",
+            "NRCURRENT": 5,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "U",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2147483647
+          }
+        ],
+        "values": [
+          "U005",
+          "U006"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "COUNTERMAX",
+            "NRCURRENT": 7,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "U",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": -2147483647
+          }
+        ]
+      }
+    ],
+    "autoNumber": {
+      "before": [
+        {
+          "IDNUMBER": "PLAIN",
+          "NRCURRENT": 28,
+          "NRNUMDIGIT": 1,
+          "TXPREFIX": "P",
+          "FGWITHCD": "F",
+          "UPDCOUNTER": 4
+        }
+      ],
+      "check": {
+        "count": 0,
+        "trace": [
+          "BC/BR()",
+          "BC/AR()"
+        ],
+        "rows": [],
+        "controlRows": [
+          {
+            "IDNUMBER": "PLAIN",
+            "NRCURRENT": 28,
+            "NRNUMDIGIT": 1,
+            "TXPREFIX": "P",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 4
+          }
+        ]
+      },
+      "create": {
+        "count": 1,
+        "trace": [
+          "BC/BR()",
+          "BC/AR()",
+          "AC/"
+        ],
+        "value": "P28",
+        "rows": [
+          {
+            "ID": "P28     ",
+            "QUANTITY": 3,
+            "LABEL": "auto",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "controlRows": [
+          {
+            "IDNUMBER": "PLAIN",
+            "NRCURRENT": 29,
+            "NRNUMDIGIT": 1,
+            "TXPREFIX": "P",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 5
+          }
+        ]
+      },
+      "rollback": {
+        "rows": [],
+        "controlRows": [
+          {
+            "IDNUMBER": "PLAIN",
+            "NRCURRENT": 29,
+            "NRNUMDIGIT": 1,
+            "TXPREFIX": "P",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 5
+          }
+        ]
+      }
+    },
     "evaluator": [
       {
         "table": "PROBE_ROWS",
@@ -534,6 +768,240 @@
         ]
       }
     ],
+    "numberEdges": [
+      {
+        "id": "WIDTH0",
+        "before": [
+          {
+            "IDNUMBER": "WIDTH0",
+            "NRCURRENT": 9,
+            "NRNUMDIGIT": 0,
+            "TXPREFIX": "W",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "W9",
+          "W10"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "WIDTH0",
+            "NRCURRENT": 11,
+            "NRNUMDIGIT": 0,
+            "TXPREFIX": "W",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "NEGATIVE",
+        "before": [
+          {
+            "IDNUMBER": "NEGATIVE",
+            "NRCURRENT": -9,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "N",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "N-009",
+          "N-008"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "NEGATIVE",
+            "NRCURRENT": -7,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "N",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "MAXIMUM",
+        "before": [
+          {
+            "IDNUMBER": "MAXIMUM",
+            "NRCURRENT": 2147483647,
+            "NRNUMDIGIT": 10,
+            "TXPREFIX": "X",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "X2147483647",
+          "X-2147483648"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "MAXIMUM",
+            "NRCURRENT": -2147483647,
+            "NRNUMDIGIT": 10,
+            "TXPREFIX": "X",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "WRAP3",
+        "before": [
+          {
+            "IDNUMBER": "WRAP3",
+            "NRCURRENT": 999,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "R",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "R999",
+          "R001"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "WRAP3",
+            "NRCURRENT": 2,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "R",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2
+          }
+        ]
+      },
+      {
+        "id": "NEGATIVECD",
+        "before": [
+          {
+            "IDNUMBER": "NEGATIVECD",
+            "NRCURRENT": -1,
+            "NRNUMDIGIT": 2,
+            "TXPREFIX": "C",
+            "FGWITHCD": "T",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "values": [
+          "",
+          ""
+        ],
+        "after": [
+          {
+            "IDNUMBER": "NEGATIVECD",
+            "NRCURRENT": -1,
+            "NRNUMDIGIT": 2,
+            "TXPREFIX": "C",
+            "FGWITHCD": "T",
+            "UPDCOUNTER": 0
+          }
+        ]
+      },
+      {
+        "id": "COUNTERMAX",
+        "before": [
+          {
+            "IDNUMBER": "COUNTERMAX",
+            "NRCURRENT": 5,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "U",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 2147483647
+          }
+        ],
+        "values": [
+          "U005",
+          "U006"
+        ],
+        "after": [
+          {
+            "IDNUMBER": "COUNTERMAX",
+            "NRCURRENT": 7,
+            "NRNUMDIGIT": 3,
+            "TXPREFIX": "U",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": -2147483647
+          }
+        ]
+      }
+    ],
+    "autoNumber": {
+      "before": [
+        {
+          "IDNUMBER": "PLAIN",
+          "NRCURRENT": 28,
+          "NRNUMDIGIT": 1,
+          "TXPREFIX": "P",
+          "FGWITHCD": "F",
+          "UPDCOUNTER": 4
+        }
+      ],
+      "check": {
+        "count": 0,
+        "trace": [
+          "BC/BR()",
+          "BC/AR()"
+        ],
+        "rows": [],
+        "controlRows": [
+          {
+            "IDNUMBER": "PLAIN",
+            "NRCURRENT": 28,
+            "NRNUMDIGIT": 1,
+            "TXPREFIX": "P",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 4
+          }
+        ]
+      },
+      "create": {
+        "count": 1,
+        "trace": [
+          "BC/BR()",
+          "BC/AR()",
+          "AC/"
+        ],
+        "value": "P28",
+        "rows": [
+          {
+            "ID": "P28     ",
+            "QUANTITY": 3,
+            "LABEL": "auto",
+            "UPDCOUNTER": 0
+          }
+        ],
+        "controlRows": [
+          {
+            "IDNUMBER": "PLAIN",
+            "NRCURRENT": 29,
+            "NRNUMDIGIT": 1,
+            "TXPREFIX": "P",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 5
+          }
+        ]
+      },
+      "rollback": {
+        "rows": [],
+        "controlRows": [
+          {
+            "IDNUMBER": "PLAIN",
+            "NRCURRENT": 29,
+            "NRNUMDIGIT": 1,
+            "TXPREFIX": "P",
+            "FGWITHCD": "F",
+            "UPDCOUNTER": 5
+          }
+        ]
+      }
+    },
     "evaluator": [
       {
         "table": "PROBE_ROWS",
