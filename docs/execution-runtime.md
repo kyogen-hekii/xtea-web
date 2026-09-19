@@ -22,7 +22,9 @@ parmMap / returnMapはget・put・putAll・remove・clear・containsKey・size�
 
 ## 対応と残件
 
-OptionDialogの選択番号/取消、InputDialogのALPHA・KANJI・TEXTAREA・ZEROFILL・NUMERIC・DATE・LISTBOX・CHECKBOX、初期値・非表示・編集不可・桁/小数・リスト値・説明を扱う。入力値はサーバーでも検査する。数値入力の整数は32bit、少数は原版のFloatに合わせて取得する。レイアウトの幅・高さ指定はWebの可変幅レイアウトへ置換している。
+OptionDialogの選択番号/取消、InputDialogのALPHA・KANJI・TEXTAREA・ZEROFILL・NUMERIC・DATE・LISTBOX・CHECKBOX、初期値・非表示・編集不可・桁/小数・リスト値・説明を扱う。入力値はサーバーでも検査する。数値入力の整数は32bit、小数は原版のFloatに合わせて取得する。レイアウトの幅・高さ指定はWebの可変幅レイアウトへ置換している。
+
+EditorでXF000に追加するスクリプトはexecuteイベントを初期値にする。Driverのメニューで処理を選び「処理を開始」を押すと起動する。選択肢と入力欄はWebダイアログに表示し、入力エラー時は編集値を保持する。
 
 タイマー/コンソール、全画面型への連続呼出、InputDialog内のプロンプト/ファイル選択、CheckListDialog、TableEvaluator、生SQL、全Java API、全イベント間のvariant寿命は残件。入力ダイアログの全細部も原版比較は未完了。未対応の呼出はエラーにする。
 
@@ -32,4 +34,4 @@ OptionDialogの選択番号/取消、InputDialogのALPHA・KANJI・TEXTAREA・ZE
 
 `application-execution.test.ts`は、異なるIDの定義、入れ子、変数と引数、再送、入力検査、他クライアントの拒否、取消・履歴のロールバック、commit後の失敗、再帰上限、定義版競合を検証する。検証用の一時プロジェクトを使う。
 
-テーブル更新の6テストと既存セッションの7テストも継続して成功。画面の検証結果は実装状況に追記する。
+テーブル更新の6テストと既存セッションの7テストも継続して成功。Edgeの`tests/e2e/execution.spec.ts`の2件で、入れ子呼出、入力エラー時の値保持、再読み込みからの復帰、一度だけの確定、取消時の行と属性の復元を確認。1440pxと390pxのダイアログを目視した。

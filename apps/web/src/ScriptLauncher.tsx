@@ -1,0 +1,254 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ExecutionState, ModelFunction, RecordValues, ScriptParameters } from '@xtea/model';
+import { Modal, Notice } from './components';
+import { errorMessage } from './api';
+
+export function ScriptLauncher({
+  id,
+  fn,
+  definitionRevision,
+  parameters = {},
+  initialState,
+}: {
+  id: string;
+  fn: ModelFunction;
+  definitionRevision: number;
+  parameters?: RecordValues;
+  initialState?: ExecutionState;
+}) {
+  const [state, setState] = useState<ExecutionState | undefined>(initialState);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [values, setValues] = useState<ScriptParameters>({});
+  const mounted = useRef(false);
+  const current = useRef<ExecutionState | undefined>(initialState);
+  const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
+  async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error ?? '処理を実行できませんでした。');
+    return data;
+  }
+  function receive(next: ExecutionState) {
+    current.current = next;
+    if (!mounted.current) {
+      if (['waiting', 'running'].includes(next.status))
+        void fetch(base + '/runs/' + next.id, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          keepalive: true,
+        }).catch(() => undefined);
+      return;
+    }
+    setState(next);
+    setValues(
+      Object.fromEntries(
+        next.pending?.dialog.fields.map((field) => [field.key, field.value]) ?? [],
+      ),
+    );
+  }
+  useEffect(() => {
+    mounted.current = true;
+    // A browser reload can recover the suspended run via the authenticated session.
+    if (initialState)
+      void request('/runs/' + initialState.id, 'GET')
+        .then(receive)
+        .catch((error) => {
+          if (mounted.current) setError(errorMessage(error));
+        });
+    return () => {
+      mounted.current = false;
+      const run = current.current;
+      // React StrictMode immediately mounts again; only a real departure cancels the run.
+      setTimeout(() => {
+        if (!mounted.current && run && ['waiting', 'running'].includes(run.status))
+          void fetch(base + '/runs/' + run.id, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+            keepalive: true,
+          }).catch(() => undefined);
+      }, 0);
+    };
+    // One mounted launcher owns this run. Switching functions ends it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, fn.id]);
+  async function act(path: string, method: string, body: unknown) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      receive(await request(path, method, body));
+    } catch (error) {
+      if (mounted.current) setError(errorMessage(error));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+  const pending = state?.pending;
+  const running = state && ['running', 'waiting'].includes(state.status);
+  const reply = (cancel: boolean, choice?: number) => {
+    if (state && pending)
+      void act('/runs/' + state.id + '/reply', 'POST', {
+        stepId: pending.stepId,
+        cancel,
+        choice,
+        values,
+      });
+  };
+  return (
+    <div className="function-runtime script-launcher">
+      <div className="section-heading">
+        <div>
+          <h2>{fn.name}</h2>
+          <p className="muted">
+            {fn.description || '処理を開始し、表示される案内に沿って入力してください。'}
+          </p>
+        </div>
+      </div>
+      {error && <Notice>{error}</Notice>}
+      {state?.error && <Notice>{state.error}</Notice>}
+      {!!state?.commits && <p className="muted">{state.commits}回の変更確定が完了しています。</p>}
+      {state?.status === 'completed' && (
+        <p className="success-notice" role="status">
+          {String(state.result?.RETURN_MESSAGE || '処理が完了しました。')}
+        </p>
+      )}
+      {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}
+      {!!state?.logs.length && (
+        <div className="execution-log" role="log">
+          {state.logs.map((line, index) => (
+            <p key={index}>{line}</p>
+          ))}
+        </div>
+      )}
+      {!running && (
+        <button
+          className="button primary"
+          disabled={busy}
+          onClick={() =>
+            void act('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
+              requestId: crypto.randomUUID(),
+              definitionRevision,
+              parameters,
+            })
+          }
+        >
+          {busy ? '実行しています…' : '処理を開始'}
+        </button>
+      )}
+      {running && (
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() => void act('/runs/' + state.id, 'DELETE', {})}
+        >
+          処理を中止
+        </button>
+      )}
+      {pending && (
+        <Modal
+          title={pending.dialog.title}
+          onClose={() => {
+            if (!busy) reply(true);
+          }}
+        >
+          <div className="script-dialog">
+            {pending.dialog.message && <p>{pending.dialog.message}</p>}
+            {error && <Notice>{error}</Notice>}
+            {pending.dialog.kind === 'option' ? (
+              <div className="dialog-options">
+                {pending.dialog.options.map((option, index) => (
+                  <button
+                    key={index}
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => reply(false, index)}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  reply(false);
+                }}
+              >
+                {pending.dialog.fields
+                  .filter((field) => field.area !== -1)
+                  .map((field) => {
+                    const value = values[field.key] ?? field.value;
+                    const change = (value: unknown) =>
+                      setValues((previous) => ({ ...previous, [field.key]: value }));
+                    const props = {
+                      disabled: busy || !field.editable,
+                      'aria-label': field.caption,
+                    };
+                    return (
+                      <label key={field.key}>
+                        {field.caption}
+                        {field.type === 'CHECKBOX' ? (
+                          <input
+                            {...props}
+                            type="checkbox"
+                            checked={value === true}
+                            onChange={(event) => change(event.target.checked)}
+                          />
+                        ) : field.type === 'LISTBOX' ? (
+                          <select
+                            {...props}
+                            value={field.items.findIndex(
+                              (item) => JSON.stringify(item.value) === JSON.stringify(value),
+                            )}
+                            onChange={(event) =>
+                              change(field.items[Number(event.target.value)]?.value)
+                            }
+                          >
+                            {field.items.map((item, index) => (
+                              <option key={index} value={index}>
+                                {item.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : field.type === 'TEXTAREA' ? (
+                          <textarea
+                            {...props}
+                            value={String(value ?? '')}
+                            maxLength={field.size || undefined}
+                            onChange={(event) => change(event.target.value)}
+                          />
+                        ) : (
+                          <input
+                            {...props}
+                            type={field.type === 'DATE' ? 'date' : 'text'}
+                            inputMode={field.type === 'NUMERIC' ? 'decimal' : undefined}
+                            value={String(value ?? '')}
+                            maxLength={field.size || undefined}
+                            onChange={(event) => change(event.target.value)}
+                          />
+                        )}
+                        {field.comment && <small className="muted">{field.comment}</small>}
+                      </label>
+                    );
+                  })}
+                <button className="button primary" disabled={busy} type="submit">
+                  {busy ? '処理しています…' : '確定'}
+                </button>
+              </form>
+            )}
+            <button className="button subtle" disabled={busy} onClick={() => reply(true)}>
+              キャンセル
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

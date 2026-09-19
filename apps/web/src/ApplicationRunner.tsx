@@ -10,12 +10,14 @@ import {
   type ModelTable,
   type ModelReference,
   type RecordValues,
+  type ExecutionState,
 } from '@xtea/model';
 import { api, ApiError, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
 import { HeaderDetailRunner } from './HeaderDetailRunner';
 import { MetadataFilters } from './MetadataFilters';
 import { PromptButton } from './FunctionPrompt';
+import { ScriptLauncher } from './ScriptLauncher';
 
 export function ApplicationRunner({
   id,
@@ -28,6 +30,7 @@ export function ApplicationRunner({
     document: ModelDocument;
     revision: number;
     session: { id: string; startedAt: string };
+    execution?: ExecutionState;
   }>();
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [ended, setEnded] = useState(false);
@@ -61,7 +64,7 @@ export function ApplicationRunner({
       .then((result) => {
         if (live) {
           setActive(result);
-          setFunctionId(result.document.functions[0]?.id ?? '');
+          setFunctionId(result.execution?.functionId ?? result.document.functions[0]?.id ?? '');
         }
       })
       .catch((error) => {
@@ -175,7 +178,16 @@ export function ApplicationRunner({
                 ← 前の画面に戻る
               </button>
             )}
-            {['XF300', 'XF310'].includes(fn.type) ? (
+            {fn.type === 'XF000' ? (
+              <ScriptLauncher
+                key={fn.id}
+                id={id}
+                fn={fn}
+                definitionRevision={active.revision}
+                parameters={parameters}
+                initialState={active.execution?.functionId === fn.id ? active.execution : undefined}
+              />
+            ) : ['XF300', 'XF310'].includes(fn.type) ? (
               <HeaderDetailRunner
                 key={fn.id + JSON.stringify(parameters)}
                 id={id}

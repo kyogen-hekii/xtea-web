@@ -773,3 +773,29 @@
 .function-prompt .pagination > span {
   margin-right: auto;
 }
+.script-dialog form,
+.script-dialog label,
+.dialog-options {
+  display: grid;
+  gap: 12px;
+}
+.script-dialog label {
+  margin-bottom: 12px;
+}
+.script-dialog {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.script-dialog input,
+.script-dialog select,
+.script-dialog textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+.execution-log {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

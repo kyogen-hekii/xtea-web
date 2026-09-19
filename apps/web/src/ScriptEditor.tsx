@@ -5,10 +5,12 @@ export function ScriptEditor({
   scripts,
   onChange,
   shared = false,
+  launcher = false,
 }: {
   scripts: ModelScript[];
   onChange: (scripts: ModelScript[]) => void;
   shared?: boolean;
+  launcher?: boolean;
 }) {
   function change(index: number, patch: Partial<ModelScript>) {
     onChange(scripts.map((script, i) => (i === index ? { ...script, ...patch } : script)));
@@ -79,8 +81,8 @@ export function ScriptEditor({
             {
               id: crypto.randomUUID(),
               name: '新しいルール',
-              event: shared ? 'ScriptFunctions' : 'BC;BU',
-              phase: shared ? '' : 'BR()',
+              event: shared ? 'ScriptFunctions' : launcher ? 'execute' : 'BC;BU',
+              phase: shared || launcher ? '' : 'BR()',
               text: '',
               attributes: {},
             },

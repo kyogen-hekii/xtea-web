@@ -283,6 +283,7 @@ export function DefinitionEditor({
             <h3>機能のルール</h3>
             <ScriptEditor
               scripts={fn.scripts}
+              launcher={fn.type === 'XF000'}
               onChange={(scripts) => replace({ ...fn, scripts })}
             />
             <details>
