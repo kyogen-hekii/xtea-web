@@ -15,6 +15,7 @@ import {
   executeQuerySchema,
   recordValuesSchema,
   recordWriteSchema,
+  detailQuerySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -148,6 +149,20 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       c.json(
         store.applicationRecord(c.req.param('id'), c.req.param('functionId'), c.req.valid('json')),
       ),
+    )
+    .post(
+      '/api/projects/:id/execute/:functionId/details/:detailId',
+      jsonBody(detailQuerySchema),
+      (c) =>
+        c.json(
+          store.applicationDetail(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.param('detailId'),
+            c.req.valid('json').key,
+            c.req.valid('json').query,
+          ),
+        ),
     )
     .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) =>
       c.json(

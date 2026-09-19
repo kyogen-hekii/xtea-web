@@ -3,10 +3,13 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
   sourceField,
+  detailKeyMapping,
   type AppRecord,
   type AppPage,
   type ModelDocument,
   type ModelTable,
+  type ModelFunction,
+  type ModelDetail,
   type RecordValues,
   type RecordWrite,
 } from '@xtea/model';
@@ -25,13 +28,13 @@ function context(db: DatabaseSync, functionId: string) {
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
   if (!table) fail('使用するテーブルが見つかりません。');
-  if (!['XF100', 'XF200'].includes(fn.type))
+  if (!['XF100', 'XF200', 'XF300', 'XF310'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
   if (fn.attributes.FixedWhere || table.attributes.ActiveWhere || table.attributes.RangeKey)
     fail('この機能の固定検索条件・範囲キーはまだ実行できません。');
   if (
     fn.fields
-      .concat(fn.columns, fn.filters)
+      .concat(fn.type === 'XF310' ? [] : fn.columns, fn.filters)
       .some((field) => !sourceField(active.document, table, field.source))
   )
     fail('この機能に存在しない項目が指定されています。設計を確認してください。');
@@ -174,14 +177,36 @@ function references(
   document: ModelDocument,
   table: ModelTable,
   values: RecordValues,
+  fn?: ModelFunction,
+  ambient: RecordValues = {},
 ): RecordValues {
-  const result: RecordValues = Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
-  );
+  const result: RecordValues = {
+    ...ambient,
+    ...Object.fromEntries(
+      Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
+    ),
+  };
+  const run = (phase: string) => {
+    if (!fn) return;
+    const input = Object.fromEntries(
+      table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
+    );
+    const output = evaluateRules(db, document, table, fn, input, 'AR', phase, undefined, result);
+    for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
+  };
+  for (const reference of table.references) {
+    const target = document.tables.find((item) => item.id === reference.target);
+    for (const field of target?.fields ?? [])
+      result[(reference.alias || reference.target) + '.' + field.id] = null;
+  }
+  run('BR()');
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
+    if (keys.length !== reference.fields.length || !keys.length)
+      fail('結合キーの対応を確認してください。');
+    run('BR(' + (reference.alias || reference.target) + ')');
     const params = reference.fields.map((id, index) => {
       const value = result[id.includes('.') ? id : table.id + '.' + id] ?? null;
       return value === null ? null : boundValue(target, keys[index]!, value);
@@ -199,7 +224,10 @@ function references(
       result[(reference.alias || reference.target) + '.' + field.id] = row
         ? wire(row[field.id], field.type === 'CHAR')
         : null;
+    if (row) run('AR(' + (reference.alias || reference.target) + ')');
   }
+  run('AR()');
+  run('');
   return result;
 }
 export function applicationList(
@@ -208,6 +236,27 @@ export function applicationList(
   query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
 ): AppPage {
   const { document, fn, table } = context(db, functionId);
+  return listRecords(
+    db,
+    document,
+    table,
+    fn,
+    query,
+    undefined,
+    undefined,
+    ['XF300', 'XF310'].includes(fn.type),
+  );
+}
+function listRecords(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
+  condition?: { sql: string; params: SQLInputValue[] },
+  ambient?: RecordValues,
+  preview = false,
+): AppPage {
   const fields = table.fields.filter((field) => !field.virtual);
   const searchFields = fn.filters.length
     ? fn.filters
@@ -220,14 +269,18 @@ export function applicationList(
   const search = query.search ?? '';
   if (search && fn.filters.length && !searchFields.length)
     fail('参照先を使った検索条件はまだ実行できません。');
-  const where =
+  const searchCondition =
     search && searchFields.length
-      ? ' WHERE ' +
-        searchFields
+      ? searchFields
           .map((field) => 'instr(lower(CAST(' + quote(field.id) + ' AS TEXT)), lower(?)) > 0')
           .join(' OR ')
       : '';
-  const params = search && searchFields.length ? searchFields.map(() => search) : [];
+  const parts = [condition?.sql, searchCondition].filter(Boolean);
+  const where = parts.length ? ' WHERE ' + parts.map((part) => '(' + part + ')').join(' AND ') : '';
+  const params: SQLInputValue[] = [
+    ...(condition?.params ?? []),
+    ...(search && searchFields.length ? searchFields.map(() => search) : []),
+  ];
   const sort = query.sort ? sourceField(document, table, query.sort) : undefined;
   if (query.sort && (!sort || sort.table.id !== table.id)) fail('並べ替え項目を確認してください。');
   const ordering = sort
@@ -257,12 +310,18 @@ export function applicationList(
   statement.setReadBigInts(true);
   const records = statement.all(...params, query.offset ?? 0).map((row) => {
     const item = record(db, document, table, row);
-    return { ...item, values: readValues(db, document, table, fn, item.values) };
+    return {
+      ...item,
+      values: preview
+        ? references(db, document, table, item.values)
+        : readValues(db, document, table, fn, item.values, ambient),
+    };
   });
   return { records, total, offset: query.offset ?? 0, limit: 50 };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
   const { document, table, fn } = context(db, functionId);
+  if (['XF300', 'XF310'].includes(fn.type)) return loadHeader(db, document, table, fn, key);
   const item = record(db, document, table, rawRecord(db, document, table, key));
   return { ...item, values: readValues(db, document, table, fn, item.values) };
 }
@@ -272,14 +331,117 @@ function readValues(
   table: ModelTable,
   fn: ReturnType<typeof context>['fn'],
   input: RecordValues,
+  ambient?: RecordValues,
 ) {
+  const phases = [
+    '',
+    'BR()',
+    'AR()',
+    ...table.references.flatMap((ref) => [
+      'BR(' + (ref.alias || ref.target) + ')',
+      'AR(' + (ref.alias || ref.target) + ')',
+    ]),
+  ];
   for (const script of [...table.scripts, ...fn.scripts])
-    if (script.event.split(';').includes('AR') && !['', 'BR()', 'AR()'].includes(script.phase))
+    if (script.event.split(';').includes('AR') && !phases.includes(script.phase))
       fail('読取ルールの実行段階は未対応です: ' + script.phase);
-  let values = evaluateRules(db, document, table, fn, input, 'AR', 'BR()');
-  values = evaluateRules(db, document, table, fn, values, 'AR', 'AR()');
-  values = evaluateRules(db, document, table, fn, values, 'AR', '');
-  return references(db, document, table, values);
+  return references(db, document, table, input, fn, ambient);
+}
+function loadHeader(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+) {
+  const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
+  if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
+    fail('見出しのキーを入力してください。');
+  const prepared = evaluateRules(db, document, table, fn, key, 'BR', '');
+  const statement = db.prepare(
+    'SELECT * FROM ' +
+      quote(physicalTable(db, document.id, table.id)) +
+      ' WHERE ' +
+      keys.map((field) => quote(field) + ' = ?').join(' AND ') +
+      ' LIMIT 2',
+  );
+  statement.setReadBigInts(true);
+  const rows = statement.all(
+    ...keys.map((field) => boundValue(table, field, prepared[field] ?? null)),
+  );
+  if (!rows.length) throw new StorageError('見出しレコードが見つかりません。', 404);
+  if (rows.length > 1) fail('見出しキーでレコードを一意に選択できません。');
+  const item = record(db, document, table, rows[0]!);
+  return { ...item, values: readValues(db, document, table, fn, item.values) };
+}
+function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
+  const active = context(db, functionId);
+  if (!['XF300', 'XF310'].includes(active.fn.type)) fail('見出し・明細機能ではありません。');
+  const detail = active.fn.details.find((item) => item.id === detailId);
+  const table = active.document.tables.find((item) => item.id === detail?.table);
+  if (!table || !detail) throw new StorageError('明細の定義が見つかりません。', 404);
+  if (detail.attributes.FixedWhere || table.attributes.ActiveWhere || table.attributes.RangeKey)
+    fail('明細の固定検索条件・範囲キーはまだ実行できません。');
+  if (
+    [...detail.columns, ...detail.filters].some(
+      (field) => !sourceField(active.document, table, field.source),
+    )
+  )
+    fail('明細の表示項目を確認してください。');
+  return { ...active, headerTable: active.table, table, detail };
+}
+function detailCondition(
+  headerTable: ModelTable,
+  table: ModelTable,
+  detail: ModelDetail,
+  values: RecordValues,
+) {
+  const mapping = detailKeyMapping(headerTable, table, detail);
+  if (
+    !mapping.length ||
+    mapping.some((pair) => !pair.detail || values[headerTable.id + '.' + pair.header] == null)
+  )
+    fail('見出しと明細のキー対応を確認してください。');
+  return {
+    sql: mapping.map((pair) => quote(pair.detail) + ' = ?').join(' AND '),
+    params: mapping.map((pair) =>
+      boundValue(table, pair.detail, values[headerTable.id + '.' + pair.header]!),
+    ),
+  };
+}
+function detailFunction(fn: ModelFunction, detail: ModelDetail): ModelFunction {
+  return {
+    ...fn,
+    table: detail.table,
+    columns: detail.columns,
+    fields: detail.columns,
+    filters: detail.filters,
+    scripts: detail.scripts,
+    attributes: detail.attributes,
+  };
+}
+export function applicationDetail(
+  db: DatabaseSync,
+  functionId: string,
+  detailId: string,
+  key: RecordValues,
+  query: Parameters<typeof applicationList>[2],
+) {
+  return transaction(db, () => {
+    const { document, fn, headerTable, table, detail } = detailContext(db, functionId, detailId);
+    const header = loadHeader(db, document, headerTable, fn, key);
+    const scoped = detailFunction(fn, detail);
+    evaluateRules(db, document, table, scoped, {}, 'BR', '', undefined, { ...header.values });
+    return listRecords(
+      db,
+      document,
+      table,
+      scoped,
+      query,
+      detailCondition(headerTable, table, detail, header.values),
+      header.values,
+    );
+  });
 }
 function validateReferences(
   db: DatabaseSync,

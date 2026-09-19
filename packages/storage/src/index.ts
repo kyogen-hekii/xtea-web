@@ -33,10 +33,12 @@ import {
   applyApplication,
   planApplication,
   activeApplication,
+  migrateDetailDefinitions,
 } from './application-store';
 import {
   applicationList,
   applicationRecord,
+  applicationDetail,
   writeApplicationRecord,
   referenceOptions,
 } from './application-runtime';
@@ -249,6 +251,7 @@ export class ProjectStore {
     if (project.template !== 'legacy')
       initial = applicationFromV1(db, this.definition(id), project);
     try {
+      migrateDetailDefinitions(db, initial, this.directory(id));
       return action(db, initial);
     } finally {
       db.close();
@@ -293,6 +296,17 @@ export class ProjectStore {
   }
   applicationRecord(id: string, functionId: string, key: RecordValues) {
     return this.withApplication(id, (db) => applicationRecord(db, functionId, key));
+  }
+  applicationDetail(
+    id: string,
+    functionId: string,
+    detailId: string,
+    key: RecordValues,
+    query: Parameters<typeof applicationList>[2],
+  ) {
+    return this.withApplication(id, (db) =>
+      applicationDetail(db, functionId, detailId, key, query),
+    );
   }
   writeApplicationRecord(
     id: string,

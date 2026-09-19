@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { newFunction, type ModelDocument, type ModelFunction, type ScreenField } from '@xtea/model';
+import {
+  newFunction,
+  newDetail,
+  primaryKey,
+  type ModelDocument,
+  type ModelFunction,
+  type ScreenField,
+} from '@xtea/model';
 import { Icon } from './components';
 import { ScriptEditor } from './ScriptEditor';
 
@@ -59,6 +66,9 @@ export function DefinitionEditor({
           <Icon name="plus" />
           入力画面を作る
         </button>
+        <button className="button secondary" onClick={() => add('XF300')} disabled={!tableId}>
+          見出し・明細を作る
+        </button>
       </div>
       <div className="editor-panels">
         <aside className="function-browser">
@@ -115,13 +125,15 @@ export function DefinitionEditor({
               <code>{fn.id}</code> /{' '}
               {document.tables.find((table) => table.id === fn.table)?.name ?? fn.table}
             </p>
-            <FieldList
-              title="一覧の表示項目"
-              document={document}
-              fn={fn}
-              fields={fn.columns}
-              onChange={(columns) => replace({ ...fn, columns })}
-            />
+            {!['XF300', 'XF310'].includes(fn.type) && (
+              <FieldList
+                title="一覧の表示項目"
+                document={document}
+                fn={fn}
+                fields={fn.columns}
+                onChange={(columns) => replace({ ...fn, columns })}
+              />
+            )}
             <FieldList
               title="入力・詳細の項目"
               document={document}
@@ -137,6 +149,33 @@ export function DefinitionEditor({
               onChange={(filters) => replace({ ...fn, filters })}
               search
             />
+            {['XF300', 'XF310'].includes(fn.type) && (
+              <DetailEditor document={document} fn={fn} onChange={replace} />
+            )}
+            {fn.type === 'XF100' && (
+              <label>
+                一覧から開く機能
+                <select
+                  aria-label="一覧から開く機能"
+                  value={fn.attributes.DetailFunction ?? ''}
+                  onChange={(event) =>
+                    replace({
+                      ...fn,
+                      attributes: { ...fn.attributes, DetailFunction: event.target.value },
+                    })
+                  }
+                >
+                  <option value="">指定なし</option>
+                  {document.functions
+                    .filter((item) => item.id !== fn.id)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.id})
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <h3>操作と呼び出し</h3>
             {fn.buttons.map((button, index) => (
               <div className="two-inputs" key={index}>
@@ -256,6 +295,221 @@ export function DefinitionEditor({
         )}
       </div>
     </section>
+  );
+}
+function DetailEditor({
+  document,
+  fn,
+  onChange,
+}: {
+  document: ModelDocument;
+  fn: ModelFunction;
+  onChange: (fn: ModelFunction) => void;
+}) {
+  const header = document.tables.find((table) => table.id === fn.table);
+  if (!header) return null;
+  const list = (text: string) =>
+    text
+      .split(/[;,]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  return (
+    <div className="detail-editor">
+      <h3>見出しと明細の設定</h3>
+      <label>
+        見出しを検索するキー（; 区切り）
+        <input
+          aria-label="見出しの検索キー"
+          placeholder={primaryKey(header).join(';')}
+          value={fn.headerKeys.join(';')}
+          onChange={(event) => onChange({ ...fn, headerKeys: list(event.target.value) })}
+        />
+      </label>
+      <label>
+        見出しの編集機能
+        <select
+          aria-label="見出しの編集機能"
+          value={fn.attributes.HeaderFunction ?? ''}
+          onChange={(event) =>
+            onChange({
+              ...fn,
+              attributes: { ...fn.attributes, HeaderFunction: event.target.value },
+            })
+          }
+        >
+          <option value="">指定なし</option>
+          {document.functions
+            .filter((item) => item.id !== fn.id)
+            .map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} ({item.id})
+              </option>
+            ))}
+        </select>
+      </label>
+      {fn.details.map((detail, index) => {
+        const table = document.tables.find((table) => table.id === detail.table);
+        const change = (next: typeof detail) =>
+          onChange({ ...fn, details: fn.details.map((item, i) => (i === index ? next : item)) });
+        return (
+          <section
+            className="detail-editor-panel"
+            key={detail.id}
+            aria-label={'明細定義 ' + (index + 1)}
+          >
+            <div className="two-inputs">
+              <label>
+                明細名
+                <input
+                  aria-label="明細名"
+                  value={detail.name}
+                  onChange={(event) => change({ ...detail, name: event.target.value })}
+                />
+              </label>
+              <label>
+                明細テーブル
+                <select
+                  value={detail.table}
+                  onChange={(event) => {
+                    const target = document.tables.find((table) => table.id === event.target.value);
+                    if (target) change(newDetail(detail.id, header, target));
+                  }}
+                >
+                  {document.tables.map((table) => (
+                    <option key={table.id} value={table.id}>
+                      {table.name} ({table.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="muted">
+              見出しの項目と、明細キーの先頭の項目を同じ順番で対応させます。省略時は主キーを使います。
+            </p>
+            <div className="two-inputs">
+              <label>
+                対応元の見出し項目
+                <input
+                  aria-label="対応元の見出し項目"
+                  placeholder={primaryKey(header).join(';')}
+                  value={detail.headerFields.join(';')}
+                  onChange={(event) =>
+                    change({ ...detail, headerFields: list(event.target.value) })
+                  }
+                />
+              </label>
+              <label>
+                対応先を先頭に並べた明細キー
+                <input
+                  aria-label="明細キー"
+                  placeholder={table ? primaryKey(table).join(';') : ''}
+                  value={detail.keyFields.join(';')}
+                  onChange={(event) => change({ ...detail, keyFields: list(event.target.value) })}
+                />
+              </label>
+            </div>
+            <label>
+              明細から開く機能
+              <select
+                value={detail.attributes.DetailFunction ?? ''}
+                onChange={(event) =>
+                  change({
+                    ...detail,
+                    attributes: { ...detail.attributes, DetailFunction: event.target.value },
+                  })
+                }
+              >
+                <option value="">指定なし</option>
+                {document.functions
+                  .filter((item) => item.id !== fn.id)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.id})
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              明細の並び順
+              <input
+                placeholder="テーブル.項目(A);テーブル.項目(D)"
+                value={detail.attributes.OrderBy ?? ''}
+                onChange={(event) =>
+                  change({
+                    ...detail,
+                    attributes: { ...detail.attributes, OrderBy: event.target.value },
+                  })
+                }
+              />
+            </label>
+            <FieldList
+              title="明細の表示項目"
+              document={document}
+              fn={{ ...fn, table: detail.table }}
+              fields={detail.columns}
+              onChange={(columns) => change({ ...detail, columns })}
+            />
+            <FieldList
+              title="明細の検索項目"
+              document={document}
+              fn={{ ...fn, table: detail.table }}
+              fields={detail.filters}
+              onChange={(filters) => change({ ...detail, filters })}
+              search
+            />
+            <ScriptEditor
+              scripts={detail.scripts}
+              onChange={(scripts) => change({ ...detail, scripts })}
+            />
+            <div className="definition-tools">
+              <button
+                className="button secondary small"
+                disabled={!index}
+                onClick={() => {
+                  const details = [...fn.details];
+                  [details[index - 1], details[index]] = [details[index]!, details[index - 1]!];
+                  onChange({ ...fn, details });
+                }}
+              >
+                タブを前へ
+              </button>
+              <button
+                className="text-button danger"
+                onClick={() =>
+                  onChange({ ...fn, details: fn.details.filter((_, i) => i !== index) })
+                }
+              >
+                明細を削除
+              </button>
+            </div>
+            <details>
+              <summary>保持している明細の設定</summary>
+              <pre>{JSON.stringify(detail.attributes, null, 2)}</pre>
+            </details>
+          </section>
+        );
+      })}
+      <select
+        aria-label="明細テーブルを追加"
+        value=""
+        disabled={fn.details.length >= (fn.type === 'XF310' ? 1 : 20)}
+        onChange={(event) => {
+          const table = document.tables.find((table) => table.id === event.target.value);
+          if (table)
+            onChange({
+              ...fn,
+              details: [...fn.details, newDetail(crypto.randomUUID(), header, table)],
+            });
+        }}
+      >
+        <option value="">明細テーブルを追加…</option>
+        {document.tables.map((table) => (
+          <option key={table.id} value={table.id}>
+            {table.name} ({table.id})
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 function FieldList({

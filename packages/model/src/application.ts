@@ -71,6 +71,28 @@ export const modelFunctionSchema = z
     type: z.string().max(80),
     group: z.string().max(128),
     table: z.string().max(128),
+    headerKeys: z.array(id).default([]),
+    details: z
+      .array(
+        z
+          .object({
+            id,
+            name: z.string().max(240),
+            table: id,
+            headerFields: z.array(id),
+            keyFields: z.array(id),
+            columns: z.array(screenFieldSchema),
+            filters: z.array(screenFieldSchema),
+            buttons: z.array(
+              z.object({ caption: z.string().max(240), action: z.string().max(2000) }).strict(),
+            ),
+            scripts: z.array(modelScriptSchema),
+            attributes,
+          })
+          .strict(),
+      )
+      .max(20)
+      .default([]),
     description: z.string().max(20000),
     columns: z.array(screenFieldSchema),
     fields: z.array(screenFieldSchema),
@@ -167,10 +189,17 @@ export const recordWriteSchema = z
 export const applyApplicationSchema = z
   .object({ revision: z.number().int().nonnegative(), documentId: id })
   .strict();
+export const detailQuerySchema = z
+  .object({
+    key: recordValuesSchema,
+    query: executeQuerySchema.default({ search: '', offset: 0, direction: 'asc' }),
+  })
+  .strict();
 export type ModelField = z.infer<typeof modelFieldSchema>;
 export type ModelReference = z.infer<typeof modelReferenceSchema>;
 export type ModelTable = z.infer<typeof modelTableSchema>;
 export type ModelFunction = z.infer<typeof modelFunctionSchema>;
+export type ModelDetail = ModelFunction['details'][number];
 export type ModelDocument = z.infer<typeof modelDocumentSchema>;
 export type ModelScript = z.infer<typeof modelScriptSchema>;
 export type ApplicationDefinition = z.infer<typeof applicationSchema>;
@@ -255,9 +284,11 @@ export function newFunction(functionId: string, table: ModelTable, type: string)
     type,
     group: table.group,
     table: table.id,
+    headerKeys: [],
+    details: [],
     description: '',
     columns: type === 'XF100' ? fields : [],
-    fields: type === 'XF200' ? fields : [],
+    fields: ['XF200', 'XF300', 'XF310'].includes(type) ? fields : [],
     filters: [],
     buttons: [],
     scripts: [],
@@ -266,6 +297,30 @@ export function newFunction(functionId: string, table: ModelTable, type: string)
 }
 export function primaryKey(table: ModelTable): string[] {
   return table.keys.find((key) => key.type === 'PK')?.fields ?? [];
+}
+export function newDetail(id: string, header: ModelTable, table: ModelTable): ModelDetail {
+  const reference = table.references.find((ref) => ref.target === header.id);
+  const headerFields = reference?.targetFields.length ? reference.targetFields : primaryKey(header);
+  const linked = reference?.fields.map((field) => field.replace(table.id + '.', '')) ?? [];
+  return {
+    id,
+    name: table.name,
+    table: table.id,
+    headerFields,
+    keyFields: linked.length
+      ? [...linked, ...primaryKey(table).filter((field) => !linked.includes(field))]
+      : primaryKey(table),
+    columns: newFunction(id, table, 'XF100').columns,
+    filters: [],
+    buttons: [],
+    scripts: [],
+    attributes: {},
+  };
+}
+export function detailKeyMapping(header: ModelTable, table: ModelTable, detail: ModelDetail) {
+  const from = detail.headerFields.length ? detail.headerFields : primaryKey(header);
+  const keys = detail.keyFields.length ? detail.keyFields : primaryKey(table);
+  return from.map((field, index) => ({ header: field, detail: keys[index] ?? '' }));
 }
 export function sourceField(document: ModelDocument, table: ModelTable, source: string) {
   const separator = source.indexOf('.');
@@ -326,9 +381,40 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       const table = document.tables.find((item) => item.id === fn.table);
       if (fn.type !== 'XF000' && !table) issue(fn.id, '使用テーブルがありません。');
       if (table)
-        for (const field of [...fn.fields, ...fn.columns, ...fn.filters])
+        for (const field of [
+          ...fn.fields,
+          ...(fn.type === 'XF310' ? [] : fn.columns),
+          ...fn.filters,
+        ])
           if (!sourceField(document, table, field.source))
             issue(fn.id, '参照項目がありません: ' + field.source);
+      if (table && ['XF300', 'XF310'].includes(fn.type)) {
+        for (const key of fn.headerKeys)
+          if (!table.fields.some((field) => field.id === key && !field.virtual))
+            issue(fn.id, '見出しキーがありません: ' + key);
+        for (const value of duplicate(fn.details.map((detail) => detail.id)))
+          issue(fn.id, '明細IDが重複しています: ' + value);
+        for (const detail of fn.details) {
+          const child = document.tables.find((item) => item.id === detail.table);
+          if (!child) {
+            issue(fn.id, '明細テーブルがありません: ' + detail.table);
+            continue;
+          }
+          const mapping = detailKeyMapping(table, child, detail);
+          if (
+            !mapping.length ||
+            mapping.some(
+              (pair) =>
+                !table.fields.some((field) => field.id === pair.header && !field.virtual) ||
+                !child.fields.some((field) => field.id === pair.detail && !field.virtual),
+            )
+          )
+            issue(fn.id, '見出しと明細のキー対応を確認してください: ' + detail.name);
+          for (const field of [...detail.columns, ...detail.filters])
+            if (!sourceField(document, child, field.source))
+              issue(fn.id, '明細の参照項目がありません: ' + field.source);
+        }
+      }
     }
     for (const relation of document.relationships)
       if (

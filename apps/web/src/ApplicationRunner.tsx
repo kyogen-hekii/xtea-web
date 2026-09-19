@@ -12,6 +12,7 @@ import {
 } from '@xtea/model';
 import { api, ApiError, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
+import { HeaderDetailRunner } from './HeaderDetailRunner';
 
 export function ApplicationRunner({
   id,
@@ -22,6 +23,21 @@ export function ApplicationRunner({
 }) {
   const [active, setActive] = useState<{ document: ModelDocument; revision: number }>();
   const [functionId, setFunctionId] = useState('');
+  const [parameters, setParameters] = useState<RecordValues>();
+  const [history, setHistory] = useState<{ id: string; key?: RecordValues }[]>([]);
+  function navigate(next: string, key?: RecordValues) {
+    setHistory([...history, { id: functionId, key: parameters }]);
+    setFunctionId(next);
+    setParameters(key);
+  }
+  function back() {
+    const previous = history.at(-1);
+    if (previous) {
+      setFunctionId(previous.id);
+      setParameters(previous.key);
+      setHistory(history.slice(0, -1));
+    } else setParameters(undefined);
+  }
   const [menuId, setMenuId] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
@@ -92,7 +108,11 @@ export function ApplicationRunner({
               <button
                 key={item.id}
                 className={functionId === item.id ? 'selected' : ''}
-                onClick={() => setFunctionId(item.id)}
+                onClick={() => {
+                  setFunctionId(item.id);
+                  setParameters(undefined);
+                  setHistory([]);
+                }}
               >
                 <strong>{item.name}</strong>
                 <span>
@@ -103,14 +123,35 @@ export function ApplicationRunner({
             ))}
         </aside>
         {fn ? (
-          <FunctionRunner
-            key={fn.id}
-            id={id}
-            document={active.document}
-            fn={fn}
-            definitionRevision={active.revision}
-            onNavigate={setFunctionId}
-          />
+          <div className="runner-content">
+            {history.length > 0 && (
+              <button className="text-button" onClick={back}>
+                ← 前の画面に戻る
+              </button>
+            )}
+            {['XF300', 'XF310'].includes(fn.type) ? (
+              <HeaderDetailRunner
+                key={fn.id + JSON.stringify(parameters)}
+                id={id}
+                document={active.document}
+                fn={fn}
+                definitionRevision={active.revision}
+                initialKey={parameters}
+                onNavigate={navigate}
+                onBack={back}
+              />
+            ) : (
+              <FunctionRunner
+                key={fn.id + JSON.stringify(parameters)}
+                id={id}
+                document={active.document}
+                fn={fn}
+                definitionRevision={active.revision}
+                onNavigate={navigate}
+                initialKey={parameters}
+              />
+            )}
+          </div>
         ) : (
           <div className="empty-state">
             <h3>機能がありません</h3>
@@ -127,12 +168,14 @@ function FunctionRunner({
   fn,
   definitionRevision,
   onNavigate,
+  initialKey,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
   definitionRevision: number;
-  onNavigate: (id: string) => void;
+  onNavigate: (id: string, key?: RecordValues) => void;
+  initialKey?: RecordValues;
 }) {
   const [page, setPage] = useState<AppPage>();
   const [search, setSearch] = useState('');
@@ -141,11 +184,14 @@ function FunctionRunner({
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
-  const [editing, setEditing] = useState<{
-    fn: ModelFunction;
-    key?: RecordValues;
-    copy?: boolean;
-  }>();
+  const [editing, setEditing] = useState<
+    | {
+        fn: ModelFunction;
+        key?: RecordValues;
+        copy?: boolean;
+      }
+    | undefined
+  >(fn.type === 'XF200' && initialKey ? { fn, key: initialKey } : undefined);
   const [message, setMessage] = useState('');
   const table = document.tables.find((item) => item.id === fn.table);
   const supported = ['XF100', 'XF200'].includes(fn.type);
@@ -186,6 +232,8 @@ function FunctionRunner({
       ? fn
       : document.functions.find((item) => item.type === 'XF200' && item.table === table.id);
   const columns = (fn.type === 'XF100' ? fn.columns : fn.fields).filter((field) => field.visible);
+  const detailId = fn.attributes.DetailFunction ?? '';
+  const detailTarget = document.functions.find((item) => item.id === detailId);
   const calls = fn.buttons
     .map((button) => ({ ...button, target: /^CALL\(([^;,()]+)\)$/.exec(button.action)?.[1] }))
     .map((button) => ({
@@ -278,7 +326,7 @@ function FunctionRunner({
                       </button>
                     </th>
                   ))}
-                  {form && <th>操作</th>}
+                  {(form || detailTarget) && <th>操作</th>}
                 </tr>
               </thead>
               <tbody>
@@ -287,20 +335,32 @@ function FunctionRunner({
                     {columns.map((column, index) => (
                       <td key={index}>{record.values[column.source] ?? '—'}</td>
                     ))}
-                    {form && (
+                    {(form || detailTarget) && (
                       <td className="row-actions">
-                        <button
-                          className="text-button"
-                          onClick={() => setEditing({ fn: form, key: record.key })}
-                        >
-                          編集
-                        </button>
-                        <button
-                          className="text-button"
-                          onClick={() => setEditing({ fn: form, key: record.key, copy: true })}
-                        >
-                          複写
-                        </button>
+                        {detailTarget && (
+                          <button
+                            className="text-button"
+                            onClick={() => onNavigate(detailTarget.id, record.key)}
+                          >
+                            詳細を開く
+                          </button>
+                        )}
+                        {form && (
+                          <>
+                            <button
+                              className="text-button"
+                              onClick={() => setEditing({ fn: form, key: record.key })}
+                            >
+                              編集
+                            </button>
+                            <button
+                              className="text-button"
+                              onClick={() => setEditing({ fn: form, key: record.key, copy: true })}
+                            >
+                              複写
+                            </button>
+                          </>
+                        )}
                       </td>
                     )}
                   </tr>
@@ -350,13 +410,14 @@ function FunctionRunner({
     </div>
   );
 }
-function RecordForm({
+export function RecordForm({
   id,
   document,
   fn,
   definitionRevision,
   recordKey,
   copy,
+  initialValues,
   onClose,
   onSaved,
 }: {
@@ -366,12 +427,13 @@ function RecordForm({
   definitionRevision: number;
   recordKey?: RecordValues;
   copy?: boolean;
+  initialValues?: RecordValues;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const table = document.tables.find((item) => item.id === fn.table)!;
   const [record, setRecord] = useState<AppRecord>();
-  const [values, setValues] = useState<RecordValues>({});
+  const [values, setValues] = useState<RecordValues>(initialValues ?? {});
   const [error, setError] = useState('');
   const [fields, setFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);

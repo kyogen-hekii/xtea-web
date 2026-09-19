@@ -29,6 +29,7 @@ export function evaluateRules(
   event: string,
   phase: string,
   previous?: RecordValues,
+  scope?: RecordValues,
 ): RecordValues {
   const scripts = [...table.scripts, ...fn.scripts].filter(
     (script) =>
@@ -104,6 +105,16 @@ export function evaluateRules(
     string,
     { value: string | null; oldValue: string | null; error: string; editable: boolean }
   > = Object.create(null);
+  for (const [source, value] of Object.entries(scope ?? {})) {
+    const separator = source.indexOf('.');
+    if (separator < 0) continue;
+    cells[source.slice(0, separator) + '_' + source.slice(separator + 1)] = {
+      value,
+      oldValue: value,
+      error: '',
+      editable: true,
+    };
+  }
   for (const field of table.fields)
     cells[table.id + '_' + field.id] = {
       value: values[field.id] ?? null,
@@ -157,6 +168,13 @@ export function evaluateRules(
     const final = JSON.parse(vm.getString(output)) as typeof cells;
     output.dispose();
     const changed = { ...values };
+    for (const [source] of Object.entries(scope ?? {})) {
+      const separator = source.indexOf('.');
+      const cell = final[source.slice(0, separator) + '_' + source.slice(separator + 1)];
+      if (!cell) continue;
+      if (cell.error) throw new StorageError(cell.error, 422, source);
+      scope![source] = cell.value === null ? null : String(cell.value);
+    }
     for (const field of table.fields) {
       const cell = final[table.id + '_' + field.id]!;
       if (cell.error) throw new StorageError(cell.error, 422, field.id);

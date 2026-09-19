@@ -36,6 +36,12 @@ function fields(node: XmlNode | undefined, kind: string): ScreenField[] {
     visible: !list(item.attributes.FieldOptions).includes('HIDDEN'),
   }));
 }
+function buttons(node: XmlNode | undefined) {
+  return ordered(child(node, 'Button')).map((button) => ({
+    caption: button.attributes.Caption ?? '',
+    action: button.attributes.Action ?? '',
+  }));
+}
 export function applicationFromLegacy(
   bundle: LegacyBundle,
   trees: Record<string, XmlNode>,
@@ -145,15 +151,48 @@ export function applicationFromLegacy(
             group: fn.subsystemId,
             table:
               node?.attributes.PrimaryTable || node?.attributes.HeaderTable || fn.tableIds[0] || '',
+            headerKeys: list(node?.attributes.HeaderKeyFields),
+            details:
+              fn.type === 'XF300'
+                ? ordered(child(node, 'Detail')).map((detail) => ({
+                    id: detail.id,
+                    name: detail.attributes.Caption ?? '',
+                    table: detail.attributes.Table ?? '',
+                    headerFields: list(detail.attributes.HeaderKeyFields),
+                    keyFields: list(detail.attributes.KeyFields),
+                    columns: fields(detail, 'Column'),
+                    filters: fields(detail, 'Filter'),
+                    buttons: buttons(detail),
+                    scripts: scripts(detail),
+                    attributes: detail.attributes,
+                  }))
+                : fn.type === 'XF310' && node?.attributes.DetailTable
+                  ? [
+                      {
+                        id: 'detail',
+                        name:
+                          document.tables.find((table) => table.id === node.attributes.DetailTable)
+                            ?.name ?? '',
+                        table: node.attributes.DetailTable,
+                        headerFields: list(node.attributes.HeaderKeyFields),
+                        keyFields: list(node.attributes.DetailKeyFields),
+                        columns: fields(node, 'Column'),
+                        filters: [],
+                        buttons: [],
+                        scripts: [],
+                        attributes: {
+                          OrderBy: node.attributes.DetailOrderBy ?? '',
+                          FixedWhere: node.attributes.DetailFixedWhere ?? '',
+                        },
+                      },
+                    ]
+                  : [],
             description: fn.description,
             columns: fields(node, 'Column'),
             fields: fields(node, 'Field'),
             filters: fields(node, 'Filter'),
             attributes: node?.attributes ?? {},
-            buttons: ordered(child(node, 'Button')).map((button) => ({
-              caption: button.attributes.Caption ?? '',
-              action: button.attributes.Action ?? '',
-            })),
+            buttons: buttons(node),
             scripts: [
               ...scripts(node),
               ...(node?.attributes.Script?.trim()

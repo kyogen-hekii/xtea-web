@@ -58,6 +58,60 @@ function initialize(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS xtea_app_versions (document TEXT NOT NULL, table_id TEXT NOT NULL, record_key TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY(document,table_id,record_key)) STRICT;
     CREATE TABLE IF NOT EXISTS xtea_app_history (id TEXT PRIMARY KEY, document TEXT NOT NULL, function_id TEXT NOT NULL, operation TEXT NOT NULL, at TEXT NOT NULL, before_json TEXT, after_json TEXT) STRICT;`);
 }
+/** Add newly understood detail metadata in new versions; retain old versions, drafts and data. */
+export function migrateDetailDefinitions(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+  directory: string,
+) {
+  if (!hasTable(db, 'xtea_application')) return;
+  const state = db.prepare('SELECT draft, active FROM xtea_application WHERE id=1').get();
+  if (!state) return;
+  const revisions = [...new Set([Number(state.active ?? 0), Number(state.draft)].filter(Boolean))];
+  const changes = revisions.flatMap((revision) => {
+    const raw = JSON.parse(
+      String(
+        db
+          .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
+          .get(revision)!.definition,
+      ),
+    ) as ApplicationDefinition;
+    let changed = false;
+    for (const document of raw.documents)
+      for (const fn of document.functions) {
+        if (!['XF300', 'XF310'].includes(fn.type) || fn.details !== undefined) continue;
+        const original = initial.documents
+          .find((item) => item.id === document.id)
+          ?.functions.find((item) => item.id === fn.id);
+        fn.details = original?.details ?? [];
+        fn.headerKeys ??= original?.headerKeys ?? [];
+        changed = true;
+      }
+    return changed ? [{ revision, definition: applicationSchema.parse(raw) }] : [];
+  });
+  if (!changes.length) return;
+  const backups = join(directory, 'backups');
+  mkdirSync(backups, { recursive: true });
+  db.prepare('VACUUM INTO ?').run(
+    join(backups, 'before-detail-migration-' + randomUUID() + '.sqlite3'),
+  );
+  transaction(db, () => {
+    let next = Number(
+      db.prepare('SELECT MAX(revision) AS n FROM xtea_definition_versions').get()!.n,
+    );
+    for (const change of changes) {
+      next++;
+      db.prepare('INSERT INTO xtea_definition_versions VALUES (?, ?, ?)').run(
+        next,
+        JSON.stringify(change.definition),
+        new Date().toISOString(),
+      );
+      db.prepare(
+        'UPDATE xtea_application SET draft=CASE WHEN draft=? THEN ? ELSE draft END, active=CASE WHEN active=? THEN ? ELSE active END WHERE id=1',
+      ).run(change.revision, next, change.revision, next);
+    }
+  });
+}
 export function saveApplication(
   db: DatabaseSync,
   initial: ApplicationDefinition,

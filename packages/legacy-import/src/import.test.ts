@@ -12,6 +12,37 @@ const file = (text: string, name = 'test.xeaf') => ({
   name,
   base64: Buffer.from(text).toString('base64'),
 });
+test('projects XF300 tabs and XF310 columns with separate header/detail key scopes', () => {
+  const { bundle, sources } = importLegacyFiles({
+    name: '見出し・明細',
+    files: [
+      file(`<?xml version="1.0"?><System Name="Keys">
+    <Table ID="P" Name="Parent"><Field ID="CODE" Name="Code" Type="CHAR" Size="8"/><Key Type="PK" Fields="CODE"/></Table>
+    <Table ID="C" Name="Child"><Field ID="REF" Name="Owner" Type="CHAR" Size="8"/><Field ID="N" Name="Line" Type="INTEGER" Size="6"/><Key Type="PK" Fields="REF;N"/></Table>
+    <Function ID="INQ" Name="Tabs" Type="XF300" HeaderTable="P"><Field DataSource="P.CODE"/><Detail Order="1" Caption="Second" Table="C" HeaderKeyFields="CODE" KeyFields="REF;N"><Column DataSource="C.N"/></Detail><Detail Order="0" Caption="First" Table="C"><Button Caption="Edit" Action="HEADER"/><Column DataSource="C.REF"/><Unknown Preserve="yes"/></Detail></Function>
+    <Function ID="EDIT" Name="Update" Type="XF310" HeaderTable="P" HeaderKeyFields="CODE" DetailTable="C" DetailKeyFields="REF;N"><Field DataSource="P.CODE"/><Column DataSource="C.N"/></Function>
+  </System>`),
+    ],
+  });
+  const definition = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  const [inquiry, edit] = definition.documents[0]!.functions;
+  expect(inquiry!.details.map((detail) => detail.name)).toEqual(['First', 'Second']);
+  expect(inquiry!.details[1]).toMatchObject({
+    table: 'C',
+    headerFields: ['CODE'],
+    keyFields: ['REF', 'N'],
+  });
+  expect(edit!.details[0]).toMatchObject({
+    table: 'C',
+    headerFields: ['CODE'],
+    keyFields: ['REF', 'N'],
+    columns: [{ source: 'C.N' }],
+  });
+  expect(definition.documents[0]!.sourceTree).toContain('Unknown');
+});
 
 test('editable definitions preserve complete unknown source trees through a JSON round trip', () => {
   const { bundle, sources } = importLegacyFiles({
