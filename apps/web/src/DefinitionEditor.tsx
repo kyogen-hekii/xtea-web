@@ -3,6 +3,7 @@ import {
   newFunction,
   newDetail,
   primaryKey,
+  functionFixedWhere,
   type ModelDocument,
   type ModelFunction,
   type ScreenField,
@@ -125,6 +126,25 @@ export function DefinitionEditor({
               <code>{fn.id}</code> /{' '}
               {document.tables.find((table) => table.id === fn.table)?.name ?? fn.table}
             </p>
+            <label>
+              固定検索条件
+              <textarea
+                aria-label="固定検索条件"
+                rows={3}
+                placeholder="項目ID = '値' AND 別の項目ID >= 10"
+                value={functionFixedWhere(fn)}
+                onChange={(event) =>
+                  replace({
+                    ...fn,
+                    attributes: { ...fn.attributes, FixedWhere: event.target.value },
+                  })
+                }
+              />
+              <small className="muted">
+                検索欄では解除されない条件です。使用テーブルの物理項目を指定します。
+                見出し・明細画面では見出しに適用します。空欄なら制限しません。
+              </small>
+            </label>
             {!['XF300', 'XF310'].includes(fn.type) && (
               <FieldList
                 title="一覧の表示項目"
@@ -441,6 +461,24 @@ function DetailEditor({
                   })
                 }
               />
+            </label>
+            <label>
+              明細の固定検索条件
+              <textarea
+                aria-label="明細の固定検索条件"
+                rows={3}
+                placeholder="項目ID = '値'"
+                value={detail.attributes.FixedWhere ?? ''}
+                onChange={(event) =>
+                  change({
+                    ...detail,
+                    attributes: { ...detail.attributes, FixedWhere: event.target.value },
+                  })
+                }
+              />
+              <small className="muted">
+                見出しに対応する明細を、さらにこの条件で絞り込みます。
+              </small>
             </label>
             <FieldList
               title="明細の表示項目"

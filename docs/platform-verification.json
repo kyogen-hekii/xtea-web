@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T09:01:25.943Z",
+  "verifiedAt": "2026-09-19T09:31:01.382Z",
   "scope": "Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.",
   "sessionStartup": {
     "succeeded": true,
@@ -242,8 +242,8 @@
     {
       "id": "BF100",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+      "status": "read-succeeded",
+      "total": 3
     },
     {
       "id": "MF010",
@@ -428,20 +428,20 @@
     {
       "id": "BF110",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "BF120",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "BF130",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "この機能の固定検索条件・範囲キーはまだ実行できません。"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "BF011",
@@ -607,9 +607,9 @@
     }
   ],
   "readSummary": {
-    "withRows": 62,
+    "withRows": 66,
     "empty": 22,
-    "blocked": 10
+    "blocked": 6
   },
   "headerDetailSmoke": [
     {
@@ -1085,7 +1085,7 @@
     {
       "id": "YF100",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3730",
@@ -1102,15 +1102,15 @@
         {
           "id": "n3750",
           "table": "ET100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 3
         }
       ]
     },
     {
       "id": "YF110",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3771",
@@ -1121,28 +1121,28 @@
         {
           "id": "n3781",
           "table": "ET100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 3
         }
       ]
     },
     {
       "id": "YF120",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3804",
           "table": "ET100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 2
         }
       ]
     },
     {
       "id": "YF200",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3821",
@@ -1159,28 +1159,28 @@
         {
           "id": "n3841",
           "table": "DT100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 5
         }
       ]
     },
     {
       "id": "YF220",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3863",
           "table": "DT100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 2
         }
       ]
     },
     {
       "id": "YF300",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3879",
@@ -1197,15 +1197,15 @@
         {
           "id": "n3913",
           "table": "FT100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 15
         }
       ]
     },
     {
       "id": "YF310",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3935",
@@ -1216,8 +1216,8 @@
         {
           "id": "n3948",
           "table": "FT100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 3
         },
         {
           "id": "n3962",
@@ -1236,20 +1236,20 @@
     {
       "id": "YF320",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3993",
           "table": "FT100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 1
         }
       ]
     },
     {
       "id": "YF210",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n4010",
@@ -1260,8 +1260,8 @@
         {
           "id": "n4019",
           "table": "DT100",
-          "status": "blocked",
-          "reason": "明細の固定検索条件・範囲キーはまだ実行できません。"
+          "status": "read-succeeded",
+          "total": 5
         }
       ]
     }
