@@ -570,6 +570,18 @@ function FieldList({
               {options.find((item) => item.source === field.source)?.name ?? field.source}
             </strong>
             <code>{field.source}</code>
+            <input
+              aria-label={field.source + ' のオプション'}
+              placeholder={search ? '例: EQ,VALUE(T)' : '表示・入力オプション'}
+              value={field.options}
+              onChange={(event) =>
+                onChange(
+                  fields.map((item, i) =>
+                    i === index ? { ...field, options: event.target.value } : item,
+                  ),
+                )
+              }
+            />
           </div>
           <input
             aria-label={field.source + ' の見出し'}
@@ -626,7 +638,7 @@ function FieldList({
       >
         <option value="">項目を追加…</option>
         {options
-          .filter((item) => !fields.some((field) => field.source === item.source))
+          .filter((item) => search || !fields.some((field) => field.source === item.source))
           .map((option) => (
             <option key={option.source} value={option.source}>
               {option.name} ({option.source})

@@ -385,3 +385,121 @@ test('saving a newer draft after only the active version is migrated never reuse
   expect(store.application(id).revision).toBe(2);
   expect(store.saveApplication(id, 2, definition).revision).toBe(4);
 });
+test('metadata filters honor literal defaults, consecutive OR groups and AND ranges without escaping the parent', () => {
+  const { store, id, definition } = setup();
+  const detail = definition.documents[0]!.functions[1]!.details[0]!;
+  const filter = (source: string, options: string) => ({
+    source,
+    options,
+    caption: '',
+    visible: true,
+  });
+  detail.filters = [
+    filter('PLAN_TASK.LABEL', 'EQ,VALUE(Aの作業1)'),
+    filter('PLAN_TASK.LABEL', 'EQ,VALUE(Aの作業2)'),
+    filter('PLAN_TASK.SEQ', 'GE,VALUE(2)'),
+    filter('PLAN_TASK.OWNER', 'PROMPT_LIST1,VALUE(VALUE:A)'),
+  ];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  const key = { TENANT: '2026', CODE: 'A' };
+  expect(
+    store.applicationDetail(id, 'PLAN_INQUIRY', 'tasks', key, {}).records.map((row) => row.key.SEQ),
+  ).toEqual(['2']);
+  expect(
+    store.applicationDetail(id, 'PLAN_INQUIRY', 'tasks', key, {
+      filters: JSON.stringify({ 2: '' }),
+    }).total,
+  ).toBe(2);
+  expect(
+    store.applicationDetail(id, 'PLAN_INQUIRY', 'tasks', key, {
+      filters: JSON.stringify({ 0: 'Bの作業1', 1: 'Bの作業2', 2: '', 3: 'B' }),
+    }).total,
+  ).toBe(0);
+  expect(() =>
+    store.applicationDetail(id, 'PLAN_INQUIRY', 'tasks', key, { filters: '{"00":"x"}' }),
+  ).toThrow('形式');
+  expect(() =>
+    store.applicationDetail(id, 'PLAN_INQUIRY', 'tasks', key, { filters: '{"9":"x"}' }),
+  ).toThrow('定義にない');
+});
+test('reference filters and ordering execute before pagination and preserve all matching rows', () => {
+  const { store, id, definition } = setup('PLAN', 26);
+  const fn = definition.documents[0]!.functions[3]!;
+  fn.filters = [{ source: 'project.TITLE', caption: '', options: 'SCAN', visible: true }];
+  fn.attributes.OrderBy = 'project.TITLE(D)';
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  expect(store.applicationList(id, fn.id, {}).records[0]!.key.OWNER).toBe('B');
+  expect(
+    store.applicationList(id, fn.id, { offset: 50 }).records.map((row) => row.key.OWNER),
+  ).toEqual(['A', 'A']);
+  const matched = store.applicationList(id, fn.id, { filters: '{"0":"a計画"}' });
+  expect(matched.total).toBe(26);
+  expect(matched.records.every((row) => row.key.OWNER === 'A')).toBe(true);
+  expect(store.applicationList(id, fn.id, { search: 'b計画' }).total).toBe(26);
+});
+test('decimal ordering and range filters preserve precision, negative ordering and zero', () => {
+  const { store, id, definition } = setup('PLAN', 4);
+  const fn = definition.documents[0]!.functions[3]!;
+  fn.filters = [{ source: 'PLAN_TASK.COST', caption: '', options: 'GE', visible: true }];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  const costs = [
+    '10.00',
+    '2.00',
+    '-2.00',
+    '-10.00',
+    '999999999999999999.12',
+    '999999999999999999.13',
+    '0.00',
+    '-0.00',
+  ];
+  store.applicationList(id, fn.id, {}).records.forEach((row, index) =>
+    store.writeApplicationRecord(id, fn.id, 'update', {
+      definitionRevision: 2,
+      key: row.key,
+      revision: row.revision,
+      values: { COST: costs[index]! },
+    }),
+  );
+  expect(
+    store
+      .applicationList(id, fn.id, { sort: 'PLAN_TASK.COST' })
+      .records.map((row) => row.values['PLAN_TASK.COST']),
+  ).toEqual([
+    '-10.00',
+    '-2.00',
+    '0.00',
+    '-0.00',
+    '2.00',
+    '10.00',
+    '999999999999999999.12',
+    '999999999999999999.13',
+  ]);
+  expect(store.applicationList(id, fn.id, { filters: '{"0":"999999999999999999.13"}' }).total).toBe(
+    1,
+  );
+  expect(store.applicationList(id, fn.id, { filters: '{"0":"0"}' }).total).toBe(6);
+});
+test('unsupported dynamic defaults and required readonly filters cannot be silently omitted or cleared', () => {
+  const { store, id, definition } = setup();
+  const fn = definition.documents[0]!.functions[3]!;
+  fn.filters = [
+    {
+      source: 'PLAN_TASK.OWNER',
+      caption: '',
+      options: 'VALUE(SESSION_ATTRIBUTE:Owner)',
+      visible: true,
+    },
+  ];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'PLAN');
+  expect(() => store.applicationList(id, fn.id, {})).toThrow('セッション属性');
+  expect(store.applicationList(id, fn.id, { filters: '{"0":"A"}' }).total).toBe(2);
+  fn.filters[0]!.options = 'VALUE(A),NON_EDITABLE';
+  store.saveApplication(id, 2, definition);
+  store.applyApplication(id, 3, 'PLAN');
+  expect(store.applicationList(id, fn.id, {}).total).toBe(2);
+  expect(() => store.applicationList(id, fn.id, { filters: '{"0":""}' })).toThrow('変更不可');
+});

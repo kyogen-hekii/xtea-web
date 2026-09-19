@@ -14,6 +14,7 @@ import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
 import { RecordForm } from './ApplicationRunner';
 import { AggregateEditor } from './AggregateEditor';
+import { MetadataFilters } from './MetadataFilters';
 
 export function HeaderDetailRunner({
   id,
@@ -336,6 +337,7 @@ function DetailTable({
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState('');
+  const [filterValues, setFilterValues] = useState<RecordValues>({});
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [error, setError] = useState('');
   const table = document.tables.find((item) => item.id === detail.table);
@@ -347,7 +349,16 @@ function DetailTable({
       void api.api.projects[':id'].execute[':functionId'].details[':detailId']
         .$post({
           param: { id, functionId: fn.id, detailId: detail.id },
-          json: { key: headerKey, query: { search, offset, direction, ...(sort ? { sort } : {}) } },
+          json: {
+            key: headerKey,
+            query: {
+              search,
+              offset,
+              direction,
+              ...(sort ? { sort } : {}),
+              filters: JSON.stringify(filterValues),
+            },
+          },
         })
         .then(readResponse)
         .then((value) => {
@@ -361,7 +372,7 @@ function DetailTable({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, detail.id, headerKey, search, offset, sort, direction]);
+  }, [id, fn.id, detail.id, headerKey, search, offset, sort, direction, filterValues]);
   if (!table) return <Notice>明細テーブルが見つかりません。</Notice>;
   const columns = detail.columns.filter((column) => column.visible);
   const canOpen =
@@ -369,6 +380,16 @@ function DetailTable({
     document.functions.some((item) => item.id === detail.attributes.DetailFunction);
   return (
     <>
+      <MetadataFilters
+        document={document}
+        table={table}
+        fields={detail.filters}
+        values={filterValues}
+        onChange={(values) => {
+          setFilterValues(values);
+          setOffset(0);
+        }}
+      />
       <label className="detail-search">
         明細を検索
         <input

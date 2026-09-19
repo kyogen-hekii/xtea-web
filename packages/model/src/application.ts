@@ -173,7 +173,31 @@ export const executeQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(500000).default(0),
   sort: z.string().max(256).optional(),
   direction: z.enum(['asc', 'desc']).default('asc'),
+  filters: z.string().max(20000).optional(),
 });
+export type ExecuteQuery = z.input<typeof executeQuerySchema>;
+export function optionTokens(options: string): string[] {
+  const tokens: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let index = 0; index < options.length; index++) {
+    if (options[index] === '(') depth++;
+    if (options[index] === ')') depth--;
+    if (options[index] === ',' && depth === 0) {
+      tokens.push(options.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  tokens.push(options.slice(start).trim());
+  return tokens.filter(Boolean);
+}
+export function filterInitialValue(options: string): string {
+  const value =
+    optionTokens(options)
+      .find((token) => token.startsWith('VALUE('))
+      ?.slice(6, -1) ?? '';
+  return value.startsWith('VALUE:') ? value.slice(6) : value;
+}
 export const recordValuesSchema = z.record(
   z.string().max(256),
   z.string().max(1_000_000).nullable(),

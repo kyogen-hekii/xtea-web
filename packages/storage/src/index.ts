@@ -290,11 +290,7 @@ export class ProjectStore {
   activeApplication(id: string) {
     return this.withApplication(id, (db) => activeApplication(db));
   }
-  applicationList(
-    id: string,
-    functionId: string,
-    query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
-  ) {
+  applicationList(id: string, functionId: string, query: Parameters<typeof applicationList>[2]) {
     return this.withApplication(id, (db) => applicationList(db, functionId, query));
   }
   applicationRecord(id: string, functionId: string, key: RecordValues) {

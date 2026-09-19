@@ -20,6 +20,7 @@ import { evaluateRules } from './application-rules';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { sqlValue } from './legacy-data';
+import { compileQuery, type RuntimeQuery } from './application-query';
 
 function fail(message: string, field?: string): never {
   throw new StorageError(message, 422, field);
@@ -249,7 +250,7 @@ function references(
 export function applicationList(
   db: DatabaseSync,
   functionId: string,
-  query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
+  query: RuntimeQuery,
 ): AppPage {
   const { document, fn, table } = context(db, functionId);
   return listRecords(
@@ -268,63 +269,25 @@ function listRecords(
   document: ModelDocument,
   table: ModelTable,
   fn: ModelFunction,
-  query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
+  query: RuntimeQuery,
   condition?: { sql: string; params: SQLInputValue[] },
   ambient?: RecordValues,
   preview = false,
   limit = 50,
 ): AppPage {
-  const fields = table.fields.filter((field) => !field.virtual);
-  const searchFields = fn.filters.length
-    ? fn.filters
-        .map((filter) => sourceField(document, table, filter.source))
-        .filter((value) => value?.table.id === table.id)
-        .map((value) => value!.field)
-    : fields;
-  if (fn.filters.some((filter) => !/^(SCAN|CAPTION\([^)]*\)|,|\s)*$/.test(filter.options)))
-    fail('未対応の検索オプションがあるため実行できません。');
-  const search = query.search ?? '';
-  if (search && fn.filters.length && !searchFields.length)
-    fail('参照先を使った検索条件はまだ実行できません。');
-  const searchCondition =
-    search && searchFields.length
-      ? searchFields
-          .map((field) => 'instr(lower(CAST(' + quote(field.id) + ' AS TEXT)), lower(?)) > 0')
-          .join(' OR ')
-      : '';
-  const parts = [condition?.sql, searchCondition].filter(Boolean);
-  const where = parts.length ? ' WHERE ' + parts.map((part) => '(' + part + ')').join(' AND ') : '';
-  const params: SQLInputValue[] = [
-    ...(condition?.params ?? []),
-    ...(search && searchFields.length ? searchFields.map(() => search) : []),
-  ];
-  const sort = query.sort ? sourceField(document, table, query.sort) : undefined;
-  if (query.sort && (!sort || sort.table.id !== table.id)) fail('並べ替え項目を確認してください。');
-  const ordering = sort
-    ? [quote(sort.field.id) + (query.direction === 'desc' ? ' DESC' : ' ASC')]
-    : fn.attributes.OrderBy
-      ? fn.attributes.OrderBy.split(';')
-          .filter(Boolean)
-          .map((entry) => {
-            const match = /^(.*?)(?:\((A|D)\)|\s+(ASC|DESC))?$/.exec(entry.trim())!;
-            const resolved = sourceField(document, table, match[1]!);
-            if (!resolved || resolved.table.id !== table.id)
-              fail('定義の並べ替え項目は未対応です: ' + entry);
-            return (
-              quote(resolved.field.id) +
-              (match[2] === 'D' || match[3] === 'DESC' ? ' DESC' : ' ASC')
-            );
-          })
-      : [];
-  ordering.push(...primaryKey(table).map(quote));
-  const physical = quote(physicalTable(db, document.id, table.id));
+  const {
+    from: physical,
+    where,
+    params,
+    ordering,
+  } = compileQuery(db, document, table, fn, query, condition);
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
   );
   if (limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
   const statement = db.prepare(
-    'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering.join(', ') + ' LIMIT ? OFFSET ?',
+    'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering + ' LIMIT ? OFFSET ?',
   );
   statement.setReadBigInts(true);
   const records = statement.all(...params, limit, query.offset ?? 0).map((row) => {

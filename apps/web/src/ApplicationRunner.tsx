@@ -13,6 +13,7 @@ import {
 import { api, ApiError, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
 import { HeaderDetailRunner } from './HeaderDetailRunner';
+import { MetadataFilters } from './MetadataFilters';
 
 export function ApplicationRunner({
   id,
@@ -179,6 +180,7 @@ function FunctionRunner({
 }) {
   const [page, setPage] = useState<AppPage>();
   const [search, setSearch] = useState('');
+  const [filterValues, setFilterValues] = useState<RecordValues>({});
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState('');
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
@@ -204,7 +206,13 @@ function FunctionRunner({
       void api.api.projects[':id'].execute[':functionId'].records
         .$get({
           param: { id, functionId: fn.id },
-          query: { search, offset: String(offset), ...(sort ? { sort } : {}), direction },
+          query: {
+            search,
+            offset: String(offset),
+            ...(sort ? { sort } : {}),
+            direction,
+            filters: JSON.stringify(filterValues),
+          },
         })
         .then(readResponse)
         .then((result) => {
@@ -218,7 +226,7 @@ function FunctionRunner({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, supported, search, offset, sort, direction, refresh]);
+  }, [id, fn.id, supported, search, offset, sort, direction, refresh, filterValues]);
   if (!supported)
     return (
       <div className="empty-state">
@@ -277,6 +285,16 @@ function FunctionRunner({
           再読み込み
         </button>
       </div>
+      <MetadataFilters
+        document={document}
+        table={table}
+        fields={fn.filters}
+        values={filterValues}
+        onChange={(values) => {
+          setFilterValues(values);
+          setOffset(0);
+        }}
+      />
       {calls.length > 0 && (
         <div className="definition-tools">
           {calls.map((button, index) => (

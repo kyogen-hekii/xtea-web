@@ -90,6 +90,10 @@ test('native definitions open header tabs from a list, edit a child and retain p
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  const definition = headerDetailFixture();
+  definition.documents[0]!.functions[1]!.details[0]!.filters = [
+    { source: 'PLAN_TASK.LABEL', caption: '作業名', options: 'SCAN', visible: true },
+  ];
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '見出し明細の検証' } })
   ).json();
@@ -97,7 +101,7 @@ test('native definitions open header tabs from a list, edit a child and retain p
   expect(
     (
       await page.request.put(base + '/application', {
-        data: { revision: 0, definition: headerDetailFixture() },
+        data: { revision: 0, definition },
       })
     ).ok(),
   ).toBe(true);
@@ -167,6 +171,11 @@ test('native definitions open header tabs from a list, edit a child and retain p
   await page.getByRole('dialog').getByLabel('作業名', { exact: true }).fill('新しい作業');
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: '新しい作業', exact: true })).toBeVisible();
+  await page.getByLabel('検索条件 作業名', { exact: true }).fill('新しい');
+  await expect(page.getByRole('cell', { name: '明細画面から更新', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('cell', { name: '新しい作業', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '初期条件に戻す', exact: true }).click();
+  await expect(page.getByRole('cell', { name: '明細画面から更新', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,

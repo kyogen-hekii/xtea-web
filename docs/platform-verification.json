@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T06:35:38.529Z",
+  "verifiedAt": "2026-09-19T06:47:55.572Z",
   "scope": "Import, value equality, schema activation and first-page reads only. Not full application compatibility.",
   "sourceHashes": {
     "runtime": "f4b73b36abd8398aa25ad86ecd7570ae0334e7fd93c3ee204c5a05bddebdb754",
@@ -46,8 +46,8 @@
     {
       "id": "AF020",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "AF022",
@@ -59,13 +59,13 @@
       "id": "AF023",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
     },
     {
       "id": "AF024",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
     },
     {
       "id": "AF100",
@@ -76,8 +76,8 @@
     {
       "id": "AF110",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "ZF010",
@@ -130,14 +130,14 @@
     {
       "id": "ZF050",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "ZF060",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 3
     },
     {
       "id": "ZF061",
@@ -154,8 +154,8 @@
     {
       "id": "ZF080",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 6
     },
     {
       "id": "ZF081",
@@ -166,8 +166,8 @@
     {
       "id": "ZF082",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "ZF083",
@@ -178,8 +178,8 @@
     {
       "id": "ZF070",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 475
     },
     {
       "id": "ZF071",
@@ -190,8 +190,8 @@
     {
       "id": "AF030",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "AF031",
@@ -214,14 +214,14 @@
     {
       "id": "AF120",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "BF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 3
     },
     {
       "id": "BF100",
@@ -233,7 +233,7 @@
       "id": "MF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "MF011",
@@ -245,19 +245,19 @@
       "id": "KF020",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "KF021",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "FF010",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "status": "read-succeeded",
+      "total": 5
     },
     {
       "id": "FF012",
@@ -269,7 +269,7 @@
       "id": "FF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "FF101",
@@ -281,7 +281,7 @@
       "id": "HF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "HF011",
@@ -293,13 +293,13 @@
       "id": "HF014",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "HF020",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "HF024",
@@ -311,7 +311,7 @@
       "id": "EF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: USER_ATTRIBUTE:EmployeeNo"
     },
     {
       "id": "EF012",
@@ -329,7 +329,7 @@
       "id": "EF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "EF101",
@@ -341,13 +341,13 @@
       "id": "EF110",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "EF120",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "EF121",
@@ -359,7 +359,7 @@
       "id": "EF800",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: USER_ATTRIBUTE:EmployeeNo"
     },
     {
       "id": "DF010",
@@ -377,7 +377,7 @@
       "id": "DF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "DF101",
@@ -389,19 +389,19 @@
       "id": "DF110",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "DF114",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールド設定 [AR/BR()]: not a function"
     },
     {
       "id": "DF120",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "DF800",
@@ -437,19 +437,19 @@
       "id": "JF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "JF011",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "JF013",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "BF050",
@@ -473,13 +473,13 @@
       "id": "JF031",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "HF027",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "HF021A",
@@ -503,7 +503,7 @@
       "id": "MF020",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "MF021",
@@ -521,7 +521,7 @@
       "id": "MF030",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "MF031",
@@ -533,13 +533,13 @@
       "id": "MF027A",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 更新前設定 [AR/BR()]: not a function"
     },
     {
       "id": "MF027B",
       "type": "XF200",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 更新前設定 [AR/BR()]: not a function"
     },
     {
       "id": "MF035B",
@@ -551,7 +551,7 @@
       "id": "KF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "KF011",
@@ -563,7 +563,7 @@
       "id": "LF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "LF011",
@@ -575,7 +575,7 @@
       "id": "LF020",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
     },
     {
       "id": "LF021",
@@ -587,7 +587,7 @@
       "id": "YF010",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションがあるため実行できません。"
+      "reason": "未対応の検索オプションです: IGNORE_IF_ZERO"
     }
   ],
   "headerDetailSmoke": [
@@ -606,7 +606,7 @@
           "id": "n1039",
           "table": "AT021",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索・並べ替えに使える物理項目がありません: AT021.KBPRESENT"
         }
       ]
     },
@@ -619,7 +619,7 @@
           "id": "n1091",
           "table": "AT021",
           "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
+          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 並べ替え項目がありません: NRJYUGYOIN, DTSYOZOKUNENGETSU"
         }
       ]
     },
@@ -645,7 +645,7 @@
       "id": "KF023",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "FF011",
@@ -656,7 +656,7 @@
           "id": "n1620",
           "table": "FT100",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
         }
       ]
     },
@@ -664,7 +664,7 @@
       "id": "HF012",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "HF013",
@@ -675,7 +675,7 @@
           "id": "n1756",
           "table": "HT011",
           "status": "blocked",
-          "reason": "ルールの実行を取り消しました: not a function"
+          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
         }
       ]
     },
@@ -694,19 +694,19 @@
           "id": "n1838",
           "table": "ET100",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
         },
         {
           "id": "n1863",
           "table": "ET110",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
         },
         {
           "id": "n1884",
           "table": "ET120",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
         },
         {
           "id": "n1896",
@@ -735,13 +735,13 @@
           "id": "n2162",
           "table": "DT100",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
         },
         {
           "id": "n2180",
           "table": "DT110",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:DateLastMonth"
         },
         {
           "id": "n2193",
@@ -755,7 +755,7 @@
       "id": "DF112",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールド設定 [AR/BR()]: not a function"
     },
     {
       "id": "BF030",
@@ -779,31 +779,31 @@
       "id": "BF012",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 明細タブの無効化(BF012) [AR/BR()]: not a function"
     },
     {
       "id": "JF012",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "JF020",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "JF030",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "JF040",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "BF051",
@@ -840,7 +840,7 @@
           "id": "n2861",
           "table": "JT030",
           "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "reason": "検索条件の初期値に必要なセッション属性・ユーザー属性は未対応です: SESSION_ATTRIBUTE:Today"
         }
       ]
     },
@@ -848,13 +848,13 @@
       "id": "JF032",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "JF041",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "HF025",
@@ -865,7 +865,7 @@
           "id": "n3029",
           "table": "HT011",
           "status": "blocked",
-          "reason": "ルールの実行を取り消しました: not a function"
+          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
         }
       ]
     },
@@ -873,19 +873,19 @@
       "id": "HF026",
       "type": "XF300",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "HF023",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: not a function"
     },
     {
       "id": "DF121",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: not a function"
+      "reason": "ルールの実行を取り消しました: 仮想フィールド設定 [AR/BR()]: not a function"
     },
     {
       "id": "MF022",
@@ -910,7 +910,7 @@
       "id": "MF026",
       "type": "XF310",
       "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 確定済の棚卸指示に対する結果報告はできません。"
+      "reason": "ルールの実行を取り消しました: 更新前設定 [AR/BR()]: 確定済の棚卸指示に対する結果報告はできません。"
     },
     {
       "id": "MF032",
@@ -1005,8 +1005,8 @@
         {
           "id": "n3739",
           "table": "YT110",
-          "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "status": "read-succeeded",
+          "total": 1
         },
         {
           "id": "n3750",
@@ -1062,8 +1062,8 @@
         {
           "id": "n3829",
           "table": "YT210",
-          "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "status": "read-succeeded",
+          "total": 4
         },
         {
           "id": "n3841",
@@ -1100,8 +1100,8 @@
         {
           "id": "n3898",
           "table": "YT310",
-          "status": "blocked",
-          "reason": "未対応の検索オプションがあるため実行できません。"
+          "status": "read-succeeded",
+          "total": 15
         },
         {
           "id": "n3913",
