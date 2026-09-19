@@ -43,15 +43,19 @@
             "docs/inventory/driver-db-reference.md",
             "docs/inventory/driver-db-reference.json",
             "tools/verify-driver-reference.ts",
-            "tools/reference-probe/DriverProbe.java"
+            "tools/reference-probe/DriverProbe.java",
+            "docs/inventory/driver-field-reference.md",
+            "docs/inventory/driver-field-reference.json"
           ],
           "commits": [
             "34a4921",
-            "432fa3b"
+            "432fa3b",
+            "41fea2a"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
-            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。"
+            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
+            "VALUES/KUBUN/BOOLEAN・区分名称・項目setter/getterを配布版と固定ソースで比較。動的setValueListで旧値/getValueList/null解除の版差3点を発見し記録。全画面の寿命は対象外。"
           ]
         },
         {
@@ -100,15 +104,19 @@
             "docs/inventory/driver-db-reference.md",
             "docs/inventory/driver-db-reference.json",
             "tools/verify-driver-reference.ts",
-            "tools/reference-probe/DriverProbe.java"
+            "tools/reference-probe/DriverProbe.java",
+            "docs/inventory/driver-field-reference.md",
+            "docs/inventory/driver-field-reference.json"
           ],
           "commits": [
             "34a4921",
-            "432fa3b"
+            "432fa3b",
+            "41fea2a"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
-            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。"
+            "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
+            "VALUES/KUBUN/BOOLEAN・区分名称・項目setter/getterを配布版と固定ソースで比較。動的setValueListで旧値/getValueList/null解除の版差3点を発見し記録。全画面の寿命は対象外。"
           ]
         }
       ]
@@ -197,14 +205,20 @@
           "evidence": [
             "packages/storage/src/application-rules.ts",
             "packages/storage/src/application-runtime.ts",
-            "packages/storage/src/application.test.ts"
+            "packages/storage/src/application.test.ts",
+            "docs/field-options-runtime.md",
+            "packages/storage/src/application-field-options.test.ts",
+            "tests/e2e/field-options.spec.ts"
           ],
           "commits": [
             "b640429",
-            "60fcdf7"
+            "60fcdf7",
+            "549dade",
+            "8c75431"
           ],
           "notes": [
-            "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。"
+            "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。",
+            "区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。"
           ]
         }
       ]
@@ -337,22 +351,34 @@
           "evidence": [
             "apps/web/src/DefinitionEditor.tsx",
             "apps/web/src/Modeler.tsx",
-            "tests/e2e/numbering.spec.ts"
+            "tests/e2e/numbering.spec.ts",
+            "docs/field-options-runtime.md",
+            "packages/storage/src/application-field-options.test.ts",
+            "tests/e2e/field-options.spec.ts"
           ],
           "commits": [
-            "8f2df51"
+            "8f2df51",
+            "549dade",
+            "8c75431"
           ],
           "notes": [
-            "採番制御表の選択と項目AUTO_NUMBERの編集を保存/適用/実行まで接続。対象6型/XF290の全編集項目は未完了。"
+            "採番制御表の選択と項目AUTO_NUMBERの編集を保存/適用/実行まで接続。対象6型/XF290の全編集項目は未完了。",
+            "区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。"
           ]
         },
         {
           "id": "G04.2",
           "summary": "スクリプトの位置付き構文エラー、イベント順・Hold、参照切れ・不正な型/ボタン組合せ・未使用機能/使途を表示し、該当定義へ移動する。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "packages/model/src/application.ts"
+          ],
+          "commits": [
+            "549dade"
+          ],
+          "notes": [
+            "区分制御表/必要列の不足、不正な真偽値定義、1000件を超える静的候補の診断を追加。位置付き構文検査/全属性/遷移等は未完了。"
+          ]
         },
         {
           "id": "G04.3",
@@ -531,10 +557,15 @@
         {
           "id": "G08.2",
           "summary": "原本受注生産のコピーを再監査し、初期表示・引数付き実行・更新/取消・出力の成功/未対応/業務上の拒否を分けて記録する。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "docs/platform-verification.json",
+            "tools/verify-application.ts"
+          ],
+          "commits": ["549dade", "8c75431"],
+          "notes": [
+            "原本コピー58表744件の全値照合と初回読取を再実行。単票/一覧88成功・6未対応、見出し明細41成功・5データなし・2業務ルール拒否。原本不変。更新/取消/出力と45個のXF000の実行は本試験外であり合格ではない。"
+          ]
         },
         {
           "id": "G08.3",
@@ -564,16 +595,17 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-19",
-    "implementationCommit": "8f2df51",
-    "originalReferenceCommit": "432fa3b",
+    "implementationCommit": "549dade",
+    "followupFixCommit": "8c75431",
+    "originalReferenceCommit": "41fea2a",
     "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 115,
-    "browserRegressionCasesPassed": 16,
-    "numberingBrowserCasePassed": true,
-    "numberingMobile390pxVerified": true,
+    "vitestPassed": 120,
+    "browserRegressionCasesPassed": 17,
+    "browserFollowup": "候補読込中の検索欄修正後に対象1件を再実行して成功",
     "typecheckLintFormat": "pass",
     "build": "pass (existing bundle-size warning)",
     "inventoryConsistency": "pass",
+    "fieldChoicesMobile390pxVerified": true,
     "originalBusinessData": {
       "tables": 58,
       "rows": 744,
@@ -582,17 +614,17 @@
       "active": 2,
       "unchanged": true
     },
-    "liveNumberingDemo": {
-      "project": "cf094af6-085f-4698-80d0-8a187e1826e3",
-      "name": "採番付き記録の動作例",
-      "url": "http://127.0.0.1:4317/#/projects/cf094af6-085f-4698-80d0-8a187e1826e3",
-      "recordsCreatedThroughUI": [
-        "REC-0001",
-        "REC-0002"
-      ],
-      "reload": "pass",
+    "liveFieldChoicesDemo": {
+      "project": "f31f0d03-ad88-4a8b-b794-81254854347f",
+      "url": "http://127.0.0.1:4317/#/projects/f31f0d03-ad88-4a8b-b794-81254854347f",
+      "name": "候補付き入力の動作例",
+      "recordCreatedThroughUI": "R001",
+      "savedCode": "N",
+      "savedFalse": "",
+      "savedDecimal": "2500.00",
+      "reloadAndCancel": "pass",
       "pageErrors": 0
     },
-    "scope": "G00/G01の部分比較・実装とG04.1の採番UIの証拠。原版の異常系など差が残り、36条件全体の合格を示すものではない。"
+    "scope": "静的候補・区分と部分比較の証拠。原版の動的候補の差、通常ルールの状態保持/入力制御と36条件全体の合格を示すものではない。"
   }
 }

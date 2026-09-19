@@ -2,7 +2,7 @@
 
 更新日: 2026-09-19。Modeler / Editor / Driverの全機能再現は未完成。
 
-直近は採番API・AUTO_NUMBER・独立確定と障害復旧、および採番設定のUIを実装。[今回の対応範囲と残件](numbering-runtime.md)、[TableEvaluatorの対応範囲](table-evaluator-runtime.md)。配布版の通常/境界値との比較と、Windowsのプロセス強制終了・並列要求を確認した。Vitest115件・Edge16件・型/lint/format・ビルドに成功。起動中の版も更新し、既存58表744件と定義版2の不変を確認した。[進捗台帳](milestones/progress.json)。
+直近は区分・固定候補・真偽値を設計UI、一覧/単票/一括編集/検索と保存検査へ接続。Vitest120件・Edge17件に成功し、候補読込中のUI修正後も対象1件を再確認した。[対応範囲と残件](field-options-runtime.md)。配布版と固定ソースの動的候補APIに3点の差を発見し、通常ルールの状態保持・動的入力制御の残件として記録した。起動中の版も更新し、既存58表744件・定義版2は不変。[進捗台帳](milestones/progress.json)。
 
 継続実装の計画として[M1](milestones/m1-midpoint.md)を作成した。50%弱を目指す中間範囲を36受入条件に分け、[進捗台帳](milestones/progress.json)で追跡する。G00の原版DB API比較とG01のTableEvaluator・採番基本実装を進めた。負数チェック文字の異常系など未一致は残している。条件全体の合格とは区別する。
 
@@ -34,11 +34,15 @@
 | スクリプト | QuickJSの隔離ヒープ、時間/メモリ/操作回数の制限。一部の読取/更新イベントとフィールド値・エラー、文字列/日付NULLの互換表示（DBのNULLは維持）、getValue/setValue、TableOperatorのCount/Select/Insert/Update/Delete・取得列・重複除去・比較条件・複数ソートを実装。更新は親の取引・監査履歴・競合検知に参加。[項目値](field-runtime.md)・[DB読取](table-operator-runtime.md)。TableEvaluatorの基本CRUD/checkOnly・参照・旧値・カウンタ・親子取引も接続した。[対応と残件](table-evaluator-runtime.md)。未知のAPIで失敗した更新は全体を取り消す。全session/instance/TableEvaluator/Java API互換ではない |
 | 対話実行 | XF000から子XF000・XF100の単一行検索を呼び出し、引数/戻り値・独立したvariant・OptionDialog/InputDialogを共通実行。入力待ちは同じVMの続きから再開。確定・取消・再送・再読み込みに対応。タイマーと全タイプ呼出は未対応。[詳細](execution-runtime.md) |
 | 採番 | NumberingTableからgetNextNumber/setNextNumberとAUTO_NUMBERを実行。UIで設定し、新規/複写時に割当て。検査のみは仮実行、実採番は業務rollback後も保持。Windowsの強制終了復旧・3プロセス同時要求を検証。全異常系・移送復元・外部DBは残る。[詳細](numbering-runtime.md) |
+| 区分・候補 | VALUES/KUBUN/BOOLEANとUserVariantsTable、Sessionの区分名称を共通解釈。画面/検索に名称を表示しコードを保存。空文字の偽とNULL、20桁小数を維持。保存とEvaluatorで再検査。動的候補・全初期化/異常系は残る。[詳細](field-options-runtime.md) |
 | セッション | LoginScript・共有関数を原文で実行。ブラウザー/プロジェクト/適用版の分離、属性の保持と取消、検索初期値、日付・休日・会計期間・システム変数読取・税額計算。認証・終了時処理・全API互換は未完了。[詳細](session-runtime.md) |
 | 移行 | テーブルの固定リストを撤去。実行定義に含まれる任意テーブルをDerbyのコピーから読み出して型付きJSON化。SQLite保存後に全値・件数・キーを照合。整数の表示桁数と物理桁数、DATETIME/TIMESTAMPの対応を修正 |
 | 旧Web試作 | 旧definition.jsonのメタデータと実DB列から共通形式へ読み替える。既存テーブルと保存データを保持。旧専用APIは廃止 |
 
 ## 検証
+
+- 区分/候補追加後はVitest19ファイル120件・Edge17件に一括成功。ライブ確認で見つけた候補読込中の検索欄の問題を修正し、通信を保留する追加確認付きで対象E2Eを再実行して成功。390pxとデスクトップを目視。新しい動作例でコードN/偽の空文字/2500.00を保存し、検索・再読込・取消を確認。既存58表744件・定義版2は不変。
+- 原本コピーの再監査は一覧/単票94機能中88成功（66行あり、22空）、6未対応。見出し明細48機能は41成功、5データなし、2業務ルール拒否。原本3ファイルのハッシュは不変、移行全値も一致。XF000の45機能はこの読取試験では未実行と分類し、未実装タイプXF110/XF290/XF390の計16機能と区別する。更新/取消/出力の全互換検証ではない。以下の原本読取件数は各機能追加時の過去記録。
 
 - 2026-09-19の採番追加で、Vitest18ファイル115件とEdge16件が一括実行で成功。Windowsのプロセス強制終了からの復旧・3プロセス計24要求・反映障害・検査のみ/取消/確定後の例外を検証。採番設定の保存/適用、新規/複写/重複時の入力保持、390px表示も確認した。配布版/固定ソースの採番境界とAUTO_NUMBERを比較し、異常系の残る差は[採番文書](numbering-runtime.md)へ記録。
 - 4317へ反映後、「採番付き記録の動作例」を別プロジェクトへ登録。UIからREC-0001を新規登録、REC-0002を複写し、再読込とブラウザーエラー0を確認した。受注生産の58表744件のハッシュと下書き/適用版2は更新前後で一致。
@@ -104,3 +108,7 @@ npx tsx tools/verify-application.ts runtime.xeaf data.json report.json design.xe
 
 - `432fa3b`: 配布版/固定ソースの採番境界・AUTO_NUMBERの比較を拡張。
 - `8f2df51`: 定義による採番、独立確定/復旧、AUTO_NUMBER、編集UIと取消/並列/障害/ブラウザー検証。
+
+- `41fea2a`: 区分・真偽値・項目APIの配布版比較と版差を記録。
+- `549dade`: 区分/固定候補/真偽値の設計・入力・検索・保存検査を共通化。
+- `8c75431`: 候補読込中の検索欄を選択不可にして入力UIの入れ替わりを防止。

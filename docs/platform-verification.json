@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T09:31:01.382Z",
+  "verifiedAt": "2026-09-19T14:30:56.987Z",
   "scope": "Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.",
   "sessionStartup": {
     "succeeded": true,
@@ -285,7 +285,7 @@
       "id": "FF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションです: PROMPT_CALL(FF800)"
+      "reason": "このプロンプトの機能タイプは未対応です: XF000"
     },
     {
       "id": "FF101",
@@ -345,7 +345,7 @@
       "id": "EF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションです: PROMPT_CALL(EF810)"
+      "reason": "このプロンプトの機能タイプは未対応です: XF000"
     },
     {
       "id": "EF101",
@@ -393,7 +393,7 @@
       "id": "DF100",
       "type": "XF100",
       "status": "blocked",
-      "reason": "未対応の検索オプションです: PROMPT_CALL(DF810)"
+      "reason": "このプロンプトの機能タイプは未対応です: XF000"
     },
     {
       "id": "DF101",
@@ -825,8 +825,57 @@
     {
       "id": "BF012",
       "type": "XF300",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 明細タブの無効化(BF012) [AR/BR()]: not a function"
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n2480",
+          "table": "FT010",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n2490",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 0
+        },
+        {
+          "id": "n2504",
+          "table": "ET100",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n2519",
+          "table": "BT020",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n2527",
+          "table": "BT030",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n2537",
+          "table": "BT040",
+          "status": "read-succeeded",
+          "total": 2
+        },
+        {
+          "id": "n2547",
+          "table": "JT010",
+          "status": "read-succeeded",
+          "total": 2
+        },
+        {
+          "id": "n2558",
+          "table": "YT300",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
     },
     {
       "id": "JF012",
@@ -925,8 +974,8 @@
     {
       "id": "JF032",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 読込前のレコード設定 [BR/]: not a function"
+      "status": "read-succeeded",
+      "rows": 0
     },
     {
       "id": "JF041",
@@ -1266,8 +1315,13 @@
       ]
     }
   ],
-  "unimplementedFunctionTypes": {
+  "notCoveredByReadSmoke": {
     "XF000": 45,
+    "XF290": 3,
+    "XF110": 3,
+    "XF390": 10
+  },
+  "unimplementedFunctionTypes": {
     "XF290": 3,
     "XF110": 3,
     "XF390": 10

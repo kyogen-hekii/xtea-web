@@ -127,8 +127,14 @@ const result = {
     blocked: readSmoke.filter((item) => item.status === 'blocked').length,
   },
   headerDetailSmoke,
-  unimplementedFunctionTypes: document.functions
+  notCoveredByReadSmoke: document.functions
     .filter((fn) => !['XF100', 'XF200', 'XF300', 'XF310'].includes(fn.type))
+    .reduce<Record<string, number>>(
+      (counts, fn) => ({ ...counts, [fn.type]: (counts[fn.type] ?? 0) + 1 }),
+      {},
+    ),
+  unimplementedFunctionTypes: document.functions
+    .filter((fn) => !['XF000', 'XF100', 'XF200', 'XF300', 'XF310'].includes(fn.type))
     .reduce<Record<string, number>>(
       (counts, fn) => ({ ...counts, [fn.type]: (counts[fn.type] ?? 0) + 1 }),
       {},

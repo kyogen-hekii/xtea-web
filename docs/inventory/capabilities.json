@@ -942,14 +942,18 @@
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/DefinitionEditor.tsx",
+        "docs/field-options-runtime.md",
+        "apps/web/src/Modeler.tsx"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-field-options.test.ts",
+          "tests/e2e/field-options.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "区分・固定候補・真偽値を配布版/固定ソースと部分比較。任意表ID、20桁小数、空文字の偽、保存検査、UI設計/適用/登録/複写/検索を試験。動的APIと全条件は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2122,19 +2126,24 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "色・enabled・warning・valueList・prompter等",
+      "remaining": "通常画面の動的valueList・editable・enabled・warning・color・prompter等と機能寿命の状態保持。静的なVALUES/KUBUN/BOOLEANは表示/選択/保存検査へ接続済み。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-rules.ts"
+        "packages/storage/src/application-rules.ts",
+        "docs/field-options-runtime.md",
+        "apps/web/src/FieldChoices.tsx",
+        "docs/inventory/driver-field-reference.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-field-options.test.ts",
+          "tests/e2e/field-options.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "区分・固定候補・真偽値を配布版/固定ソースと部分比較。任意表ID、20桁小数、空文字の偽、保存検査、UI設計/適用/登録/複写/検索を試験。動的APIと全条件は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2390,20 +2399,24 @@
       "status": "partial",
       "workPackage": "P09",
       "acceptance": "日付と区分に応じた税額・レート・説明を返す",
-      "remaining": "税額以外のAPI・全丸め境界",
+      "remaining": "通貨レートAPI・税額の全丸め境界・区分の全異常系/初期化の比較",
       "sources": [
         "driver/help/Session.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-session.ts",
-        "docs/session-runtime.md"
+        "docs/session-runtime.md",
+        "docs/field-options-runtime.md",
+        "packages/storage/src/application-field-options.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application-session.test.ts"
+          "packages/storage/src/application-session.test.ts",
+          "packages/storage/src/application-field-options.test.ts",
+          "tests/e2e/field-options.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "区分・固定候補・真偽値を配布版/固定ソースと部分比較。任意表ID、20桁小数、空文字の偽、保存検査、UI設計/適用/登録/複写/検索を試験。動的APIと全条件は未完了。"
       },
       "compatibility": "unverified"
     },
