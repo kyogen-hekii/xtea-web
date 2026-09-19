@@ -20,6 +20,7 @@ import {
   detailQuerySchema,
   aggregateWriteSchema,
   startExecutionSchema,
+  executionQuerySchema,
   executionReplySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
@@ -197,6 +198,22 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             c.get('runtimeClient'),
           ),
         ),
+    )
+    .post(
+      '/api/projects/:id/execute/runs/:executionId/query',
+      jsonBody(executionQuerySchema),
+      (c) => {
+        const { stepId, query } = c.req.valid('json');
+        return c.json(
+          store.queryExecution(
+            c.req.param('id'),
+            c.req.param('executionId'),
+            stepId,
+            query,
+            c.get('runtimeClient'),
+          ),
+        );
+      },
     )
     .delete(
       '/api/projects/:id/execute/runs/:executionId',

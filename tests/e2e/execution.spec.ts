@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { executionFixture } from '../fixtures/execution';
+import { executionFixture, selectionExecutionFixture } from '../fixtures/execution';
 
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits the result once', async ({
   page,
@@ -60,6 +60,55 @@ test('launcher resumes nested dialogs after reload, keeps invalid input and comm
   const active = await (await page.request.get(base + '/execute')).json();
   expect(active.session.attributes.Runs).toBe('1');
   expect(errors).toEqual([]);
+});
+
+test('a script opens a searchable function, resumes from the selected row and updates two tables', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '検索からの連続処理' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const fixture = selectionExecutionFixture('BrowserSelection');
+  await page.request.put(base + '/application', {
+    data: { revision: 0, definition: fixture.definition },
+  });
+  await page.request.post(base + '/application/apply', {
+    data: { revision: 1, documentId: fixture.document.id },
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  let dialog = page.getByRole('dialog', { name: '対象の選択' });
+  await expect(dialog.getByRole('row').filter({ hasText: '対象2' })).toHaveCount(1);
+  await expect(dialog.getByRole('row').filter({ hasText: '対象1' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('選択を取り消しました');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await page.reload();
+  dialog = page.getByRole('dialog', { name: '対象の選択' });
+  await expect(dialog.getByRole('row').filter({ hasText: '対象2' })).toHaveCount(1);
+  await dialog.getByLabel('候補を検索').fill('該当なし');
+  await expect(dialog.getByText('候補がありません。')).toBeVisible();
+  await dialog.getByLabel('候補を検索').fill('対象');
+  await expect(dialog.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: '.scratch/execution-selection-mobile.png', fullPage: true });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await dialog.getByRole('button', { name: 'この行を選択' }).click();
+  const input = page.getByRole('dialog', { name: '選択した対象の更新' });
+  await input.getByLabel('変更後の数量').fill('8');
+  await input.getByRole('button', { name: '確定', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('対象と処理結果を保存しました');
+  const result = await (
+    await page.request.get(base + '/execute/BrowserSelection_Results/records')
+  ).json();
+  expect(result.total).toBe(1);
+  expect(result.records[0].values).toMatchObject({
+    'BrowserSelection_Receipts.COUNT': '8',
+    'BrowserSelection_Receipts.NOTE': '対象2',
+  });
 });
 
 test('cancelling a launcher dialog leaves its provisional records unpublished', async ({

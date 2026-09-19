@@ -4,16 +4,21 @@ import { newAsyncContext } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
   scriptParametersSchema,
+  promptTarget,
+  selectionReturn,
+  type AppRecord,
   type ExecutionState,
   type ExecutionReply,
   type ModelDocument,
   type ScriptParameters,
+  type ScriptDialog,
 } from '@xtea/model';
 import { scriptHostEnvironment } from './application-script-environment';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
+import { applicationList } from './application-runtime';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -37,6 +42,40 @@ export class ScriptExecution {
   private failedChild = false;
   private checkpoint: RuntimeSession;
   private timer?: ReturnType<typeof setTimeout>;
+  private offered = new Map<string, AppRecord>();
+
+  private rowKey(key: AppRecord['key']) {
+    return JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
+  }
+
+  query(stepId: string, query: Parameters<typeof applicationList>[2]) {
+    this.guard();
+    const pending = this.state.pending;
+    if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
+      throw new StorageError('この検索要求は終了しています。', 409);
+    const session = structuredClone(this.session);
+    const changes = () => this.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const before = changes();
+    this.offered.clear();
+    this.db.exec('SAVEPOINT xtea_selection');
+    try {
+      const page = applicationList(this.db, pending.dialog.functionId, {
+        ...query,
+        parameters: JSON.stringify(pending.dialog.parameters),
+      });
+      this.db.exec('RELEASE xtea_selection');
+      if (changes() !== before) this.dirty = true;
+      // Return only a server-observed row from the latest page, never client-supplied values.
+      this.offered = new Map(
+        page.records.map((row) => [this.rowKey(row.key), structuredClone(row)]),
+      );
+      return page;
+    } catch (error) {
+      this.db.exec('ROLLBACK TO xtea_selection; RELEASE xtea_selection');
+      Object.assign(this.session, session);
+      throw error;
+    }
+  }
 
   constructor(
     private db: DatabaseSync,
@@ -75,6 +114,17 @@ export class ScriptExecution {
     const dialog = pending.dialog;
     const values: ScriptParameters = {};
     if (!input.cancel) {
+      if (dialog.kind === 'selection') {
+        const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
+        if (!row || row.revision !== input.selection?.revision)
+          throw new StorageError('候補を再検索して行を選び直してください。', 409);
+        const { fn, table } = promptTarget(this.document, {
+          functionId: dialog.functionId,
+          put: [],
+          get: [],
+        });
+        Object.assign(values, selectionReturn(fn, table, row));
+      }
       if (
         dialog.kind === 'option' &&
         (input.choice == null || input.choice >= dialog.options.length)
@@ -131,6 +181,18 @@ export class ScriptExecution {
     this.replies.set(input.stepId, result);
     waiter.resolve({ ...input, values });
     return result;
+  }
+
+  private async dialog(dialog: ScriptDialog) {
+    this.offered.clear();
+    this.pending = deferred<ExecutionReply>();
+    this.state = {
+      ...this.state,
+      status: 'waiting',
+      pending: { stepId: randomUUID(), dialog },
+    };
+    this.emit();
+    return this.pending.promise;
   }
 
   cancel(message = '処理を中止しました。'): Promise<ExecutionState> {
@@ -206,6 +268,34 @@ export class ScriptExecution {
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
+    if (fn.type === 'XF100') {
+      promptTarget(this.document, { functionId, put: [], get: [] });
+      const filters = Object.fromEntries(
+        fn.filters
+          .filter((field) => Object.hasOwn(parameters, field.source))
+          .map((field) => {
+            const value = parameters[field.source];
+            if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
+              throw new Error(
+                '検索条件への引数は文字列・数値・真偽値にしてください: ' + field.source,
+              );
+            return [field.source, value === null ? null : String(value)];
+          }),
+      );
+      const reply = await this.dialog({
+        kind: 'selection',
+        functionId,
+        parameters: filters,
+        title: fn.name,
+        message: '',
+        options: [],
+        fields: [],
+      });
+      return {
+        parameters,
+        returnMap: { ...parameters, ...(reply.cancel ? { RETURN_CODE: '01' } : reply.values) },
+      };
+    }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
     if (fn.attributes.TimerOption) throw new Error('タイマー・コンソールの自動実行は未対応です。');
     const scripts = fn.scripts.filter(
@@ -241,14 +331,7 @@ export class ScriptExecution {
         case 'dialog': {
           const parsed = scriptDialogSchema.safeParse(input.args[0]);
           if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
-          this.pending = deferred<ExecutionReply>();
-          this.state = {
-            ...this.state,
-            status: 'waiting',
-            pending: { stepId: randomUUID(), dialog: parsed.data },
-          };
-          this.emit();
-          result = await this.pending.promise;
+          result = await this.dialog(parsed.data);
           break;
         }
         case 'call': {

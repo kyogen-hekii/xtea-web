@@ -183,6 +183,7 @@ export function ApplicationRunner({
                 key={fn.id}
                 id={id}
                 fn={fn}
+                document={active.document}
                 definitionRevision={active.revision}
                 parameters={parameters}
                 initialState={active.execution?.functionId === fn.id ? active.execution : undefined}

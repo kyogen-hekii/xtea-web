@@ -1,17 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ExecutionState, ModelFunction, RecordValues, ScriptParameters } from '@xtea/model';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  AppPage,
+  ExecuteQuery,
+  ExecutionState,
+  ModelDocument,
+  ModelFunction,
+  RecordValues,
+  ScriptParameters,
+} from '@xtea/model';
 import { Modal, Notice } from './components';
 import { errorMessage } from './api';
+import { FunctionPrompt } from './FunctionPrompt';
 
 export function ScriptLauncher({
   id,
   fn,
+  document,
   definitionRevision,
   parameters = {},
   initialState,
 }: {
   id: string;
   fn: ModelFunction;
+  document: ModelDocument;
   definitionRevision: number;
   parameters?: RecordValues;
   initialState?: ExecutionState;
@@ -91,6 +102,24 @@ export function ScriptLauncher({
     }
   }
   const pending = state?.pending;
+  const loadSelection = useCallback(
+    async (query: ExecuteQuery): Promise<AppPage> => {
+      const response = await fetch(base + '/runs/' + state?.id + '/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stepId: pending?.stepId, query }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? '候補を読み込めませんでした。');
+      return data;
+    },
+    [base, state?.id, pending?.stepId],
+  );
+  const selection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
+  const selectionFunction =
+    selection && document.functions.find((item) => item.id === selection.functionId);
+  const selectionTable =
+    selectionFunction && document.tables.find((item) => item.id === selectionFunction.table);
   const running = state && ['running', 'waiting'].includes(state.status);
   const reply = (cancel: boolean, choice?: number) => {
     if (state && pending)
@@ -151,7 +180,33 @@ export function ScriptLauncher({
           処理を中止
         </button>
       )}
-      {pending && (
+      {pending && selection && selectionFunction && selectionTable && (
+        <FunctionPrompt
+          key={pending.stepId}
+          id={id}
+          document={document}
+          fn={selectionFunction}
+          table={selectionTable}
+          parameters={selection.parameters}
+          loadPage={loadSelection}
+          busy={busy}
+          externalError={error}
+          onClose={() => {
+            if (!busy) reply(true);
+          }}
+          onReturn={() => undefined}
+          onSelect={async (row) => {
+            if (state)
+              await act('/runs/' + state.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                cancel: false,
+                values: {},
+                selection: { key: row.key, revision: row.revision },
+              });
+          }}
+        />
+      )}
+      {pending && !selection && (
         <Modal
           title={pending.dialog.title}
           onClose={() => {

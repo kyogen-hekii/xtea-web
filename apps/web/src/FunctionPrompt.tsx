@@ -8,6 +8,8 @@ import {
   selectionReturn,
   sourceField,
   type AppPage,
+  type AppRecord,
+  type ExecuteQuery,
   type ModelDocument,
   type ModelFunction,
   type ModelTable,
@@ -106,7 +108,7 @@ export function PromptButton({
   );
 }
 
-function FunctionPrompt({
+export function FunctionPrompt({
   id,
   document,
   fn,
@@ -114,6 +116,10 @@ function FunctionPrompt({
   parameters,
   onClose,
   onReturn,
+  loadPage,
+  onSelect,
+  busy = false,
+  externalError,
 }: {
   id: string;
   document: ModelDocument;
@@ -122,6 +128,10 @@ function FunctionPrompt({
   parameters: RecordValues;
   onClose: () => void;
   onReturn: (returned: RecordValues) => void;
+  loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
+  onSelect?: (record: AppRecord) => Promise<void>;
+  busy?: boolean;
+  externalError?: string;
 }) {
   const [page, setPage] = useState<AppPage>();
   const [search, setSearch] = useState('');
@@ -135,19 +145,24 @@ function FunctionPrompt({
     setPage(undefined);
     setError('');
     const timer = setTimeout(() => {
-      void api.api.projects[':id'].execute[':functionId'].records
-        .$get({
-          param: { id, functionId: fn.id },
-          query: {
-            search,
-            offset: String(offset),
-            ...(sort ? { sort } : {}),
-            direction,
-            filters: JSON.stringify(filters),
-            parameters: JSON.stringify(parameters),
-          },
-        })
-        .then(readResponse)
+      const query = {
+        search,
+        offset: String(offset),
+        ...(sort ? { sort } : {}),
+        direction,
+        filters: JSON.stringify(filters),
+        parameters: JSON.stringify(parameters),
+      };
+      void (
+        loadPage
+          ? loadPage(query)
+          : api.api.projects[':id'].execute[':functionId'].records
+              .$get({
+                param: { id, functionId: fn.id },
+                query,
+              })
+              .then(readResponse)
+      )
         .then((value) => {
           if (live) setPage(value);
         })
@@ -159,12 +174,12 @@ function FunctionPrompt({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, search, filters, offset, sort, direction, parameters]);
+  }, [id, fn.id, search, filters, offset, sort, direction, parameters, loadPage]);
   const columns = fn.columns.filter((column) => column.visible);
   return (
     <Modal title={fn.name} onClose={onClose}>
       <div className="function-prompt" data-runtime-prompt>
-        <p className="muted">行を選ぶと、呼び出し元の入力に反映します。</p>
+        <p className="muted">行を選ぶと、呼び出し元の処理に戻ります。</p>
         <label>
           候補を検索
           <input
@@ -189,6 +204,7 @@ function FunctionPrompt({
           }}
         />
         {error && <Notice>{error}</Notice>}
+        {externalError && <Notice>{externalError}</Notice>}
         {!page && !error && <Loading />}
         {page && (
           <>
@@ -230,9 +246,11 @@ function FunctionPrompt({
                           type="button"
                           aria-label="この行を選択"
                           className="button secondary small"
-                          onClick={() => {
+                          disabled={busy}
+                          onClick={async () => {
                             try {
-                              onReturn(selectionReturn(fn, table, record, parameters));
+                              if (onSelect) await onSelect(record);
+                              else onReturn(selectionReturn(fn, table, record, parameters));
                             } catch (error) {
                               setError(errorMessage(error));
                             }

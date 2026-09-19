@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { executeQuerySchema, recordValuesSchema, type RecordValues } from './application';
 
 export const scriptParametersSchema = z.record(z.string().max(128), z.json());
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
@@ -46,14 +47,32 @@ export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' 
   value: unknown;
   items: { label: string; value: unknown }[];
 };
-export type ScriptDialog = Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & {
-  fields: ScriptDialogField[];
-};
+export type ScriptDialog =
+  | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
+  | {
+      kind: 'selection';
+      functionId: string;
+      title: string;
+      message: string;
+      options: string[];
+      fields: ScriptDialogField[];
+      parameters: RecordValues;
+    };
+export const executionQuerySchema = z
+  .object({
+    stepId: z.uuid(),
+    query: executeQuerySchema,
+  })
+  .strict();
 export const executionReplySchema = z
   .object({
     stepId: z.uuid(),
     cancel: z.boolean().default(false),
     choice: z.number().int().min(0).max(199).optional(),
+    selection: z
+      .object({ key: recordValuesSchema, revision: z.string().max(256) })
+      .strict()
+      .optional(),
     values: scriptParametersSchema.default({}),
   })
   .strict();

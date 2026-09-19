@@ -475,6 +475,15 @@ export class ProjectStore {
   replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
     return this.execution(id, executionId, client).reply(input);
   }
+  queryExecution(
+    id: string,
+    executionId: string,
+    stepId: string,
+    query: Parameters<typeof applicationList>[2],
+    client?: string,
+  ) {
+    return this.execution(id, executionId, client).query(stepId, query);
+  }
   cancelExecution(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).cancel();
   }

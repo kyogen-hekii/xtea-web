@@ -78,3 +78,51 @@ export function executionFixture(prefix = 'Flow') {
     child,
   };
 }
+
+/** Imported content exercises selection + input + two-table writes with arbitrary IDs. */
+export function selectionExecutionFixture(prefix = 'Selection') {
+  const fixture = executionFixture(prefix);
+  const { document, table, root } = fixture;
+  const receipt = {
+    ...newTable(prefix + '_Receipts', '処理結果'),
+    fields: structuredClone(table.fields),
+    keys: structuredClone(table.keys),
+  };
+  const selection = document.functions.find((fn) => fn.type === 'XF100')!;
+  selection.name = '対象の選択';
+  selection.attributes = { ParmType: 'COLUMNS', FixedWhere: 'ID > 0' };
+  selection.columns[0]!.visible = false;
+  selection.filters = [
+    { source: table.id + '.COUNT', caption: '対象数量', visible: true, options: 'NON_EDITABLE' },
+    { source: table.id + '.NOTE', caption: '対象名', visible: true, options: 'SCAN' },
+  ];
+  document.tables.push(receipt);
+  document.functions.push(newFunction(prefix + '_Results', receipt, 'XF100'));
+  root.scripts[0]!.text = `
+    for(var id=1;id<=2;id++) {
+      var insert=instance.createTableOperator('Insert','${table.id}');
+      insert.setValueOf('ID',id); insert.setValueOf('COUNT',id);
+      insert.setValueOf('NOTE','対象'+id); insert.execute();
+    }
+    instance.parmMap.put('${table.id}.COUNT',2);
+    instance.parmMap.put('CONTEXT',{message:'保持する引数'});
+    instance.callFunction('${selection.id}');
+    if(instance.returnMap.get('RETURN_CODE') === '01') {
+      instance.rollback();
+      instance.returnMap.put('RETURN_MESSAGE','選択を取り消しました。');
+    } else {
+      var selected=instance.returnMap.get('${table.id}.ID');
+      var input=session.getInputDialog();
+      var quantity=input.addField('変更後の数量','NUMERIC'); quantity.setValue(5);
+      if(input.request('選択した対象の更新') !== 0) instance.cancelWithMessage('入力を取り消しました。');
+      var update=instance.createTableOperator('Update','${table.id}');
+      update.addKeyValue('ID',selected); update.setValueOf('COUNT',quantity.getValue()); update.execute();
+      var output=instance.createTableOperator('Insert','${receipt.id}');
+      output.setValueOf('ID',selected); output.setValueOf('COUNT',quantity.getValue());
+      output.setValueOf('NOTE',instance.returnMap.get('${table.id}.NOTE')); output.execute();
+      instance.commit();
+      instance.returnMap.put('RETURN_MESSAGE','選択した対象と処理結果を保存しました。');
+    }
+  `;
+  return { ...fixture, selection, receipt };
+}

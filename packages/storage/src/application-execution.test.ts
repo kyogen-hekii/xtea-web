@@ -3,15 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executionFixture } from '../../../tests/fixtures/execution';
+import { executionFixture, selectionExecutionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
-function fixture(prefix = 'Flow', text?: string) {
+function fixture(prefix = 'Flow', text?: string, create = executionFixture) {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-execution-')));
   const id = store.create({ name: '対話処理' }).id;
-  const model = executionFixture(prefix);
+  const model = create(prefix);
   if (text) model.root.scripts[0]!.text = text.replaceAll('$TABLE', model.table.id);
   store.saveApplication(id, 0, model.definition);
   store.applyApplication(id, 1, model.document.id);
@@ -81,6 +81,128 @@ test('XF000 suspends nested original-style scripts without replay and publishes 
     expect(store.activeApplication(id, 'owner').session.attributes.Runs).toBe('1');
   }
 }, 20000);
+
+test('script selection sees staged writes, returns server columns, and commits both tables after input', async () => {
+  for (const prefix of ['Select', 'Different']) {
+    const { store, id, model, start, rows } = fixture(prefix, undefined, selectionExecutionFixture);
+    const first = await start();
+    expect(first.status, first.error).toBe('waiting');
+    expect(first.pending!.dialog.kind).toBe('selection');
+    const stepId = first.pending!.stepId;
+    expect(() =>
+      store.queryExecution(
+        id,
+        first.id,
+        stepId,
+        { filters: JSON.stringify({ '0': '1' }) },
+        'owner',
+      ),
+    ).toThrow('変更不可');
+    const page = store.queryExecution(
+      id,
+      first.id,
+      stepId,
+      {
+        parameters: JSON.stringify({ [model.table.id + '.COUNT']: '1' }),
+      },
+      'owner',
+    );
+    expect(page.total).toBe(1);
+    expect(page.records[0]!.key).toEqual({ ID: '2' });
+    expect(rows()).toEqual([]);
+    const selected = page.records[0]!;
+    for (const selection of [
+      { key: { ID: '1' }, revision: selected.revision },
+      { key: selected.key, revision: 'stale' },
+    ])
+      expect(() =>
+        store.replyExecution(
+          id,
+          first.id,
+          { stepId, cancel: false, selection, values: {} },
+          'owner',
+        ),
+      ).toThrow('選び直し');
+    expect(() => store.queryExecution(id, first.id, stepId, {}, 'outsider')).toThrow(
+      '見つかりません',
+    );
+    // A changed search invalidates rows from the previous page.
+    store.queryExecution(id, first.id, stepId, { search: '該当なし' }, 'owner');
+    const reply = {
+      stepId,
+      cancel: false,
+      selection: { key: selected.key, revision: selected.revision },
+      values: { [model.table.id + '.NOTE']: '改ざん' },
+    };
+    expect(() => store.replyExecution(id, first.id, reply, 'owner')).toThrow('選び直し');
+    store.queryExecution(id, first.id, stepId, {}, 'owner');
+    const second = await store.replyExecution(id, first.id, reply, 'owner');
+    expect(second.status, second.error).toBe('waiting');
+    expect(second.pending!.dialog.kind).toBe('input');
+    expect(() => store.queryExecution(id, first.id, stepId, {}, 'owner')).toThrow('終了');
+    const done = await store.replyExecution(
+      id,
+      first.id,
+      { stepId: second.pending!.stepId, cancel: false, values: { '0': '7' } },
+      'owner',
+    );
+    expect(done.status, done.error).toBe('completed');
+    expect(done.commits).toBe(1);
+    expect(done.result).toMatchObject({
+      CONTEXT: { message: '保持する引数' },
+      [model.table.id + '.NOTE']: '対象2',
+    });
+    expect(rows()).toEqual([
+      { ID: 1, COUNT: 1, NOTE: '対象1' },
+      { ID: 2, COUNT: 7, NOTE: '対象2' },
+    ]);
+    const output = store.applicationList(id, prefix + '_Results', {}, 'owner');
+    expect(output.total).toBe(1);
+    expect(output.records[0]!.values[prefix + '_Receipts.NOTE']).toBe('対象2');
+    expect(output.records[0]!.values[prefix + '_Receipts.COUNT']).toBe('7');
+  }
+});
+
+test('selection cancel returns 01 and the parent can roll back; later input cancel discards both tables', async () => {
+  const { store, id, model, start, rows } = fixture(
+    'CancelSelect',
+    undefined,
+    selectionExecutionFixture,
+  );
+  const first = await start();
+  const cancelled = await store.replyExecution(
+    id,
+    first.id,
+    { stepId: first.pending!.stepId, cancel: true, values: {} },
+    'owner',
+  );
+  expect(cancelled.status, cancelled.error).toBe('completed');
+  expect(cancelled.result?.RETURN_CODE).toBe('01');
+  expect(rows()).toEqual([]);
+  const again = await start();
+  const page = store.queryExecution(id, again.id, again.pending!.stepId, {}, 'owner');
+  const selected = page.records[0]!;
+  const input = await store.replyExecution(
+    id,
+    again.id,
+    {
+      stepId: again.pending!.stepId,
+      cancel: false,
+      values: {},
+      selection: { key: selected.key, revision: selected.revision },
+    },
+    'owner',
+  );
+  const done = await store.replyExecution(
+    id,
+    again.id,
+    { stepId: input.pending!.stepId, cancel: true, values: {} },
+    'owner',
+  );
+  expect(done.status).toBe('failed');
+  expect(rows()).toEqual([]);
+  expect(store.applicationList(id, model.document.functions.at(-1)!.id, {}, 'owner').total).toBe(0);
+});
 
 test('cancellation releases the project and rolls back pending DB and session changes', async () => {
   const { store, id, rows, start } = fixture();
