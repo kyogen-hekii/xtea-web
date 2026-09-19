@@ -2085,14 +2085,17 @@
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-rules.ts"
+        "packages/storage/src/application-rules.ts",
+        "docs/rule-execution-runtime.md",
+        "packages/storage/src/application-rule-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-rule-execution.test.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2108,14 +2111,17 @@
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-rules.ts"
+        "packages/storage/src/application-rules.ts",
+        "docs/rule-execution-runtime.md",
+        "packages/storage/src/application-rule-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-rule-execution.test.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2126,7 +2132,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "通常画面の動的valueList・editable・enabled・warning・color・prompter等と機能寿命の状態保持。静的なVALUES/KUBUN/BOOLEANは表示/選択/保存検査へ接続済み。",
+      "remaining": "一回の操作内の状態APIは接続。入力待ち/画面寿命、動的候補・editable/enabled/warning/colorのUIと保存検査、prompter等が残る。静的候補のUI/保存検査は実装済み。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2134,16 +2140,19 @@
         "packages/storage/src/application-rules.ts",
         "docs/field-options-runtime.md",
         "apps/web/src/FieldChoices.tsx",
-        "docs/inventory/driver-field-reference.md"
+        "docs/inventory/driver-field-reference.md",
+        "docs/rule-execution-runtime.md",
+        "packages/storage/src/application-rule-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-field-options.test.ts",
-          "tests/e2e/field-options.spec.ts"
+          "tests/e2e/field-options.spec.ts",
+          "packages/storage/src/application-rule-execution.test.ts"
         ],
-        "note": "区分・固定候補・真偽値を配布版/固定ソースと部分比較。任意表ID、20桁小数、空文字の偽、保存検査、UI設計/適用/登録/複写/検索を試験。動的APIと全条件は未完了。"
+        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2154,19 +2163,22 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
-      "remaining": "variant寿命・executeScriptと全メソッド",
+      "remaining": "HTTP入力待ち・親子画面をまたぐvariant/項目の寿命、全メソッド。単一操作の各段階/一覧各行では同じinstanceを保持。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-rules.ts"
+        "packages/storage/src/application-rules.ts",
+        "docs/rule-execution-runtime.md",
+        "packages/storage/src/application-rule-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-rule-execution.test.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2234,16 +2246,19 @@
         "packages/storage/src/application-evaluator-environment.ts",
         "packages/storage/src/application-record-values.ts",
         "docs/table-evaluator-runtime.md",
-        "packages/storage/src/numbering-journal.ts"
+        "packages/storage/src/numbering-journal.ts",
+        "docs/rule-execution-runtime.md",
+        "packages/storage/src/application-rule-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-table-evaluator.test.ts",
           "packages/storage/src/application-execution.test.ts",
-          "packages/storage/src/application-numbering.test.ts"
+          "packages/storage/src/application-numbering.test.ts",
+          "packages/storage/src/application-rule-execution.test.ts"
         ],
-        "note": "基本CRUD件数/イベントとカウンタ3形式を配布版ログと比較。参照/失敗取消/子取引もWebで試験。全条件の互換性証明ではない。"
+        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
       },
       "compatibility": "unverified"
     },

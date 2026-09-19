@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T14:30:56.987Z",
+  "verifiedAt": "2026-09-19T14:58:09.881Z",
   "scope": "Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.",
   "sessionStartup": {
     "succeeded": true,
