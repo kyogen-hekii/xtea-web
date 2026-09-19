@@ -2,7 +2,7 @@
 
 更新日: 2026-09-20。Modeler / Editor / Driverの全機能再現は未完成。
 
-直近は一回の読込・保存の各段階で、同じ実行環境・variant・項目・Evaluatorを保持するように変更。旧値・警告/エラーと解除、仮想項目の計算値を保持し、保存後の関連表更新も失敗時にはまとめて戻す。[対応範囲と残件](rule-execution-runtime.md)。Vitest124件・Edge17件に成功し、仮想項目保持の追加修正後も関連19件/ブラウザー4件を確認した。起動中の版へ反映し、既存58表744件・定義版2は不変。入力待ち/親子画面の寿命と動的UIは引き続き実装する。[進捗台帳](milestones/progress.json)。
+直近はXF000からXF200を呼び出し、同じ単票の状態を入力待ち・エラー・再読み込みから保存/取消まで保つ処理を接続した。動的候補・編集制御・色・警告を表示し、サーバーでも保存を検査する。子保存が親の先行変更も確定することを原版更新処理で確認し反映。[対応範囲と残件](record-execution-runtime.md)。Vitest128件・Edge18件が成功。起動中の版へ反映し、既存58表744件・定義版2は不変。通常フォーム/プロンプト・他画面型を引き続き接続する。[進捗台帳](milestones/progress.json)。
 
 継続実装の計画として[M1](milestones/m1-midpoint.md)を作成した。50%弱を目指す中間範囲を36受入条件に分け、[進捗台帳](milestones/progress.json)で追跡する。G00の原版DB API比較とG01のTableEvaluator・採番基本実装を進めた。負数チェック文字の異常系など未一致は残している。条件全体の合格とは区別する。
 
@@ -32,15 +32,18 @@
 | 固定条件 | FixedWhere、XF310のHeaderFixedWhere/DetailFixedWhere、属性値のバインド、比較/括弧/AND/OR/NOT/NULL/IN/BETWEEN/LIKEを共通実装。親キー条件を維持し、キーの直接指定による条件外行の読取/更新/削除を拒否。任意SQL、ActiveWhere、範囲キーの全互換は未完了。[対応範囲](fixed-where-runtime.md) |
 | プロンプト | PROMPT_CALLと4つの交換リスト、XF100検索機能の単一行返信、検索引数による初期条件、非表示列・参照表示・複合キーの交換。一覧/明細検索・単票・一括編集から共通利用。XF000の対話実行は別途共通基盤へ接続。全タイプへの呼出と複数行返信は未対応。[対応範囲](prompt-runtime.md) |
 | スクリプト | QuickJSの隔離ヒープ、時間/メモリ/操作回数の制限。一部の読取/更新イベントとフィールド値・エラー、文字列/日付NULLの互換表示（DBのNULLは維持）、getValue/setValue、TableOperatorのCount/Select/Insert/Update/Delete・取得列・重複除去・比較条件・複数ソートを実装。更新は親の取引・監査履歴・競合検知に参加。[項目値](field-runtime.md)・[DB読取](table-operator-runtime.md)。TableEvaluatorの基本CRUD/checkOnly・参照・旧値・カウンタ・親子取引も接続した。[対応と残件](table-evaluator-runtime.md)。未知のAPIで失敗した更新は全体を取り消す。全session/instance/TableEvaluator/Java API互換ではない |
-| 対話実行 | XF000から子XF000・XF100の単一行検索を呼び出し、引数/戻り値・独立したvariant・OptionDialog/InputDialogを共通実行。入力待ちは同じVMの続きから再開。確定・取消・再送・再読み込みに対応。タイマーと全タイプ呼出は未対応。[詳細](execution-runtime.md) |
+| 対話実行 | XF000から子XF000・XF100の単一行検索・XF200単票を呼び出し、引数/戻り値・独立したvariant・OptionDialog/InputDialogを共通実行。入力待ちは同じVMの続きから再開。確定・取消・再送・再読み込みに対応。タイマーと全タイプ呼出は未対応。[詳細](execution-runtime.md) |
 | 採番 | NumberingTableからgetNextNumber/setNextNumberとAUTO_NUMBERを実行。UIで設定し、新規/複写時に割当て。検査のみは仮実行、実採番は業務rollback後も保持。Windowsの強制終了復旧・3プロセス同時要求を検証。全異常系・移送復元・外部DBは残る。[詳細](numbering-runtime.md) |
-| 区分・候補 | VALUES/KUBUN/BOOLEANとUserVariantsTable、Sessionの区分名称を共通解釈。画面/検索に名称を表示しコードを保存。空文字の偽とNULL、20桁小数を維持。保存とEvaluatorで再検査。動的候補・全初期化/異常系は残る。[詳細](field-options-runtime.md) |
-| ルールの状態 | 一回の要求で同じVMを使い、BR/AR・参照前後・保存前後で項目/variant/Evaluatorを保持。行ごとの旧値・仮想値・警告等を分離する。通常画面の項目とEvaluatorの挙動の違いを原版で確認。入力待ちや親子画面全体への接続は残る。[詳細](rule-execution-runtime.md) |
+| 区分・候補 | VALUES/KUBUN/BOOLEANとUserVariantsTable、Sessionの区分名称を共通解釈。画面/検索に名称を表示しコードを保存。空文字の偽とNULL、20桁小数を維持。保存とEvaluatorで再検査。動的候補は保持するXF200にも接続。通常フォームとの統合・全初期化/異常系は残る。[詳細](field-options-runtime.md) |
+| ルールの状態 | 一回の要求で同じVMを使い、BR/AR・参照前後・保存前後で項目/variant/Evaluatorを保持。行ごとの旧値・仮想値・警告等を分離する。通常画面の項目とEvaluatorの挙動の違いを原版で確認。XF000からのXF200呼出は入力待ちまで保持する。通常フォームと他型の接続は残る。[詳細](rule-execution-runtime.md) |
 | セッション | LoginScript・共有関数を原文で実行。ブラウザー/プロジェクト/適用版の分離、属性の保持と取消、検索初期値、日付・休日・会計期間・システム変数読取・税額計算。認証・終了時処理・全API互換は未完了。[詳細](session-runtime.md) |
 | 移行 | テーブルの固定リストを撤去。実行定義に含まれる任意テーブルをDerbyのコピーから読み出して型付きJSON化。SQLite保存後に全値・件数・キーを照合。整数の表示桁数と物理桁数、DATETIME/TIMESTAMPの対応を修正 |
 | 旧Web試作 | 旧definition.jsonのメタデータと実DB列から共通形式へ読み替える。既存テーブルと保存データを保持。旧専用APIは廃止 |
 
 ## 検証
+
+- 単票呼出追加後にVitest21ファイル128件、最終Edge18件、型/lint/format/本番ビルド成功。原版更新処理の4ケースを配布版/固定ソースで照合し、共有取引の確定境界を確認。原本コピー全値/初回読取も88/41成功を維持。390px/1440pxを目視した。
+- [単票呼出と入力保持の動作例](http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run)を通常定義として登録。エラー/再読込/入力確認/保存/再度起動/取消を確認し、ブラウザーエラー0。起動中の原本58表744件とハッシュ・下書き/適用版2は不変。以前からの候補動作例も再確認した。
 
 - 項目状態の保持追加後はVitest20ファイル124件、Edge17件、型/lint/format・本番ビルドに成功。仮想項目保持の追加修正後は関連19件とブラウザー4件を再確認。原本コピーの全値/初回読取も再実行し、下記88/41成功を維持する。起動中の版で候補検索・再読込・編集/取消を確認し、既存58表744件・定義版2とハッシュは不変。
 - 区分/候補追加後はVitest19ファイル120件・Edge17件に一括成功。ライブ確認で見つけた候補読込中の検索欄の問題を修正し、通信を保留する追加確認付きで対象E2Eを再実行して成功。390pxとデスクトップを目視。新しい動作例でコードN/偽の空文字/2500.00を保存し、検索・再読込・取消を確認。既存58表744件・定義版2は不変。
@@ -118,3 +121,6 @@ npx tsx tools/verify-application.ts runtime.xeaf data.json report.json design.xe
 - `48dfbfd`: 配布版/固定ソースで通常画面とEvaluatorの項目制御APIを比較。
 - `45a6dfc`: ルール実行環境と項目状態を各段階で保持し、原版の項目APIの差を共通処理に反映。
 - `516910a`: DB読込前に計算した主表/参照先の仮想項目を保持。
+
+- `8a7704a`: 原版XF200更新処理で保存・検査・拒否・終了と共有確定を比較。
+- `97ba68a`: XF200の入力待ちをまたぐ状態保持、動的入力制御、親への復帰と原版に沿った共有確定、参照初期化順の修正、動作例。

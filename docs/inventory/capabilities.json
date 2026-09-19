@@ -1580,14 +1580,18 @@
         "driver/help/Function200.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/runtime.test.ts"
+          "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -1598,19 +1602,23 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "COPY・連続作成・作成後機能を引数付きで実行する",
-      "remaining": "基本複写は実装。連続追加・作成後呼出・各モードの引数契約は未対応",
+      "remaining": "照会からの基本複写を保持する単票にも接続。キー付きADD、連続追加、登録後機能、全モードの引数比較は未対応。",
       "sources": [
         "driver/help/Function200.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/runtime.test.ts"
+          "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -1621,20 +1629,24 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
-      "remaining": "タブ構成と全入力オプション",
+      "remaining": "保持する単票で動的候補/色/編集可/有効/警告と改ざん防止を接続。通常フォーム統合、タブ構造、全特殊入力オプションは残る。",
       "sources": [
         "driver/help/Function200.HTML",
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/runtime.test.ts"
+          "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -1956,7 +1968,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "XF000同士の入れ子、XF100の単一行選択、Option/InputDialogで中断再開。全画面型・全イベントからの連続呼出は未対応",
+      "remaining": "XF000同士、XF100単一選択、XF000→XF200の保持する単票を接続。通常フォーム/PROMPT_CALL・単票ルール自身のcallFunction/対話・他画面型と全イベントの呼出は残る。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -1965,15 +1977,19 @@
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
-        "apps/web/src/ScriptLauncher.tsx"
+        "apps/web/src/ScriptLauncher.tsx",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-execution.test.ts",
-          "tests/e2e/execution.spec.ts"
+          "tests/e2e/execution.spec.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -1989,14 +2005,18 @@
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/runtime.test.ts"
+          "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2087,15 +2107,20 @@
       "implementationEvidence": [
         "packages/storage/src/application-rules.ts",
         "docs/rule-execution-runtime.md",
-        "packages/storage/src/application-rule-execution.ts"
+        "packages/storage/src/application-rule-execution.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application.test.ts",
-          "packages/storage/src/application-rule-execution.test.ts"
+          "packages/storage/src/application-rule-execution.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2106,22 +2131,27 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "全型と全画面でのプロパティ互換",
+      "remaining": "保持するXF200の入力待ちまで接続。通常フォーム/他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-rules.ts",
         "docs/rule-execution-runtime.md",
-        "packages/storage/src/application-rule-execution.ts"
+        "packages/storage/src/application-rule-execution.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application.test.ts",
-          "packages/storage/src/application-rule-execution.test.ts"
+          "packages/storage/src/application-rule-execution.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2132,7 +2162,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "一回の操作内の状態APIは接続。入力待ち/画面寿命、動的候補・editable/enabled/warning/colorのUIと保存検査、prompter等が残る。静的候補のUI/保存検査は実装済み。",
+      "remaining": "保持するXF200の入力待ちまで接続。通常フォーム/他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2142,7 +2172,10 @@
         "apps/web/src/FieldChoices.tsx",
         "docs/inventory/driver-field-reference.md",
         "docs/rule-execution-runtime.md",
-        "packages/storage/src/application-rule-execution.ts"
+        "packages/storage/src/application-rule-execution.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2150,9 +2183,11 @@
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-field-options.test.ts",
           "tests/e2e/field-options.spec.ts",
-          "packages/storage/src/application-rule-execution.test.ts"
+          "packages/storage/src/application-rule-execution.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2163,22 +2198,27 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
-      "remaining": "HTTP入力待ち・親子画面をまたぐvariant/項目の寿命、全メソッド。単一操作の各段階/一覧各行では同じinstanceを保持。",
+      "remaining": "保持するXF200の入力待ちまで接続。通常フォーム/他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-rules.ts",
         "docs/rule-execution-runtime.md",
-        "packages/storage/src/application-rule-execution.ts"
+        "packages/storage/src/application-rule-execution.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application.test.ts",
-          "packages/storage/src/application-rule-execution.test.ts"
+          "packages/storage/src/application-rule-execution.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2279,7 +2319,9 @@
         "packages/storage/src/application-table-evaluator.ts",
         "packages/storage/src/application-execution.ts",
         "docs/table-evaluator-runtime.md",
-        "packages/storage/src/numbering-journal.ts"
+        "packages/storage/src/numbering-journal.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2287,9 +2329,11 @@
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-execution.test.ts",
           "packages/storage/src/application-table-evaluator.test.ts",
-          "packages/storage/src/application-numbering.test.ts"
+          "packages/storage/src/application-numbering.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -3164,14 +3208,19 @@
         "driver/help/Index.html"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-store.ts"
+        "packages/storage/src/application-store.ts",
+        "docs/record-execution-runtime.md",
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-execution.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-record-execution.test.ts",
+          "tests/e2e/record-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "XF000→XF200の状態保持・再入力/再読込・動的入力制御・候補検査・保存/取消/再送を検証。原版更新ボタンの共有確定を部分比較。通常フォーム/他型/全イベント・全引数は未完了。"
       },
       "compatibility": "unverified"
     },
