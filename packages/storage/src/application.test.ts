@@ -46,6 +46,64 @@ function fixture(prefix: string): ApplicationDefinition {
   ];
   return { formatVersion: 2, documents: [document], mappings: [] };
 }
+
+test('held rules do not execute or block runtime phases; removing Hold re-enables the rule', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-held-rules-')));
+  const id = store.create({ name: 'ルールの停止' }).id;
+  const definition = fixture('Held');
+  const doc = definition.documents[0]!;
+  const held = (id: string, event: string, phase = '') => ({
+    id,
+    name: id,
+    event,
+    phase,
+    attributes: { Hold: 'T' },
+    text: "throw new Error('停止中のルール');",
+  });
+  doc.scripts = [held('login', 'LoginScript'), held('shared', 'ScriptFunctions')];
+  doc.tables[0]!.scripts = [
+    held('before', 'BC;BU', 'BR()'),
+    held('after-read', 'AR', 'BR()'),
+    held('unknown-phase', 'AC;AU;AR', 'not-a-phase'),
+  ];
+  doc.functions[0]!.scripts = [
+    held('function', 'BC;BU;BD', 'AR()'),
+    {
+      id: 'enabled',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: "Held_ORG_LABEL.value = '有効なルール';",
+    },
+  ];
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  const saved = store.writeApplicationRecord(id, 'Held_FORM', 'create', {
+    definitionRevision: 1,
+    values: { ID: 'A', LABEL: '入力' },
+  })!;
+  expect(store.applicationRecord(id, 'Held_FORM', saved.key).values['Held_ORG.LABEL']).toBe(
+    '有効なルール',
+  );
+  expect(store.applicationList(id, 'Held_LIST', {}).total).toBe(1);
+  store.writeApplicationRecord(id, 'Held_FORM', 'update', {
+    definitionRevision: 1,
+    key: saved.key,
+    revision: saved.revision,
+    values: { LABEL: '更新' },
+  });
+  doc.tables[0]!.scripts[0]!.attributes.Hold = 'F';
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, doc.id);
+  expect(() =>
+    store.writeApplicationRecord(id, 'Held_FORM', 'create', {
+      definitionRevision: 2,
+      values: { ID: 'B', LABEL: '拒否' },
+    }),
+  ).toThrow('停止中のルール');
+  expect(store.applicationList(id, 'Held_LIST', {}).total).toBe(1);
+});
 test('script text/date null views preserve stored nulls and reference values across reads and updates', () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-null-fields-')));
   const id = store.create({ name: 'NULL項目のルール' }).id;

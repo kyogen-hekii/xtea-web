@@ -362,7 +362,11 @@ function readValues(
     ]),
   ];
   for (const script of [...table.scripts, ...fn.scripts])
-    if (script.event.split(';').includes('AR') && !phases.includes(script.phase))
+    if (
+      script.attributes.Hold !== 'T' &&
+      script.event.split(';').includes('AR') &&
+      !phases.includes(script.phase)
+    )
       fail('読取ルールの実行段階は未対応です: ' + script.phase);
   return references(db, document, table, input, fn, ambient);
 }
@@ -610,6 +614,7 @@ function prepareWrite(
   const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
   for (const script of [...table.scripts, ...fn.scripts])
     if (
+      script.attributes.Hold !== 'T' &&
       script.event.split(';').some((value) => ['B' + event, 'A' + event].includes(value)) &&
       ![
         '',
@@ -624,7 +629,11 @@ function prepareWrite(
     )
       fail('このイベントの実行段階は未対応です: ' + script.phase);
   for (const script of [...table.scripts, ...fn.scripts])
-    if (script.event.split(';').includes('A' + event) && script.phase)
+    if (
+      script.attributes.Hold !== 'T' &&
+      script.event.split(';').includes('A' + event) &&
+      script.phase
+    )
       fail('更新後ルールの実行段階は未対応です: ' + script.phase);
   const scopeWrites: RecordValues = {};
   scope = references(

@@ -31,10 +31,12 @@ export function evaluateRules(
 ): RecordValues {
   const scripts = [...table.scripts, ...fn.scripts].filter(
     (script) =>
+      script.attributes.Hold !== 'T' &&
       script.event
         .split(';')
         .map((value) => value.trim())
-        .includes(event) && (script.phase || '') === phase,
+        .includes(event) &&
+      (script.phase || '') === phase,
   );
   return executeScripts(
     db,
@@ -54,7 +56,9 @@ export function evaluateLoginScript(db: DatabaseSync, document: ModelDocument) {
   executeScripts(
     db,
     document,
-    document.scripts.filter((script) => script.event === 'LoginScript'),
+    document.scripts.filter(
+      (script) => script.event === 'LoginScript' && script.attributes.Hold !== 'T',
+    ),
     'LoginScript',
     {},
   );
@@ -174,7 +178,9 @@ function executeScripts(
       return result.value;
     };
     evaluate(boot).dispose();
-    for (const shared of document.scripts.filter((script) => script.event === 'ScriptFunctions'))
+    for (const shared of document.scripts.filter(
+      (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
+    ))
       evaluate(shared.text, shared.name || shared.id).dispose();
     for (const script of scripts)
       evaluate(script.text, (script.name || script.id) + ' [' + label + ']').dispose();

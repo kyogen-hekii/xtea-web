@@ -45,7 +45,9 @@
             "tools/verify-driver-reference.ts",
             "tools/reference-probe/DriverProbe.java"
           ],
-          "commits": [],
+          "commits": [
+            "34a4921"
+          ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
           ]
@@ -60,7 +62,9 @@
             "tools/verify-driver-reference.ts",
             "tools/reference-probe/DriverProbe.java"
           ],
-          "commits": [],
+          "commits": [
+            "34a4921"
+          ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
           ]
@@ -75,7 +79,9 @@
             "tools/verify-driver-reference.ts",
             "tools/reference-probe/DriverProbe.java"
           ],
-          "commits": [],
+          "commits": [
+            "34a4921"
+          ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
           ]
@@ -90,7 +96,9 @@
             "tools/verify-driver-reference.ts",
             "tools/reference-probe/DriverProbe.java"
           ],
-          "commits": [],
+          "commits": [
+            "34a4921"
+          ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。"
           ]
@@ -142,10 +150,16 @@
         {
           "id": "G01.4",
           "summary": "対象6型でイベント表を適用し、variantの機能寿命、oldValue/valueChanged、編集可・有効・警告/エラー・色・候補を画面と保存検査に反映する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "packages/storage/src/application-rules.ts",
+            "packages/storage/src/application-runtime.ts",
+            "packages/storage/src/application.test.ts"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。"
+          ]
         }
       ]
     },
