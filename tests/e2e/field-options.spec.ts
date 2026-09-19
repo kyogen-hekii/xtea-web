@@ -122,7 +122,17 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
     },
   });
   expect(rejected.status()).toBe(422);
+  let releaseChoices!: () => void;
+  const choicesReady = new Promise<void>((resolve) => {
+    releaseChoices = resolve;
+  });
+  await page.route('**/execute/BrowserChoices_List/records*', async (route) => {
+    await choicesReady;
+    await route.continue();
+  });
   await page.getByRole('button', { name: /BrowserChoices_List/ }).click();
+  await expect(page.getByRole('combobox', { name: '検索条件 確認済み' })).toBeDisabled();
+  releaseChoices();
   await expect(page.getByLabel('検索条件 確認済み').locator('option:checked')).toHaveText(
     '指定なし',
   );

@@ -43,6 +43,12 @@ export function MetadataFilters({
         if (options.includes('HIDDEN')) return null;
         const caption =
           item.caption || sourceField(document, table, item.source)?.field.name || item.source;
+        const definition = sourceField(document, table, item.source)?.field;
+        const expectsChoices =
+          definition?.type === 'BOOLEAN' ||
+          optionTokens(definition?.attributes.TypeOptions ?? '').some((option) =>
+            /^(VALUES|KUBUN|BOOLEAN)\(.+\)$/.test(option),
+          );
         const operand =
           options.find((option) =>
             ['EQ', 'SCAN', 'GENERIC', 'GE', 'GT', 'LE', 'LT'].includes(option),
@@ -75,6 +81,10 @@ export function MetadataFilters({
                 emptyLabel="指定なし"
                 onChange={(value) => onChange({ ...values, [index]: value })}
               />
+            ) : expectsChoices && operand === 'EQ' ? (
+              <select aria-label={'検索条件 ' + caption} disabled>
+                <option>候補を読み込んでいます</option>
+              </select>
             ) : (
               <input
                 aria-label={'検索条件 ' + caption}
