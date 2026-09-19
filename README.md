@@ -4,7 +4,7 @@
 
 作る対象はModeler・Editor・Driver相当の汎用本体。CONCEPTWAREや自作アプリは、その本体に読み込む定義・データです。サンプル専用の画面・API・SQL・スクリプト指紋による判定は撤去しました。現在は共通の設計・保存・基本実行を実装しています。**全機能互換はまだ未完成**です。
 
-[実装状況](docs/implementation-status.md)、[全機能再現基準](docs/full-feature-contract.md)、[本体とアプリ定義の分離](docs/adr/0003-platform-and-application-definitions.md)を参照。
+[全機能の棚卸し・残件](docs/inventory/README.md)、[実装順序](docs/inventory/roadmap.md)、[実装状況](docs/implementation-status.md)、[全機能再現基準](docs/full-feature-contract.md)を参照。
 
 ## 今できること
 

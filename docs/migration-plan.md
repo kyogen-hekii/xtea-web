@@ -1,5 +1,7 @@
 # 移行順序と確認方法
 
+> この文書には初期の部門試作を調べた経緯を含む。現在の対象範囲は [全機能の棚卸し](inventory/README.md)、実装の順序と完了条件は [更新した計画](inventory/roadmap.md) を正とする。
+
 これは資産と移行方針の記録。2026-09-19に本体とコンテンツの分離を[ADR 0003](adr/0003-platform-and-application-definitions.md)で明確化した。CONCEPTWAREを読み込む汎用本体を作り、サンプルの業務画面を個別実装する方式は拡張しない。具体的な着手順・タスク・完了条件は[実装計画](implementation-plan.md)を優先する。
 
 ## 移行対象

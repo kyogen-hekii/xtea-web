@@ -18,58 +18,17 @@ CONCEPTWAREは本体に読み込むコンテンツ。本体の対応が揃えば
 
 ## 棚卸しの根拠と現在の状態
 
-基準は手元の配布版Modeler 1.4.50、Editor/Driver 1.3.36。公開ソースとの版差は既存の[調査記録](migration-plan.md)のとおりであり、差異がある部分は配布版の挙動でも照合する。対象をこれらの版から変更する場合は、差分と追加機能を記録する。
+基準は手元の配布版Modeler 1.4.50、Editor/Driver 1.3.36。2026-09-19に [全機能の棚卸し](inventory/README.md) を作成した。HTML 41ファイル、PDF 3ファイル、Readme等5ファイル、固定した公開Javaソース82ファイルを原典台帳に記録している。公開ソースは配布版より古いため、版差の解消と配布版の動作照合を必須作業として残す。
 
-配布版のヘルプを直接読み、[原典索引](xtea-help-source-index.json)を作成した。Modeler 20ページ、Editor/Driver 21ページのHTMLについて、相対パス・ハッシュ・見出し候補の行位置・リンクを保持する。形式仕様PDF等6ファイルは所在とハッシュのみ記録した。
+[機能台帳](inventory/features.md) は142作業単位。一部実装70、未実装72、全受入条件を満たす実装・互換検証完了は0。これは均等な工数単位ではなく、件数比を製品完成率へ換算しない。原本XMLの保存、設定名の受理、特定サンプルの初期読込成功は機能完成と区別する。
 
-抽出した1,036件は太字などの**見出し候補**であり、機能数ではない。説明中の強調やAPI名、重複する説明も含む。メニュー・属性・API・オプション単位の精査、PDF、ソース、配布版の操作比較は未完了。したがって現時点で「全機能を把握済み」とはしない。
+各行の受入条件・残件・原典・実装と関連テストは [capabilities.json](inventory/capabilities.json) を正とする。定義属性/APIの位置は [明細索引](inventory/details.md)、既存1,036件の見出し候補の対応先は [manual-coverage.json](inventory/manual-coverage.json) に保持する。候補数は機能数ではない。
 
-再取得は次のコマンド。原典のディレクトリは変更せず、出力先に絶対パスや接続情報を記録しない。
+[横断仕様](inventory/contracts.md) にイベント・入出力・オプション・失敗時の検証を、[実装順序](inventory/roadmap.md) に15作業群の完了条件を整理した。[未確定事項](inventory/open-questions.md) が残るので、全操作・全組合せの互換性監査まで終わったとはしない。
 
-```powershell
-python tools/inventory-xtea-help.py "$env:LOCALAPPDATA\XTeaLab" docs/xtea-help-source-index.json
-```
+部門専用の本体コードは撤去済みで、取り込みと新規定義は共通実行基盤を使用する。最新の動作・検証範囲は [実装状況](implementation-status.md) を参照。以前この文書にあった粗い分類表は、上記の機能台帳へ置き換えた。
 
-## 共通基盤への置き換え状況
-
-2026-09-19に部門専用の本体コードを撤去し、共通のモデル編集・定義保存・XF100/XF200基本実行へ置き換えた。原本の全58テーブルの移行も照合済み。以下は原典監査の分類表であり、最新の実装と検証範囲は[実装状況](implementation-status.md)を正とする。全機能監査・互換性完了とはしない。
-
-## 機能領域ごとの監査表
-
-以下は原典からの初期分類。細分化前の一覧であり、全機能の確定リストではない。「要精査」は対象外という意味ではなく、原典を読み、個別要件・実装・テストへ分解する必要があるという状態。
-
-| ID | 本体の機能領域 | 配布版の主な根拠（XTeaLab配下） | 現状 |
-| --- | --- | --- | --- |
-| M01 | プロジェクト、ファイル操作、基本設定、保守履歴 | modeler/help/Index.html、MainMenu.HTML、System.HTML | 原本取り込み・保存の一部のみ。要精査 |
-| M02 | アプリケーション/DB構成、テーブル、項目、キー、データ型、データ例、内部/外部利用 | modeler/help/Subsystem.HTML、Table.HTML、TableField.HTML、TableKey.HTML | 定義閲覧の一部のみ。要精査 |
-| M03 | 渡辺式ER図、関係、インスタンス、配置、表示と図の操作 | modeler/help/Table.HTML | 横長のモデル図・基本編集を実装。記法/全操作は要精査 |
-| M04 | 業務フロー、職種・担当業務、手順、利用機能、スライド | modeler/help/SubjectArea.HTML、Role.HTML | 未実装、要精査 |
-| M05 | 機能モデル、機能間参照、フォーム/Web/帳票/テーブル入出力の定義 | modeler/help/Function.HTML、FunctionIO.HTML | 閲覧の一部のみ。要精査 |
-| M06 | 検索・編集補助、要素間の追跡、マトリックス、各種一覧 | modeler/help/MainMenu.HTML、AddList.HTML、Table.HTML | 閲覧・検索の一部のみ。要精査 |
-| M07 | モデル/SQLのインポート、設計書・DDL等の出力 | modeler/help/ImportXead.HTML、ImportSQL.HTML、MainMenu.HTML | 旧XML閲覧取り込みの一部のみ。要精査 |
-| M08 | 業務マニュアルのブラウザ公開 | modeler/help/Index.html、modeler/manualServer/README.txt | 未実装、同梱機能として要精査 |
-| E01 | 実行定義のファイル操作、xead/xeaf取り込み、追加/置換/マージ | driver/help/Index.html、MainMenu.HTML | 原本取り込み・閲覧の一部のみ。要精査 |
-| E02 | テーブル、項目・型・キー・参照・仮想項目・スクリプトの定義編集 | driver/help/Table.HTML | 閲覧の一部のみ。要精査 |
-| E03 | 機能・メニュー・サブシステムの定義編集、レイアウト確認、呼出関係 | driver/help/FunctionList.HTML、Function*.HTML、Menu.HTML、Subsystem.HTML | 部門一覧の表示設定試作のみ。要精査 |
-| E04 | 走査/置換、しおり、関連性検査、DB接続・モジュール作成・SQLコンソール・データ保守 | driver/help/MainMenu.HTML、Table.HTML | 未実装、要精査 |
-| E05 | システム設定、主/副DB、ログイン、共通関数、起動方法 | driver/help/System.HTML、Index.html、driver/Readme.txt | LoginScript・共有関数と実行セッションを部分実装。利用者認証、終了処理等は未完了。session-runtime.md参照 |
-| D000 | XF000の処理起動・スクリプト実行 | driver/help/Function000.HTML | 汎用実行は未実装 |
-| D100 | XF100の一覧表示・検索・選択・呼出 | driver/help/Function100.HTML | 汎用基本処理を実装。全オプション・互換性検証は未完了 |
-| D110 | XF110の一覧更新 | driver/help/Function110.HTML | 汎用実行は未実装 |
-| D200 | XF200の単票表示・追加・更新・削除 | driver/help/Function200.HTML | 汎用基本処理を実装。全オプション・互換性検証は未完了 |
-| D290 | XF290の単票帳票 | driver/help/Function290.HTML | 汎用実行は未実装 |
-| D300 | XF300の見出し・明細表示 | driver/help/Function300.HTML | 見出しキー選択、複数タブ、親キーによる検索、明細機能呼出を共通実装。全互換は未完了。詳細はheader-detail-runtime.md |
-| D310 | XF310の見出し・明細更新 | driver/help/Function310.HTML | 1明細テーブルの一括保存、更新前/後ルール、全取消、明細集合の競合を実装。採番・選択支援等は未完了 |
-| D390 | XF390の見出し・明細帳票 | driver/help/Function390.HTML | 汎用実行は未実装 |
-| D01 | 各機能タイプの属性・オプション・イベント順・引数/戻り値・連続呼出 | driver/help/Function*.HTML、Instance.HTML | 要精査。タイプ名への対応だけでは完了にしない |
-| D02 | TableOperator、TableEvaluator、トランザクション、検証・導出・競合 | driver/help/Instance.HTML、Table.HTML | 共通CRUD・競合・一部ルールを実装。全APIは未完了 |
-| D03 | session/instance/フィールドAPI、採番・区分値・日付・ダイアログ・進捗・状態 | driver/help/Session.HTML、Instance.HTML | 属性、日付・休日・会計期間、システム変数読取、税額計算を部分実装。API別の範囲と差はsession-runtime.md。採番等は未完了 |
-| D04 | ファイル・画像・表計算・帳票・書式・外部呼出などの入出力 | driver/help/Session.HTML、EditCodes.HTML、Function*.HTML | 未実装、要精査 |
-| X01 | XML仕様・文字コード・型・旧形式の入出力/マージと出自保持 | modeler/help/XeadFileFormat.pdf、driver/help/XeafFileFormat.pdf、DataTypeTable.pdf、両Index.html | 原本保持の一部のみ。形式全体は未精査 |
-| X02 | DB接続/共有/配布、X-TEA Server、Webサービス利用・公開 | driver/help/System.HTML、Server.HTML、WebService.HTML | 未実装、周辺/同梱機能も一覧に残して要精査 |
-| X03 | 日本語・数値精度・日付・添付の保持、保存・復元・設定・OS間の利用 | 両Readme.txt、両Index.html、型仕様、実際の入出力 | Windowsの土台のみ。全体・Macは未検証 |
-
-外部DBやサーバー連携など、現在のローカルSQLite構成と差がある機能も一覧から落とさない。元の機能と利用上の意味を確定し、共通アダプターやWebでの対応方法を設計する。差が解決していなければ未完了として残す。難しいことを理由とした無断の機能削減はしない。
+外部DB、サーバー連携、設計専用機能、出力、復元も対象から落とさない。Javaなし・SQLite中心の方針に沿った共通アダプターへ置き換え、意味の違いが解決していなければ未完了として残す。
 
 ## 個別機能の記録方法
 
