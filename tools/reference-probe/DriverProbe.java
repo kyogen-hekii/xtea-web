@@ -25,14 +25,73 @@ import sun.misc.Unsafe;
 public final class DriverProbe {
   static final List<String> trace = new ArrayList<String>();
   static void set(Object target, String name, Object value) throws Exception {
-    Field field = target.getClass().getDeclaredField(name);
+    Field field = member(target.getClass(),name);
     field.setAccessible(true);
     field.set(target, value);
   }
   static Object get(Object target, String name) throws Exception {
-    Field field = target.getClass().getDeclaredField(name);
+    Field field = member(target.getClass(),name);
     field.setAccessible(true);
     return field.get(target);
+  }
+  static Field member(Class<?> type,String name) throws Exception {
+    for (Class<?> current=type;current!=null;current=current.getSuperclass()) {
+      try { return current.getDeclaredField(name); } catch(NoSuchFieldException missing) { }
+    }
+    throw new NoSuchFieldException(name);
+  }
+  /** Run the original save action; replace GUI/validation/event dependencies, not its control flow. */
+  static class ActionDialog extends XF200 {
+    Session probeSession; Connection connection; List<String> events; boolean reject;
+    ActionDialog() { super(null,0); }
+    public void setCursor(java.awt.Cursor cursor) { }
+    void resetFieldError() { events.add("reset"); }
+    int checkFieldValueErrors(String event) { events.add(event); return reject?1:0; }
+    synchronized boolean hasNoErrorWithKey(String operation) { events.add("key:"+operation); return true; }
+    public XFTableOperator createTableOperator(String sql) {
+      events.add("write");
+      try { return new XFTableOperator(probeSession,new StringBuffer(),sql,false); }
+      catch(Exception e) { throw new IllegalStateException(e); }
+    }
+    public void commit() { events.add("commit"); try { connection.commit(); } catch(Exception e) { throw new IllegalStateException(e); } }
+    public void rollback() { events.add("rollback"); try { connection.rollback(); } catch(Exception e) { throw new IllegalStateException(e); } }
+    void closeFunction() { events.add("close"); }
+    public void cancelWithException(Exception error) { throw new IllegalStateException(error); }
+    public void cancelWithScriptException(javax.script.ScriptException error,String name) { throw new IllegalStateException(error); }
+  }
+  static class ActionTable extends XF200_PrimaryTable {
+    ActionDialog owner; boolean closing;
+    ActionTable() { super(null,null); }
+    String getSQLToUpdate() { return "UPDATE PROBE_ROWS SET LABEL='saved' WHERE ID='A'"; }
+    public int runScript(String event,String phase) throws javax.script.ScriptException {
+      owner.events.add(event);
+      if(closing) try { set(owner,"isClosing",true); } catch(Exception e) { throw new IllegalStateException(e); }
+      return 0;
+    }
+  }
+  static List<Object> recordActions(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> result=new ArrayList<Object>();
+    manual.rollback();
+    for(String scenario:Arrays.asList("save","check","invalid","closing")) {
+      try(Statement statement=auto.createStatement()) {
+        statement.execute("DELETE FROM PROBE_PENDING"); statement.execute("UPDATE PROBE_ROWS SET LABEL='initial' WHERE ID='A'");
+      }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      ActionDialog dialog=(ActionDialog)unsafe.allocateInstance(ActionDialog.class);
+      dialog.probeSession=session;dialog.connection=manual;dialog.events=new ArrayList<String>();dialog.reject=scenario.equals("invalid");
+      ActionTable table=(ActionTable)unsafe.allocateInstance(ActionTable.class);table.owner=dialog;table.closing=scenario.equals("closing");
+      set(dialog,"primaryTable_",table); set(dialog,"messageList",new ArrayList<String>());
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE","21");set(dialog,"returnMap_",returned);
+      set(dialog,"isCheckOnly",scenario.equals("check"));
+      dialog.doButtonActionUpdate();
+      Map<String,Object> item=map("case",scenario,"scope","original doButtonActionUpdate; authored SQL, injected validators/events/GUI and commit adapter", "trace",dialog.events,"returnCode",returned.get("RETURN_CODE"),
+        "inside",rows(manual,"SELECT LABEL FROM PROBE_ROWS WHERE ID='A'"));
+      manual.rollback();
+      item.put("afterCallerRollback",rows(auto,"SELECT LABEL FROM PROBE_ROWS WHERE ID='A'"));
+      item.put("parentRowsAfterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));
+      result.add(item);
+    }
+    return result;
   }
   static Map<String,Object> fieldControls(Session session, Unsafe unsafe) throws Exception {
     List<Object> booleans = new ArrayList<Object>();
@@ -287,6 +346,7 @@ public final class DriverProbe {
         "error",field.getError(),"warning",field.getWarning());
       field.setError(false); field.setValueList(null);
       output.put("evaluatorFieldControls",map("field",evaluatorField,"cleared",map("error",field.getError(),"warning",field.getWarning(),"valueList",Arrays.asList(field.getValueList()))));
+      output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }
