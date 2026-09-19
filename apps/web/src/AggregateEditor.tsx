@@ -3,6 +3,7 @@ import {
   primaryKey,
   detailKeyMapping,
   sourceField,
+  applyFormPrompt,
   type AppAggregate,
   type AppRecord,
   type AggregateWrite,
@@ -14,6 +15,7 @@ import {
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
+import { PromptButton } from './FunctionPrompt';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
@@ -89,6 +91,7 @@ export function AggregateEditor({
       const target = event.target instanceof Element ? event.target.closest('a,button') : null;
       if (
         target &&
+        !target.closest('dialog')?.querySelector('[data-runtime-prompt]') &&
         !root.current?.contains(target) &&
         !window.confirm('保存していない一括編集があります。破棄して移動しますか？')
       ) {
@@ -124,10 +127,18 @@ export function AggregateEditor({
             definitionRevision: snapshot.definitionRevision,
             key: headerKey,
             revision: snapshot.revision,
-            header,
+            header: Object.fromEntries(
+              Object.entries(header).filter(([key]) =>
+                headerTable.fields.some((field) => field.id === key),
+              ),
+            ),
             rows: rows.map(({ operation, values, key, revision }) => ({
               operation,
-              values,
+              values: Object.fromEntries(
+                Object.entries(values).filter(([key]) =>
+                  table!.fields.some((field) => field.id === key),
+                ),
+              ),
               ...(key ? { key } : {}),
               ...(revision ? { revision } : {}),
             })),
@@ -178,6 +189,7 @@ export function AggregateEditor({
             </div>
             <div className="aggregate-header form-fields">
               <Fields
+                id={id}
                 document={document}
                 table={headerTable}
                 fields={fn.fields}
@@ -263,6 +275,7 @@ export function AggregateEditor({
                   {row.operation !== 'delete' && (
                     <div className="aggregate-row-fields form-fields">
                       <Fields
+                        id={id}
                         document={document}
                         table={table!}
                         fields={detail.columns}
@@ -328,6 +341,7 @@ export function AggregateEditor({
 }
 
 function Fields({
+  id,
   document,
   table,
   fields,
@@ -336,6 +350,7 @@ function Fields({
   locked,
   onChange,
 }: {
+  id: string;
   document: ModelDocument;
   table: ModelTable;
   fields: ScreenField[];
@@ -359,7 +374,8 @@ function Fields({
       const caption = item.caption || field.name;
       const common = {
         'aria-label': caption,
-        value: (local ? values[field.id] : original?.values[item.source]) ?? '',
+        value:
+          (local ? values[field.id] : (values[item.source] ?? original?.values[item.source])) ?? '',
         disabled,
         required: !field.nullable && !disabled,
         onChange: (event: { target: { value: string } }) =>
@@ -391,6 +407,20 @@ function Fields({
               }
             />
           )}
+          <PromptButton
+            id={id}
+            document={document}
+            options={item.options}
+            caption={caption}
+            disabled={/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)}
+            read={(source) => {
+              const resolved = sourceField(document, table, source);
+              return resolved && !resolved.reference
+                ? (values[resolved.field.id] ?? '')
+                : (values[source] ?? original?.values[source]);
+            }}
+            onApply={(mapped) => onChange(applyFormPrompt(document, table, values, mapped, locked))}
+          />
         </label>
       );
     });

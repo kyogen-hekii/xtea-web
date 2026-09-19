@@ -1,0 +1,295 @@
+import { createContext, useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  promptCall,
+  promptTarget,
+  promptParameters,
+  promptResult,
+  selectionReturn,
+  sourceField,
+  type AppPage,
+  type ModelDocument,
+  type ModelFunction,
+  type ModelTable,
+  type PromptCall,
+  type RecordValues,
+} from '@xtea/model';
+import { api, readResponse, errorMessage } from './api';
+import { Loading, Modal, Notice } from './components';
+import { MetadataFilters } from './MetadataFilters';
+
+const PromptDepth = createContext(0);
+
+export function PromptButton({
+  id,
+  document,
+  options,
+  caption,
+  disabled,
+  read,
+  onApply,
+}: {
+  id: string;
+  document: ModelDocument;
+  options: string;
+  caption: string;
+  disabled?: boolean;
+  read: (source: string) => string | null | undefined;
+  onApply: (values: RecordValues) => void;
+}) {
+  const depth = useContext(PromptDepth);
+  const [opened, setOpened] = useState<{
+    call: PromptCall;
+    fn: ModelFunction;
+    table: ModelTable;
+    parameters: RecordValues;
+  }>();
+  const [error, setError] = useState('');
+  let call: PromptCall | undefined;
+  let unavailable = '';
+  try {
+    call = promptCall(options);
+    if (call) promptTarget(document, call);
+    if (call && depth >= 8) unavailable = 'プロンプトを同時に開ける上限（8画面）です。';
+  } catch (error) {
+    unavailable = errorMessage(error);
+  }
+  if (!call && !unavailable) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="button secondary small"
+        aria-label={caption + 'を検索して選択'}
+        disabled={disabled || !!unavailable}
+        title={unavailable || undefined}
+        onClick={() => {
+          setError('');
+          try {
+            setOpened({
+              call: call!,
+              ...promptTarget(document, call!),
+              parameters: promptParameters(call!, read),
+            });
+          } catch (error) {
+            setError(errorMessage(error));
+          }
+        }}
+      >
+        検索して選択
+      </button>
+      {unavailable && <small className="field-error">{unavailable}</small>}
+      {error && (
+        <small className="field-error" role="alert">
+          {error}
+        </small>
+      )}
+      {opened &&
+        createPortal(
+          <PromptDepth value={depth + 1}>
+            <FunctionPrompt
+              id={id}
+              document={document}
+              fn={opened.fn}
+              table={opened.table}
+              parameters={opened.parameters}
+              onClose={() => setOpened(undefined)}
+              onReturn={(returned) => {
+                onApply(promptResult(opened.call, returned));
+                setOpened(undefined);
+              }}
+            />
+          </PromptDepth>,
+          window.document.body,
+        )}
+    </>
+  );
+}
+
+function FunctionPrompt({
+  id,
+  document,
+  fn,
+  table,
+  parameters,
+  onClose,
+  onReturn,
+}: {
+  id: string;
+  document: ModelDocument;
+  fn: ModelFunction;
+  table: ModelTable;
+  parameters: RecordValues;
+  onClose: () => void;
+  onReturn: (returned: RecordValues) => void;
+}) {
+  const [page, setPage] = useState<AppPage>();
+  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<RecordValues>({});
+  const [offset, setOffset] = useState(0);
+  const [sort, setSort] = useState('');
+  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    setPage(undefined);
+    setError('');
+    const timer = setTimeout(() => {
+      void api.api.projects[':id'].execute[':functionId'].records
+        .$get({
+          param: { id, functionId: fn.id },
+          query: {
+            search,
+            offset: String(offset),
+            ...(sort ? { sort } : {}),
+            direction,
+            filters: JSON.stringify(filters),
+            parameters: JSON.stringify(parameters),
+          },
+        })
+        .then(readResponse)
+        .then((value) => {
+          if (live) setPage(value);
+        })
+        .catch((error) => {
+          if (live) setError(errorMessage(error));
+        });
+    }, 180);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [id, fn.id, search, filters, offset, sort, direction, parameters]);
+  const columns = fn.columns.filter((column) => column.visible);
+  return (
+    <Modal title={fn.name} onClose={onClose}>
+      <div className="function-prompt" data-runtime-prompt>
+        <p className="muted">行を選ぶと、呼び出し元の入力に反映します。</p>
+        <label>
+          候補を検索
+          <input
+            aria-label="候補を検索"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
+          />
+        </label>
+        <MetadataFilters
+          id={id}
+          document={document}
+          table={table}
+          fields={fn.filters}
+          values={filters}
+          defaults={page?.filterDefaults}
+          onChange={(values) => {
+            setFilters(values);
+            setOffset(0);
+          }}
+        />
+        {error && <Notice>{error}</Notice>}
+        {!page && !error && <Loading />}
+        {page && (
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    {columns.map((column, index) => (
+                      <th key={index}>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => {
+                            setSort(column.source);
+                            setDirection(
+                              sort === column.source && direction === 'asc' ? 'desc' : 'asc',
+                            );
+                            setOffset(0);
+                          }}
+                        >
+                          {column.caption ||
+                            sourceField(document, table, column.source)?.field.name ||
+                            column.source}
+                          {sort === column.source ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}
+                        </button>
+                      </th>
+                    ))}
+                    <th className="prompt-selection">選択</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.records.map((record) => (
+                    <tr key={JSON.stringify(record.key)}>
+                      {columns.map((column, index) => (
+                        <td key={index}>{record.values[column.source] ?? '—'}</td>
+                      ))}
+                      <td className="prompt-selection">
+                        <button
+                          type="button"
+                          aria-label="この行を選択"
+                          className="button secondary small"
+                          onClick={() => {
+                            try {
+                              onReturn(selectionReturn(fn, table, record, parameters));
+                            } catch (error) {
+                              setError(errorMessage(error));
+                            }
+                          }}
+                        >
+                          選択
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!page.records.length && <p className="table-empty">候補がありません。</p>}
+            </div>
+            <div className="pagination">
+              <span>
+                {page.total}件中 {page.total ? page.offset + 1 : 0}–
+                {page.offset + page.records.length}件
+              </span>
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={!offset}
+                onClick={() => setOffset(Math.max(0, offset - page.limit))}
+              >
+                前へ
+              </button>
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={offset + page.limit >= page.total}
+                onClick={() => setOffset(offset + page.limit)}
+              >
+                次へ
+              </button>
+            </div>
+          </>
+        )}
+        <div className="modal-actions">
+          {fn.buttons
+            .filter((button) => button.action !== 'EXIT')
+            .map((button, index) => (
+              <button
+                key={index}
+                type="button"
+                className="button secondary small"
+                disabled
+                title={'未対応: ' + button.action}
+              >
+                {button.caption}（未対応）
+              </button>
+            ))}
+          <button type="button" className="button secondary" onClick={onClose}>
+            キャンセル
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

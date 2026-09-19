@@ -381,6 +381,7 @@ function DetailTable({
   return (
     <>
       <MetadataFilters
+        id={id}
         document={document}
         table={table}
         fields={detail.filters}

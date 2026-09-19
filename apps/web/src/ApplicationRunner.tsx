@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   primaryKey,
   sourceField,
+  applyFormPrompt,
   type AppPage,
   type AppRecord,
   type ModelDocument,
@@ -14,6 +15,7 @@ import { api, ApiError, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
 import { HeaderDetailRunner } from './HeaderDetailRunner';
 import { MetadataFilters } from './MetadataFilters';
+import { PromptButton } from './FunctionPrompt';
 
 export function ApplicationRunner({
   id,
@@ -329,6 +331,7 @@ function FunctionRunner({
         </button>
       </div>
       <MetadataFilters
+        id={id}
         document={document}
         table={table}
         fields={fn.filters}
@@ -541,7 +544,9 @@ export function RecordForm({
     try {
       const json = {
         definitionRevision,
-        values,
+        values: Object.fromEntries(
+          Object.entries(values).filter(([key]) => table.fields.some((field) => field.id === key)),
+        ),
         ...(record && !copy ? { key: record.key, revision: record.revision } : {}),
       };
       await readResponse(
@@ -599,7 +604,11 @@ export function RecordForm({
                       {field.type === 'BOOLEAN' ? (
                         <select
                           aria-label={item.caption || field.name}
-                          value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                          value={
+                            (local
+                              ? values[field.id]
+                              : (values[item.source] ?? record?.values[item.source])) ?? ''
+                          }
                           disabled={disabled}
                           required={!field.nullable && local && !disabled}
                           onChange={(event) =>
@@ -615,7 +624,11 @@ export function RecordForm({
                         <textarea
                           aria-label={item.caption || field.name}
                           rows={3}
-                          value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                          value={
+                            (local
+                              ? values[field.id]
+                              : (values[item.source] ?? record?.values[item.source])) ?? ''
+                          }
                           disabled={disabled}
                           required={!field.nullable && local && !disabled}
                           maxLength={field.size || undefined}
@@ -631,7 +644,11 @@ export function RecordForm({
                         <input
                           aria-label={item.caption || field.name}
                           type={field.type === 'DATE' ? 'date' : 'text'}
-                          value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                          value={
+                            (local
+                              ? values[field.id]
+                              : (values[item.source] ?? record?.values[item.source])) ?? ''
+                          }
                           disabled={disabled}
                           required={!field.nullable && local && !disabled}
                           maxLength={
@@ -655,7 +672,33 @@ export function RecordForm({
                           aria-invalid={!!fields[field.id]}
                         />
                       )}
-                      {reference && !disabled && (
+                      <PromptButton
+                        id={id}
+                        document={document}
+                        options={item.options}
+                        caption={item.caption || field.name}
+                        disabled={
+                          busy || /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)
+                        }
+                        read={(source) => {
+                          const resolved = sourceField(document, table, source);
+                          return resolved && !resolved.reference
+                            ? (values[resolved.field.id] ?? '')
+                            : (values[source] ?? record?.values[source]);
+                        }}
+                        onApply={(mapped) =>
+                          setValues(
+                            applyFormPrompt(
+                              document,
+                              table,
+                              values,
+                              mapped,
+                              record && !copy ? primaryKey(table) : [],
+                            ),
+                          )
+                        }
+                      />
+                      {reference && !disabled && !item.options.includes('PROMPT_CALL(') && (
                         <button
                           type="button"
                           className="button secondary small"

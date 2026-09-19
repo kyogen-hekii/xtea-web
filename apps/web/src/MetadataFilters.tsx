@@ -7,8 +7,10 @@ import {
   type RecordValues,
   type ScreenField,
 } from '@xtea/model';
+import { PromptButton } from './FunctionPrompt';
 
 export function MetadataFilters({
+  id,
   document,
   table,
   fields,
@@ -16,6 +18,7 @@ export function MetadataFilters({
   defaults,
   onChange,
 }: {
+  id: string;
   document: ModelDocument;
   table: ModelTable;
   fields: ScreenField[];
@@ -24,6 +27,11 @@ export function MetadataFilters({
   onChange: (values: RecordValues) => void;
 }) {
   if (!fields.length) return null;
+  const current = (index: number) => {
+    if (Object.hasOwn(values, String(index))) return values[String(index)];
+    const initial = defaults?.[String(index)] ?? filterInitialValue(fields[index]!.options);
+    return /^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(initial) ? '' : initial;
+  };
   return (
     <div className="metadata-filters" role="group" aria-label="定義された検索条件">
       {fields.map((item, index) => {
@@ -60,6 +68,30 @@ export function MetadataFilters({
               disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
               placeholder={unresolved ? '初期値を取得できていません' : '指定なし'}
               onChange={(event) => onChange({ ...values, [index]: event.target.value })}
+            />
+            <PromptButton
+              id={id}
+              document={document}
+              options={item.options}
+              caption={caption}
+              disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
+              read={(source) => {
+                const index = fields.findIndex((field) => field.source === source);
+                return index < 0 ? undefined : current(index);
+              }}
+              onApply={(mapped) => {
+                const next = { ...values };
+                fields.forEach((field, index) => {
+                  if (
+                    Object.hasOwn(mapped, field.source) &&
+                    !optionTokens(field.options).some((option) =>
+                      ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(option),
+                    )
+                  )
+                    next[String(index)] = mapped[field.source]!;
+                });
+                onChange(next);
+              }}
             />
             {options.some((option) => option.startsWith('PROMPT_LIST')) && (
               <small className="muted">値を直接指定できます。候補一覧は準備中です。</small>
