@@ -1,0 +1,72 @@
+import { z } from 'zod';
+
+export const scriptParametersSchema = z.record(z.string().max(128), z.json());
+// Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
+export type ScriptParameters = Record<string, unknown>;
+export const startExecutionSchema = z
+  .object({
+    requestId: z.uuid(),
+    definitionRevision: z.number().int().positive(),
+    parameters: scriptParametersSchema.default({}),
+  })
+  .strict();
+export const dialogFieldSchema = z
+  .object({
+    key: z.string().max(128),
+    caption: z.string().max(1000),
+    type: z.enum([
+      'ALPHA',
+      'KANJI',
+      'TEXTAREA',
+      'ZEROFILL',
+      'NUMERIC',
+      'DATE',
+      'LISTBOX',
+      'CHECKBOX',
+    ]),
+    area: z.number().int().min(-1).max(1),
+    editable: z.boolean(),
+    size: z.number().int().min(0).max(10000),
+    decimal: z.number().int().min(0).max(20),
+    value: z.json(),
+    comment: z.string().max(2000),
+    items: z.array(z.object({ label: z.string().max(1000), value: z.json() }).strict()).max(200),
+  })
+  .strict();
+export const scriptDialogSchema = z
+  .object({
+    kind: z.enum(['option', 'input']),
+    title: z.string().max(1000),
+    message: z.string().max(10000),
+    options: z.array(z.string().max(1000)).max(200),
+    fields: z.array(dialogFieldSchema).max(40),
+  })
+  .strict();
+export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' | 'items'> & {
+  value: unknown;
+  items: { label: string; value: unknown }[];
+};
+export type ScriptDialog = Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & {
+  fields: ScriptDialogField[];
+};
+export const executionReplySchema = z
+  .object({
+    stepId: z.uuid(),
+    cancel: z.boolean().default(false),
+    choice: z.number().int().min(0).max(199).optional(),
+    values: scriptParametersSchema.default({}),
+  })
+  .strict();
+export type ExecutionReply = Omit<z.infer<typeof executionReplySchema>, 'values'> & {
+  values: ScriptParameters;
+};
+export type ExecutionState = {
+  id: string;
+  functionId: string;
+  status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+  commits: number;
+  logs: string[];
+  error?: string;
+  result?: ScriptParameters;
+  pending?: { stepId: string; dialog: ScriptDialog };
+};

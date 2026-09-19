@@ -12,6 +12,8 @@ import { StorageError } from './errors';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 
+import { scriptHostEnvironment } from './application-script-environment';
+
 const quickJS = await getQuickJS();
 
 /** Rules run in a separate JS heap with explicitly provided APIs, never in the Node global scope. */
@@ -94,6 +96,13 @@ function executeScripts(
   });
   vm.setProp(vm.global, '__table', bridge);
   bridge.dispose();
+  const control = vm.newFunction('__control', (request) => {
+    const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+    if (input.action === 'cancel') throw new Error(String(input.args[0]));
+    throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
+  });
+  vm.setProp(vm.global, '__control', control);
+  control.dispose();
   const cells: Record<
     string,
     {
@@ -147,50 +156,7 @@ function executeScripts(
       __cells[key] = cell;
       globalThis[key] = cell;
     }
-    String.prototype.equals = function(value) { return String(this) === String(value); };
-    String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
-    class TableOperator {
-      constructor(operation, table) { if (!table) throw new Error('SQL文字列のTableOperatorは未対応です。'); this.operation=operation; this.table=table; this.keys=[]; this.values={}; this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; }
-      addKeyValue(...args) {
-        if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
-        else if (args.length === 4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
-        else throw new Error('addKeyValueは2個または4個の引数で指定してください。');
-      }
-      setValueOf(key,value) { this.values[key]=value; }
-      addValue(key,value) { this.setValueOf(key,value); }
-      setOrderBy(value) { this.order=value; }
-      setSelectFields(value) { this.fields=String(value); this.distinct=false; }
-      setDistinctFields(value) { this.fields=String(value); this.distinct=true; }
-      addWhere() { throw new Error('TableOperator.addWhereのSQL条件は未対応です。'); }
-      setSqlText() { throw new Error('TableOperator.setSqlTextのSQL文字列は未対応です。'); }
-      execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; this.index=-1; return result.length; } return result; }
-      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows) this.execute(); this.index=Math.min(this.index+1,this.rows.length); return this.index < this.rows.length; }
-      previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
-      resetCursor() { this.index=-1; }
-      getValueOf(key) { const row=this.rows?.[this.index]; if (!row) return null; if (!Object.hasOwn(row,key)) throw new Error('取得結果に項目がありません: '+key); return row[key]; }
-      getRowCount() { return this.rows?.length ?? 0; }
-    }
-    const instance = { functionID: ${JSON.stringify(fn?.id ?? '')}, parmMap: {},
-      createTableOperator: (operation,table) => new TableOperator(operation,table),
-      cancelWithMessage: (message) => { throw new Error(message); },
-      getFieldObjectByID: (table,field) => __cells[table+'_'+field],
-      setVariant: (key,value) => { instance.parmMap[key]=value; }, getVariant: (key) => instance.parmMap[key],
-    };
-    const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
-      get(target, name) {
-        if (!Object.hasOwn(target, name)) throw new Error('未対応のSession APIです: ' + String(name));
-        return target[name];
-      }
-    });
-    for (const name of ${JSON.stringify(Object.keys(methods))}) {
-      session[name] = (...args) => JSON.parse(__session(JSON.stringify({name,args})));
-    }
-    Object.defineProperties(session, {
-      today: { get: () => session.getToday() },
-      thisMonth: { get: () => session.getThisMonth() },
-      timeStamp: { get: () => session.getTimeStamp() },
-      sessionID: { get: () => session.getSessionID() },
-    });
+    ${scriptHostEnvironment(fn?.id ?? '', Object.keys(methods))}
   `;
   try {
     const evaluate = (source: string, label = '') => {

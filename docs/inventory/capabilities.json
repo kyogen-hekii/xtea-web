@@ -1324,17 +1324,23 @@
       "id": "R01",
       "area": "実行画面・呼出",
       "title": "XF000の汎用スクリプト実行",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P06",
       "acceptance": "機能定義のコードを引数付きで開始し結果を返す",
-      "remaining": "ランチャー全体",
+      "remaining": "executeスクリプト・引数・戻り値とXF000子呼出を実装。タイマー/コンソール・全API・原版全比較は未完了",
       "sources": [
         "driver/help/Function000.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/execution-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-execution.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -1362,18 +1368,24 @@
       "id": "R03",
       "area": "実行画面・呼出",
       "title": "XF000の取引・取消・外部提供",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P06",
       "acceptance": "内外呼出の取引境界と終了コードを再現する",
-      "remaining": "コミット境界とサービス実行",
+      "remaining": "明示commit/rollback・子呼出の取引共有を実装。未確定変更の終了時扱いは旧版と差があり、Webサービスは未対応",
       "sources": [
         "driver/help/Function000.HTML",
         "driver/help/WebService.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/execution-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-execution.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -1933,18 +1945,24 @@
       "id": "R29",
       "area": "実行画面・呼出",
       "title": "機能間の同期呼出・中断・再開",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "instance.callFunctionと継続実行の仕組み",
+      "remaining": "XF000同士の入れ子とOption/InputDialogで中断再開。全画面型への連続呼出は未対応",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/execution-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-execution.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -2491,17 +2509,23 @@
       "id": "S22",
       "area": "スクリプト・共通API",
       "title": "選択肢ダイアログ",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P05",
       "acceptance": "選択肢を組み立て同期的な結果と取消を返す",
-      "remaining": "OptionDialogと継続実行",
+      "remaining": "OptionDialogの選択・取消を実装。原版全比較とレイアウト指定の扱いは未完了",
       "sources": [
         "driver/help/Session.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/execution-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-execution.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -2510,17 +2534,23 @@
       "id": "S23",
       "area": "スクリプト・共通API",
       "title": "入力ダイアログと入力フィールド",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P05",
       "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
-      "remaining": "InputDialog・入力型・ファイル選択",
+      "remaining": "8入力型・初期値・制約・取消を部分実装。プロンプト/ファイル/ディレクトリ選択と全API比較は未完了",
       "sources": [
         "driver/help/Session.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/execution-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-execution.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -2548,18 +2578,24 @@
       "id": "S25",
       "area": "スクリプト・共通API",
       "title": "進捗・状態メッセージ・処理ログ",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P09",
       "acceptance": "実行中の進捗と追記置換・終了ログを表示する",
-      "remaining": "公開APIとセッションログ",
+      "remaining": "XF000の処理ログと状態メッセージを表示可能。進捗バー、全型とセッション永続ログは未完了",
       "sources": [
         "driver/help/Session.HTML",
         "driver/help/Instance.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/execution-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-execution.test.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"

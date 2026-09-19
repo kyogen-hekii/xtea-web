@@ -1,0 +1,352 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { newAsyncContext } from 'quickjs-emscripten';
+import {
+  scriptDialogSchema,
+  scriptParametersSchema,
+  type ExecutionState,
+  type ExecutionReply,
+  type ModelDocument,
+  type ScriptParameters,
+} from '@xtea/model';
+import { scriptHostEnvironment } from './application-script-environment';
+import { scriptDialogEnvironment } from './application-script-dialogs';
+import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import { bindSession, sessionApi, type RuntimeSession } from './application-session';
+import { StorageError } from './errors';
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+};
+
+/** One VM stack per invocation; a dialog suspends it without repeating previous side effects. */
+export class ScriptExecution {
+  state: ExecutionState;
+  private next = deferred<ExecutionState>();
+  private pending?: ReturnType<typeof deferred<ExecutionReply>>;
+  private replies = new Map<string, Promise<ExecutionState>>();
+  private stopped = false;
+  private dirty = false;
+  private operations = 0;
+  private failedChild = false;
+  private checkpoint: RuntimeSession;
+  private timer?: ReturnType<typeof setTimeout>;
+
+  constructor(
+    private db: DatabaseSync,
+    private document: ModelDocument,
+    private session: RuntimeSession,
+    functionId: string,
+    private parameters: ScriptParameters,
+    private publishSession: (session: RuntimeSession) => void,
+    private finish: () => void,
+  ) {
+    this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
+    this.checkpoint = structuredClone(session);
+    bindSession(db, session, document);
+  }
+
+  start(): Promise<ExecutionState> {
+    const result = this.next.promise;
+    this.timer = setTimeout(() => {
+      void this.cancel('入力待ちの有効時間を超えたため処理を中止しました。');
+    }, 300000);
+    this.timer.unref();
+    void this.run();
+    return result;
+  }
+
+  nextState(): Promise<ExecutionState> {
+    return this.state.status === 'running' ? this.next.promise : Promise.resolve(this.state);
+  }
+
+  reply(input: ExecutionReply): Promise<ExecutionState> {
+    const repeated = this.replies.get(input.stepId);
+    if (repeated) return repeated;
+    const pending = this.state.pending;
+    if (!pending || pending.stepId !== input.stepId || !this.pending)
+      throw new StorageError('この入力要求は終了しています。', 409);
+    const dialog = pending.dialog;
+    const values: ScriptParameters = {};
+    if (!input.cancel) {
+      if (
+        dialog.kind === 'option' &&
+        (input.choice == null || input.choice >= dialog.options.length)
+      )
+        throw new StorageError('選択肢を選んでください。', 422);
+      for (const field of dialog.fields) {
+        const value = input.values[field.key] ?? field.value;
+        if (!field.editable || field.area === -1) {
+          values[field.key] = field.value;
+          continue;
+        }
+        const invalid = () => {
+          throw new StorageError(
+            field.caption + 'の値・型・桁数を確認してください。',
+            422,
+            field.key,
+          );
+        };
+        if (field.type === 'CHECKBOX') {
+          if (typeof value !== 'boolean') invalid();
+        } else if (field.type === 'LISTBOX') {
+          if (!field.items.some((item) => JSON.stringify(item.value) === JSON.stringify(value)))
+            invalid();
+        } else if (field.type === 'NUMERIC') {
+          const text = String(value);
+          if (
+            !/^-?\d+(\.\d+)?$/.test(text) ||
+            !Number.isFinite(Number(text)) ||
+            (text.split('.')[1]?.length ?? 0) > field.decimal ||
+            text.replace(/[-.]/g, '').length > field.size ||
+            (!field.decimal && (Number(text) < -2147483648 || Number(text) > 2147483647))
+          )
+            invalid();
+        } else {
+          if (typeof value !== 'string' || (field.size > 0 && value.length > field.size)) invalid();
+          if (field.type === 'ZEROFILL' && !/^\d*$/.test(String(value))) invalid();
+          if (
+            field.type === 'DATE' &&
+            value !== '' &&
+            (!/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ||
+              !Number.isFinite(Date.parse(String(value))) ||
+              new Date(String(value)).toISOString().slice(0, 10) !== value)
+          )
+            invalid();
+        }
+        values[field.key] = value;
+      }
+    }
+    const waiter = this.pending;
+    this.pending = undefined;
+    this.state = { ...this.state, status: 'running', pending: undefined };
+    this.next = deferred<ExecutionState>();
+    const result = this.next.promise;
+    this.replies.set(input.stepId, result);
+    waiter.resolve({ ...input, values });
+    return result;
+  }
+
+  cancel(message = '処理を中止しました。'): Promise<ExecutionState> {
+    if (['completed', 'failed', 'cancelled'].includes(this.state.status))
+      return Promise.resolve(this.state);
+    if (this.stopped) return this.next.promise;
+    this.stopped = true;
+    if (this.pending) {
+      this.next = deferred<ExecutionState>();
+      const pending = this.pending;
+      this.pending = undefined;
+      pending.reject(new Error(message));
+    }
+    return this.next.promise;
+  }
+
+  private emit() {
+    this.state = { ...this.state, logs: [...this.state.logs] };
+    this.next.resolve(this.state);
+  }
+  private guard() {
+    if (this.stopped) throw new Error('処理を中止しました。');
+    if (++this.operations > 10000) throw new Error('処理のAPI呼出回数が上限を超えました。');
+  }
+  private resetSession() {
+    Object.assign(this.session, structuredClone(this.checkpoint));
+  }
+  private async run() {
+    try {
+      this.db.exec('BEGIN IMMEDIATE');
+      const result = await this.invoke(this.state.functionId, this.parameters, 0);
+      this.guard();
+      if (this.failedChild || result.returnMap.RETURN_CODE === '99')
+        throw new Error(
+          String(result.returnMap.RETURN_MESSAGE ?? '呼び出した処理が失敗しました。'),
+        );
+      if (this.dirty)
+        throw new Error(
+          '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
+        );
+      this.db.exec('ROLLBACK');
+      this.publishSession(structuredClone(this.session));
+      this.state = {
+        ...this.state,
+        status: 'completed',
+        result: result.returnMap,
+        pending: undefined,
+      };
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      this.resetSession();
+      this.publishSession(structuredClone(this.session));
+      this.state = {
+        ...this.state,
+        status: this.stopped ? 'cancelled' : 'failed',
+        pending: undefined,
+        error: error instanceof Error ? error.message : '処理に失敗しました。',
+      };
+    } finally {
+      clearTimeout(this.timer);
+      this.db.close();
+      this.finish();
+      this.emit();
+    }
+  }
+
+  private async invoke(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+  ): Promise<{ parameters: ScriptParameters; returnMap: ScriptParameters }> {
+    this.guard();
+    if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
+    const fn = this.document.functions.find((item) => item.id === functionId);
+    if (!fn) throw new Error('機能がありません: ' + functionId);
+    if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
+    if (fn.attributes.TimerOption) throw new Error('タイマー・コンソールの自動実行は未対応です。');
+    const scripts = fn.scripts.filter(
+      (script) => script.event === 'execute' && script.attributes.Hold !== 'T',
+    );
+    if (!scripts.length) throw new Error('起動時に実行するスクリプトがありません。');
+    const vm = await newAsyncContext();
+    vm.runtime.setMemoryLimit(16 * 1024 * 1024);
+    vm.runtime.setMaxStackSize(256 * 1024);
+    let deadline = Date.now() + 750;
+    vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
+    const methods = sessionApi(this.db, this.document);
+    const sessionBridge = vm.newFunction('__session', (request) => {
+      this.guard();
+      const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
+      if (!Object.hasOwn(methods, input.name))
+        throw new Error('未対応のSession APIです: ' + input.name);
+      return vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
+    });
+    const tableBridge = vm.newFunction('__table', (request) => {
+      this.guard();
+      const input = JSON.parse(vm.getString(request)) as OperatorRequest;
+      const result = executeTableOperator(this.db, this.document, input, functionId);
+      if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
+        this.dirty = true;
+      return vm.newString(JSON.stringify(result));
+    });
+    const controlBridge = vm.newAsyncifiedFunction('__control', async (request) => {
+      this.guard();
+      const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+      let result: unknown = null;
+      switch (input.action) {
+        case 'dialog': {
+          const parsed = scriptDialogSchema.safeParse(input.args[0]);
+          if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
+          this.pending = deferred<ExecutionReply>();
+          this.state = {
+            ...this.state,
+            status: 'waiting',
+            pending: { stepId: randomUUID(), dialog: parsed.data },
+          };
+          this.emit();
+          result = await this.pending.promise;
+          break;
+        }
+        case 'call': {
+          try {
+            result = await this.invoke(
+              String(input.args[0]),
+              scriptParametersSchema.parse(input.args[1]),
+              depth + 1,
+            );
+          } catch (error) {
+            this.failedChild = true;
+            throw error;
+          }
+          if ((result as { returnMap: ScriptParameters }).returnMap.RETURN_CODE === '99')
+            this.failedChild = true;
+          break;
+        }
+        case 'commit':
+          if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
+          this.db.exec('COMMIT');
+          this.dirty = false;
+          this.state.commits++;
+          this.checkpoint = structuredClone(this.session);
+          this.publishSession(structuredClone(this.session));
+          this.db.exec('BEGIN IMMEDIATE');
+          break;
+        case 'rollback':
+          this.db.exec('ROLLBACK');
+          this.db.exec('BEGIN IMMEDIATE');
+          this.dirty = false;
+          this.resetSession();
+          break;
+        case 'cancel':
+          this.failedChild = true;
+          throw new Error(String(input.args[0]));
+        case 'status':
+        case 'log':
+          if (input.action === 'status' && input.args[1]) this.state.logs.pop();
+          this.state.logs.push(String(input.args[0]));
+          if (this.state.logs.length > 200) this.state.logs.shift();
+          break;
+        default:
+          throw new Error('未対応のInstance APIです: ' + input.action);
+      }
+      this.guard();
+      // Time spent waiting for human input is not script CPU time.
+      deadline = Date.now() + 750;
+      return vm.newString(JSON.stringify(result));
+    });
+    for (const [name, handle] of [
+      ['__session', sessionBridge],
+      ['__table', tableBridge],
+      ['__control', controlBridge],
+    ] as const) {
+      vm.setProp(vm.global, name, handle);
+      handle.dispose();
+    }
+    try {
+      const evaluate = async (text: string, label: string) => {
+        const result = await vm.evalCodeAsync(text, label);
+        if (result.error) {
+          const error = vm.dump(result.error) as { message?: string };
+          result.error.dispose();
+          throw new Error(
+            functionId + ' / ' + label + ': ' + (error.message ?? 'スクリプトエラー'),
+          );
+        }
+        return result.value;
+      };
+      (
+        await evaluate(
+          'const __cells={};' +
+            scriptHostEnvironment(functionId, Object.keys(methods), parameters) +
+            scriptDialogEnvironment,
+          'environment',
+        )
+      ).dispose();
+      for (const shared of this.document.scripts.filter(
+        (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
+      ))
+        (await evaluate(shared.text, shared.name || shared.id)).dispose();
+      for (const script of scripts)
+        (await evaluate(script.text, script.name || script.id)).dispose();
+      const output = await evaluate(
+        'JSON.stringify({parameters:instance.parmMap,returnMap:instance.returnMap})',
+        'result',
+      );
+      try {
+        const raw = JSON.parse(vm.getString(output));
+        return {
+          parameters: scriptParametersSchema.parse(raw.parameters),
+          returnMap: scriptParametersSchema.parse(raw.returnMap),
+        };
+      } finally {
+        output.dispose();
+      }
+    } finally {
+      vm.dispose();
+    }
+  }
+}

@@ -26,6 +26,11 @@ import {
   type RecordValues,
   type RecordWrite,
   type AggregateWrite,
+  type ScriptParameters,
+  type ExecutionReply,
+  type ExecutionState,
+  type ModelDocument,
+  type ApplicationState,
 } from '@xtea/model';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import {
@@ -56,6 +61,7 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { ScriptExecution } from './application-execution';
 
 export { backupDatabase } from './sqlite';
 
@@ -64,6 +70,25 @@ export { StorageError } from './errors';
 export class ProjectStore {
   private readonly sessions = new Map<string, RuntimeSession>();
   private readonly localClient = randomUUID();
+  private readonly runningProjects = new Set<string>();
+  private readonly executions = new Map<
+    string,
+    {
+      project: string;
+      client: string;
+      requestId: string;
+      execution: ScriptExecution;
+      first: Promise<ExecutionState>;
+      finishedAt?: number;
+      fingerprint: string;
+      design: ApplicationState;
+      active: {
+        document: ModelDocument;
+        revision: number;
+        session: { id: string; startedAt: string; attributes: RecordValues };
+      };
+    }
+  >();
   constructor(readonly root: string) {
     mkdirSync(root, { recursive: true });
   }
@@ -200,6 +225,8 @@ export class ProjectStore {
   }
 
   private withLegacyData<T>(id: string, action: (db: DatabaseSync, bundle: LegacyBundle) => T): T {
+    if (this.runningProjects.has(id))
+      throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
     const bundle = this.legacy(id);
     const file = join(this.directory(id), 'data.sqlite3');
     if (!existsSync(file)) throw new StorageError('データベースが見つかりません。', 500);
@@ -245,6 +272,11 @@ export class ProjectStore {
     id: string,
     action: (db: DatabaseSync, initial: ApplicationDefinition) => T,
   ): T {
+    if (this.runningProjects.has(id))
+      throw new StorageError(
+        'このプロジェクトは処理の実行・入力待ちです。実行中の処理を完了または中止してください。',
+        409,
+      );
     const project = this.get(id);
     let initial!: ApplicationDefinition;
     if (project.template === 'legacy') {
@@ -271,6 +303,13 @@ export class ProjectStore {
   }
 
   application(id: string) {
+    if (this.runningProjects.has(id)) {
+      const running = [...this.executions.values()].find(
+        (entry) =>
+          entry.project === id && ['running', 'waiting'].includes(entry.execution.state.status),
+      );
+      if (running) return structuredClone(running.design);
+    }
     return this.withApplication(id, (db, initial) => applicationState(db, initial));
   }
   saveApplication(id: string, revision: number, definition: ApplicationDefinition) {
@@ -323,7 +362,24 @@ export class ProjectStore {
       return result;
     });
   }
-  activeApplication(id: string, client?: string) {
+  activeApplication(
+    id: string,
+    client?: string,
+  ): {
+    document: ModelDocument;
+    revision: number;
+    session: { id: string; startedAt: string; attributes: RecordValues };
+    execution?: ExecutionState;
+  } {
+    if (this.runningProjects.has(id)) {
+      const running = [...this.executions.values()].find(
+        (entry) =>
+          entry.project === id &&
+          entry.client === (client ?? this.localClient) &&
+          ['running', 'waiting'].includes(entry.execution.state.status),
+      );
+      if (running) return { ...running.active, execution: running.execution.state };
+    }
     return this.withRuntime(id, client, (db, session) => ({
       ...runtimeApplication(db),
       session: {
@@ -335,7 +391,92 @@ export class ProjectStore {
   }
   endApplicationSession(id: string, client?: string) {
     this.get(id);
+    if (this.runningProjects.has(id))
+      throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
     this.sessions.delete((client ?? this.localClient) + ':' + id);
+  }
+  startExecution(
+    id: string,
+    functionId: string,
+    input: {
+      requestId: string;
+      definitionRevision: number;
+      parameters: ScriptParameters;
+    },
+    client: string = this.localClient,
+  ): Promise<ExecutionState> {
+    this.get(id);
+    const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
+    for (const [key, entry] of this.executions) {
+      if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.executions.delete(key);
+      else if (
+        entry.project === id &&
+        entry.client === client &&
+        entry.requestId === input.requestId
+      ) {
+        if (entry.fingerprint !== fingerprint)
+          throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
+        return entry.execution.nextState();
+      }
+    }
+    if (this.runningProjects.has(id))
+      throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
+    if (this.executions.size >= 100)
+      throw new StorageError('処理履歴の上限です。しばらく待ってから実行してください。', 409);
+    const design = this.application(id);
+    const active = this.activeApplication(id, client);
+    if (active.revision !== input.definitionRevision)
+      throw new StorageError('実行定義が変更されています。再読み込みしてください。', 409);
+    if (!active.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF000'))
+      throw new StorageError('起動できるScriptランチャーがありません。', 422);
+    const sessionKey = client + ':' + id;
+    const session = structuredClone(this.sessions.get(sessionKey)!);
+    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    this.runningProjects.add(id);
+    const execution = new ScriptExecution(
+      db,
+      active.document,
+      session,
+      functionId,
+      input.parameters,
+      (state) => this.sessions.set(sessionKey, state),
+      () => {
+        this.runningProjects.delete(id);
+        const entry = this.executions.get(execution.state.id);
+        if (entry) entry.finishedAt = Date.now();
+      },
+    );
+    const first = execution.start();
+    this.executions.set(execution.state.id, {
+      project: id,
+      client,
+      requestId: input.requestId,
+      execution,
+      first,
+      fingerprint,
+      active,
+      design,
+    });
+    return first;
+  }
+  private execution(id: string, executionId: string, client: string = this.localClient) {
+    this.get(id);
+    const entry = this.executions.get(executionId);
+    if (!entry || entry.project !== id || entry.client !== client)
+      throw new StorageError('実行中の処理が見つかりません。', 404);
+    return entry.execution;
+  }
+  executionState(id: string, executionId: string, client?: string) {
+    return this.execution(id, executionId, client).state;
+  }
+  awaitExecutionState(id: string, executionId: string, client?: string) {
+    return this.execution(id, executionId, client).nextState();
+  }
+  replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
+    return this.execution(id, executionId, client).reply(input);
+  }
+  cancelExecution(id: string, executionId: string, client?: string) {
+    return this.execution(id, executionId, client).cancel();
   }
   applicationList(
     id: string,

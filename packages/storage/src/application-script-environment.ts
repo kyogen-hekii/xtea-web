@@ -1,0 +1,84 @@
+/** Guest-side adapters shared by table rules and suspendable XF000 execution. */
+export function scriptHostEnvironment(
+  functionId: string,
+  methods: string[],
+  parameters: Record<string, unknown> = {},
+): string {
+  return `
+    String.prototype.equals = function(value) { return String(this) === String(value); };
+    String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
+    class TableOperator {
+      constructor(operation, table) { if (!table) throw new Error('SQL文字列のTableOperatorは未対応です。'); this.operation=operation; this.table=table; this.keys=[]; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; }
+      addKeyValue(...args) {
+        if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
+        else if (args.length === 4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
+        else throw new Error('addKeyValueは2個または4個の引数で指定してください。');
+      }
+      setValueOf(key,value) { this.values[key]=value; }
+      addValue(key,value) { this.setValueOf(key,value); }
+      setOrderBy(value) { this.order=value; }
+      setSelectFields(value) { this.fields=String(value); this.distinct=false; }
+      setDistinctFields(value) { this.fields=String(value); this.distinct=true; }
+      addWhere() { throw new Error('TableOperator.addWhereのSQL条件は未対応です。'); }
+      setSqlText() { throw new Error('TableOperator.setSqlTextのSQL文字列は未対応です。'); }
+      execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; this.index=-1; return result.length; } return result; }
+      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows) this.execute(); this.index=Math.min(this.index+1,this.rows.length); return this.index < this.rows.length; }
+      previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
+      resetCursor() { this.index=-1; }
+      getValueOf(key) { const row=this.rows?.[this.index]; if (!row) return null; if (!Object.hasOwn(row,key)) throw new Error('取得結果に項目がありません: '+key); return row[key]; }
+      getRowCount() { return this.rows?.length ?? 0; }
+    }
+
+    class ScriptMap {
+      constructor(values={}) { this.data=Object.assign(Object.create(null),values); }
+      get(key) { return Object.hasOwn(this.data,String(key)) ? this.data[String(key)] : null; }
+      put(key,value) { const old=this.get(key); this.data[String(key)]=value; return old; }
+      putAll(values) { Object.assign(this.data, values instanceof ScriptMap ? values.data : values); }
+      remove(key) { const old=this.get(key); delete this.data[String(key)]; return old; }
+      clear() { this.data=Object.create(null); }
+      containsKey(key) { return Object.hasOwn(this.data,String(key)); }
+      size() { return Object.keys(this.data).length; }
+      isEmpty() { return this.size()===0; }
+      keySet() { const keys=Object.keys(this.data); keys.size=()=>keys.length; keys.toArray=()=>Array.from(keys); return keys; }
+      toJSON() { return this.data; }
+    }
+    const __variants = new ScriptMap();
+    const __parameters = JSON.parse(${JSON.stringify(JSON.stringify(parameters))});
+    const control = (action,...args) => JSON.parse(__control(JSON.stringify({action,args})));
+    const instance = {
+      functionID: ${JSON.stringify(functionId)},
+      parmMap: new ScriptMap(__parameters),
+      returnMap: new ScriptMap({...__parameters,RETURN_CODE:'00'}),
+      getFunctionID() { return this.functionID; },
+      getParmMap() { return this.parmMap; }, getReturnMap() { return this.returnMap; },
+      createTableOperator: (operation,table) => new TableOperator(operation,table),
+      cancelWithMessage: (message) => { control('cancel',String(message)); },
+      getFieldObjectByID: (table,field) => __cells[table+'_'+field],
+      setVariant: (key,value) => { __variants.put(key,value); }, getVariant: (key) => __variants.get(key),
+      commit: () => control('commit'), rollback: () => control('rollback'),
+      executeScript: (text) => (0,eval)(String(text)),
+      callFunction(id) {
+        const child=control('call',String(id),this.parmMap.toJSON());
+        this.parmMap.clear(); this.parmMap.putAll(child.parameters);
+        this.returnMap=new ScriptMap(child.returnMap);
+      },
+      setProcessLog: (text) => control('log',String(text)),
+      setStatusMessage: (text,replace=false) => control('status',String(text),!!replace),
+    };
+    const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
+      get(target, name) {
+        if (!Object.hasOwn(target, name)) throw new Error('未対応のSession APIです: ' + String(name));
+        return target[name];
+      }
+    });
+    for (const name of ${JSON.stringify(methods)}) {
+      session[name] = (...args) => JSON.parse(__session(JSON.stringify({name,args})));
+    }
+    Object.defineProperties(session, {
+      today: { get: () => session.getToday() },
+      thisMonth: { get: () => session.getThisMonth() },
+      timeStamp: { get: () => session.getTimeStamp() },
+      sessionID: { get: () => session.getSessionID() },
+    });
+  `;
+}

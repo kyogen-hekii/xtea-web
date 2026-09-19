@@ -1,0 +1,60 @@
+/** Runs only inside QuickJS. request() suspends the existing VM instead of replaying scripts. */
+export const scriptDialogEnvironment = `
+class OptionDialog {
+  constructor() { this.options=[]; }
+  clear() { this.options=[]; }
+  addOption(text) { this.options.push(String(text)); }
+  getOptionAt(index) { return this.options[index] ?? ''; }
+  getRowCount() { return this.options.length; }
+  setWidth() {}
+  request(title) {
+    const reply=control('dialog',{kind:'option',title:String(title),message:'',options:this.options,fields:[]});
+    return reply.cancel ? -1 : reply.choice;
+  }
+}
+class InputField {
+  constructor(caption,type,area,key,parmID) {
+    this.parmID=String(parmID);
+    this.state={key,caption:String(caption),type:String(type),area:[-1,0,1].includes(area)?area:0,
+      editable:true,size:20,decimal:0,value:type==='CHECKBOX'?false:type==='NUMERIC'?0:'',comment:'',items:[]};
+  }
+  getParmID() { return this.parmID; }
+  setEditable(value) { this.state.editable=!!value; }
+  isEditable() { return this.state.editable; }
+  setSize(size) { this.state.size=Number(size); }
+  setDecimal(decimal) { this.state.decimal=Number(decimal); }
+  setValue(value) { this.state.value=value; }
+  getValue() {
+    if(this.state.type==='NUMERIC') return this.state.decimal===0 ? Number(this.state.value) : Math.fround(Number(this.state.value));
+    if(this.state.type==='ZEROFILL') return String(this.state.value).padStart(this.state.size,'0');
+    return this.state.value;
+  }
+  addItem(label,value) { this.state.items.push({label:String(label),value}); if(this.state.items.length===1)this.state.value=value; }
+  getItemCount() { return this.state.items.length; }
+  setComment(comment) { this.state.comment=String(comment); }
+  setPrompter() { throw new Error('入力ダイアログ内のプロンプトは未対応です。'); }
+  setFileChooser() { throw new Error('ファイル選択は未対応です。'); }
+  setDirectoryChooser() { throw new Error('フォルダー選択は未対応です。'); }
+}
+class InputDialog {
+  constructor() { this.clear(); }
+  clear() { this.fields=[]; this.message=''; }
+  setMessage(text) { this.message=String(text); }
+  setWidth() {} setMessageHeight() {}
+  addField(caption,type,area=0,parmID='') {
+    const field=new InputField(caption,type,Number(area),String(this.fields.length),parmID);
+    this.fields.push(field); return field;
+  }
+  getValueOfFieldByParmID(id) { return this.fields.find(field=>field.parmID===id)?.getValue() ?? null; }
+  request(title) {
+    const reply=control('dialog',{kind:'input',title:String(title),message:this.message,options:[],fields:this.fields.map(f=>f.state)});
+    if(reply.cancel)return -1;
+    for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key))field.setValue(reply.values[field.state.key]);
+    return 0;
+  }
+}
+session.getOptionDialog=()=>new OptionDialog();
+session.getInputDialog=()=>new InputDialog();
+session.commit=()=>instance.commit();
+session.rollback=()=>instance.rollback();
+`;

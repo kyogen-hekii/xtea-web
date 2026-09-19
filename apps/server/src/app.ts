@@ -19,6 +19,8 @@ import {
   recordWriteSchema,
   detailQuerySchema,
   aggregateWriteSchema,
+  startExecutionSchema,
+  executionReplySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -160,6 +162,53 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     )
     .get('/api/projects/:id/execute', (c) =>
       c.json(store.activeApplication(c.req.param('id'), c.get('runtimeClient'))),
+    )
+    .post(
+      '/api/projects/:id/execute/:functionId/start',
+      jsonBody(startExecutionSchema),
+      async (c) =>
+        c.json(
+          await store.startExecution(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .get('/api/projects/:id/execute/runs/:executionId', async (c) =>
+      c.json(
+        await store.awaitExecutionState(
+          c.req.param('id'),
+          c.req.param('executionId'),
+          c.get('runtimeClient'),
+        ),
+      ),
+    )
+    .post(
+      '/api/projects/:id/execute/runs/:executionId/reply',
+      jsonBody(executionReplySchema),
+      async (c) =>
+        c.json(
+          await store.replyExecution(
+            c.req.param('id'),
+            c.req.param('executionId'),
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .delete(
+      '/api/projects/:id/execute/runs/:executionId',
+      jsonBody(z.object({}).strict()),
+      async (c) =>
+        c.json(
+          await store.cancelExecution(
+            c.req.param('id'),
+            c.req.param('executionId'),
+            c.get('runtimeClient'),
+          ),
+        ),
     )
     .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), (c) => {
       store.endApplicationSession(c.req.param('id'), c.get('runtimeClient'));
