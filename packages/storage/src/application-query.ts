@@ -5,6 +5,7 @@ import {
   primaryKey,
   optionTokens,
   filterInitialValue,
+  functionFixedWhere,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -18,6 +19,7 @@ import {
 } from './application-sql';
 import { StorageError } from './errors';
 import { resolveSessionValue } from './application-session';
+import { compileFixedWhere } from './application-fixed-where';
 
 export type RuntimeQuery = {
   search?: string;
@@ -160,9 +162,10 @@ export function compileQuery(
       afterRead: source.afterRead,
     });
   });
-  const before: string[] = parent ? [parent.sql] : [];
+  const fixed = compileFixedWhere(db, table, functionFixedWhere(fn), 'xtea_base');
+  const before: string[] = [...(parent ? [parent.sql] : []), ...(fixed.sql ? [fixed.sql] : [])];
   const after: string[] = [];
-  const params: SQLInputValue[] = [...(parent?.params ?? [])];
+  const params: SQLInputValue[] = [...(parent?.params ?? []), ...fixed.params];
   const afterParams: SQLInputValue[] = [];
   const addGroup = (clauses: Clause[]) => {
     if (!clauses.length) return;

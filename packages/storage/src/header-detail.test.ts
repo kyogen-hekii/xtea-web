@@ -116,7 +116,7 @@ test('read scripts see the header, current row and reference alias in documented
 test('unsupported fixed conditions and summary events fail visibly instead of returning incomplete detail data', () => {
   const { store, id, definition } = setup();
   const fn = definition.documents[0]!.functions[1]!;
-  fn.details[0]!.attributes.FixedWhere = 'SEQ > 1';
+  fn.details[0]!.attributes.FixedWhere = 'SEQ > (SELECT 1)';
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, 'PLAN');
   expect(() =>

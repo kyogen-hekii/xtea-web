@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+/** XF310 names the header predicate separately in the original XML. An explicit Web value wins. */
+export function functionFixedWhere(fn: ModelFunction): string {
+  return (
+    fn.attributes.FixedWhere ?? (fn.type === 'XF310' ? (fn.attributes.HeaderFixedWhere ?? '') : '')
+  );
+}
+
 const id = z
   .string()
   .min(1)

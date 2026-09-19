@@ -4,6 +4,7 @@ import {
   primaryKey,
   sourceField,
   detailKeyMapping,
+  functionFixedWhere,
   type AppRecord,
   type AppPage,
   type ModelDocument,
@@ -23,6 +24,7 @@ import { transaction } from './sqlite';
 import { sqlValue } from './legacy-data';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import { selectEvaluated } from './application-evaluated-query';
+import { compileFixedWhere } from './application-fixed-where';
 
 function fail(message: string, field?: string): never {
   throw new StorageError(message, 422, field);
@@ -35,8 +37,8 @@ function context(db: DatabaseSync, functionId: string) {
   if (!table) fail('使用するテーブルが見つかりません。');
   if (!['XF100', 'XF200', 'XF300', 'XF310'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
-  if (fn.attributes.FixedWhere || table.attributes.ActiveWhere || table.attributes.RangeKey)
-    fail('この機能の固定検索条件・範囲キーはまだ実行できません。');
+  if (table.attributes.ActiveWhere || table.attributes.RangeKey)
+    fail('テーブルのActiveWhere・範囲キーはまだ実行できません。');
   if (
     fn.fields
       .concat(fn.type === 'XF310' ? [] : fn.columns, fn.filters)
@@ -167,13 +169,20 @@ function rawRecord(
   document: ModelDocument,
   table: ModelTable,
   key: RecordValues,
+  fn?: ModelFunction,
 ) {
   const condition = keyCondition(table, key);
+  const fixed = compileFixedWhere(db, table, fn ? functionFixedWhere(fn) : '');
   const statement = db.prepare(
-    'SELECT * FROM ' + quote(physicalTable(db, document.id, table.id)) + ' WHERE ' + condition.sql,
+    'SELECT * FROM ' +
+      quote(physicalTable(db, document.id, table.id)) +
+      ' WHERE (' +
+      condition.sql +
+      ')' +
+      (fixed.sql ? ' AND (' + fixed.sql + ')' : ''),
   );
   statement.setReadBigInts(true);
-  const row = statement.get(...condition.params);
+  const row = statement.get(...condition.params, ...fixed.params);
   if (!row) throw new StorageError('レコードが見つかりません。', 404);
   return row;
 }
@@ -222,6 +231,12 @@ function references(
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
+    if (
+      target.attributes.ActiveWhere ||
+      target.attributes.RangeKey ||
+      reference.attributes.FixedWhere
+    )
+      fail('結合先の固定条件・範囲キーは未対応です: ' + reference.target);
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
@@ -326,7 +341,7 @@ function listRecords(
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
   const { document, table, fn } = context(db, functionId);
   if (['XF300', 'XF310'].includes(fn.type)) return loadHeader(db, document, table, fn, key);
-  const item = record(db, document, table, rawRecord(db, document, table, key));
+  const item = record(db, document, table, rawRecord(db, document, table, key, fn));
   return { ...item, values: readValues(db, document, table, fn, item.values) };
 }
 function readValues(
@@ -362,16 +377,19 @@ function loadHeader(
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
     fail('見出しのキーを入力してください。');
   const prepared = evaluateRules(db, document, table, fn, key, 'BR', '');
+  const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
   const statement = db.prepare(
     'SELECT * FROM ' +
       quote(physicalTable(db, document.id, table.id)) +
       ' WHERE ' +
       keys.map((field) => quote(field) + ' = ?').join(' AND ') +
+      (fixed.sql ? ' AND (' + fixed.sql + ')' : '') +
       ' LIMIT 2',
   );
   statement.setReadBigInts(true);
   const rows = statement.all(
     ...keys.map((field) => boundValue(table, field, prepared[field] ?? null)),
+    ...fixed.params,
   );
   if (!rows.length) throw new StorageError('見出しレコードが見つかりません。', 404);
   if (rows.length > 1) fail('見出しキーでレコードを一意に選択できません。');
@@ -384,8 +402,8 @@ function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
   const detail = active.fn.details.find((item) => item.id === detailId);
   const table = active.document.tables.find((item) => item.id === detail?.table);
   if (!table || !detail) throw new StorageError('明細の定義が見つかりません。', 404);
-  if (detail.attributes.FixedWhere || table.attributes.ActiveWhere || table.attributes.RangeKey)
-    fail('明細の固定検索条件・範囲キーはまだ実行できません。');
+  if (table.attributes.ActiveWhere || table.attributes.RangeKey)
+    fail('明細テーブルのActiveWhere・範囲キーはまだ実行できません。');
   if (
     [...detail.columns, ...detail.filters].some(
       (field) => !sourceField(active.document, table, field.source),
@@ -563,7 +581,7 @@ function prepareWrite(
     throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
   const before =
     operation !== 'create'
-      ? record(db, document, table, rawRecord(db, document, table, input.key ?? {}))
+      ? record(db, document, table, rawRecord(db, document, table, input.key ?? {}, fn))
       : null;
   if (before && input.revision !== before.revision)
     throw new StorageError(
