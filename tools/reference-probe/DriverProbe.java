@@ -69,6 +69,58 @@ public final class DriverProbe {
       return 0;
     }
   }
+  static class PromptSession extends Session {
+    java.util.HashMap<String,Object> answer; Map<String,Object> received;
+    PromptSession() { super((String[])null,null); }
+    public java.util.HashMap<String,Object> executeFunction(String id,java.util.HashMap<String,Object> parameters) {
+      received=map("function",id,"parameters",new LinkedHashMap<String,Object>(parameters));
+      return answer;
+    }
+  }
+  static class PromptDialog extends XF200 {
+    String returnTarget;
+    PromptDialog() { super(null,0); }
+    public String getFunctionID() { return "PROBE_PARENT"; }
+    public void returnTo(String id) { returnTarget=id; }
+  }
+  static XF200_Field promptField(Unsafe unsafe,XF200 dialog,String id,String value) throws Exception {
+    XF200_Field field=(XF200_Field)unsafe.allocateInstance(XF200_Field.class);
+    set(field,"component",new XFTextField("STRING",60,0,"","","Dialog"));
+    set(field,"dataType","CHAR");set(field,"dataTypeOptions","");set(field,"fieldOptions","");set(field,"tabIndex",-1);
+    set(field,"dataSourceName","PROBE_ROWS."+id);set(field,"dialog_",dialog);
+    field.setValue(value);field.setOldValue(value);
+    return field;
+  }
+  static List<Object> promptActions(Session session,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("selected","cancel","null","return-to")) {
+      PromptSession selected=(PromptSession)unsafe.allocateInstance(PromptSession.class);
+      for(Field field:Session.class.getDeclaredFields()) if(!Modifier.isStatic(field.getModifiers())) {
+        field.setAccessible(true);field.set(selected,field.get(session));
+      }
+      selected.answer=new java.util.HashMap<String,Object>();
+      selected.answer.put("RETURN_CODE",scenario.equals("cancel")?"01":"00");
+      selected.answer.put("VALUE",scenario.equals("null")?null:"selected value");
+      if(scenario.equals("return-to")) selected.answer.put("RETURN_TO","PROBE_PARENT");
+      PromptDialog dialog=(PromptDialog)unsafe.allocateInstance(PromptDialog.class);
+      set(dialog,"session_",selected);set(dialog,"referTableList",new ArrayList<XF200_ReferTable>());
+      ArrayList<XF200_Field> fields=new ArrayList<XF200_Field>();
+      fields.add(promptField(unsafe,dialog,"ID","source key"));fields.add(promptField(unsafe,dialog,"LABEL","unsaved value"));
+      set(dialog,"fieldList",fields);
+      org.w3c.dom.Element element=DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Field");
+      element.setAttribute("DataSource","PROBE_ROWS.LABEL");
+      element.setAttribute("FieldOptions","PROMPT_CALL(PROBE_LOOKUP),PROMPT_CALL_TO_PUT(PROBE_ROWS.ID),PROMPT_CALL_TO_PUT_TO(LOOKUP.ID),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(PROBE_ROWS.LABEL)");
+      java.lang.reflect.Constructor<?> constructor=XF200_PromptCallField.class.getDeclaredConstructors()[0];
+      constructor.setAccessible(true);
+      XF200_PromptCallField prompt=(XF200_PromptCallField)(constructor.getParameterCount()==4
+        ? constructor.newInstance(element,"PROBE_LOOKUP",true,dialog)
+        : constructor.newInstance(element,"PROBE_LOOKUP",true,dialog,""));
+      ((javax.swing.JButton)get(prompt,"jButton")).doClick();
+      output.add(map("case",scenario,"scope","original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call",selected.received,"value",fields.get(1).getValue(),"oldValue",fields.get(1).getOldValue(),"returnTo",dialog.returnTarget));
+    }
+    return output;
+  }
   static List<Object> recordActions(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
     List<Object> result=new ArrayList<Object>();
     manual.rollback();
@@ -347,6 +399,7 @@ public final class DriverProbe {
       field.setError(false); field.setValueList(null);
       output.put("evaluatorFieldControls",map("field",evaluatorField,"cleared",map("error",field.getError(),"warning",field.getWarning(),"valueList",Arrays.asList(field.getValueList()))));
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }

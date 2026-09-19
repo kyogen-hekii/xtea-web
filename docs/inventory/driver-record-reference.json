@@ -6,7 +6,7 @@
     "architecture": "x64",
     "java": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"\n"
   },
-  "probeSha256": "30b7c4f0096833854a6061bd2c87b6cb4a4a2f176a0e2c8f08b36b16043d2aea",
+  "probeSha256": "373ad62d6b58b3a802b6bbd2dd9bedc0e93af60f10b6b0a35f05eb380ec82f7a",
   "jarHashes": {
     "activation.jar": "31c68a8743f42ac43b439a382e9b4c9116ba392dbb2d30bdebfb3529c23c753a",
     "commons-codec-1.4.jar": "6aa4234c74f3a1035751a25822545867c8c3727125a642b6e049665d1863631b",
@@ -1027,6 +1027,64 @@
         ],
         "parentRowsAfterRollback": []
       }
+    ],
+    "xf200Prompts": [
+      {
+        "case": "selected",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "selected value",
+        "oldValue": "unsaved value",
+        "returnTo": null
+      },
+      {
+        "case": "cancel",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "unsaved value",
+        "oldValue": "unsaved value",
+        "returnTo": null
+      },
+      {
+        "case": "null",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "unsaved value",
+        "oldValue": "unsaved value",
+        "returnTo": null
+      },
+      {
+        "case": "return-to",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "selected value",
+        "oldValue": "unsaved value",
+        "returnTo": "PROBE_PARENT"
+      }
     ]
   },
   "pinned": {
@@ -1939,6 +1997,64 @@
           }
         ],
         "parentRowsAfterRollback": []
+      }
+    ],
+    "xf200Prompts": [
+      {
+        "case": "selected",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "selected value",
+        "oldValue": "unsaved value",
+        "returnTo": null
+      },
+      {
+        "case": "cancel",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "unsaved value",
+        "oldValue": "unsaved value",
+        "returnTo": null
+      },
+      {
+        "case": "null",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "unsaved value",
+        "oldValue": "unsaved value",
+        "returnTo": null
+      },
+      {
+        "case": "return-to",
+        "scope": "original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
+        "call": {
+          "function": "PROBE_LOOKUP",
+          "parameters": {
+            "RETURN_TO": "PROBE_PARENT",
+            "LOOKUP.ID": "source key"
+          }
+        },
+        "value": "selected value",
+        "oldValue": "unsaved value",
+        "returnTo": "PROBE_PARENT"
       }
     ]
   },
