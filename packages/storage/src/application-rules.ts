@@ -1,6 +1,7 @@
 import { getQuickJS } from 'quickjs-emscripten';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  sourceField,
   type ModelDocument,
   type ModelFunction,
   type ModelTable,
@@ -95,8 +96,16 @@ function executeScripts(
   bridge.dispose();
   const cells: Record<
     string,
-    { value: string | null; oldValue: string | null; error: string; editable: boolean }
+    {
+      value: string | null;
+      oldValue: string | null;
+      error: string;
+      editable: boolean;
+      blankNull: boolean;
+    }
   > = Object.create(null);
+  const blankNull = (type?: string) =>
+    ['CHAR', 'VARCHAR', 'LONGVARCHAR', 'CLOB', 'DATE', 'TIME', 'TIMESTAMP'].includes(type ?? '');
   for (const [source, value] of Object.entries(scope ?? {})) {
     const separator = source.indexOf('.');
     if (separator < 0) continue;
@@ -105,6 +114,12 @@ function executeScripts(
       oldValue: value,
       error: '',
       editable: true,
+      blankNull: blankNull(
+        (table ? sourceField(document, table, source)?.field : undefined)?.type ??
+          document.tables
+            .find((item) => item.id === source.slice(0, separator))
+            ?.fields.find((field) => field.id === source.slice(separator + 1))?.type,
+      ),
     };
   }
   for (const field of table?.fields ?? [])
@@ -113,10 +128,25 @@ function executeScripts(
       oldValue: previous ? (previous[field.id] ?? null) : (values[field.id] ?? null),
       error: '',
       editable: true,
+      blankNull: blankNull(field.type),
     };
   const boot = `
     const __cells = ${JSON.stringify(cells)};
-    for (const [key, value] of Object.entries(__cells)) globalThis[key] = value;
+    for (const [key, raw] of Object.entries(__cells)) {
+      // The script view of an empty text/date field is ''. Reading it must not rewrite DB NULL.
+      const cell = {
+        get value() { return raw.blankNull && raw.value === null ? '' : raw.value; },
+        set value(value) { raw.value = value; },
+        get oldValue() { return raw.blankNull && raw.oldValue === null ? '' : raw.oldValue; },
+        set oldValue(value) { raw.oldValue = value; },
+        get error() { return raw.error; }, set error(value) { raw.error = value; },
+        get editable() { return raw.editable; }, set editable(value) { raw.editable = value; },
+        getValue() { return this.value; }, setValue(value) { this.value = value; },
+        toJSON() { return raw; },
+      };
+      __cells[key] = cell;
+      globalThis[key] = cell;
+    }
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     class TableOperator {

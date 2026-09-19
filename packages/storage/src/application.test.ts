@@ -46,6 +46,66 @@ function fixture(prefix: string): ApplicationDefinition {
   ];
   return { formatVersion: 2, documents: [document], mappings: [] };
 }
+test('script text/date null views preserve stored nulls and reference values across reads and updates', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-null-fields-')));
+  const id = store.create({ name: 'NULL項目のルール' }).id;
+  const definition = fixture('Empty');
+  const doc = definition.documents[0]!;
+  const parent = doc.tables[0]!;
+  parent.fields[1]!.nullable = true;
+  parent.fields.push({ ...newField('DAY', '日付'), type: 'DATE', size: 10 });
+  parent.scripts.push({
+    id: 'null-check',
+    name: '',
+    event: 'AR;BU',
+    phase: 'BR()',
+    attributes: {},
+    text: `
+      if (Empty_ORG_LABEL.value !== '' || Empty_ORG_LABEL.oldValue !== '') throw new Error('text');
+      if (Empty_ORG_DAY.value.replace(/-/g, '') !== '' || Empty_ORG_DAY.oldValue !== '') throw new Error('date');
+    `,
+  });
+  const child = doc.tables[1]!;
+  child.references[0]!.alias = 'owner';
+  child.fields.push({ ...newField('NOTE', '判定'), virtual: true });
+  child.scripts.push({
+    id: 'ref-check',
+    name: '',
+    event: 'AR',
+    phase: 'AR()',
+    attributes: {},
+    text: `
+      if (owner_DAY.getValue().replace(/-/g, '') !== '' || owner_LABEL.value !== '') throw new Error('reference');
+      Empty_ITEM_NOTE.setValue(owner_DAY.value === '' ? '未設定' : '設定済み');
+    `,
+  });
+  doc.functions[0] = newFunction('Empty_FORM', parent, 'XF200');
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  const created = store.writeApplicationRecord(id, 'Empty_FORM', 'create', {
+    definitionRevision: 1,
+    values: { ID: '01', LABEL: null, DAY: null },
+  })!;
+  const before = store.applicationRecord(id, 'Empty_FORM', created.key);
+  expect(before.values).toMatchObject({ 'Empty_ORG.LABEL': null, 'Empty_ORG.DAY': null });
+  store.writeApplicationRecord(id, 'Empty_FORM', 'update', {
+    definitionRevision: 1,
+    key: created.key,
+    revision: before.revision,
+    values: {},
+  });
+  expect(store.applicationRecord(id, 'Empty_FORM', created.key).values).toEqual(before.values);
+  const row = store.writeApplicationRecord(id, 'Empty_DETAIL', 'create', {
+    definitionRevision: 1,
+    values: { REF: '01', SEQ: '1', AMOUNT: '999999999999999999.12' },
+  })!;
+  expect(store.applicationRecord(id, 'Empty_DETAIL', row.key).values).toMatchObject({
+    'owner.DAY': null,
+    'owner.LABEL': null,
+    'Empty_ITEM.NOTE': '未設定',
+    'Empty_ITEM.AMOUNT': '999999999999999999.12',
+  });
+});
 test('the same runtime executes renamed definitions, composite keys, precision and references', () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-generic-'));
   const store = new ProjectStore(root);
