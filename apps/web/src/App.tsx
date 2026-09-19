@@ -10,12 +10,13 @@ function useRoute() {
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  const match = /^#\/projects\/([a-f0-9-]+)(?:\/(schema|definitions|migration|designer))?$/.exec(
-    hash,
-  );
+  const match =
+    /^#\/projects\/([a-f0-9-]+)(?:\/(modeler|editor|run|schema|definitions|migration|designer))?$/.exec(
+      hash,
+    );
   return {
     id: match?.[1],
-    section: (match?.[2] ?? 'data') as ProjectSection,
+    section: (match?.[2] ?? 'modeler') as ProjectSection,
   };
 }
 export function App() {

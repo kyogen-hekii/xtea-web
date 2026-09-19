@@ -17,7 +17,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
-  const [table, setTable] = useState('AT010');
+  const [table, setTable] = useState('');
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
   const [raw, setRaw] = useState(false);
@@ -31,6 +31,11 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
       .then((data) => {
         if (active) {
           setReport(data.report);
+          setTable((current) =>
+            data.report?.tables.some((table) => table.name === current)
+              ? current
+              : (data.report?.tables[0]?.name ?? ''),
+          );
           setCurrentCounts(data.currentCounts ?? {});
         }
       })
@@ -42,7 +47,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
     };
   }, [id, endpoint, refresh]);
   useEffect(() => {
-    if (!report) return;
+    if (!report || !table) return;
     let active = true;
     setPage(undefined);
     setPageError('');
@@ -73,7 +78,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
         <div>
           <span className="eyebrow">BUSINESS DATA</span>
           <h2>業務データ</h2>
-          <p className="muted">部門と従業員のデータを確認できます。現在は閲覧に対応しています。</p>
+          <p className="muted">取り込んだデータを、テーブルごとに確認できます。</p>
         </div>
         <button className="button secondary" onClick={() => setImporting(true)}>
           <Icon name="plus" />
@@ -87,7 +92,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
           <p>
             旧DBから取り出した移行用JSONを選んでください。
             <br />
-            部門・部門階層・従業員・所属の4テーブルを取り込めます。
+            実行定義に対応するテーブルを取り込めます。
           </p>
           <button className="button primary" onClick={() => setImporting(true)}>
             移行用JSONを選ぶ
@@ -330,7 +335,7 @@ function DataImport({
         }}
       >
         <p className="form-intro">
-          部門・部門階層・従業員・所属をまとめて取り込み、保存後にすべての値を照合します。
+          定義に含まれるテーブルを取り込み、保存後にすべての値を照合します。
         </p>
         {error && <Notice>{error}</Notice>}
         <label className="file-picker">

@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 export const LEGACY_DATA_FILE_LIMIT = 10 * 1024 * 1024;
 export const LEGACY_DATA_BODY_LIMIT = 14 * 1024 * 1024;
-export const departmentTableIds = ['AT010', 'AT011', 'AT020', 'AT021'] as const;
 const identifier = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const dataColumnSchema = z
@@ -32,7 +31,7 @@ export const dataColumnSchema = z
   .strict();
 export const dataTableSchema = z
   .object({
-    name: z.enum(departmentTableIds),
+    name: identifier,
     columns: z.array(dataColumnSchema).min(1).max(100),
     primaryKey: z.array(identifier).min(1).max(10),
     rows: z.array(z.array(z.string().max(1_000_000).nullable()).max(100)).max(50_000),
@@ -40,7 +39,7 @@ export const dataTableSchema = z
   .strict();
 export const legacyDataExportSchema = z
   .object({
-    format: z.literal('xtea-department-data'),
+    format: z.enum(['xtea-data', 'xtea-department-data']),
     version: z.literal(1),
     source: z
       .object({
@@ -51,7 +50,7 @@ export const legacyDataExportSchema = z
         snapshotSha256: hash,
       })
       .strict(),
-    tables: z.array(dataTableSchema).length(4),
+    tables: z.array(dataTableSchema).min(1).max(2000),
   })
   .strict();
 export const legacyDataInputSchema = z.object({

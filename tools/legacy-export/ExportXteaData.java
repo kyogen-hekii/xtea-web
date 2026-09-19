@@ -5,7 +5,7 @@ import java.sql.*;
 import java.util.*;
 
 /** One-time reader for an isolated, stopped Derby snapshot. Never part of the Web runtime. */
-public final class ExportDepartmentData {
+public final class ExportXteaData {
   static String quote(String name) { return "\"" + name.replace("\"", "\"\"") + "\""; }
   static Map<String,Object> object(Object... pairs) {
     Map<String,Object> map = new LinkedHashMap<>();
@@ -73,7 +73,19 @@ public final class ExportDepartmentData {
       try {
         DatabaseMetaData metadata = connection.getMetaData();
         List<Object> tables = new ArrayList<>();
-        for (String name : new String[]{"AT010", "AT011", "AT020", "AT021"}) {
+        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        org.w3c.dom.Document definition = factory.newDocumentBuilder().parse(Paths.get(args[1]).toFile());
+        org.w3c.dom.NodeList nodes = definition.getDocumentElement().getChildNodes();
+        List<String> names = new ArrayList<>();
+        for (int n=0; n<nodes.getLength(); n++) {
+          org.w3c.dom.Node node = nodes.item(n);
+          if (node instanceof org.w3c.dom.Element && node.getNodeName().equals("Table")) names.add(((org.w3c.dom.Element)node).getAttribute("ID"));
+        }
+        if (names.isEmpty()) throw new IllegalArgumentException("No tables in runtime definition");
+        for (String name : names) {
           SortedMap<Integer,Object> columns = new TreeMap<>();
           try (ResultSet result = metadata.getColumns(null, schema, name, "%")) {
             while(result.next()) columns.put(result.getInt("ORDINAL_POSITION"), object(
@@ -101,7 +113,7 @@ public final class ExportDepartmentData {
           }
           tables.add(object("name",name,"columns",new ArrayList<>(columns.values()),"primaryKey",new ArrayList<>(keys.values()),"rows",rows));
         }
-        output = object("format","xtea-department-data","version",1,
+        output = object("format","xtea-data","version",1,
           "source",object("database",metadata.getDatabaseProductName(),"databaseVersion",metadata.getDatabaseProductVersion(),
             "schema",schema,"definitionSha256",sha256(Files.readAllBytes(Paths.get(args[1]))),"snapshotSha256",args[3]),"tables",tables);
         connection.commit();

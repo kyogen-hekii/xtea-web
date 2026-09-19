@@ -1,0 +1,633 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  primaryKey,
+  sourceField,
+  type AppPage,
+  type AppRecord,
+  type ModelDocument,
+  type ModelFunction,
+  type ModelTable,
+  type ModelReference,
+  type RecordValues,
+} from '@xtea/model';
+import { api, ApiError, errorMessage, readResponse } from './api';
+import { Icon, Loading, Modal, Notice } from './components';
+
+export function ApplicationRunner({
+  id,
+  activeRevision,
+}: {
+  id: string;
+  activeRevision: number | null;
+}) {
+  const [active, setActive] = useState<{ document: ModelDocument; revision: number }>();
+  const [functionId, setFunctionId] = useState('');
+  const [menuId, setMenuId] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!activeRevision) return;
+    let live = true;
+    void api.api.projects[':id'].execute
+      .$get({ param: { id } })
+      .then(readResponse)
+      .then((result) => {
+        if (live) {
+          setActive(result);
+          setFunctionId(result.document.functions[0]?.id ?? '');
+        }
+      })
+      .catch((error) => {
+        if (live) setError(errorMessage(error));
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, activeRevision]);
+  if (!activeRevision)
+    return (
+      <div className="empty-state">
+        <Icon name="monitor" size={36} />
+        <h2>設計をアプリとして動かす</h2>
+        <p>実行定義にテーブルと機能を作成し、「実行に適用」を選ぶとここから使えます。</p>
+        <a className="button primary" href={'#/projects/' + id + '/modeler'}>
+          モデルを設計する
+        </a>
+      </div>
+    );
+  if (error) return <Notice>{error}</Notice>;
+  if (!active) return <Loading />;
+  const fn = active.document.functions.find((item) => item.id === functionId);
+  const menu = active.document.menus.find((item) => item.id === menuId);
+  return (
+    <section>
+      <div className="studio-toolbar">
+        <div>
+          <p className="eyebrow">DRIVER</p>
+          <h2>{active.document.name}</h2>
+        </div>
+        <span className="pill neutral">実行版 {active.revision}</span>
+      </div>
+      <div className="runner-layout">
+        <aside className="function-browser">
+          <select
+            aria-label="実行メニュー"
+            value={menuId}
+            onChange={(event) => setMenuId(event.target.value)}
+          >
+            <option value="">すべての機能</option>
+            {active.document.menus.map((menu) => (
+              <option key={menu.id} value={menu.id}>
+                {menu.name}
+              </option>
+            ))}
+          </select>
+          {active.document.functions
+            .filter((item) => !menu || menu.functions.includes(item.id))
+            .map((item) => (
+              <button
+                key={item.id}
+                className={functionId === item.id ? 'selected' : ''}
+                onClick={() => setFunctionId(item.id)}
+              >
+                <strong>{item.name}</strong>
+                <span>
+                  <code>{item.id}</code>
+                  <small>{item.type}</small>
+                </span>
+              </button>
+            ))}
+        </aside>
+        {fn ? (
+          <FunctionRunner
+            key={fn.id}
+            id={id}
+            document={active.document}
+            fn={fn}
+            definitionRevision={active.revision}
+            onNavigate={setFunctionId}
+          />
+        ) : (
+          <div className="empty-state">
+            <h3>機能がありません</h3>
+            <p>「画面・ルールを設計」で画面を作成してください。</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+function FunctionRunner({
+  id,
+  document,
+  fn,
+  definitionRevision,
+  onNavigate,
+}: {
+  id: string;
+  document: ModelDocument;
+  fn: ModelFunction;
+  definitionRevision: number;
+  onNavigate: (id: string) => void;
+}) {
+  const [page, setPage] = useState<AppPage>();
+  const [search, setSearch] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [sort, setSort] = useState('');
+  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState('');
+  const [editing, setEditing] = useState<{
+    fn: ModelFunction;
+    key?: RecordValues;
+    copy?: boolean;
+  }>();
+  const [message, setMessage] = useState('');
+  const table = document.tables.find((item) => item.id === fn.table);
+  const supported = ['XF100', 'XF200'].includes(fn.type);
+  useEffect(() => {
+    if (!supported) return;
+    let live = true;
+    setError('');
+    setPage(undefined);
+    const timer = window.setTimeout(() => {
+      void api.api.projects[':id'].execute[':functionId'].records
+        .$get({
+          param: { id, functionId: fn.id },
+          query: { search, offset: String(offset), ...(sort ? { sort } : {}), direction },
+        })
+        .then(readResponse)
+        .then((result) => {
+          if (live) setPage(result);
+        })
+        .catch((error) => {
+          if (live) setError(errorMessage(error));
+        });
+    }, 180);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [id, fn.id, supported, search, offset, sort, direction, refresh]);
+  if (!supported)
+    return (
+      <div className="empty-state">
+        <h2>{fn.name}</h2>
+        <Notice>{fn.type}の実行処理は未実装です。定義と原本は保持しています。</Notice>
+      </div>
+    );
+  if (!table) return <Notice>機能が使用するテーブルが見つかりません。</Notice>;
+  const form =
+    fn.type === 'XF200'
+      ? fn
+      : document.functions.find((item) => item.type === 'XF200' && item.table === table.id);
+  const columns = (fn.type === 'XF100' ? fn.columns : fn.fields).filter((field) => field.visible);
+  const calls = fn.buttons
+    .map((button) => ({ ...button, target: /^CALL\(([^;,)]+)/.exec(button.action)?.[1] }))
+    .filter(
+      (button) => button.target && document.functions.some((item) => item.id === button.target),
+    );
+  return (
+    <div className="function-runtime">
+      <div className="section-heading">
+        <div>
+          <h2>{fn.name}</h2>
+          <p className="muted">{fn.description || table.name}</p>
+        </div>
+        {form && (
+          <button className="button primary" onClick={() => setEditing({ fn: form })}>
+            <Icon name="plus" />
+            新規登録
+          </button>
+        )}
+      </div>
+      {message && (
+        <p className="success-notice" role="status">
+          {message}
+        </p>
+      )}
+      <div className="table-toolbar">
+        <label className="search-box">
+          <Icon name="search" />
+          <input
+            aria-label="レコードを検索"
+            placeholder="検索…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
+          />
+        </label>
+        <button className="button subtle" onClick={() => setRefresh((value) => value + 1)}>
+          <Icon name="refresh" />
+          再読み込み
+        </button>
+      </div>
+      {calls.length > 0 && (
+        <div className="definition-tools">
+          {calls.map((button, index) => (
+            <button
+              key={index}
+              className="button secondary small"
+              onClick={() => onNavigate(button.target!)}
+            >
+              {button.caption}
+            </button>
+          ))}
+        </div>
+      )}
+      {error ? (
+        <Notice>{error}</Notice>
+      ) : !page ? (
+        <Loading />
+      ) : (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  {columns.map((column, index) => (
+                    <th key={index}>
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          setSort(column.source);
+                          setDirection(
+                            sort === column.source && direction === 'asc' ? 'desc' : 'asc',
+                          );
+                        }}
+                      >
+                        {column.caption ||
+                          sourceField(document, table, column.source)?.field.name ||
+                          column.source}
+                        {sort === column.source ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}
+                      </button>
+                    </th>
+                  ))}
+                  {form && <th>操作</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {page.records.map((record) => (
+                  <tr key={JSON.stringify(record.key)}>
+                    {columns.map((column, index) => (
+                      <td key={index}>{record.values[column.source] ?? '—'}</td>
+                    ))}
+                    {form && (
+                      <td className="row-actions">
+                        <button
+                          className="text-button"
+                          onClick={() => setEditing({ fn: form, key: record.key })}
+                        >
+                          編集
+                        </button>
+                        <button
+                          className="text-button"
+                          onClick={() => setEditing({ fn: form, key: record.key, copy: true })}
+                        >
+                          複写
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {page.records.length === 0 && <div className="table-empty">データがありません。</div>}
+          </div>
+          <div className="pagination">
+            <span>
+              {page.total}件中 {page.total ? page.offset + 1 : 0}–
+              {page.offset + page.records.length}件
+            </span>
+            <button
+              className="button secondary small"
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - 50))}
+            >
+              前へ
+            </button>
+            <button
+              className="button secondary small"
+              disabled={offset + 50 >= page.total}
+              onClick={() => setOffset(offset + 50)}
+            >
+              次へ
+            </button>
+          </div>
+        </>
+      )}
+      {editing && (
+        <RecordForm
+          id={id}
+          document={document}
+          fn={editing.fn}
+          definitionRevision={definitionRevision}
+          recordKey={editing.key}
+          copy={editing.copy}
+          onClose={() => setEditing(undefined)}
+          onSaved={() => {
+            setEditing(undefined);
+            setRefresh((value) => value + 1);
+            setMessage('データを保存しました。');
+          }}
+        />
+      )}
+    </div>
+  );
+}
+function RecordForm({
+  id,
+  document,
+  fn,
+  definitionRevision,
+  recordKey,
+  copy,
+  onClose,
+  onSaved,
+}: {
+  id: string;
+  document: ModelDocument;
+  fn: ModelFunction;
+  definitionRevision: number;
+  recordKey?: RecordValues;
+  copy?: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const table = document.tables.find((item) => item.id === fn.table)!;
+  const [record, setRecord] = useState<AppRecord>();
+  const [values, setValues] = useState<RecordValues>({});
+  const [error, setError] = useState('');
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState<ModelReference>();
+  const route = api.api.projects[':id'].execute[':functionId'];
+  const param = { id, functionId: fn.id };
+  useEffect(() => {
+    if (!recordKey) return;
+    let live = true;
+    void route.record
+      .$post({ param, json: recordKey })
+      .then(readResponse)
+      .then((record) => {
+        if (!live) return;
+        setRecord(record);
+        setValues(
+          Object.fromEntries(
+            table.fields.map((field) => [
+              field.id,
+              copy && primaryKey(table).includes(field.id)
+                ? ''
+                : (record.values[table.id + '.' + field.id] ?? null),
+            ]),
+          ),
+        );
+      })
+      .catch((error) => {
+        if (live) setError(errorMessage(error));
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, fn.id]);
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    await write(false);
+  }
+  async function write(remove: boolean) {
+    if (remove && !window.confirm('このレコードを削除しますか？')) return;
+    setBusy(true);
+    setError('');
+    setFields({});
+    try {
+      const json = {
+        definitionRevision,
+        values,
+        ...(record && !copy ? { key: record.key, revision: record.revision } : {}),
+      };
+      await readResponse(
+        await (remove
+          ? route.records.$delete({ param, json })
+          : record && !copy
+            ? route.records.$put({ param, json })
+            : route.records.$post({ param, json })),
+      );
+      onSaved();
+    } catch (error) {
+      setError(errorMessage(error));
+      if (error instanceof ApiError) setFields(error.fields);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title={fn.name + (copy ? 'を複写' : recordKey ? 'を編集' : 'を登録')}
+      busy={busy}
+      onClose={onClose}
+    >
+      {error && <Notice>{error}</Notice>}
+      {recordKey && !record ? (
+        <Loading />
+      ) : (
+        <form
+          onSubmit={(event) => {
+            void save(event);
+          }}
+        >
+          <fieldset disabled={busy} className="form-fields">
+            {fn.fields
+              .filter((item) => item.visible)
+              .map((item, index) => {
+                const resolved = sourceField(document, table, item.source);
+                if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
+                const field = resolved.field;
+                const local =
+                  resolved.table.id === table.id && item.source.startsWith(table.id + '.');
+                const disabled =
+                  !local ||
+                  field.virtual ||
+                  /(?:^|,)NO_EDIT(?:,|$)/.test(item.options) ||
+                  (!!record && !copy && primaryKey(table).includes(field.id));
+                const reference = table.references.find(
+                  (ref) => ref.fields.includes(field.id) || ref.fields.includes(item.source),
+                );
+                return (
+                  <label key={index}>
+                    {item.caption || field.name}
+                    {!field.nullable && local && <span className="required">必須</span>}
+                    <div className="reference-input">
+                      <input
+                        aria-label={item.caption || field.name}
+                        value={(local ? values[field.id] : record?.values[item.source]) ?? ''}
+                        disabled={disabled}
+                        required={!field.nullable && local && !disabled}
+                        maxLength={
+                          field.size > 0 && ['CHAR', 'VARCHAR'].includes(field.type)
+                            ? field.size
+                            : undefined
+                        }
+                        inputMode={
+                          ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(
+                            field.type,
+                          )
+                            ? 'decimal'
+                            : undefined
+                        }
+                        onChange={(event) =>
+                          setValues({
+                            ...values,
+                            [field.id]: event.target.value || (field.nullable ? null : ''),
+                          })
+                        }
+                        aria-invalid={!!fields[field.id]}
+                      />
+                      {reference && !disabled && (
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          onClick={() => setPicker(reference)}
+                        >
+                          選択
+                        </button>
+                      )}
+                    </div>
+                    {fields[field.id] && <small className="field-error">{fields[field.id]}</small>}
+                  </label>
+                );
+              })}
+          </fieldset>
+          <div className="modal-actions">
+            {record && !copy && (
+              <button
+                className="text-button danger"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  void write(true);
+                }}
+              >
+                削除
+              </button>
+            )}
+            <button className="button secondary" type="button" disabled={busy} onClick={onClose}>
+              キャンセル
+            </button>
+            <button className="button primary" disabled={busy}>
+              {busy ? '保存しています…' : '保存する'}
+            </button>
+          </div>
+        </form>
+      )}
+      {picker && (
+        <ReferencePicker
+          id={id}
+          functionId={fn.id}
+          reference={picker}
+          onClose={() => setPicker(undefined)}
+          onSelect={(selected, target) => {
+            const keys = picker.targetFields.length ? picker.targetFields : primaryKey(target);
+            setValues({
+              ...values,
+              ...Object.fromEntries(
+                picker.fields.map((field, index) => [
+                  field.includes('.') ? field.slice(field.indexOf('.') + 1) : field,
+                  selected.values[keys[index]!] ?? null,
+                ]),
+              ),
+            });
+            setPicker(undefined);
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+function ReferencePicker({
+  id,
+  functionId,
+  reference,
+  onClose,
+  onSelect,
+}: {
+  id: string;
+  functionId: string;
+  reference: ModelReference;
+  onClose: () => void;
+  onSelect: (record: AppRecord, table: ModelTable) => void;
+}) {
+  const [data, setData] = useState<{ table: ModelTable; records: AppRecord[]; total: number }>();
+  const [search, setSearch] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    void api.api.projects[':id'].execute[':functionId'].references[':referenceId']
+      .$get({
+        param: { id, functionId, referenceId: reference.id },
+        query: { search, offset: String(offset) },
+      })
+      .then(readResponse)
+      .then((result) => {
+        if (live) setData(result);
+      })
+      .catch((error) => {
+        if (live) setError(errorMessage(error));
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, functionId, reference.id, search, offset]);
+  return (
+    <Modal title={(data?.table.name ?? reference.target) + 'を選択'} onClose={onClose}>
+      <input
+        aria-label="参照先を検索"
+        placeholder="検索…"
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+          setOffset(0);
+        }}
+      />
+      {error && <Notice>{error}</Notice>}
+      {data ? (
+        <>
+          <div className="reference-results">
+            {data.records.map((record) => (
+              <button
+                className="reference-option"
+                key={JSON.stringify(record.key)}
+                onClick={() => onSelect(record, data.table)}
+              >
+                {Object.values(record.values)
+                  .filter((value) => value !== null)
+                  .slice(0, 5)
+                  .join(' / ')}
+              </button>
+            ))}
+          </div>
+          <div className="pagination">
+            <span>{data.total}件</span>
+            <button
+              className="button secondary small"
+              disabled={!offset}
+              onClick={() => setOffset(offset - 50)}
+            >
+              前へ
+            </button>
+            <button
+              className="button secondary small"
+              disabled={offset + 50 >= data.total}
+              onClick={() => setOffset(offset + 50)}
+            >
+              次へ
+            </button>
+          </div>
+        </>
+      ) : (
+        <Loading />
+      )}
+    </Modal>
+  );
+}

@@ -6,18 +6,10 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import {
   projectInputSchema,
-  departmentInputSchema,
-  departmentUpdateSchema,
-  departmentDeleteSchema,
   legacyImportInputSchema,
   LEGACY_BODY_LIMIT,
   legacyDataInputSchema,
   LEGACY_DATA_BODY_LIMIT,
-  runtimeCreateSchema,
-  runtimeChangeSchema,
-  runtimeDeleteSchema,
-  runtimeQuerySchema,
-  runtimeLayoutSchema,
   saveApplicationSchema,
   applyApplicationSchema,
   executeQuerySchema,
@@ -205,78 +197,13 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           ),
         ),
     )
-    .get('/api/projects/:id/runtime', (c) => c.json(store.runtimeWorkspace(c.req.param('id'))))
-    .get('/api/projects/:id/runtime/layout', (c) => c.json(store.runtimeLayout(c.req.param('id'))))
-    .put('/api/projects/:id/runtime/layout', jsonBody(runtimeLayoutSchema), (c) =>
-      c.json({ layout: store.saveRuntimeLayout(c.req.param('id'), c.req.valid('json')) }),
-    )
-    .post('/api/projects/:id/runtime/preview', jsonBody(runtimeLayoutSchema), (c) =>
-      c.json(store.previewRuntimeLayout(c.req.param('id'), c.req.valid('json'))),
-    )
-    .get(
-      '/api/projects/:id/runtime/departments',
-      zValidator('query', runtimeQuerySchema, (result, c) => {
-        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
-      }),
-      (c) => {
-        const query = c.req.valid('query');
-        return c.json(
-          store.runtimeList(
-            c.req.param('id'),
-            query.search,
-            Number(query.offset ?? '0'),
-            query.sort,
-            query.direction,
-          ),
-        );
-      },
-    )
-    .get(
-      '/api/projects/:id/runtime/employees',
-      zValidator('query', runtimeQuerySchema, (result, c) => {
-        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
-      }),
-      (c) => {
-        const query = c.req.valid('query');
-        return c.json(
-          store.runtimeEmployees(c.req.param('id'), query.search, Number(query.offset ?? '0')),
-        );
-      },
-    )
-    .get('/api/projects/:id/runtime/departments/:code', (c) =>
-      c.json(store.runtimeDetail(c.req.param('id'), c.req.param('code'))),
-    )
-    .post('/api/projects/:id/runtime/departments', jsonBody(runtimeCreateSchema), (c) =>
-      c.json(
-        { record: store.createRuntimeRecord(c.req.param('id'), c.req.valid('json').values) },
-        201,
-      ),
-    )
-    .put('/api/projects/:id/runtime/departments/:code', jsonBody(runtimeChangeSchema), (c) =>
-      c.json({
-        record: store.updateRuntimeRecord(
-          c.req.param('id'),
-          c.req.param('code'),
-          c.req.valid('json').values,
-          c.req.valid('json').revision,
-        ),
-      }),
-    )
-    .delete('/api/projects/:id/runtime/departments/:code', jsonBody(runtimeDeleteSchema), (c) => {
-      store.deleteRuntimeRecord(
-        c.req.param('id'),
-        c.req.param('code'),
-        c.req.valid('json').revision,
-      );
-      return c.json({ deleted: true as const });
-    })
     .get('/api/projects/:id/legacy-data', (c) => c.json(store.legacyDataSummary(c.req.param('id'))))
     .post('/api/projects/:id/legacy-data', jsonBody(legacyDataInputSchema), (c) => {
       const result = store.importLegacyData(c.req.param('id'), c.req.valid('json'));
       return c.json(result, result.unchanged ? 200 : 201);
     })
     .get('/api/projects/:id/legacy-data/original', (c) => {
-      c.header('Content-Disposition', 'attachment; filename="department-data.json"');
+      c.header('Content-Disposition', 'attachment; filename="xtea-data.json"');
       c.header('Content-Type', 'application/json; charset=utf-8');
       return c.body(new Uint8Array(store.legacyDataOriginal(c.req.param('id'))));
     })
@@ -324,25 +251,6 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         node: store.legacyNode(c.req.param('id'), c.req.param('sourceId'), c.req.param('nodeId')),
       }),
     )
-    .get('/api/projects/:id/departments', (c) =>
-      c.json({ departments: store.departments(c.req.param('id')) }),
-    )
-    .post('/api/projects/:id/departments', jsonBody(departmentInputSchema), (c) =>
-      c.json({ department: store.addDepartment(c.req.param('id'), c.req.valid('json')) }, 201),
-    )
-    .put('/api/projects/:id/departments/:code', jsonBody(departmentUpdateSchema), (c) =>
-      c.json({
-        department: store.updateDepartment(
-          c.req.param('id'),
-          c.req.param('code'),
-          c.req.valid('json'),
-        ),
-      }),
-    )
-    .delete('/api/projects/:id/departments/:code', jsonBody(departmentDeleteSchema), (c) => {
-      store.deleteDepartment(c.req.param('id'), c.req.param('code'), c.req.valid('json').revision);
-      return c.json({ deleted: true as const });
-    })
     .all('/api/*', (c) => c.json({ error: 'APIが見つかりません。' }, 404));
 }
 export type AppType = ReturnType<typeof createApp>;

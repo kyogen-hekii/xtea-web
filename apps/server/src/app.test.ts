@@ -15,39 +15,42 @@ const json = (body: unknown, method = 'POST') => ({
   body: JSON.stringify(body),
 });
 
-test('creates, opens, validates and updates projects through HTTP with durable data', async () => {
+test('creates projects and validates generic definitions over HTTP', async () => {
   const { app } = fixture();
-  const created = await app.request(
-    '/api/projects',
-    json({ name: 'APIプロジェクト', template: 'department' }),
-  );
-  expect(created.status).toBe(201);
-  const { project } = await created.json();
+  const response = await app.request('/api/projects', json({ name: 'APIプロジェクト' }));
+  expect(response.status).toBe(201);
+  const { project } = await response.json();
   const base = '/api/projects/' + project.id;
-  expect((await (await app.request(base)).json()).definition.tables).toHaveLength(1);
-  const invalid = await app.request(base + '/departments', json({ code: 'OPS', name: '' }));
-  expect(invalid.status).toBe(422);
-  expect((await invalid.json()).fields.name).toBeTruthy();
-  const added = await app.request(
-    base + '/departments',
-    json({ code: 'OPS', name: '業務', parentCode: 'HQ' }),
+  const state = await (await app.request(base + '/application')).json();
+  expect(state.definition.documents).toHaveLength(1);
+  const saved = await app.request(
+    base + '/application',
+    json({ revision: 0, definition: state.definition }, 'PUT'),
   );
-  expect(added.status).toBe(201);
-  const update = await app.request(
-    base + '/departments/OPS',
-    json({ name: '運用', parentCode: 'HQ', notes: '', revision: 1 }, 'PUT'),
-  );
-  expect(update.status).toBe(200);
-  const stale = await app.request(base + '/departments/OPS', json({ revision: 1 }, 'DELETE'));
-  expect(stale.status).toBe(409);
+  expect(saved.status).toBe(200);
   expect(
-    (await (await app.request(base + '/departments')).json()).departments.find(
-      (row: { code: string }) => row.code === 'OPS',
-    ).name,
-  ).toBe('運用');
+    (
+      await app.request(
+        base + '/application',
+        json({ revision: 0, definition: state.definition }, 'PUT'),
+      )
+    ).status,
+  ).toBe(409);
   expect(
-    (await app.request(base + '/departments/OPS', json({ revision: 2 }, 'DELETE'))).status,
+    (
+      await app.request(
+        base + '/application',
+        json({ revision: 1, definition: { ...state.definition, invalid: true } }, 'PUT'),
+      )
+    ).status,
+  ).toBe(422);
+  expect(
+    (await app.request(base + '/application/apply', json({ revision: 1, documentId: project.id })))
+      .status,
   ).toBe(200);
+  expect((await (await app.request(base + '/execute')).json()).revision).toBe(1);
+  expect((await app.request(base + '/execute/missing/records')).status).toBe(404);
+  expect((await app.request(base + '/departments')).status).toBe(404);
 });
 
 test('rejects cross-site writes, unexpected hosts, non-JSON requests and oversized input', async () => {

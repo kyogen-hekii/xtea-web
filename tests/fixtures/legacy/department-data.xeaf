@@ -14,6 +14,8 @@
     <Field ID="CDJYOUIBUMON" Name="上位部門" Type="CHAR" Size="5" Nullable="F" />
     <Field ID="DTSIKKOUNENGETSU" Name="失効年月" Type="CHAR" Size="6" Nullable="F" />
     <Key Type="PK" Fields="CDBUMON;DTHAKKOUNENGETSU" />
+    <Refer ToTable="AT010" WithKeyFields="AT011.CDBUMON" Fields="TXBUMON" />
+    <Refer ToTable="AT010" TableAlias="UPPER" WithKeyFields="AT011.CDJYOUIBUMON" Fields="TXBUMON" />
   </Table>
   <Table ID="AT020" Name="従業員">
     <Field ID="NRJYUGYOIN" Name="従業員番号" Type="CHAR" Size="5" Nullable="F" />
@@ -28,6 +30,8 @@
     <Field ID="CDBUMON" Name="部門コード" Type="CHAR" Size="5" Nullable="F" />
     <Field ID="DTLASTNENGETSU" Name="所属終了年月" Type="CHAR" Size="6" Nullable="T" TypeOptions="VIRTUAL,YMONTH" />
     <Key Type="PK" Fields="NRJYUGYOIN;DTSYOZOKUNENGETSU" />
+    <Refer ToTable="AT020" WithKeyFields="AT021.NRJYUGYOIN" Fields="TXKANJI" />
+    <Refer ToTable="AT010" WithKeyFields="AT021.CDBUMON" Fields="TXBUMON" />
   </Table>
   <Function ID="AF010" Type="XF100" Name="部門一覧" PrimaryTable="AT010" OrderBy="AT010.CDBUMON">
     <Filter DataSource="AT010.TXBUMON" FieldOptions="SCAN" />

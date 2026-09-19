@@ -44,7 +44,7 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   await expect(page.getByText(/計算用の仮想項目 DTLASTNENGETSU/)).toBeVisible();
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '移行用JSONをダウンロード' }).click();
-  expect((await download).suggestedFilename()).toBe('department-data.json');
+  expect((await download).suggestedFilename()).toBe('xtea-data.json');
   await page.reload();
   await page.getByRole('button', { name: '業務データ', exact: true }).click();
   await expect(region.getByRole('cell', { name: '総務部', exact: true })).toBeVisible();
@@ -58,6 +58,8 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
-  await page.getByRole('link', { name: '業務を使う', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '部門管理', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: '設計をアプリとして動かす', exact: true }),
+  ).toBeVisible();
 });

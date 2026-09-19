@@ -59,6 +59,23 @@ export function applicationFromLegacy(
         kind: document.kind,
         name: document.systemName,
         sourceHash: document.sha256,
+        sourceTree: tree ? JSON.stringify(tree) : '',
+        diagrams: child(tree, 'Subsystem').map((subsystem) => ({
+          id: subsystem.attributes.ID ?? subsystem.id,
+          name: subsystem.attributes.Name ?? '',
+          attributes: subsystem.attributes,
+          nodes: child(subsystem, 'SubsystemTable').map((item) => {
+            const xy = (item.attributes.BoxPosition ?? '').split(',');
+            return {
+              table: item.attributes.TableID ?? '',
+              x: number(xy[0], 0),
+              y: number(xy[1], 0),
+              visible: item.attributes.ShowOnModel !== 'false',
+              instance: item.attributes.Instance ?? '',
+              attributes: item.attributes,
+            };
+          }),
+        })),
         attributes: tree?.attributes ?? {},
         scripts: ['LoginScript', 'ScriptFunctions'].flatMap((key) =>
           tree?.attributes[key]?.trim()
@@ -109,8 +126,8 @@ export function applicationFromLegacy(
             scripts: scripts(node),
             attributes: node?.attributes ?? {},
             position: {
-              x: number(node?.attributes.X, (index % 4) * 310),
-              y: number(node?.attributes.Y, Math.floor(index / 4) * 270),
+              x: number(node?.attributes.X, (index % 3) * 660),
+              y: number(node?.attributes.Y, Math.floor(index / 3) * 150),
             },
           };
         }),

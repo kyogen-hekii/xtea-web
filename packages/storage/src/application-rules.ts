@@ -28,6 +28,7 @@ export function evaluateRules(
   values: RecordValues,
   event: string,
   phase: string,
+  previous?: RecordValues,
 ): RecordValues {
   const scripts = [...table.scripts, ...fn.scripts].filter(
     (script) => script.event.split(';').includes(event) && (script.phase || '') === phase,
@@ -95,7 +96,7 @@ export function evaluateRules(
   for (const field of table.fields)
     cells[table.id + '_' + field.id] = {
       value: values[field.id] ?? null,
-      oldValue: values[field.id] ?? null,
+      oldValue: previous?.[field.id] ?? values[field.id] ?? null,
       error: '',
       editable: true,
     };

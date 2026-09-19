@@ -95,6 +95,30 @@ export const modelDocumentSchema = z
     ),
     menus: z.array(z.object({ id, name: z.string().max(240), functions: z.array(id) }).strict()),
     groups: z.array(z.object({ id, name: z.string().max(240) }).strict()),
+    diagrams: z
+      .array(
+        z
+          .object({
+            id,
+            name: z.string().max(240),
+            nodes: z.array(
+              z
+                .object({
+                  table: id,
+                  x: z.number().finite(),
+                  y: z.number().finite(),
+                  visible: z.boolean(),
+                  instance: z.string().max(20000),
+                  attributes,
+                })
+                .strict(),
+            ),
+            attributes,
+          })
+          .strict(),
+      )
+      .default([]),
+    sourceTree: z.string().max(15_000_000).default(''),
     scripts: z.array(modelScriptSchema),
     attributes,
   })
@@ -178,6 +202,8 @@ export function newDocument(
     id: documentId,
     kind,
     name,
+    diagrams: [],
+    sourceTree: '',
     sourceHash: '',
     tables: [],
     functions: [],
@@ -199,7 +225,7 @@ export function newTable(tableId: string, name: string, index = 0): ModelTable {
     keys: [],
     references: [],
     scripts: [],
-    position: { x: (index % 4) * 310, y: Math.floor(index / 4) * 270 },
+    position: { x: (index % 3) * 660, y: Math.floor(index / 3) * 150 },
     attributes: {},
   };
 }

@@ -24,6 +24,7 @@ export default defineConfig({
     format: 'esm',
     platform: 'node',
     deps: {
+      neverBundle: ['quickjs-emscripten'],
       onlyBundle: ['hono', '@hono/node-server', '@hono/zod-validator', 'zod', 'saxes', 'xmlchars'],
     },
   },

@@ -70,12 +70,12 @@ run(join(javaHome, 'bin', 'javac' + extension), [
   'UTF-8',
   '-d',
   work,
-  fileURLToPath(new URL('./legacy-export/ExportDepartmentData.java', import.meta.url)),
+  fileURLToPath(new URL('./legacy-export/ExportXteaData.java', import.meta.url)),
 ]);
 run(join(javaHome, 'bin', 'java' + extension), [
   '-cp',
   work + (process.platform === 'win32' ? ';' : ':') + resolve(derbyJar),
-  'ExportDepartmentData',
+  'ExportXteaData',
   join(work, 'db'),
   definition,
   join(work, 'export.json'),

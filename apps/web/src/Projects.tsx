@@ -9,7 +9,6 @@ export function Projects() {
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [creating, setCreating] = useState(false);
   const [dialog, setDialog] = useState(false);
   const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState('');
@@ -42,21 +41,6 @@ export function Projects() {
       await api.api.projects.$post({ json: { description: '', template: 'blank', ...input } }),
     );
     window.location.hash = '/projects/' + project.id;
-  }
-  async function sample() {
-    setCreating(true);
-    setError('');
-    try {
-      await create({
-        name: '部門管理サンプル',
-        description: '部門の登録・編集と、上位部門の関係を試すためのサンプルです。',
-        template: 'department',
-      });
-    } catch (error) {
-      setError(errorMessage(error));
-    } finally {
-      setCreating(false);
-    }
   }
   const filtered = projects.filter((project) =>
     (project.name + project.description).toLocaleLowerCase().includes(search.toLocaleLowerCase()),
@@ -94,68 +78,47 @@ export function Projects() {
           件のプロジェクトを読み込めませんでした。保存先の定義ファイルを確認してください。
         </Notice>
       )}
-      <section className="starter">
+      <section className="starter platform-intro">
         <div className="starter-copy">
-          <span className="pill">まずは触ってみる</span>
+          <span className="pill">MODELER / EDITOR / DRIVER</span>
           <h2>
-            ひとつの「部門」から、
+            設計したモデルが、
             <br />
-            操作を試してみよう。
+            自分のアプリになる。
           </h2>
           <p>
-            一覧から部門を追加・編集。
+            データのつながりを描き、画面とルールを定義。
             <br />
-            データのつながりと保存を体験できます。
+            新しく作る業務も、取り込んだ業務も、このワークスペースで。
           </p>
-          <button
-            className="button primary"
-            disabled={creating}
-            onClick={() => {
-              void sample();
-            }}
-          >
-            {creating ? '作成しています…' : 'サンプルを試す'}
+          <button className="button primary" onClick={() => setDialog(true)}>
+            モデルづくりを始める
             <Icon name="arrow" />
           </button>
-          <span className="starter-footnote">試すたびに、新しいサンプルを作成します。</span>
         </div>
-        <div className="starter-visual" aria-hidden="true">
-          <div className="mini-window">
-            <div className="mini-header">
-              <span className="mini-icon">
-                <Icon name="table" />
-              </span>
-              <strong>部門</strong>
-              <span className="mini-count">3件</span>
+        <ol className="platform-steps">
+          <li>
+            <span>01</span>
+            <div>
+              <strong>モデルを設計</strong>
+              <p>テーブル・項目・キー・関連を図で整理</p>
             </div>
-            <div className="mini-row mini-label">
-              <span>コード</span>
-              <span>部門名</span>
-              <span>上位部門</span>
+          </li>
+          <li>
+            <span>02</span>
+            <div>
+              <strong>画面とルールを定義</strong>
+              <p>一覧・入力項目・メニューを組み立てる</p>
             </div>
-            <div className="mini-row">
-              <code>HQ</code>
-              <strong>本社</strong>
-              <span>—</span>
+          </li>
+          <li>
+            <span>03</span>
+            <div>
+              <strong>アプリとして使う</strong>
+              <p>保存した実行定義から画面を開く</p>
             </div>
-            <div className="mini-row">
-              <code>SALES</code>
-              <strong>営業部</strong>
-              <span className="mini-tag">本社</span>
-            </div>
-            <div className="mini-row">
-              <code>DEV</code>
-              <strong>開発部</strong>
-              <span className="mini-tag">本社</span>
-            </div>
-          </div>
-          <div className="saved-bubble">
-            <span>
-              <Icon name="check" size={14} />
-            </span>
-            変更を、このPCに保存
-          </div>
-        </div>
+          </li>
+        </ol>
       </section>
       <section className="projects-section" aria-labelledby="projects-heading">
         <div className="section-heading">
@@ -200,8 +163,8 @@ export function Projects() {
                     {project.template === 'legacy'
                       ? '旧X-TEA定義'
                       : project.template === 'department'
-                        ? '部門管理'
-                        : '空のプロジェクト'}
+                        ? '旧Webプロジェクト'
+                        : 'Webプロジェクト'}
                   </span>
                   <time dateTime={project.createdAt}>
                     {new Date(project.createdAt).toLocaleDateString('ja-JP')} 作成
@@ -249,7 +212,6 @@ function NewProject({
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [template, setTemplate] = useState<'blank' | 'department'>('blank');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -259,7 +221,7 @@ function NewProject({
     setError('');
     setFields({});
     try {
-      await onCreate({ name, description, template });
+      await onCreate({ name, description });
     } catch (error) {
       setError(errorMessage(error));
       if (error instanceof ApiError) setFields(error.fields);
@@ -305,33 +267,6 @@ function NewProject({
               placeholder="どんな業務で使うプロジェクトですか？"
             />
           </label>
-          <fieldset className="template-choices">
-            <legend>はじめ方</legend>
-            <label className={template === 'blank' ? 'selected' : ''}>
-              <input
-                type="radio"
-                name="template"
-                checked={template === 'blank'}
-                onChange={() => setTemplate('blank')}
-              />
-              <span>
-                <strong>空のプロジェクト</strong>
-                <small>名前と保存先を用意。定義編集は今後追加します。</small>
-              </span>
-            </label>
-            <label className={template === 'department' ? 'selected' : ''}>
-              <input
-                type="radio"
-                name="template"
-                checked={template === 'department'}
-                onChange={() => setTemplate('department')}
-              />
-              <span>
-                <strong>部門管理から始める</strong>
-                <small>3件のサンプルデータで、登録・編集を試せます。</small>
-              </span>
-            </label>
-          </fieldset>
         </fieldset>
         <div className="modal-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>

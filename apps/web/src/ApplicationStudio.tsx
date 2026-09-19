@@ -1,0 +1,373 @@
+import { useEffect, useState } from 'react';
+import {
+  applicationSchema,
+  newDocument,
+  validateApplication,
+  type ApplicationState,
+  type ApplicationDefinition,
+  type ModelDocument,
+  type Project,
+} from '@xtea/model';
+import { api, errorMessage, readResponse } from './api';
+import { Icon, Loading, Modal, Notice } from './components';
+import { Modeler } from './Modeler';
+import { DefinitionEditor } from './DefinitionEditor';
+import { ApplicationRunner } from './ApplicationRunner';
+import { LegacyWorkspace } from './LegacyWorkspace';
+import type { ProjectSection } from './ProjectWorkspace';
+
+type Change = {
+  table: string;
+  name: string;
+  action: string;
+  additions: string[];
+  errors: string[];
+};
+export function ApplicationStudio({
+  project,
+  section,
+}: {
+  project: Project;
+  section: ProjectSection;
+}) {
+  const [state, setState] = useState<ApplicationState>();
+  const [draft, setDraft] = useState<ApplicationDefinition>();
+  const [documentId, setDocumentId] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<Change[]>();
+  const route = api.api.projects[':id'].application;
+  const param = { id: project.id };
+  const mode =
+    section === 'designer' || section === 'editor'
+      ? 'editor'
+      : section === 'data' || section === 'run'
+        ? 'run'
+        : section === 'definitions'
+          ? 'source'
+          : section === 'migration'
+            ? 'migration'
+            : 'modeler';
+  useEffect(() => {
+    let active = true;
+    void route
+      .$get({ param })
+      .then(readResponse)
+      .then((data) => {
+        if (!active) return;
+        setState(data);
+        setDraft(data.definition);
+        setDocumentId(data.definition.documents[0]?.id ?? '');
+      })
+      .catch((error) => {
+        if (active) setError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [project.id]);
+  const dirty = !!state && !!draft && JSON.stringify(state.definition) !== JSON.stringify(draft);
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (dirty) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [dirty]);
+  const document = draft?.documents.find((item) => item.id === documentId);
+  async function save() {
+    if (!draft || !state) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await readResponse(
+        await route.$put({ param, json: { revision: state.revision, definition: draft } }),
+      );
+      setState(result);
+      setDraft(result.definition);
+      setMessage('設計を保存しました。実行中の定義への反映は「実行に適用」から行えます。');
+      return result;
+    } catch (error) {
+      setError(errorMessage(error));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }
+  function update(value: ModelDocument) {
+    setDraft(
+      (draft) =>
+        draft && {
+          ...draft,
+          documents: draft.documents.map((item) => (item.id === value.id ? value : item)),
+        },
+    );
+    setMessage('');
+  }
+  function addDocument(kind: ModelDocument['kind']) {
+    if (!draft) return;
+    const created = newDocument(
+      kind,
+      crypto.randomUUID(),
+      kind === 'design' ? '新しい設計モデル' : '新しい実行定義',
+    );
+    setDraft({ ...draft, documents: [...draft.documents, created] });
+    setDocumentId(created.id);
+  }
+  async function previewApply() {
+    if (!document) return;
+    const saved = dirty || !state?.revision ? await save() : state;
+    if (!saved) return;
+    setBusy(true);
+    setError('');
+    try {
+      setPlan(
+        (
+          await readResponse(
+            await route.plan[':documentId'].$get({ param: { ...param, documentId: document.id } }),
+          )
+        ).changes,
+      );
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function apply() {
+    if (!document || !state) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await readResponse(
+        await route.apply.$post({
+          param,
+          json: { revision: state.revision, documentId: document.id },
+        }),
+      );
+      setState(result);
+      setPlan(undefined);
+      setMessage('バックアップを作成して、保存した定義を実行に適用しました。');
+      window.location.hash = '#/projects/' + project.id + '/run';
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function download() {
+    if (!draft) return;
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }),
+    );
+    const link = window.document.createElement('a');
+    link.href = url;
+    link.download = 'xtea-definition.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+  async function importDefinition(file: File) {
+    try {
+      if (file.size > 15 * 1024 * 1024) throw new Error('定義ファイルは15MB以内で選んでください。');
+      const imported = applicationSchema.parse(JSON.parse(await file.text()));
+      if (dirty && !window.confirm('保存していない編集を、ファイルの定義で置き換えますか？'))
+        return;
+      setDraft(imported);
+      setDocumentId(imported.documents[0]?.id ?? '');
+      setMessage('定義を読み込みました。保存前に内容を確認できます。');
+    } catch (error) {
+      setError(errorMessage(error));
+    }
+  }
+  if (!state || !draft) return error ? <Notice>{error}</Notice> : <Loading />;
+  const issues = validateApplication(draft).filter((issue) => issue.document === documentId);
+  const base = '#/projects/' + project.id;
+  return (
+    <div className="application-studio">
+      <nav className="workspace-modes" aria-label="作業の切り替え">
+        {(
+          [
+            ['modeler', 'modeler', 'モデルを設計'],
+            ['editor', 'editor', '画面・ルールを設計'],
+            ['run', 'run', 'アプリを実行'],
+          ] as const
+        ).map(([key, path, label]) => (
+          <a key={key} href={base + '/' + path} aria-current={mode === key ? 'page' : undefined}>
+            {label}
+          </a>
+        ))}
+        {project.template === 'legacy' && (
+          <>
+            <a href={base + '/definitions'} aria-current={mode === 'source' ? 'page' : undefined}>
+              原本を調べる
+            </a>
+            <a href={base + '/migration'} aria-current={mode === 'migration' ? 'page' : undefined}>
+              移行データ
+            </a>
+          </>
+        )}
+      </nav>
+      {error && <Notice>{error}</Notice>}
+      {message && (
+        <p className="success-notice" role="status">
+          {message}
+        </p>
+      )}
+      {(mode === 'modeler' || mode === 'editor') && (
+        <>
+          <div className="definition-bar">
+            <label>
+              編集中の定義
+              <select
+                aria-label="編集中の定義"
+                value={documentId}
+                onChange={(event) => setDocumentId(event.target.value)}
+              >
+                {draft.documents.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} / {item.kind === 'design' ? '設計モデル' : '実行定義'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="pill neutral">
+              {dirty ? '未保存の変更あり' : '保存版 ' + state.revision}
+            </span>
+            <div className="heading-actions">
+              <button
+                className="button secondary"
+                disabled={busy || (!dirty && state.revision > 0)}
+                onClick={() => {
+                  void save();
+                }}
+              >
+                設計を保存
+              </button>
+              <button
+                className="button primary"
+                disabled={busy || document?.kind !== 'runtime'}
+                onClick={() => {
+                  void previewApply();
+                }}
+              >
+                <Icon name="arrow" />
+                実行に適用
+              </button>
+            </div>
+          </div>
+          <div className="definition-tools">
+            <button className="text-button" onClick={() => addDocument('design')}>
+              設計モデルを追加
+            </button>
+            <button className="text-button" onClick={() => addDocument('runtime')}>
+              実行定義を追加
+            </button>
+            <button className="text-button" onClick={download}>
+              定義をエクスポート
+            </button>
+            <label className="text-button file-label">
+              Web定義をインポート
+              <input
+                type="file"
+                accept=".json"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void importDefinition(file);
+                  event.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+          {issues.length > 0 && (
+            <details className="definition-issues">
+              <summary>定義の確認事項 {issues.length}件</summary>
+              <ul>
+                {issues.map((issue, index) => (
+                  <li key={index}>
+                    <code>{issue.target}</code> {issue.message}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {document ? (
+            mode === 'modeler' ? (
+              <Modeler key={document.id} document={document} onChange={update} />
+            ) : document.kind === 'runtime' ? (
+              <DefinitionEditor key={document.id} document={document} onChange={update} />
+            ) : (
+              <div className="empty-state">
+                <h2>設計モデルを選択しています</h2>
+                <p>画面を作るには、上の選択欄で実行定義を選んでください。</p>
+                <button className="button secondary" onClick={() => addDocument('runtime')}>
+                  実行定義を追加
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="empty-state">
+              <h2>定義を追加して始めましょう</h2>
+            </div>
+          )}
+        </>
+      )}
+      {mode === 'run' && (
+        <ApplicationRunner
+          key={state.activeRevision}
+          id={project.id}
+          activeRevision={state.activeRevision}
+        />
+      )}
+      {(mode === 'source' || mode === 'migration') && (
+        <LegacyWorkspace
+          key={mode}
+          id={project.id}
+          initialSection={mode === 'migration' ? 'data' : 'tables'}
+        />
+      )}
+      {plan && (
+        <Modal title="実行への適用内容" busy={busy} onClose={() => setPlan(undefined)}>
+          <p>
+            現在のデータベースと定義のバックアップを作成してから反映します。既存のデータや列は削除しません。
+          </p>
+          <div className="apply-changes">
+            {plan.map((change) => (
+              <div key={change.table}>
+                <strong>{change.name}</strong>
+                <span>
+                  {change.action === 'create'
+                    ? 'テーブルを作成'
+                    : change.action === 'alter'
+                      ? '項目を追加'
+                      : '既存データを使用'}
+                </span>
+                {change.additions.length > 0 && <small>{change.additions.join(', ')}</small>}
+                {change.errors.map((error) => (
+                  <p className="field-error" key={error}>
+                    {error}
+                  </p>
+                ))}
+              </div>
+            ))}
+          </div>
+          {error && <Notice>{error}</Notice>}
+          <div className="modal-actions">
+            <button className="button secondary" disabled={busy} onClick={() => setPlan(undefined)}>
+              閉じる
+            </button>
+            <button
+              className="button primary"
+              disabled={busy || plan.some((change) => change.errors.length > 0)}
+              onClick={() => {
+                void apply();
+              }}
+            >
+              {busy ? '適用しています…' : 'バックアップして適用'}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

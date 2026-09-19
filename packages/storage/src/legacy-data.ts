@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
-  departmentTableIds,
   legacyDataExportSchema,
   legacyDataInputSchema,
   LEGACY_DATA_FILE_LIMIT,
@@ -39,6 +38,26 @@ function validDate(value: string) {
   );
 }
 export function sqlValue(column: DataColumn, value: string | null): SQLInputValue {
+  if (
+    ![
+      'CHAR',
+      'VARCHAR',
+      'LONG VARCHAR',
+      'SMALLINT',
+      'INTEGER',
+      'BIGINT',
+      'DECIMAL',
+      'NUMERIC',
+      'DATE',
+      'TIME',
+      'TIMESTAMP',
+      'BOOLEAN',
+      'CHAR FOR BIT DATA',
+      'VARCHAR FOR BIT DATA',
+      'LONG VARCHAR FOR BIT DATA',
+    ].includes(column.type)
+  )
+    invalid('未対応のデータ型です: ' + column.type);
   if (value === null) {
     if (!column.nullable) invalid(column.name + ': NULLにできない項目です。');
     return null;
@@ -147,8 +166,8 @@ function checkTables(tables: DataTable[], bundle: LegacyBundle, definitionHash: 
     invalid(
       'このプロジェクトの実行仕様と、データの取り出し元が一致しません。対応するxeafを確認してください。',
     );
-  if (new Set(tables.map((table) => table.name)).size !== 4)
-    invalid('部門・部門階層・従業員・所属の4テーブルが必要です。');
+  if (new Set(tables.map((table) => table.name)).size !== tables.length)
+    invalid('同じテーブルが複数含まれています。');
   return tables.map((table) => {
     const definition = document.tables.find((item) => item.id === table.name);
     if (!definition) invalid(table.name + ': 実行仕様にテーブルがありません。');
@@ -187,27 +206,61 @@ function checkTables(tables: DataTable[], bundle: LegacyBundle, definitionHash: 
     };
   });
 }
-function checkReferences(db: DatabaseSync, tables: DataTable[]): LegacyDataReport['references'] {
-  const references = [
-    ['部門の管理者 → 従業員', 'AT010', 'NRKANRISYA', 'AT020', 'NRJYUGYOIN'],
-    ['部門階層 → 部門', 'AT011', 'CDBUMON', 'AT010', 'CDBUMON'],
-    ['部門階層の上位 → 部門', 'AT011', 'CDJYOUIBUMON', 'AT010', 'CDBUMON'],
-    ['所属 → 従業員', 'AT021', 'NRJYUGYOIN', 'AT020', 'NRJYUGYOIN'],
-    ['所属 → 部門', 'AT021', 'CDBUMON', 'AT010', 'CDBUMON'],
-  ];
-  return references.flatMap(([name, from, column, to, key]) => {
-    if (
-      !tables.find((table) => table.name === from)?.columns.some((item) => item.name === column) ||
-      !tables.find((table) => table.name === to)?.columns.some((item) => item.name === key)
-    )
-      return [];
-    const row = db
-      .prepare(
-        `SELECT COUNT(*) AS missing FROM ${physical(from!)} a WHERE a.${identifier(column!)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${physical(to!)} b WHERE a.${identifier(column!)} = b.${identifier(key!)})`,
+function checkReferences(
+  db: DatabaseSync,
+  tables: DataTable[],
+  bundle: LegacyBundle,
+  definitionHash: string,
+): LegacyDataReport['references'] {
+  const document = bundle.documents.find((item) => item.sha256 === definitionHash)!;
+  return document.tables.flatMap((from) =>
+    from.references.flatMap((ref) => {
+      const target = document.tables.find((item) => item.id === ref.targetTable);
+      const local = ref.fields
+        .split(';')
+        .filter(Boolean)
+        .map((id) => (id.startsWith(from.id + '.') ? id.slice(from.id.length + 1) : id));
+      const keys = ref.targetFields
+        ? ref.targetFields.split(';')
+        : (target?.keys.find((key) => key.type === 'PK')?.fields ?? []);
+      if (
+        !keys.length ||
+        local.length !== keys.length ||
+        !local.every((id) =>
+          tables
+            .find((table) => table.name === from.id)
+            ?.columns.some((column) => column.name === id),
+        ) ||
+        !keys.every((id) =>
+          tables
+            .find((table) => table.name === target?.id)
+            ?.columns.some((column) => column.name === id),
+        )
       )
-      .get()!;
-    return [{ name: name!, missing: Number(row.missing) }];
-  });
+        return [];
+      const row = db
+        .prepare(
+          'SELECT COUNT(*) AS missing FROM ' +
+            physical(from.id) +
+            ' a WHERE ' +
+            local.map((id) => 'a.' + identifier(id) + ' IS NOT NULL').join(' AND ') +
+            ' AND NOT EXISTS (SELECT 1 FROM ' +
+            physical(target!.id) +
+            ' b WHERE ' +
+            keys
+              .map((key, index) => 'a.' + identifier(local[index]!) + ' = b.' + identifier(key))
+              .join(' AND ') +
+            ')',
+        )
+        .get()!;
+      return [
+        {
+          name: from.name + ' → ' + target!.name + ' (' + local.join(', ') + ')',
+          missing: Number(row.missing),
+        },
+      ];
+    }),
+  );
 }
 export function importData(
   db: DatabaseSync,
@@ -227,7 +280,7 @@ export function importData(
   const parsedData = legacyDataExportSchema.safeParse(json);
   if (!parsedData.success)
     invalid(
-      '対応するデータ形式ではありません。部門データの取り出しツールで作成したJSONを選んでください。',
+      '対応するデータ形式ではありません。X-TEAデータの取り出しツールで作成したJSONを選んでください。',
     );
   const data = parsedData.data;
   const extraColumns = checkTables(data.tables, bundle, data.source.definitionSha256);
@@ -281,7 +334,7 @@ export function importData(
       source: data.source,
       verified: true,
       tables,
-      references: checkReferences(db, data.tables),
+      references: checkReferences(db, data.tables, bundle, data.source.definitionSha256),
     };
     db.exec(
       'CREATE TABLE legacy_data_import (id INTEGER PRIMARY KEY CHECK(id = 1), report TEXT NOT NULL, original BLOB NOT NULL) STRICT',
@@ -299,7 +352,7 @@ export function dataPage(
   search: string,
   offset: number,
 ): LegacyDataPage {
-  if (!(departmentTableIds as readonly string[]).includes(name))
+  if (!dataReport(db)?.tables.some((table) => table.name === name))
     throw new StorageError('テーブルが見つかりません。', 404);
   if (search.length > 100 || !Number.isSafeInteger(offset) || offset < 0 || offset > 50_000)
     invalid('検索条件・ページを確認してください。');

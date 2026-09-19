@@ -27,7 +27,7 @@ test('serves files and API locally, rejects a used port, releases the port on cl
     const created = await fetch(url + '/api/projects', {
       method: 'POST',
       headers: { 'content-type': 'application/json', connection: 'close' },
-      body: JSON.stringify({ name: '再起動の確認', template: 'department' }),
+      body: JSON.stringify({ name: '再起動の確認' }),
     });
     expect(created.status).toBe(201);
     const { project } = await created.json();
@@ -38,11 +38,11 @@ test('serves files and API locally, rejects a used port, releases the port on cl
     await original.close();
     second = startServer({ webRoot: root });
     await second.ready;
-    const reopened = await fetch(url + '/api/projects/' + project.id + '/departments', {
+    const reopened = await fetch(url + '/api/projects/' + project.id + '/application', {
       headers: { connection: 'close' },
     });
     expect(reopened.status).toBe(200);
-    expect((await reopened.json()).departments).toHaveLength(3);
+    expect((await reopened.json()).definition.documents[0].name).toBe('再起動の確認');
   } finally {
     await second?.close();
     await original.close();

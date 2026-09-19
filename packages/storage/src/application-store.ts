@@ -12,6 +12,7 @@ import {
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
+import { dataReport, sqlValue } from './legacy-data';
 
 export const quoteIdentifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 export const hasTable = (db: DatabaseSync, name: string) =>
@@ -117,15 +118,36 @@ export type SchemaChange = {
   additions: string[];
   errors: string[];
 };
-export function planApplication(db: DatabaseSync, document: ModelDocument): SchemaChange[] {
+function existingTable(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: string,
+  initial?: ApplicationDefinition,
+): string {
+  const source = dataReport(db);
+  if (
+    document.sourceHash &&
+    source?.source.definitionSha256 === document.sourceHash &&
+    source.tables.some((item) => item.name === table) &&
+    hasTable(db, 'legacy_' + table)
+  )
+    return 'legacy_' + table;
+  const original = initial?.documents.find((item) => item.id === document.id && !item.sourceHash);
+  if (original?.tables.some((item) => item.id === table) && hasTable(db, table)) return table;
+  return '';
+}
+export function planApplication(
+  db: DatabaseSync,
+  document: ModelDocument,
+  initial?: ApplicationDefinition,
+): SchemaChange[] {
   return document.tables.map((table) => {
     const binding = hasTable(db, 'xtea_table_bindings')
       ? db
           .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
           .get(document.id, table.id)
       : undefined;
-    const imported =
-      document.sourceHash && hasTable(db, 'legacy_' + table.id) ? 'legacy_' + table.id : '';
+    const imported = existingTable(db, document, table.id, initial);
     const physical = binding ? String(binding.physical) : imported;
     const existing = physical
       ? db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all()
@@ -149,6 +171,35 @@ export function planApplication(db: DatabaseSync, document: ModelDocument): Sche
         const column = existing.find((item) => item.name === field.id);
         if (column && String(column.type).toUpperCase() !== sqlType(field.type))
           errors.push(field.name + ': 既存データの型変換が必要です。');
+        if (column && String(column.type).toUpperCase() === sqlType(field.type)) {
+          const rows = db.prepare(
+            'SELECT ' + quoteIdentifier(field.id) + ' AS value FROM ' + quoteIdentifier(physical),
+          );
+          rows.setReadBigInts(true);
+          for (const row of rows.iterate()) {
+            try {
+              const value =
+                row.value == null
+                  ? null
+                  : row.value instanceof Uint8Array
+                    ? Buffer.from(row.value).toString('base64')
+                    : String(row.value);
+              sqlValue(
+                {
+                  name: field.id,
+                  type: field.type as Parameters<typeof sqlValue>[0]['type'],
+                  size: field.size,
+                  scale: field.scale,
+                  nullable: field.nullable,
+                },
+                value,
+              );
+            } catch {
+              errors.push(field.name + ': 既存データが新しい型・桁数・必須条件に合いません。');
+              break;
+            }
+          }
+        }
         if (
           !column &&
           !field.nullable &&
@@ -192,7 +243,7 @@ export function applyApplication(
       tableErrors.map((issue) => issue.target + ': ' + issue.message).join('\n'),
       422,
     );
-  const plan = planApplication(db, document);
+  const plan = planApplication(db, document, initial);
   if (plan.some((change) => change.errors.length))
     throw new StorageError(
       plan.flatMap((change) => change.errors.map((error) => change.name + ': ' + error)).join('\n'),
@@ -209,8 +260,7 @@ export function applyApplication(
       const binding = db
         .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
         .get(documentId, table.id);
-      const imported =
-        document.sourceHash && hasTable(db, 'legacy_' + table.id) ? 'legacy_' + table.id : '';
+      const imported = existingTable(db, document, table.id, initial);
       const physical = binding
         ? String(binding.physical)
         : imported ||

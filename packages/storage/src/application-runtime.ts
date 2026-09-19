@@ -29,6 +29,12 @@ function context(db: DatabaseSync, functionId: string) {
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
   if (fn.attributes.FixedWhere || table.attributes.ActiveWhere || table.attributes.RangeKey)
     fail('この機能の固定検索条件・範囲キーはまだ実行できません。');
+  if (
+    fn.fields
+      .concat(fn.columns, fn.filters)
+      .some((field) => !sourceField(active.document, table, field.source))
+  )
+    fail('この機能に存在しない項目が指定されています。設計を確認してください。');
   return { ...active, fn, table };
 }
 function wire(value: SQLOutputValue | undefined, trim = false): string | null {
@@ -219,14 +225,26 @@ export function applicationList(
   statement.setReadBigInts(true);
   const records = statement.all(...params, query.offset ?? 0).map((row) => {
     const item = record(db, document, table, row);
-    return { ...item, values: references(db, document, table, item.values) };
+    return { ...item, values: readValues(db, document, table, fn, item.values) };
   });
   return { records, total, offset: query.offset ?? 0, limit: 50 };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
-  const { document, table } = context(db, functionId);
+  const { document, table, fn } = context(db, functionId);
   const item = record(db, document, table, rawRecord(db, document, table, key));
-  return { ...item, values: references(db, document, table, item.values) };
+  return { ...item, values: readValues(db, document, table, fn, item.values) };
+}
+function readValues(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ReturnType<typeof context>['fn'],
+  input: RecordValues,
+) {
+  let values = evaluateRules(db, document, table, fn, input, 'AR', 'BR()');
+  values = evaluateRules(db, document, table, fn, values, 'AR', 'AR()');
+  values = evaluateRules(db, document, table, fn, values, 'AR', '');
+  return references(db, document, table, values);
 }
 function validateReferences(
   db: DatabaseSync,
@@ -290,6 +308,8 @@ export function writeApplicationRecord(
   return transaction(db, () => {
     const { document, revision: definitionRevision, fn, table } = context(db, functionId);
     if (fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
+    if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
+      fail('このテーブルは更新禁止です。');
     if (input.definitionRevision !== definitionRevision)
       throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
     const before =
@@ -304,6 +324,13 @@ export function writeApplicationRecord(
     let values = operation === 'delete' ? before!.values : { ...before?.values, ...input.values };
     if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
       fail('登録済みの主キーは変更できません。');
+    for (const field of Object.keys(input.values)) {
+      const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
+      if (!spec || /(?:^|,)NO_EDIT(?:,|$)/.test(spec.options)) {
+        if (!before || input.values[field] !== before.values[field])
+          fail('この画面では変更できない項目です: ' + field, field);
+      }
+    }
     const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
     for (const script of [...table.scripts, ...fn.scripts])
       if (
@@ -311,14 +338,17 @@ export function writeApplicationRecord(
         !['', 'BR()', 'AR()'].includes(script.phase)
       )
         fail('このイベントの実行段階は未対応です: ' + script.phase);
-    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'BR()');
-    values = evaluateRules(db, document, table, fn, values, 'B' + event, '');
+    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'BR()', before?.values);
+    values = evaluateRules(db, document, table, fn, values, 'B' + event, '', before?.values);
     if (operation !== 'delete') {
       values = normalized(table, values);
       validateReferences(db, document, table, values);
     } else guardDelete(db, document, table, values);
-    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'AR()');
-    if (operation !== 'delete') values = normalized(table, values);
+    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'AR()', before?.values);
+    if (operation !== 'delete') {
+      values = normalized(table, values);
+      validateReferences(db, document, table, values);
+    }
     const key = Object.fromEntries(
       primaryKey(table).map((id) => [id, values[id]!]),
     ) as RecordValues;
@@ -354,6 +384,11 @@ export function writeApplicationRecord(
             ...condition.params,
           );
         else {
+          if (counterExists) {
+            const raw = rawRecord(db, document, table, before!.key);
+            if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
+              fail('更新カウンターがNULLまたは上限に達しているため更新できません。');
+          }
           const updateFields = fields.filter(
             (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
           );
@@ -374,7 +409,13 @@ export function writeApplicationRecord(
       throw error;
     }
     evaluateRules(db, document, table, fn, values, 'A' + event, '');
-    const keyText = JSON.stringify(primaryKey(table).map((id) => values[id]?.trimEnd() ?? null));
+    const keyText = JSON.stringify(
+      primaryKey(table).map((id) =>
+        table.fields.find((field) => field.id === id)?.type === 'CHAR'
+          ? (values[id]?.trimEnd() ?? null)
+          : (values[id] ?? null),
+      ),
+    );
     db.prepare(
       'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
     ).run(document.id, table.id, keyText, randomUUID());
