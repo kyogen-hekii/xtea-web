@@ -126,10 +126,16 @@
         {
           "id": "G01.1",
           "summary": "TableEvaluatorのキー・値・select/next・clear・フィールド取得・insert/update/delete/checkOnlyを実装する。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/table-evaluator-runtime.md",
+            "packages/storage/src/application-table-evaluator.test.ts",
+            "packages/storage/src/application-execution.test.ts"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。自動採番・全型/オプション・全画面取引と全原版比較は残る。"
+          ]
         },
         {
           "id": "G01.2",
@@ -142,10 +148,16 @@
         {
           "id": "G01.3",
           "summary": "操作名形式のTableOperatorとEvaluatorを、画面・スクリプト・子呼出の同じ取引に参加させる。",
-          "status": "pending",
-          "evidence": [],
+          "status": "in_progress",
+          "evidence": [
+            "docs/table-evaluator-runtime.md",
+            "packages/storage/src/application-table-evaluator.test.ts",
+            "packages/storage/src/application-execution.test.ts"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。自動採番・全型/オプション・全画面取引と全原版比較は残る。"
+          ]
         },
         {
           "id": "G01.4",
@@ -156,7 +168,9 @@
             "packages/storage/src/application-runtime.ts",
             "packages/storage/src/application.test.ts"
           ],
-          "commits": [],
+          "commits": [
+            "b640429"
+          ],
           "notes": [
             "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。"
           ]

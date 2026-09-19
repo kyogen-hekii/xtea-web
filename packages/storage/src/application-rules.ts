@@ -13,6 +13,7 @@ import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 
 import { scriptHostEnvironment } from './application-script-environment';
+import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 
 const quickJS = await getQuickJS();
 
@@ -84,6 +85,14 @@ function executeScripts(
   vm.runtime.setInterruptHandler(() => Date.now() > deadline);
   let operations = 0;
   const methods = sessionApi(db, document);
+  const evaluators = new TableEvaluators(db, document, fn?.id ?? '');
+  const evaluatorBridge = vm.newFunction('__evaluator', (request) => {
+    if (++operations > 1000) throw new Error('スクリプトのDB操作回数が上限を超えました。');
+    const input = JSON.parse(vm.getString(request)) as EvaluatorRequest;
+    return vm.newString(JSON.stringify(evaluators.request(input)));
+  });
+  vm.setProp(vm.global, '__evaluator', evaluatorBridge);
+  evaluatorBridge.dispose();
   const sessionBridge = vm.newFunction('__session', (request) => {
     if (++operations > 1000) throw new Error('スクリプトのAPI呼出回数が上限を超えました。');
     const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
@@ -204,6 +213,7 @@ function executeScripts(
     }
     return changed;
   } finally {
+    evaluators.close();
     vm.dispose();
   }
 }

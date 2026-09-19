@@ -2,9 +2,11 @@
 
 更新日: 2026-09-19。Modeler / Editor / Driverの全機能再現は未完成。
 
-継続実装の計画として[M1](milestones/m1-midpoint.md)を作成した。50%弱を目指す中間範囲を36受入条件に分け、[進捗台帳](milestones/progress.json)で追跡する。計画を追加しただけでは以下の実装数・合格数を増やさない。
+直近はTableEvaluatorの基本CRUD・検査のみ・参照・親子取引とHoldを実装。配布版/固定ソースの比較、105テスト、ビルド、Edge既存15件とEvaluatorの対話更新を検証した。[今回の対応範囲と残件](table-evaluator-runtime.md)。既存受注生産の58テーブル・744件と定義版は不変。
 
-[全機能の棚卸し](inventory/README.md) を追加した。本体142作業単位のうち、一部実装77、未実装65。各作業の全受入条件を満たす実装・互換検証完了はまだ0。これは均等な工数ではないため完成率には換算しない。以下は個々の実装と限定された検証の記録であり、全体の残件は [機能台帳](inventory/features.md)、以後の順序は [実装計画](inventory/roadmap.md) を参照。
+継続実装の計画として[M1](milestones/m1-midpoint.md)を作成した。50%弱を目指す中間範囲を36受入条件に分け、[進捗台帳](milestones/progress.json)で追跡する。G00の原版DB API比較とG01のTableEvaluator基本実装へ着手した。条件全体の合格とは区別する。
+
+[全機能の棚卸し](inventory/README.md) を追加した。本体142作業単位のうち、一部実装78、未実装64。各作業の全受入条件を満たす実装・互換検証完了はまだ0。これは均等な工数ではないため完成率には換算しない。以下は個々の実装と限定された検証の記録であり、全体の残件は [機能台帳](inventory/features.md)、以後の順序は [実装計画](inventory/roadmap.md) を参照。
 
 文書だけの修正から進み、部門専用の画面・API・SQL・スクリプト指紋による実行を撤去した。取り込みと新規作成は同じ共通定義モデル・保存処理・基本実行エンジンを使う。CONCEPTWAREは本体に読み込むコンテンツとして扱う。
 
@@ -29,7 +31,7 @@
 | Driver | XF100/XF200の基本処理、XF300の見出しと複数明細、XF310の一括更新を共通実装。任意ID、複合主キー、型付き値、初期値付きAND/OR検索、仮想項目・参照項目の計算後の検索/並べ替え/件数/ページ送り、精度を保った小数比較、CRUD・複写・更新競合・監査履歴。[検索の上限と制限](query-runtime.md)。全オプション互換ではない |
 | 固定条件 | FixedWhere、XF310のHeaderFixedWhere/DetailFixedWhere、属性値のバインド、比較/括弧/AND/OR/NOT/NULL/IN/BETWEEN/LIKEを共通実装。親キー条件を維持し、キーの直接指定による条件外行の読取/更新/削除を拒否。任意SQL、ActiveWhere、範囲キーの全互換は未完了。[対応範囲](fixed-where-runtime.md) |
 | プロンプト | PROMPT_CALLと4つの交換リスト、XF100検索機能の単一行返信、検索引数による初期条件、非表示列・参照表示・複合キーの交換。一覧/明細検索・単票・一括編集から共通利用。XF000の対話実行は別途共通基盤へ接続。全タイプへの呼出と複数行返信は未対応。[対応範囲](prompt-runtime.md) |
-| スクリプト | QuickJSの隔離ヒープ、時間/メモリ/操作回数の制限。一部の読取/更新イベントとフィールド値・エラー、文字列/日付NULLの互換表示（DBのNULLは維持）、getValue/setValue、TableOperatorのCount/Select/Insert/Update/Delete・取得列・重複除去・比較条件・複数ソートを実装。更新は親の取引・監査履歴・競合検知に参加。[項目値](field-runtime.md)・[DB読取](table-operator-runtime.md)。未知のAPIで失敗した更新は全体を取り消す。全session/instance/TableEvaluator/Java API互換ではない |
+| スクリプト | QuickJSの隔離ヒープ、時間/メモリ/操作回数の制限。一部の読取/更新イベントとフィールド値・エラー、文字列/日付NULLの互換表示（DBのNULLは維持）、getValue/setValue、TableOperatorのCount/Select/Insert/Update/Delete・取得列・重複除去・比較条件・複数ソートを実装。更新は親の取引・監査履歴・競合検知に参加。[項目値](field-runtime.md)・[DB読取](table-operator-runtime.md)。TableEvaluatorの基本CRUD/checkOnly・参照・旧値・カウンタ・親子取引も接続した。[対応と残件](table-evaluator-runtime.md)。未知のAPIで失敗した更新は全体を取り消す。全session/instance/TableEvaluator/Java API互換ではない |
 | 対話実行 | XF000から子XF000・XF100の単一行検索を呼び出し、引数/戻り値・独立したvariant・OptionDialog/InputDialogを共通実行。入力待ちは同じVMの続きから再開。確定・取消・再送・再読み込みに対応。タイマーと全タイプ呼出は未対応。[詳細](execution-runtime.md) |
 | セッション | LoginScript・共有関数を原文で実行。ブラウザー/プロジェクト/適用版の分離、属性の保持と取消、検索初期値、日付・休日・会計期間・システム変数読取・税額計算。認証・終了時処理・全API互換は未完了。[詳細](session-runtime.md) |
 | 移行 | テーブルの固定リストを撤去。実行定義に含まれる任意テーブルをDerbyのコピーから読み出して型付きJSON化。SQLite保存後に全値・件数・キーを照合。整数の表示桁数と物理桁数、DATETIME/TIMESTAMPの対応を修正 |

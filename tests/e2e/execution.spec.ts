@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { executionFixture, selectionExecutionFixture } from '../fixtures/execution';
 
-test('launcher resumes nested dialogs after reload, keeps invalid input and commits the result once', async ({
+test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -11,6 +11,18 @@ test('launcher resumes nested dialogs after reload, keeps invalid input and comm
   ).json();
   const base = '/api/projects/' + project.id;
   const fixture = executionFixture('BrowserFlow');
+  fixture.child.scripts[0]!.text = `
+    var input=session.getInputDialog();
+    var number=input.addField('数量','NUMERIC',0,'COUNT'); number.setSize(8); number.setValue(3);
+    var note=input.addField('説明','KANJI',1,'NOTE'); note.setSize(100); note.setValue(instance.parmMap.get('GREETING'));
+    if(input.request('更新内容') !== 0) instance.cancelWithMessage('入力を取り消しました。');
+    var update=instance.createTableEvaluator('${fixture.table.id}'); update.addKeyValue('ID',1);
+    if(!update.next()) throw new Error('更新する行がありません。');
+    update.setValueOf('${fixture.table.id}_COUNT',number.getValue());
+    update.setValueOf('${fixture.table.id}_NOTE',note.getValue());
+    if(update.update()!==1) instance.cancelWithMessage('更新を保存できません。');
+    instance.parmMap.put('CHANGED','子からの値');
+  `;
   expect(
     (
       await page.request.put(base + '/application', {

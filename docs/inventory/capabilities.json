@@ -2213,18 +2213,26 @@
       "id": "S08",
       "area": "スクリプト・共通API",
       "title": "TableEvaluatorの全CRUDと検査のみ",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P04",
       "acceptance": "参照・イベント・入力検査込みで表を操作する",
-      "remaining": "評価器とcheckOnly",
+      "remaining": "自動採番・全型/フィールドAPI・全参照条件・全画面取引・原版の全失敗系。deleteのcheckOnly反転は原版不具合として修正し差を記録。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-table-evaluator.ts",
+        "packages/storage/src/application-evaluator-environment.ts",
+        "packages/storage/src/application-record-values.ts",
+        "docs/table-evaluator-runtime.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-table-evaluator.test.ts",
+          "packages/storage/src/application-execution.test.ts"
+        ],
+        "note": "基本CRUD件数/イベントとカウンタ3形式を配布版ログと比較。参照/失敗取消/子取引もWebで試験。全条件の互換性証明ではない。"
       },
       "compatibility": "unverified"
     },
@@ -2235,18 +2243,23 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
-      "remaining": "API経由の明示取引とランチャー境界",
+      "remaining": "独立採番の確定、全型のフレーム、未確定終了の原版差、マルチユーザー境界",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-rules.ts"
+        "packages/storage/src/application-rules.ts",
+        "packages/storage/src/application-table-evaluator.ts",
+        "packages/storage/src/application-execution.ts",
+        "docs/table-evaluator-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-execution.test.ts",
+          "packages/storage/src/application-table-evaluator.test.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },

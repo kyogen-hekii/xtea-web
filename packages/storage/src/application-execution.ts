@@ -308,6 +308,14 @@ export class ScriptExecution {
     let deadline = Date.now() + 750;
     vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
     const methods = sessionApi(this.db, this.document);
+    const evaluators = new TableEvaluators(this.db, this.document, functionId, () => {
+      this.dirty = true;
+    });
+    const evaluatorBridge = vm.newFunction('__evaluator', (request) => {
+      this.guard();
+      const input = JSON.parse(vm.getString(request)) as EvaluatorRequest;
+      return vm.newString(JSON.stringify(evaluators.request(input)));
+    });
     const sessionBridge = vm.newFunction('__session', (request) => {
       this.guard();
       const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
@@ -320,12 +328,14 @@ export class ScriptExecution {
       const input = JSON.parse(vm.getString(request)) as OperatorRequest;
       const result = executeTableOperator(this.db, this.document, input, functionId);
       if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
-        this.dirty = true;
+        evaluators.noteWrite();
       return vm.newString(JSON.stringify(result));
     });
     const controlBridge = vm.newAsyncifiedFunction('__control', async (request) => {
       this.guard();
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+      if (evaluators.inOperation && ['commit', 'rollback', 'call', 'dialog'].includes(input.action))
+        throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。');
       let result: unknown = null;
       switch (input.action) {
         case 'dialog': {
@@ -384,6 +394,7 @@ export class ScriptExecution {
     for (const [name, handle] of [
       ['__session', sessionBridge],
       ['__table', tableBridge],
+      ['__evaluator', evaluatorBridge],
       ['__control', controlBridge],
     ] as const) {
       vm.setProp(vm.global, name, handle);
@@ -429,7 +440,9 @@ export class ScriptExecution {
         output.dispose();
       }
     } finally {
+      evaluators.close();
       vm.dispose();
     }
   }
 }
+import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';

@@ -24,6 +24,7 @@ export function executeTableOperator(
   document: ModelDocument,
   input: OperatorRequest,
   functionId = '',
+  options: { literalValues?: boolean; rawRows?: boolean } = {},
 ) {
   const operation = input.operation.toLowerCase();
   if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
@@ -86,7 +87,8 @@ export function executeTableOperator(
     const name = quote(column.id);
     let value = key.value === null ? null : String(key.value);
     // Legacy quoted literals are decoded as values, never forwarded as SQL expressions.
-    if (value && /^'(?:[^']|'')*'$/.test(value)) value = value.slice(1, -1).replaceAll("''", "'");
+    if (!options.literalValues && value && /^'(?:[^']|'')*'$/.test(value))
+      value = value.slice(1, -1).replaceAll("''", "'");
     if (['DATE', 'TIME', 'TIMESTAMP'].includes(column.type) && value?.trim() === '') value = null;
     let condition: string;
     if (value === null) {
@@ -129,9 +131,10 @@ export function executeTableOperator(
     const bound = entries.map(([id, raw]) => {
       const column = field(id);
       let value = raw === null ? null : String(raw);
-      if (value && /^'(?:[^']|'')*'$/.test(value)) value = value.slice(1, -1).replaceAll("''", "'");
+      if (!options.literalValues && value && /^'(?:[^']|'')*'$/.test(value))
+        value = value.slice(1, -1).replaceAll("''", "'");
       if (['DATE', 'TIME', 'TIMESTAMP'].includes(column.type) && value?.trim() === '') value = null;
-      if (value === 'CURRENT_TIMESTAMP' && column.type === 'TIMESTAMP')
+      if (!options.literalValues && value === 'CURRENT_TIMESTAMP' && column.type === 'TIMESTAMP')
         value = new Date().toISOString().replace('T', ' ').replace('Z', '');
       return value === null ? null : bindQueryValue(column, value);
     });
@@ -252,6 +255,19 @@ export function executeTableOperator(
   const rows = statement.all(...params);
   if (rows.length > 1000)
     throw new Error('TableOperatorの検索結果が1000件を超えています。条件を絞ってください。');
+  if (options.rawRows)
+    return rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([key, value]) => [
+          key,
+          value === null
+            ? null
+            : value instanceof Uint8Array
+              ? Buffer.from(value).toString('base64')
+              : String(value),
+        ]),
+      ),
+    );
   return rows.map((row) =>
     Object.fromEntries(
       Object.entries(row).map(([key, value]) => [

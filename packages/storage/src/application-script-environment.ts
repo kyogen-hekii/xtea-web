@@ -1,10 +1,13 @@
 /** Guest-side adapters shared by table rules and suspendable XF000 execution. */
+import { evaluatorEnvironment } from './application-evaluator-environment';
+
 export function scriptHostEnvironment(
   functionId: string,
   methods: string[],
   parameters: Record<string, unknown> = {},
 ): string {
   return `
+    ${evaluatorEnvironment}
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     class TableOperator {
@@ -52,6 +55,7 @@ export function scriptHostEnvironment(
       getFunctionID() { return this.functionID; },
       getParmMap() { return this.parmMap; }, getReturnMap() { return this.returnMap; },
       createTableOperator: (operation,table) => new TableOperator(operation,table),
+      createTableEvaluator: (table) => new TableEvaluator(table),
       cancelWithMessage: (message) => { control('cancel',String(message)); },
       getFieldObjectByID: (table,field) => __cells[table+'_'+field],
       setVariant: (key,value) => { __variants.put(key,value); }, getVariant: (key) => __variants.get(key),

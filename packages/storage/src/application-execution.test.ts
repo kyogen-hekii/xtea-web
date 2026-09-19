@@ -39,6 +39,70 @@ function fixture(prefix = 'Flow', text?: string, create = executionFixture) {
   return { store, id, model, rows, start };
 }
 
+test('child Evaluator updates participate in the parent transaction with TableOperator writes', async () => {
+  for (const commit of [true, false]) {
+    const modelFactory = (prefix = 'Flow') => {
+      const model = executionFixture(prefix);
+      model.child.scripts[0]!.text = `
+        const ev=instance.createTableEvaluator('${model.table.id}'); ev.addKeyValue('ID',1);
+        if (!ev.next() || ev.getValueOf('${model.table.id}_COUNT')!==2) throw new Error('親の未確定行が見えない');
+        ev.setValueOf('${model.table.id}_COUNT',3);
+        if (ev.update()!==1) throw new Error('子の更新失敗');
+      `;
+      return model;
+    };
+    const { rows, start } = fixture(
+      'NestedEval',
+      `
+      const op=instance.createTableOperator('Insert','$TABLE'); op.setValueOf('ID',1); op.setValueOf('COUNT',2); op.execute();
+      instance.callFunction('NestedEval_Child');
+      const ev=instance.createTableEvaluator('$TABLE'); ev.addKeyValue('ID',1); ev.next();
+      instance.returnMap.put('COUNT',ev.getValueOf('$TABLE_COUNT'));
+      instance.${commit ? 'commit' : 'rollback'}();
+    `,
+      modelFactory,
+    );
+    const result = await start();
+    expect(result.status, result.error).toBe('completed');
+    expect(result.result?.COUNT).toBe(3);
+    expect(rows()).toEqual(commit ? [{ ID: 1, COUNT: 3, NOTE: null }] : []);
+  }
+});
+
+test('a caught failed Evaluator with nested rule writes leaves no pending change or lost caller fields', async () => {
+  const modelFactory = (prefix = 'Flow') => {
+    const model = executionFixture(prefix);
+    model.table.scripts.push({
+      id: 'side',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `
+      if (${model.table.id}_ID.value===1) {
+        const nested=instance.createTableEvaluator('${model.table.id}');
+        nested.setValueOf('${model.table.id}_ID',2); nested.setValueOf('${model.table.id}_COUNT',5); nested.insert();
+        if (${model.table.id}_ID.value!==1) throw new Error('呼出元フィールドが失われた');
+        throw new Error('検査で失敗');
+      }
+    `,
+    });
+    return model;
+  };
+  const { rows, start } = fixture(
+    'NestedRollback',
+    `
+    const ev=instance.createTableEvaluator('$TABLE'); ev.setValueOf('$TABLE_ID',1); ev.setValueOf('$TABLE_COUNT',2);
+    try { ev.insert(); } catch(e) { instance.returnMap.put('ERROR',e.message); }
+  `,
+    modelFactory,
+  );
+  const result = await start();
+  expect(result.status, result.error).toBe('completed');
+  expect(result.result?.ERROR).toBe('検査で失敗');
+  expect(rows()).toEqual([]);
+});
+
 test('XF000 suspends nested original-style scripts without replay and publishes only explicit commits', async () => {
   for (const prefix of ['Flow', 'Unrelated']) {
     const { store, id, rows, start } = fixture(prefix);
