@@ -4,6 +4,8 @@
 
 作る対象はModeler・Editor・Driver相当の汎用本体。CONCEPTWAREや自作アプリの定義・DBを読み込み、設計・編集・実行できることを目指す。現在はReact・TypeScript・Vite+・Hono・SQLiteの土台と、旧定義の閲覧、**部門専用の実行・表示編集の試作**まで。汎用本体への置き換え方針は[ADR 0003](docs/adr/0003-platform-and-application-definitions.md)、実装済みの範囲は[実装状況](docs/implementation-status.md)を参照。
 
+**本体の全機能再現が必須要件。業務名・テーブル名・機能ID・スクリプト指紋に依存する固定実装は採らない。** [全機能再現基準と原典に基づく機能監査](docs/full-feature-contract.md)を参照。
+
 ## 今できること
 
 - プロジェクトの作成・一覧・検索・再読込

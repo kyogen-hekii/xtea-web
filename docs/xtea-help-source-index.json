@@ -1,0 +1,4971 @@
+{
+  "format": "xtea-help-source-index",
+  "version": 1,
+  "scope": "Installed distribution manuals only. Labels are candidates, not verified features or an exhaustive inventory. Source code, linked PDFs, menus and runtime behavior still require audit.",
+  "counts": {
+    "driver": 21,
+    "modeler": 20
+  },
+  "pages": [
+    {
+      "path": "modeler/help/AddList.HTML",
+      "sha256": "80fd617ccfe4db553c839ef47df1ea640d4801992fc6485a502d8a304d65d100",
+      "bytes": 2219,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "一覧形式での追加",
+          "line": 15
+        }
+      ],
+      "anchors": [],
+      "links": []
+    },
+    {
+      "path": "modeler/help/Function.HTML",
+      "sha256": "5155b166df49bc4f883a3b471f74912464a92cd9d14c11f6798911746b2eceb8",
+      "bytes": 5187,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "機能構成",
+          "line": 17
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 37
+        },
+        {
+          "label": "―「機能名」、「ＩＤ」、「タイプ（機能タイプ）」等の使い方",
+          "line": 43
+        },
+        {
+          "label": "―「入出力一覧」の使い方",
+          "line": 49
+        },
+        {
+          "label": "―「この機能が利用する機能」の使い方",
+          "line": 53
+        },
+        {
+          "label": "―「この機能を利用する機能」の使い方",
+          "line": 58
+        },
+        {
+          "label": "―「この機能を利用する業務」の使い方",
+          "line": 61
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "AddList.HTML",
+        "FunctionIO.HTML",
+        "Index.html",
+        "Role.HTML",
+        "System.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/FunctionIO.HTML",
+      "sha256": "77093150cb23ec92faaba879ed5a781dced19ca6f7efa41656a202d1cbfd5ba0",
+      "bytes": 11581,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "入出力定義",
+          "line": 19
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 23
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 29
+        },
+        {
+          "label": "―「",
+          "line": 34
+        },
+        {
+          "label": "フォーム入出力」",
+          "line": 36
+        },
+        {
+          "label": "WEBページ入出力」",
+          "line": 49
+        },
+        {
+          "label": "―「帳票出力」",
+          "line": 67
+        },
+        {
+          "label": "―「テーブル入出力」",
+          "line": 78
+        },
+        {
+          "label": "■矩形選択について",
+          "line": 84
+        }
+      ],
+      "anchors": [
+        {
+          "name": "BlockSelect",
+          "line": 84
+        }
+      ],
+      "links": [
+        "#BlockSelect",
+        "Index.html",
+        "http://docs.oracle.com/javase/jp/6/api/javax/swing/text/html/CSS.html"
+      ]
+    },
+    {
+      "path": "modeler/help/ImportSQL.HTML",
+      "sha256": "3e8437965bed2e131233e7d0c6f6fce78b7ee4b16ad4c59f88b318afc2b65f42",
+      "bytes": 3089,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "CREATE TABLE文のインポート",
+          "line": 16
+        },
+        {
+          "label": "■実行確認用フォームの使い方",
+          "line": 22
+        },
+        {
+          "label": "■対応可能なデータタイプ",
+          "line": 32
+        },
+        {
+          "label": "以下のいずれかが指定されていない行は、フィールド定義行とはみなされずに無視されます。ご注意ください。",
+          "line": 34
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html"
+      ]
+    },
+    {
+      "path": "modeler/help/ImportXead.HTML",
+      "sha256": "aa2b0fe8033f079a3bbd8b954c73999b12d6877fdcc0cabb8fdf5b551b4a331e",
+      "bytes": 15555,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "モデル定義要素のインポート",
+          "line": 17
+        },
+        {
+          "label": "■実行確認用フォームの使い方",
+          "line": 23
+        },
+        {
+          "label": "■インポート処理の制約について",
+          "line": 34
+        },
+        {
+          "label": "■サブシステム（テーブル定義群と機能定義群）のインポート",
+          "line": 39
+        },
+        {
+          "label": "対象定義要素として「テーブル定義と機能定義」を選択しない",
+          "line": 95
+        },
+        {
+          "label": "■職務（機能定義群）のインポート",
+          "line": 98
+        },
+        {
+          "label": "■業務フロー（サブジェクトエリア）のインポート",
+          "line": 133
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html",
+        "XeadFileFormat.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/Index.html",
+      "sha256": "3ec415ff51fdd061e1f2427fac9b6f2c18638d1772ed24b378b23e8cd56c6fab",
+      "bytes": 6364,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "X-TEA Modeler 操作援助",
+          "line": 14
+        },
+        {
+          "label": "■ツールの概要",
+          "line": 15
+        },
+        {
+          "label": "X-TEA Modeler",
+          "line": 16
+        },
+        {
+          "label": "■ファイル様式について",
+          "line": 18
+        },
+        {
+          "label": "■バンドルソフトについて",
+          "line": 21
+        },
+        {
+          "label": "■プロパティファイルの使い方",
+          "line": 24
+        },
+        {
+          "label": "■各部の名称と目次",
+          "line": 37
+        },
+        {
+          "label": "「チュートリアル」はこちら",
+          "line": 38
+        },
+        {
+          "label": "①メインメニュー",
+          "line": 39
+        },
+        {
+          "label": "②メインツリービュー",
+          "line": 42
+        },
+        {
+          "label": "③「システム」のノード",
+          "line": 45
+        },
+        {
+          "label": "④「業務フロー」のノード群",
+          "line": 48
+        },
+        {
+          "label": "⑤「職種別担当業務」のノード群",
+          "line": 51
+        },
+        {
+          "label": "⑥「アプリケーション」のノード群",
+          "line": 54
+        },
+        {
+          "label": "「ＤＢ構成」のノード群",
+          "line": 58
+        },
+        {
+          "label": "「フィールド構成」のノード群",
+          "line": 60
+        },
+        {
+          "label": "「ＫＥＹ構成」のノード群",
+          "line": 62
+        },
+        {
+          "label": "「機能構成」のノード群",
+          "line": 63
+        },
+        {
+          "label": "「入出力構成」のノード群",
+          "line": 66
+        },
+        {
+          "label": "⑦コンテンツペイン",
+          "line": 69
+        },
+        {
+          "label": "⑧ジャンプボタン",
+          "line": 72
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Function.HTML",
+        "FunctionIO.HTML",
+        "MainMenu.HTML",
+        "Role.HTML",
+        "SubjectArea.HTML",
+        "Subsystem.HTML",
+        "System.HTML",
+        "Table.HTML",
+        "TableField.HTML",
+        "TableKey.HTML",
+        "TutorialIndex.html",
+        "XeadFileFormat.pdf"
+      ]
+    },
+    {
+      "path": "modeler/help/MainMenu.HTML",
+      "sha256": "a4aff99dc05bf523f9a8f551d71c52ac3f53cbbdd2576d831e877f2d6d82e26f",
+      "bytes": 7632,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "メインメニュー",
+          "line": 16
+        },
+        {
+          "label": "■ファイル",
+          "line": 23
+        },
+        {
+          "label": "■編集",
+          "line": 31
+        },
+        {
+          "label": "■検索",
+          "line": 34
+        },
+        {
+          "label": "■ツール",
+          "line": 43
+        },
+        {
+          "label": "「業務一覧出力」、「テーブル一覧出力」、「フィールド一覧出力」、「機能一覧出力」",
+          "line": 44
+        },
+        {
+          "label": "「DDLの設定と出力」",
+          "line": 46
+        },
+        {
+          "label": "「注釈付項目の一覧出力」",
+          "line": 50
+        },
+        {
+          "label": "「マトリックスリスト出力」",
+          "line": 52
+        },
+        {
+          "label": "「設計書出力」",
+          "line": 54
+        },
+        {
+          "label": "「データタイプの整理」",
+          "line": 56
+        },
+        {
+          "label": "「指定ＵＲＬへジャンプ」",
+          "line": 58
+        },
+        {
+          "label": "■ヘルプ",
+          "line": 63
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "../../../../../FolderA/FolderB/aaaaa.txt",
+        "FunctionIO.HTML",
+        "ImportSQL.HTML",
+        "ImportXead.HTML",
+        "Index.html",
+        "System.HTML",
+        "TableKey.HTML",
+        "XeadFileFormat.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/Role.HTML",
+      "sha256": "7027b88cf64573cac442a1b3b507689389ce0051fb206046c5eeb0c4f522a224",
+      "bytes": 6323,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "職種別担当業務",
+          "line": 18
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 22
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 45
+        },
+        {
+          "label": "―職種（ ＸＸＸＸ）の設定項目",
+          "line": 56
+        },
+        {
+          "label": "―担当業務（ ＸＸＸＸ）の設定項目",
+          "line": 61
+        },
+        {
+          "label": "◎プロトコル（）",
+          "line": 67
+        },
+        {
+          "label": "◎このアクションで利用される機能／入出力定義",
+          "line": 74
+        },
+        {
+          "label": "◎このアクションでの操作方法",
+          "line": 78
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "AddList.HTML",
+        "Function.HTML",
+        "FunctionIO.HTML",
+        "Index.html",
+        "SubjectArea.HTML",
+        "System.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/SubjectArea.HTML",
+      "sha256": "b2f342826fcef36b74ca2d819385209958f00998358138d63bf0cec661b71e0c",
+      "bytes": 7195,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "業務フロー",
+          "line": 17
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 35
+        },
+        {
+          "label": "―「名称」、「ＩＤ」、「説明」の使い方",
+          "line": 41
+        },
+        {
+          "label": "―図面の編集方法",
+          "line": 45
+        },
+        {
+          "label": "システム境界",
+          "line": 48
+        },
+        {
+          "label": "・プロセスノード",
+          "line": 51
+        },
+        {
+          "label": "紺色の楕円",
+          "line": 52
+        },
+        {
+          "label": "・ストレージノード",
+          "line": 58
+        },
+        {
+          "label": "台帳",
+          "line": 59
+        },
+        {
+          "label": "ドラム（データベース）",
+          "line": 59
+        },
+        {
+          "label": "置き場（棚）",
+          "line": 59
+        },
+        {
+          "label": "置き場（床）",
+          "line": 59
+        },
+        {
+          "label": "バスケット",
+          "line": 59
+        },
+        {
+          "label": "トレー",
+          "line": 59
+        },
+        {
+          "label": "書類入れ",
+          "line": 59
+        },
+        {
+          "label": "金庫",
+          "line": 59
+        },
+        {
+          "label": "キャッシャー",
+          "line": 59
+        },
+        {
+          "label": "待合室",
+          "line": 59
+        },
+        {
+          "label": "主体・システム",
+          "line": 60
+        },
+        {
+          "label": "その内部で何らかの処理がなされる",
+          "line": 60
+        },
+        {
+          "label": "・データフロー",
+          "line": 63
+        },
+        {
+          "label": "フローが「順序」や「作用の方向」などではなく、「何かが流れる方向」を表すことに注意してください。",
+          "line": 64
+        },
+        {
+          "label": "―「スライド順序」と「スライドショー」について",
+          "line": 66
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "AddList.HTML",
+        "Index.html",
+        "Role.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/Subsystem.HTML",
+      "sha256": "ac66d8f47dcd6b5bd206be0e849fdfeb426444663e034737f8a0958a55bf4224",
+      "bytes": 4377,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "アプリケーション（サブシステム）",
+          "line": 17
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 39
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "AddList.HTML",
+        "Function.HTML",
+        "Index.html",
+        "Table.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/System.HTML",
+      "sha256": "b652a8bffa5dcac9a5e4c3ab64587c5ee659a38755e3ca28fe4c42b421412bb8",
+      "bytes": 5845,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "システム",
+          "line": 15
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 19
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 22
+        },
+        {
+          "label": "―「システムの説明」、「バージョン」",
+          "line": 24
+        },
+        {
+          "label": "―「参照元ファイル」",
+          "line": 29
+        },
+        {
+          "label": "―「外部資料Path様式」",
+          "line": 33
+        },
+        {
+          "label": "―「部門一覧」",
+          "line": 36
+        },
+        {
+          "label": "―「業務タイプ一覧」",
+          "line": 39
+        },
+        {
+          "label": "―「テーブルタイプ一覧」",
+          "line": 42
+        },
+        {
+          "label": "―「データタイプ一覧」",
+          "line": 45
+        },
+        {
+          "label": "―「機能タイプ一覧」",
+          "line": 48
+        },
+        {
+          "label": "―「用語とルール」",
+          "line": 51
+        },
+        {
+          "label": "―「保守履歴」",
+          "line": 54
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html"
+      ]
+    },
+    {
+      "path": "modeler/help/Table.HTML",
+      "sha256": "14fdb7aaf9df45d2978a5827a1e5beb07f5ba28ebd015f83888f0d222619f648",
+      "bytes": 8493,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "ＤＢ構成",
+          "line": 17
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21
+        },
+        {
+          "label": "■コンテンツペインでの操作（概要）",
+          "line": 39
+        },
+        {
+          "label": "当該サブシステムにおけるCRUD状況",
+          "line": 49
+        },
+        {
+          "label": "当該サブシステム以外でのCRUD状況",
+          "line": 49
+        },
+        {
+          "label": "「 ＤＢ構成」のコンテンツペインでの操作",
+          "line": 53
+        },
+        {
+          "label": "―「内部テーブル一覧」の使い方",
+          "line": 57
+        },
+        {
+          "label": "―「外部テーブル一覧」の使い方",
+          "line": 60
+        },
+        {
+          "label": "―「データモデル」の使い方",
+          "line": 63
+        },
+        {
+          "label": "インスタンスの編集",
+          "line": 64
+        },
+        {
+          "label": "テーブル関連",
+          "line": 66
+        },
+        {
+          "label": "キー項目（ＰＫかＳＫ）",
+          "line": 66
+        },
+        {
+          "label": "「 テーブル定義」のコンテンツペインでの操作",
+          "line": 70
+        },
+        {
+          "label": "―「名称」、「ＩＤ」、「エイリアス」、「（テーブル）タイプ」、「説明」の使い方",
+          "line": 72
+        },
+        {
+          "label": "―「一次識別子」の使い方",
+          "line": 75
+        },
+        {
+          "label": "―「参照先ファイル」の使い方",
+          "line": 78
+        },
+        {
+          "label": "―「CREATE文」、「内部利用機能一覧」、「外部利用機能一覧」、「参照元ファイル一覧」の使い方",
+          "line": 81
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "AddList.HTML",
+        "FunctionIO.HTML",
+        "Index.html",
+        "System.HTML",
+        "TableField.HTML",
+        "TableKey.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/TableField.HTML",
+      "sha256": "4a9ea5d72a44ba031fa7c8218a8b86a4be4825198dbd934470ca79ca4374d6e7",
+      "bytes": 4812,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "フィールド構成",
+          "line": 17
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 33
+        },
+        {
+          "label": "一覧上で行を上下にドラッグすることで並び順を変更できます。",
+          "line": 36
+        },
+        {
+          "label": "―「フィールド名」、「ＩＤ（alias）」、「タイプ」等の使い方",
+          "line": 41
+        },
+        {
+          "label": "―「内部利用機能一覧」の使い方",
+          "line": 53
+        },
+        {
+          "label": "―「外部利用機能一覧」の使い方",
+          "line": 56
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "AddList.HTML",
+        "Index.html",
+        "System.HTML"
+      ]
+    },
+    {
+      "path": "modeler/help/TableKey.HTML",
+      "sha256": "74e738a502292cacc6298c484d5b754945d5211f8928d68158d81ea3b68af6b3",
+      "bytes": 8529,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "ＫＥＹ構成",
+          "line": 17
+        },
+        {
+          "label": "■メインツリービュー上での操作",
+          "line": 21
+        },
+        {
+          "label": "■コンテンツペイン上での操作",
+          "line": 32
+        },
+        {
+          "label": "―「KEYタイプ」、「一覧順」の使い方",
+          "line": 38
+        },
+        {
+          "label": "―「フィールド構成」の使い方",
+          "line": 50
+        },
+        {
+          "label": "―「テーブル関連一覧」の使い方",
+          "line": 54
+        },
+        {
+          "label": "・PK/SKにPK/SKをドラッグ＆ドロップした場合",
+          "line": 62
+        },
+        {
+          "label": "・PK/SKにFKをドラッグ＆ドロップした場合（または、FKにPK/SKをドラッグ＆ドロップした場合）",
+          "line": 76
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html",
+        "TutorialIndex.html"
+      ]
+    },
+    {
+      "path": "modeler/help/TutorialIndex.html",
+      "sha256": "563745574c276a0d0e2e7421ab81c4893c57f4fdd45941fadcf994c47c9c8950",
+      "bytes": 1903,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "X-TEA Modeler チュートリアル",
+          "line": 14
+        },
+        {
+          "label": "プロジェクトを新規追加してから始めてください。",
+          "line": 18
+        },
+        {
+          "label": "なお、コンテンツファイル(拡張子は\".xead\")のファイル名には日本語は使えません。",
+          "line": 18
+        },
+        {
+          "label": "１．「業務定義」と「業務フロー」を登録する",
+          "line": 20
+        },
+        {
+          "label": "２．「テーブル定義」と「データモデル」を登録する",
+          "line": 22
+        },
+        {
+          "label": "３．「機能定義」と「機能階層ビュー」を登録する",
+          "line": 24
+        },
+        {
+          "label": "４．「業務定義」の「プロトコル」を編集する",
+          "line": 26
+        },
+        {
+          "label": "５．定義要素間のクロスレファレンスを確認する",
+          "line": 28
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "TutorialSection1.HTML",
+        "TutorialSection2.html",
+        "TutorialSection3.html",
+        "TutorialSection4.html",
+        "TutorialSection5.html"
+      ]
+    },
+    {
+      "path": "modeler/help/TutorialSection1.html",
+      "sha256": "9c5fba70e6fd36bc476d82573d1d6f7df95363a279f9c22dab1ab4ed7d612d49",
+      "bytes": 5618,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "１．「業務定義」と「業務フロー」を登録する",
+          "line": 15
+        },
+        {
+          "label": "１．「システム名」を入力する",
+          "line": 23
+        },
+        {
+          "label": "２．「部門」を定義する",
+          "line": 27
+        },
+        {
+          "label": "３．「職種」を定義する",
+          "line": 33
+        },
+        {
+          "label": "４．「担当業務」を定義する",
+          "line": 37
+        },
+        {
+          "label": "５．「業務フロー」を定義する",
+          "line": 41
+        },
+        {
+          "label": "６．「業務フロー」の内容を編集する（１）",
+          "line": 45
+        },
+        {
+          "label": "７．「業務フロー」の内容を編集する（２）",
+          "line": 51
+        },
+        {
+          "label": "８．「業務フロー」の内容を編集する（３）",
+          "line": 55
+        },
+        {
+          "label": "９．「業務フロー」の内容を編集する（４）",
+          "line": 59
+        },
+        {
+          "label": "１０．「業務フロー」の内容を編集する（５）",
+          "line": 65
+        },
+        {
+          "label": "１１．「スライドショー」を設定／実行する",
+          "line": 69
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "TutorialIndex.html",
+        "TutorialSection2.html"
+      ]
+    },
+    {
+      "path": "modeler/help/TutorialSection2.html",
+      "sha256": "e0297f26974de1229a6c9219f90ea9acf5f747294121c39db9336242a90e346d",
+      "bytes": 12201,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "２．「テーブル定義」と「データモデル」を登録する",
+          "line": 15
+        },
+        {
+          "label": "１．「テーブルタイプ定義」を追加する",
+          "line": 24
+        },
+        {
+          "label": "２．「データタイプ定義」を追加する",
+          "line": 28
+        },
+        {
+          "label": "３．「サブシステム」を定義する",
+          "line": 33
+        },
+        {
+          "label": "４．「顧客テーブル」を定義する",
+          "line": 37
+        },
+        {
+          "label": "５．「顧客テーブル」にフィールド定義を組み込む",
+          "line": 43
+        },
+        {
+          "label": "追加後に、各フィールドの「タイプ（データタイプ）」にそれぞれ「コード」、「テキスト」、「金額」をセットしてください。",
+          "line": 44
+        },
+        {
+          "label": "６．「顧客テーブル」のフィールド一覧をExcelで確認する",
+          "line": 49
+        },
+        {
+          "label": "７．「顧客テーブル」にキー定義を組み込む",
+          "line": 53
+        },
+        {
+          "label": "８．「受注見出しテーブル」を定義する",
+          "line": 62
+        },
+        {
+          "label": "９．「受注見出しテーブル」にフィールド定義を組み込む",
+          "line": 66
+        },
+        {
+          "label": "追加後に、フィールドの「タイプ（データタイプ）」にそれぞれ「識別番号」、「コード」、「日付」をセットしてください。",
+          "line": 67
+        },
+        {
+          "label": "１０．「受注見出しテーブル」にキー定義を組み込む",
+          "line": 70
+        },
+        {
+          "label": "１１．「受注見出しテーブル」と「顧客テーブル」との関連定義を組み込む",
+          "line": 74
+        },
+        {
+          "label": "１２．「受注明細テーブル」を定義する",
+          "line": 82
+        },
+        {
+          "label": "１３．「受注明細テーブル」にフィールド定義を組み込む",
+          "line": 86
+        },
+        {
+          "label": "追加後に、フィールドの「タイプ（データタイプ）」にそれぞれ「識別番号」、「行番号」、「コード」、「数量」、「日付」をセットしてください。",
+          "line": 87
+        },
+        {
+          "label": "１４．「受注明細テーブル」にキー定義を組み込む",
+          "line": 90
+        },
+        {
+          "label": "１５．「受注明細テーブル」と「受注見出しテーブル」との関連定義を組み込む",
+          "line": 94
+        },
+        {
+          "label": "１６．「商品テーブル」を定義する",
+          "line": 102
+        },
+        {
+          "label": "１７．「商品テーブル」にフィールド定義を組み込む",
+          "line": 106
+        },
+        {
+          "label": "追加後に、フィールドの「タイプ（データタイプ）」にそれぞれ「コード」、「テキスト」、「金額」、「金額」、「テキスト」をセットしてください。",
+          "line": 107
+        },
+        {
+          "label": "１８．「商品テーブル」にキー定義を組み込む",
+          "line": 110
+        },
+        {
+          "label": "１９．「商品テーブル」と「受注明細テーブル」との関連定義を組み込む",
+          "line": 114
+        },
+        {
+          "label": "２０．「データモデル」を表示・編集する",
+          "line": 120
+        },
+        {
+          "label": "多重度が１のテーブル（親や参照先）を左側",
+          "line": 123
+        },
+        {
+          "label": "多重度が複数のテーブル（子や参照元）を右側",
+          "line": 123
+        },
+        {
+          "label": "２１．インスタンスの時系列変化をスライドショーで眺める",
+          "line": 128
+        },
+        {
+          "label": "チュートリアルのトップへ戻る ３．「機能定義」と「機能階層ビュー」を登録する",
+          "line": 135
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "TutorialIndex.html",
+        "TutorialSection3.html"
+      ]
+    },
+    {
+      "path": "modeler/help/TutorialSection3.html",
+      "sha256": "c684c282f3c358a5330853d87c01b27338e3e5029d7ad0b7ec233d72e3ea5f8b",
+      "bytes": 10269,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "３．「機能定義」と「機能階層ビュー」を登録する",
+          "line": 15
+        },
+        {
+          "label": "１．「機能タイプ定義」を追加する",
+          "line": 24
+        },
+        {
+          "label": "２．「受注一覧機能」を定義する",
+          "line": 28
+        },
+        {
+          "label": "３．「受注一覧機能」にテーブル入出力定義を組み込む",
+          "line": 34
+        },
+        {
+          "label": "４．「受注一覧機能」にパネル入出力定義を組み込む",
+          "line": 40
+        },
+        {
+          "label": "「入出力構成」",
+          "line": 66
+        },
+        {
+          "label": "５．「受注保守機能」を定義する",
+          "line": 68
+        },
+        {
+          "label": "６．「受注保守機能」にテーブル入出力定義を組み込む",
+          "line": 73
+        },
+        {
+          "label": "７．「受注保守機能」にパネル入出力定義を組み込む",
+          "line": 79
+        },
+        {
+          "label": "８．「出荷指示機能」を定義する",
+          "line": 104
+        },
+        {
+          "label": "９．「出荷指示機能」にテーブル入出力定義を組み込む",
+          "line": 108
+        },
+        {
+          "label": "１０．「出荷指示機能」にパネル入出力定義を組み込む",
+          "line": 112
+        },
+        {
+          "label": "１１．機能間の「呼び出し関係」を組み込む",
+          "line": 138
+        },
+        {
+          "label": "１２．「機能階層ビュー」を確認する",
+          "line": 144
+        },
+        {
+          "label": "チュートリアルのトップへ戻る",
+          "line": 151
+        },
+        {
+          "label": "４．「業務定義」の「プロトコル」を編集する",
+          "line": 151
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "FunctionIO.HTML",
+        "TutorialIndex.html",
+        "TutorialSection4.html"
+      ]
+    },
+    {
+      "path": "modeler/help/TutorialSection4.html",
+      "sha256": "2f064967a111cfe8501c62ca3e8ff515c413576828d8bcadcae9cdbd5a8748e0",
+      "bytes": 3922,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "４．「業務定義」の「プロトコル」を編集する",
+          "line": 15
+        },
+        {
+          "label": "１．「受注受付業務」のプロトコルにアクションを追加する",
+          "line": 21
+        },
+        {
+          "label": "２．「受注受付業務」のアクションに入出力定義を組み込む",
+          "line": 27
+        },
+        {
+          "label": "３．「出荷指示業務」のプロトコルにアクションを追加する",
+          "line": 33
+        },
+        {
+          "label": "４．「出荷指示業務」のアクションに入出力定義を組み込む",
+          "line": 37
+        },
+        {
+          "label": "チュートリアルのトップへ戻る",
+          "line": 44
+        },
+        {
+          "label": "５．定義要素間のクロスレファレンスを確認する",
+          "line": 44
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "TutorialIndex.html",
+        "TutorialSection1.html",
+        "TutorialSection5.html"
+      ]
+    },
+    {
+      "path": "modeler/help/TutorialSection5.html",
+      "sha256": "bf26dc9c2ecb9797581db721c9ed0152fbb8c2f1aee61ef6ba337cecafe9cf43",
+      "bytes": 4029,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "５．定義要素間のクロスレファレンスを確認する",
+          "line": 15
+        },
+        {
+          "label": "１．特定のデータタイプが指定されているフィールドの一覧を確認する",
+          "line": 21
+        },
+        {
+          "label": "２．特定のテーブルを利用している機能の一覧を確認する",
+          "line": 27
+        },
+        {
+          "label": "３．特定のフィールドを利用している機能の一覧を確認する",
+          "line": 33
+        },
+        {
+          "label": "４．特定の機能を利用している機能の一覧を確認する",
+          "line": 39
+        },
+        {
+          "label": "５．特定の機能を利用している業務の一覧を確認する",
+          "line": 45
+        },
+        {
+          "label": "６．定義要素間のマトリックスとして対応を確認する",
+          "line": 49
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "TutorialIndex.html",
+        "http://homepage2.nifty.com/dbc/methodology.html"
+      ]
+    },
+    {
+      "path": "driver/help/EditCodes.HTML",
+      "sha256": "dbe591246e70e1ab54932adbb5bc8f5fd33dfa2036375deaad5e06f938a8cad6",
+      "bytes": 3004,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "日付・数字の様式とバーコードタイプ",
+          "line": 16
+        },
+        {
+          "label": "日付の表示・印刷様式",
+          "line": 19
+        },
+        {
+          "label": "数値の印刷様式（パネル上の表示様式はロケールに従う）",
+          "line": 40
+        },
+        {
+          "label": "バーコードタイプ",
+          "line": 58
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html",
+        "http://www.sensor.co.jp/barcode/jiten/barcode02.html"
+      ]
+    },
+    {
+      "path": "driver/help/Function000.HTML",
+      "sha256": "06430109427d0d28ec0201bd4977f06a93e6727aa077a37098a5ad809f3c633f",
+      "bytes": 18351,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「Scriptランチャー(XF000)」の機能タイプ",
+          "line": 16
+        },
+        {
+          "label": "Driverでの実行例 - コンソール付き",
+          "line": 20
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 23
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 26
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 27
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 29
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 30
+        },
+        {
+          "label": "・機能名",
+          "line": 31
+        },
+        {
+          "label": "・コンソール",
+          "line": 32
+        },
+        {
+          "label": "・時刻初期値",
+          "line": 33
+        },
+        {
+          "label": "・メッセージ",
+          "line": 37
+        },
+        {
+          "label": "＜ スクリプト＞",
+          "line": 39
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 61
+        },
+        {
+          "label": "対話型処理のコーディング例",
+          "line": 64
+        },
+        {
+          "label": "DB更新処理のコーディング例とコミット操作について",
+          "line": 85
+        },
+        {
+          "label": "Webサービスのコーディング例",
+          "line": 164
+        },
+        {
+          "label": "その他のコーディング上のヒント",
+          "line": 216
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 221
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "FunctionList.HTML",
+        "Instance.HTML",
+        "Session.HTML",
+        "Table.HTML#スクリプト",
+        "WebService.HTML",
+        "index.html"
+      ]
+    },
+    {
+      "path": "driver/help/Function100.HTML",
+      "sha256": "1953b5f8ee5d6e6ed770522e167d18bee8ca0b64c54a41940f0d164a4ac781ae",
+      "bytes": 19156,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「明細一括表示(XF100)」の機能タイプ",
+          "line": 17
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 25
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 28
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 31
+        },
+        {
+          "label": "基本属性＞",
+          "line": 33
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 34
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 35
+        },
+        {
+          "label": "・機能名",
+          "line": 36
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 37
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 38
+        },
+        {
+          "label": "・固定Where",
+          "line": 39
+        },
+        {
+          "label": "・明細選択時",
+          "line": 40
+        },
+        {
+          "label": "・交換値",
+          "line": 41
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 42
+        },
+        {
+          "label": "・初期検索件数",
+          "line": 43
+        },
+        {
+          "label": "・起動時に一覧表示する",
+          "line": 44
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 45
+        },
+        {
+          "label": "・１行だけなら明細処理実行",
+          "line": 46
+        },
+        {
+          "label": "＜ 明細フィールド＞",
+          "line": 52
+        },
+        {
+          "label": "・テーブル",
+          "line": 55
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 56
+        },
+        {
+          "label": "・フィールド",
+          "line": 57
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 58
+        },
+        {
+          "label": "・配置オプション",
+          "line": 59
+        },
+        {
+          "label": "・表示幅",
+          "line": 60
+        },
+        {
+          "label": "・行数",
+          "line": 61
+        },
+        {
+          "label": "・キャプション",
+          "line": 62
+        },
+        {
+          "label": "＜ 検索条件＞",
+          "line": 64
+        },
+        {
+          "label": "・間隔",
+          "line": 75
+        },
+        {
+          "label": "・入力オプション",
+          "line": 76
+        },
+        {
+          "label": "・検査オプション",
+          "line": 77
+        },
+        {
+          "label": "EQ",
+          "line": 78
+        },
+        {
+          "label": "SCAN",
+          "line": 79
+        },
+        {
+          "label": "GENERIC",
+          "line": 80
+        },
+        {
+          "label": "LE",
+          "line": 81
+        },
+        {
+          "label": "LT",
+          "line": 82
+        },
+        {
+          "label": "GE",
+          "line": 83
+        },
+        {
+          "label": "GT",
+          "line": 84
+        },
+        {
+          "label": "REFLECT",
+          "line": 85
+        },
+        {
+          "label": "・初期値",
+          "line": 87
+        },
+        {
+          "label": "VALUE:value",
+          "line": 88
+        },
+        {
+          "label": "USER_ATTRIBUTE:type",
+          "line": 89
+        },
+        {
+          "label": "SESSION_ATTRIBUTE:id",
+          "line": 90
+        },
+        {
+          "label": "・プロンプト",
+          "line": 91
+        },
+        {
+          "label": "AND",
+          "line": 100
+        },
+        {
+          "label": "OR",
+          "line": 103
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 118
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 121
+        },
+        {
+          "label": "・機能キー№",
+          "line": 122
+        },
+        {
+          "label": "・アクション",
+          "line": 123
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 127
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 131
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "FunctionList.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Function110.HTML",
+      "sha256": "8fd840919b38439db2cd0afee7d9ea1e67a6e42aed067ca6c01c27b6f5af06ad",
+      "bytes": 29254,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「明細一括更新(XF110)」の機能タイプ",
+          "line": 16
+        },
+        {
+          "label": "Driverでの実行例 - 売上明細を一次テーブル、請求見出しをバッチテーブルとした例",
+          "line": 24
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 27
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 30
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 32
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 33
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 34
+        },
+        {
+          "label": "・機能名",
+          "line": 35
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 36
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 37
+        },
+        {
+          "label": "・固定Where",
+          "line": 38
+        },
+        {
+          "label": "・起動時に一覧表示する",
+          "line": 39
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 40
+        },
+        {
+          "label": "・初期検索件数",
+          "line": 41
+        },
+        {
+          "label": "・更新前メッセージ",
+          "line": 42
+        },
+        {
+          "label": "＜ 明細フィールド＞",
+          "line": 48
+        },
+        {
+          "label": "・テーブル",
+          "line": 51
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 52
+        },
+        {
+          "label": "・フィールド",
+          "line": 53
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 54
+        },
+        {
+          "label": "・配置オプション",
+          "line": 55
+        },
+        {
+          "label": "・表示幅",
+          "line": 56
+        },
+        {
+          "label": "・行数",
+          "line": 57
+        },
+        {
+          "label": "・キャプション",
+          "line": 58
+        },
+        {
+          "label": "・プロンプタ",
+          "line": 59
+        },
+        {
+          "label": "＜ 検索条件＞",
+          "line": 61
+        },
+        {
+          "label": "・間隔",
+          "line": 72
+        },
+        {
+          "label": "・入力オプション",
+          "line": 73
+        },
+        {
+          "label": "・検査オプション",
+          "line": 74
+        },
+        {
+          "label": "ＥＱ",
+          "line": 75
+        },
+        {
+          "label": "ＳＣＡＮ",
+          "line": 76
+        },
+        {
+          "label": "ＧＥＮＥＲＩＣ",
+          "line": 77
+        },
+        {
+          "label": "ＬＥ",
+          "line": 78
+        },
+        {
+          "label": "ＬＴ",
+          "line": 79
+        },
+        {
+          "label": "ＧＥ",
+          "line": 80
+        },
+        {
+          "label": "ＧＴ",
+          "line": 81
+        },
+        {
+          "label": "ＲＥＦＬＥＣＴ",
+          "line": 82
+        },
+        {
+          "label": "・初期値",
+          "line": 84
+        },
+        {
+          "label": "VALUE:value",
+          "line": 85
+        },
+        {
+          "label": "USER_ATTRIBUTE:type",
+          "line": 86
+        },
+        {
+          "label": "SESSION_ATTRIBUTE:id",
+          "line": 87
+        },
+        {
+          "label": "・プロンプト",
+          "line": 88
+        },
+        {
+          "label": "AND",
+          "line": 97
+        },
+        {
+          "label": "OR",
+          "line": 100
+        },
+        {
+          "label": "＜ バッチテーブル＞",
+          "line": 115
+        },
+        {
+          "label": "・バッチテーブル",
+          "line": 118
+        },
+        {
+          "label": "・バッチ機能ＩＤ",
+          "line": 119
+        },
+        {
+          "label": "・実行確認Check",
+          "line": 120
+        },
+        {
+          "label": "・バッチフィールド一覧",
+          "line": 121
+        },
+        {
+          "label": "―テーブル",
+          "line": 122
+        },
+        {
+          "label": "―タイプ（テーブルタイプ）",
+          "line": 123
+        },
+        {
+          "label": "―フィールド",
+          "line": 124
+        },
+        {
+          "label": "―タイプ（フィールドタイプ）",
+          "line": 125
+        },
+        {
+          "label": "―配置オプション",
+          "line": 126
+        },
+        {
+          "label": "―表示幅",
+          "line": 127
+        },
+        {
+          "label": "―行数",
+          "line": 128
+        },
+        {
+          "label": "―間隔",
+          "line": 129
+        },
+        {
+          "label": "―キャプション",
+          "line": 130
+        },
+        {
+          "label": "・コメント",
+          "line": 132
+        },
+        {
+          "label": "【メモ】バッチテーブルの指定例",
+          "line": 136
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 139
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 142
+        },
+        {
+          "label": "・機能キー№",
+          "line": 143
+        },
+        {
+          "label": "・アクション",
+          "line": 144
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 147
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 151
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "FunctionList.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Function200.HTML",
+      "sha256": "977d2caf8a3f990637babfae71d8e81237cd568a9239c7792d77eeff28b4fc2b",
+      "bytes": 19036,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「単票表示保守(XF200)」の機能タイプ",
+          "line": 16
+        },
+        {
+          "label": "照会モード",
+          "line": 20
+        },
+        {
+          "label": "編集モード",
+          "line": 20
+        },
+        {
+          "label": "複写モード",
+          "line": 20
+        },
+        {
+          "label": "追加モード",
+          "line": 20
+        },
+        {
+          "label": "モードパラメータ(INSTANCE_MODE)",
+          "line": 24
+        },
+        {
+          "label": "削除キーやモード移行キーを含まない照会モード",
+          "line": 24
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 26
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 29
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 32
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 34
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 35
+        },
+        {
+          "label": "・機能ID",
+          "line": 36
+        },
+        {
+          "label": "・機能名",
+          "line": 37
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 38
+        },
+        {
+          "label": "・固定Where",
+          "line": 39
+        },
+        {
+          "label": "・追加処理後",
+          "line": 40
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 41
+        },
+        {
+          "label": "・更新専用",
+          "line": 42
+        },
+        {
+          "label": "・継続追加",
+          "line": 43
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 44
+        },
+        {
+          "label": "・データ名",
+          "line": 45
+        },
+        {
+          "label": "＜ フィールド＞",
+          "line": 51
+        },
+        {
+          "label": "・テーブル",
+          "line": 54
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 55
+        },
+        {
+          "label": "・フィールド",
+          "line": 56
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 57
+        },
+        {
+          "label": "・配置オプション",
+          "line": 58
+        },
+        {
+          "label": "・表示幅",
+          "line": 59
+        },
+        {
+          "label": "・行数",
+          "line": 60
+        },
+        {
+          "label": "・間隔",
+          "line": 61
+        },
+        {
+          "label": "・キャプション",
+          "line": 62
+        },
+        {
+          "label": "・プロンプタ",
+          "line": 63
+        },
+        {
+          "label": "・コメント",
+          "line": 64
+        },
+        {
+          "label": "＜ タブ別フィールド＞",
+          "line": 71
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 75
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 78
+        },
+        {
+          "label": "・機能キー№",
+          "line": 79
+        },
+        {
+          "label": "・アクション",
+          "line": 81
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 85
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 89
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "FunctionList.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Function290.HTML",
+      "sha256": "855df18944a6c20ce39838d33660ec8ca944164e4ecb8770c1620b10ae4bae7f",
+      "bytes": 8858,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「単票印刷(XF290)」の機能タイプ",
+          "line": 19
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 28
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 31
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 34
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 35
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 37
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 38
+        },
+        {
+          "label": "・機能名",
+          "line": 39
+        },
+        {
+          "label": "・一次テーブル",
+          "line": 40
+        },
+        {
+          "label": "・用紙サイズ",
+          "line": 41
+        },
+        {
+          "label": "・用紙方向",
+          "line": 43
+        },
+        {
+          "label": "・左右上下マージン",
+          "line": 44
+        },
+        {
+          "label": "・ページ番号出力",
+          "line": 45
+        },
+        {
+          "label": "＜ フィールド＞",
+          "line": 47
+        },
+        {
+          "label": "・ブロック",
+          "line": 50
+        },
+        {
+          "label": "・アラインメント",
+          "line": 51
+        },
+        {
+          "label": "・左右マージン",
+          "line": 52
+        },
+        {
+          "label": "・後スペース",
+          "line": 53
+        },
+        {
+          "label": "・フレーズ式",
+          "line": 54
+        },
+        {
+          "label": "【利用可能なKeyword一覧】",
+          "line": 58
+        },
+        {
+          "label": "&Text(text)",
+          "line": 59
+        },
+        {
+          "label": "&DataSource(name;format)",
+          "line": 60
+        },
+        {
+          "label": "&DataSourceImage(name;x;y;w;h)",
+          "line": 62
+        },
+        {
+          "label": "&Line(x1;y1;x2;y2)",
+          "line": 66
+        },
+        {
+          "label": "&Rect(x1;y1;x2;y2)",
+          "line": 67
+        },
+        {
+          "label": "&SystemVariant(id)",
+          "line": 68
+        },
+        {
+          "label": "&Date(format)",
+          "line": 69
+        },
+        {
+          "label": "&DateTime(format)",
+          "line": 70
+        },
+        {
+          "label": "&Image(name;x;y;w;h)",
+          "line": 71
+        },
+        {
+          "label": "&Barcode(name, type)",
+          "line": 75
+        },
+        {
+          "label": "・フォント",
+          "line": 79
+        },
+        {
+          "label": "・サイズ",
+          "line": 80
+        },
+        {
+          "label": "・スタイル",
+          "line": 81
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 83
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 87
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "EditCodes.HTML",
+        "FunctionList.HTML",
+        "System.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Function300.HTML",
+      "sha256": "db88db3207faa2148066052acdd9de5f17a5e691eadc76a2db1ae33b67021a94",
+      "bytes": 25096,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「見出し明細表示(XF300)」の機能タイプ",
+          "line": 16
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 22
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 25
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 28
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 30
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 31
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 32
+        },
+        {
+          "label": "・機能名",
+          "line": 33
+        },
+        {
+          "label": "・見出しテーブル",
+          "line": 34
+        },
+        {
+          "label": "・固定Where",
+          "line": 35
+        },
+        {
+          "label": "・見出し処理機能ＩＤ",
+          "line": 36
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 37
+        },
+        {
+          "label": "＜ 見出しフィールド＞",
+          "line": 43
+        },
+        {
+          "label": "・テーブル",
+          "line": 46
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 47
+        },
+        {
+          "label": "・フィールド",
+          "line": 48
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 49
+        },
+        {
+          "label": "・配置オプション",
+          "line": 50
+        },
+        {
+          "label": "・表示幅",
+          "line": 51
+        },
+        {
+          "label": "・行数",
+          "line": 52
+        },
+        {
+          "label": "・間隔",
+          "line": 53
+        },
+        {
+          "label": "・キャプション",
+          "line": 54
+        },
+        {
+          "label": "・コメント",
+          "line": 55
+        },
+        {
+          "label": "＜ 明細タブ＞",
+          "line": 58
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 64
+        },
+        {
+          "label": "・明細テーブル",
+          "line": 65
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 66
+        },
+        {
+          "label": "・明細選択時",
+          "line": 68
+        },
+        {
+          "label": "・交換値",
+          "line": 69
+        },
+        {
+          "label": "・起動時に一覧表示する",
+          "line": 70
+        },
+        {
+          "label": "＜ 明細タブ／ 明細フィールド＞",
+          "line": 72
+        },
+        {
+          "label": "＜ 明細タブ／ 検索条件＞",
+          "line": 84
+        },
+        {
+          "label": "・入力オプション",
+          "line": 94
+        },
+        {
+          "label": "・検査オプション",
+          "line": 95
+        },
+        {
+          "label": "ＥＱ",
+          "line": 96
+        },
+        {
+          "label": "ＳＣＡＮ",
+          "line": 97
+        },
+        {
+          "label": "ＧＥＮＥＲＩＣ",
+          "line": 98
+        },
+        {
+          "label": "ＬＥ",
+          "line": 99
+        },
+        {
+          "label": "ＬＴ",
+          "line": 100
+        },
+        {
+          "label": "ＧＥ",
+          "line": 101
+        },
+        {
+          "label": "ＧＴ",
+          "line": 102
+        },
+        {
+          "label": "ＲＥＦＬＥＣＴ",
+          "line": 103
+        },
+        {
+          "label": "・初期値",
+          "line": 105
+        },
+        {
+          "label": "VALUE:value",
+          "line": 106
+        },
+        {
+          "label": "USER_ATTRIBUTE:type",
+          "line": 107
+        },
+        {
+          "label": "SESSION_ATTRIBUTE:id",
+          "line": 108
+        },
+        {
+          "label": "・プロンプト",
+          "line": 109
+        },
+        {
+          "label": "AND",
+          "line": 118
+        },
+        {
+          "label": "OR",
+          "line": 121
+        },
+        {
+          "label": "＜ 明細タブ／ 機能キー＞",
+          "line": 129
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 132
+        },
+        {
+          "label": "・機能キー№",
+          "line": 133
+        },
+        {
+          "label": "・アクション",
+          "line": 135
+        },
+        {
+          "label": "＜ 構成ツリー＞",
+          "line": 138
+        },
+        {
+          "label": "・構成テーブル",
+          "line": 141
+        },
+        {
+          "label": "・ルートテキスト",
+          "line": 142
+        },
+        {
+          "label": "・ノードテキスト",
+          "line": 143
+        },
+        {
+          "label": "・ノードアイコン",
+          "line": 144
+        },
+        {
+          "label": "・ツリービュー幅",
+          "line": 145
+        },
+        {
+          "label": "・ツリービューキャプション",
+          "line": 146
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 148
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 152
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html",
+        "Table.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Function310.HTML",
+      "sha256": "378e79c0b52f8b498e703e6ab3844cd1ea13845c47e9bb6dde086966518e086c",
+      "bytes": 20452,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「見出し明細保守(XF310)」の機能タイプ",
+          "line": 16
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 26
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 29
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 32
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 34
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 35
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 36
+        },
+        {
+          "label": "・機能名",
+          "line": 37
+        },
+        {
+          "label": "・見出しテーブル",
+          "line": 38
+        },
+        {
+          "label": "・固定Where",
+          "line": 39
+        },
+        {
+          "label": "・明細テーブル",
+          "line": 40
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 41
+        },
+        {
+          "label": "・パネルサイズ",
+          "line": 43
+        },
+        {
+          "label": "・明細行が0件ならば追加処理から開始",
+          "line": 44
+        },
+        {
+          "label": "・初期メッセージ",
+          "line": 45
+        },
+        {
+          "label": "＜ 見出しフィールド＞",
+          "line": 50
+        },
+        {
+          "label": "・テーブル",
+          "line": 53
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 54
+        },
+        {
+          "label": "・フィールド",
+          "line": 55
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 56
+        },
+        {
+          "label": "・配置オプション",
+          "line": 57
+        },
+        {
+          "label": "・表示幅",
+          "line": 58
+        },
+        {
+          "label": "・行数",
+          "line": 59
+        },
+        {
+          "label": "・間隔",
+          "line": 60
+        },
+        {
+          "label": "・キャプション",
+          "line": 61
+        },
+        {
+          "label": "・プロンプタ",
+          "line": 62
+        },
+        {
+          "label": "・コメント",
+          "line": 63
+        },
+        {
+          "label": "＜ 明細フィールド＞",
+          "line": 69
+        },
+        {
+          "label": "＜ 機能キー＞",
+          "line": 82
+        },
+        {
+          "label": "・ボタン位置",
+          "line": 85
+        },
+        {
+          "label": "・機能キー№",
+          "line": 86
+        },
+        {
+          "label": "・アクション",
+          "line": 88
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 90
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 95
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html",
+        "Table.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Function390.HTML",
+      "sha256": "9ce503ec4e2ac84336461f73df36bfbb66a71b4e81382ac0a7905fa1bd738828",
+      "bytes": 15454,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「見出し明細印刷(XF390)」の機能タイプ",
+          "line": 16
+        },
+        {
+          "label": "Driverでの実行例",
+          "line": 23
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 26
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 29
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 31
+        },
+        {
+          "label": "・機能タイプ",
+          "line": 32
+        },
+        {
+          "label": "・機能ＩＤ",
+          "line": 33
+        },
+        {
+          "label": "・機能名",
+          "line": 34
+        },
+        {
+          "label": "・見出しテーブル",
+          "line": 35
+        },
+        {
+          "label": "・用紙サイズ",
+          "line": 36
+        },
+        {
+          "label": "・用紙方向",
+          "line": 37
+        },
+        {
+          "label": "・左右上下マージン",
+          "line": 38
+        },
+        {
+          "label": "・ページ番号出力",
+          "line": 39
+        },
+        {
+          "label": "＜ 見出しフィールド＞",
+          "line": 41
+        },
+        {
+          "label": "・ブロック",
+          "line": 44
+        },
+        {
+          "label": "・アラインメント",
+          "line": 45
+        },
+        {
+          "label": "・左右マージン",
+          "line": 46
+        },
+        {
+          "label": "・後スペース",
+          "line": 47
+        },
+        {
+          "label": "・フレーズ式",
+          "line": 48
+        },
+        {
+          "label": "【利用可能なKeyword一覧】",
+          "line": 52
+        },
+        {
+          "label": "&Text(text)",
+          "line": 53
+        },
+        {
+          "label": "&DataSource(name;format)",
+          "line": 54
+        },
+        {
+          "label": "&DataSourceImage(name;x;y;w;h)",
+          "line": 56
+        },
+        {
+          "label": "&Line(x1;y1;x2;y2)",
+          "line": 60
+        },
+        {
+          "label": "&Rect(x1;y1;x2;y2)",
+          "line": 61
+        },
+        {
+          "label": "&SystemVariant(id)",
+          "line": 62
+        },
+        {
+          "label": "&Date(format)",
+          "line": 63
+        },
+        {
+          "label": "&DateTime(format)",
+          "line": 64
+        },
+        {
+          "label": "&Image(name;x;y;w;h)",
+          "line": 65
+        },
+        {
+          "label": "&Barcode(name, type)",
+          "line": 69
+        },
+        {
+          "label": "・フォント",
+          "line": 73
+        },
+        {
+          "label": "・サイズ",
+          "line": 74
+        },
+        {
+          "label": "・スタイル",
+          "line": 75
+        },
+        {
+          "label": "＜ 明細フィールド／表ブロック定義＞",
+          "line": 77
+        },
+        {
+          "label": "・キャプション",
+          "line": 80
+        },
+        {
+          "label": "・（キャプションの）サイズ",
+          "line": 81
+        },
+        {
+          "label": "・（キャプションの）スタイル",
+          "line": 82
+        },
+        {
+          "label": "・明細テーブル",
+          "line": 83
+        },
+        {
+          "label": "・明細一覧順",
+          "line": 84
+        },
+        {
+          "label": "・固定Where",
+          "line": 85
+        },
+        {
+          "label": "・行№幅比率",
+          "line": 89
+        },
+        {
+          "label": "＜ 明細フィールド／カラム定義＞",
+          "line": 95
+        },
+        {
+          "label": "・テーブル",
+          "line": 98
+        },
+        {
+          "label": "・タイプ（テーブルタイプ）",
+          "line": 99
+        },
+        {
+          "label": "・フィールド",
+          "line": 100
+        },
+        {
+          "label": "・タイプ（フィールドタイプ）",
+          "line": 101
+        },
+        {
+          "label": "・幅比率",
+          "line": 103
+        },
+        {
+          "label": "・編集コード",
+          "line": 105
+        },
+        {
+          "label": "・バーコードタイプ",
+          "line": 106
+        },
+        {
+          "label": "・合計出力",
+          "line": 107
+        },
+        {
+          "label": "＜ 使途機能＞",
+          "line": 109
+        },
+        {
+          "label": "アルゴリズム・パターン",
+          "line": 112
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "EditCodes.HTML",
+        "FunctionList.HTML",
+        "System.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/FunctionList.HTML",
+      "sha256": "3a567ec6cd1f0cdaab032de9f26f54e4a0d9e62326f58b6794866392cd7bdd2d",
+      "bytes": 4324,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「機能一覧」のノード群",
+          "line": 14
+        },
+        {
+          "label": "機能一覧",
+          "line": 18
+        },
+        {
+          "label": "Scriptランチャー(XF000)",
+          "line": 25
+        },
+        {
+          "label": "明細一括表示(XF100)",
+          "line": 28
+        },
+        {
+          "label": "明細一括更新(XF110)",
+          "line": 31
+        },
+        {
+          "label": "単票表示保守(XF200)",
+          "line": 34
+        },
+        {
+          "label": "単票印刷(XF290)",
+          "line": 37
+        },
+        {
+          "label": "見出し明細表示(XF300)",
+          "line": 40
+        },
+        {
+          "label": "見出し明細保守(XF310)",
+          "line": 43
+        },
+        {
+          "label": "見出し明細印刷(XF390)",
+          "line": 46
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Function000.HTML",
+        "Function100.HTML",
+        "Function110.HTML",
+        "Function200.HTML",
+        "Function290.HTML",
+        "Function300.HTML",
+        "Function310.HTML",
+        "Function390.HTML",
+        "Index.html",
+        "Subsystem.HTML",
+        "http://dbc.in.coocan.jp/methodology.html"
+      ]
+    },
+    {
+      "path": "driver/help/Index.html",
+      "sha256": "9d32c5f46682c84c9d4ea50cebd7e2d68bb42e247c285325357d4760f81ea5fc",
+      "bytes": 7111,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "X-TEA Editor/Driver HELP 概要と目次",
+          "line": 20
+        },
+        {
+          "label": "X-TEA Editor/Driver HELP 概要と目次 ツールの概要",
+          "line": 20
+        },
+        {
+          "label": "X-TEA",
+          "line": 23
+        },
+        {
+          "label": "Editor",
+          "line": 23
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 24
+        },
+        {
+          "label": "X-TEA Modeler",
+          "line": 24
+        },
+        {
+          "label": "ファイル様式",
+          "line": 26
+        },
+        {
+          "label": "複数ユーザでの利用",
+          "line": 29
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 30
+        },
+        {
+          "label": "各部の名称と目次",
+          "line": 32
+        },
+        {
+          "label": "１メインメニュー",
+          "line": 33
+        },
+        {
+          "label": "２メインツリービュー",
+          "line": 35
+        },
+        {
+          "label": "３「システム」のノード",
+          "line": 38
+        },
+        {
+          "label": "４「メニュー一覧」のノード群",
+          "line": 40
+        },
+        {
+          "label": "５「サブシステム一覧」のノード群",
+          "line": 42
+        },
+        {
+          "label": "「テーブル一覧」のノード群",
+          "line": 44
+        },
+        {
+          "label": "「機能一覧」のノード群",
+          "line": 45
+        },
+        {
+          "label": "６コンテンツペイン",
+          "line": 47
+        },
+        {
+          "label": "７ジャンプボタン",
+          "line": 50
+        },
+        {
+          "label": "プロパティファイルの使い方",
+          "line": 57
+        },
+        {
+          "label": "その他のページ",
+          "line": 71
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "EditCodes.HTML",
+        "FunctionList.HTML",
+        "Instance.HTML",
+        "MainMenu.HTML",
+        "Menu.HTML",
+        "Server.HTML",
+        "Session.HTML",
+        "Subsystem.HTML",
+        "System.HTML",
+        "Table.HTML",
+        "Tutorial.HTML",
+        "WebService.HTML",
+        "XeafFileFormat.pdf",
+        "http://dbc.in.coocan.jp/xead.html"
+      ]
+    },
+    {
+      "path": "driver/help/Instance.HTML",
+      "sha256": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08",
+      "bytes": 26557,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "スクリプト内での機能インスタンスの利用",
+          "line": 15
+        },
+        {
+          "label": "instance",
+          "line": 17
+        },
+        {
+          "label": "instance.callFunction(String id)",
+          "line": 19
+        },
+        {
+          "label": "内部機能",
+          "line": 20
+        },
+        {
+          "label": "外部機能",
+          "line": 20
+        },
+        {
+          "label": "instance.cancelWithMessage(String message)",
+          "line": 23
+        },
+        {
+          "label": "instance.commit()",
+          "line": 26
+        },
+        {
+          "label": "instance.setVariant(String id, Object value)",
+          "line": 29
+        },
+        {
+          "label": "instance.getVariant(String id)",
+          "line": 32
+        },
+        {
+          "label": "instance.createTableOperator(String sql)",
+          "line": 35
+        },
+        {
+          "label": "instance.createTableOperator(String operation, String tableID)",
+          "line": 38
+        },
+        {
+          "label": "TableOperator#setValueOf(String fieldID, Object value)",
+          "line": 42
+        },
+        {
+          "label": "TableOperator#addKeyValue(String fieldID, Object value)",
+          "line": 45
+        },
+        {
+          "label": "―TableOperator#addKeyValue(String prefix, String fieldID, Object value, String postfix)",
+          "line": 47
+        },
+        {
+          "label": "TableOperator#addWhere(String text)",
+          "line": 50
+        },
+        {
+          "label": "―TableOperator#setSelectFields(String text)",
+          "line": 52
+        },
+        {
+          "label": "TableOperator#setDistinctFields(String text)",
+          "line": 54
+        },
+        {
+          "label": "TableOperator#setOrderBy(String text)",
+          "line": 56
+        },
+        {
+          "label": "TableOperator#setSqlText(String text)",
+          "line": 58
+        },
+        {
+          "label": "TableOperator#getSqlText()",
+          "line": 60
+        },
+        {
+          "label": "TableOperator#next()",
+          "line": 62
+        },
+        {
+          "label": "―TableOperator#previous()",
+          "line": 64
+        },
+        {
+          "label": "―TableOperator#resetCursor()",
+          "line": 66
+        },
+        {
+          "label": "TableOperator#execute()",
+          "line": 68
+        },
+        {
+          "label": "TableOperator#getValueOf(String fieldID)",
+          "line": 70
+        },
+        {
+          "label": "―TableOperator#getRowCount()",
+          "line": 73
+        },
+        {
+          "label": "＜使用例１＞",
+          "line": 76
+        },
+        {
+          "label": "＜使用例２＞",
+          "line": 84
+        },
+        {
+          "label": "＜使用例３＞",
+          "line": 91
+        },
+        {
+          "label": "＜使用例４＞",
+          "line": 102
+        },
+        {
+          "label": "＜使用例５＞",
+          "line": 110
+        },
+        {
+          "label": "＜使用例６＞",
+          "line": 121
+        },
+        {
+          "label": "＜使用例７＞",
+          "line": 136
+        },
+        {
+          "label": "＜使用例８＞",
+          "line": 143
+        },
+        {
+          "label": "＜使用例９＞",
+          "line": 152
+        },
+        {
+          "label": "instance.createTableEvaluator(String tableID)",
+          "line": 158
+        },
+        {
+          "label": "TableEvaluator#setValueOf(String dataSourceID, Object value)",
+          "line": 161
+        },
+        {
+          "label": "TableEvaluator#addKeyValue(String fieldID, Object value)",
+          "line": 164
+        },
+        {
+          "label": "―TableEvaluator#addKeyValue(String prefix, String fieldID, Object value, String postfix)",
+          "line": 166
+        },
+        {
+          "label": "TableEvaluator#setOrderBy(String text)",
+          "line": 169
+        },
+        {
+          "label": "TableEvaluator#select()",
+          "line": 171
+        },
+        {
+          "label": "TableEvaluator#next()",
+          "line": 173
+        },
+        {
+          "label": "TableEvaluator#insert(boolean isCheckOnly)",
+          "line": 175
+        },
+        {
+          "label": "TableEvaluator#update(boolean isCheckOnly)",
+          "line": 177
+        },
+        {
+          "label": "TableEvaluator#delete(boolean isCheckOnly)",
+          "line": 179
+        },
+        {
+          "label": "TableEvaluator#getValueOf(String dataSourceID)",
+          "line": 181
+        },
+        {
+          "label": "TableEvaluator#getFieldOf(String dataSourceID)",
+          "line": 183
+        },
+        {
+          "label": "TableEvaluator#getFieldCount()",
+          "line": 187
+        },
+        {
+          "label": "TableEvaluator#getFieldAt(int index)",
+          "line": 189
+        },
+        {
+          "label": "TableEvaluator#clear()",
+          "line": 193
+        },
+        {
+          "label": "TableEvaluator#getTableName()",
+          "line": 195
+        },
+        {
+          "label": "instance.executeScript(String text)",
+          "line": 304
+        },
+        {
+          "label": "instance.functionID",
+          "line": 307
+        },
+        {
+          "label": "instance.getFieldObjectByID(String tableID, String fieldID)",
+          "line": 310
+        },
+        {
+          "label": "instance.parmMap",
+          "line": 313
+        },
+        {
+          "label": "―フィールドID",
+          "line": 317
+        },
+        {
+          "label": "データソース名",
+          "line": 319
+        },
+        {
+          "label": "'INITIAL_MESSAGE'",
+          "line": 321
+        },
+        {
+          "label": "'INSTANCE_MODE'",
+          "line": 323
+        },
+        {
+          "label": "instance.returnMap",
+          "line": 326
+        },
+        {
+          "label": "フィールドID",
+          "line": 330
+        },
+        {
+          "label": "'RETURN_CODE'",
+          "line": 334
+        },
+        {
+          "label": "'RETURN_MESSAGE'",
+          "line": 344
+        },
+        {
+          "label": "'FILE_NAME'",
+          "line": 346
+        },
+        {
+          "label": "instance.rollback()",
+          "line": 359
+        },
+        {
+          "label": ".setProcessLog(String process)",
+          "line": 362
+        },
+        {
+          "label": ".setStatusMessage(String message, boolean isToReplaceLastLine)",
+          "line": 365
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html",
+        "Session.HTML",
+        "Table.HTML#スクリプト"
+      ]
+    },
+    {
+      "path": "driver/help/MainMenu.HTML",
+      "sha256": "73c42629007029c58a7ca9230aabcd46daba554b18cbf7e6cb72badce8a23f1b",
+      "bytes": 11363,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "メインメニュー",
+          "line": 20
+        },
+        {
+          "label": "ファイル",
+          "line": 22
+        },
+        {
+          "label": "新規作成",
+          "line": 25
+        },
+        {
+          "label": "＜モデル情報ファイル（*.xead）からのインポート＞",
+          "line": 37
+        },
+        {
+          "label": "＜システム定義ファイル（*.xeaf）からのインポート＞",
+          "line": 43
+        },
+        {
+          "label": "追加または置換",
+          "line": 46
+        },
+        {
+          "label": "追加またはマージ",
+          "line": 46
+        },
+        {
+          "label": "編集",
+          "line": 54
+        },
+        {
+          "label": "検索",
+          "line": 57
+        },
+        {
+          "label": "文字列の走査・置換",
+          "line": 60
+        },
+        {
+          "label": "フィールド定義の走査",
+          "line": 62
+        },
+        {
+          "label": "しおりの設定と解除",
+          "line": 64
+        },
+        {
+          "label": "しおりへジャンプ",
+          "line": 64
+        },
+        {
+          "label": "ツール",
+          "line": 67
+        },
+        {
+          "label": "テーブル定義作成",
+          "line": 70
+        },
+        {
+          "label": "テーブルモジュール",
+          "line": 74
+        },
+        {
+          "label": "データベース接続",
+          "line": 83
+        },
+        {
+          "label": "モジュールの一括作成",
+          "line": 85
+        },
+        {
+          "label": "SQLコンソール",
+          "line": 87
+        },
+        {
+          "label": "機能関連性検査",
+          "line": 93
+        },
+        {
+          "label": "Modelerの起動",
+          "line": 95
+        },
+        {
+          "label": "ヘルプ",
+          "line": 97
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html"
+      ]
+    },
+    {
+      "path": "driver/help/Menu.HTML",
+      "sha256": "22df000a64a1a709a36e4ed04515eb75d96355b10447fe4d6941c0bed084e033",
+      "bytes": 7416,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「メニュー一覧」のノード群",
+          "line": 15
+        },
+        {
+          "label": "■実行例",
+          "line": 23
+        },
+        {
+          "label": "■定義例 ■定義要素の説明",
+          "line": 26
+        },
+        {
+          "label": "メニュー一覧",
+          "line": 31
+        },
+        {
+          "label": "メニュー定義",
+          "line": 34
+        },
+        {
+          "label": "「メニューオプション」のタブ",
+          "line": 39
+        },
+        {
+          "label": "「メニューツリー」のタブ",
+          "line": 40
+        },
+        {
+          "label": "【メモ】「機能のプリロード」について",
+          "line": 42
+        },
+        {
+          "label": "【メモ】パスワードと最初のログインについて",
+          "line": 50
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html"
+      ]
+    },
+    {
+      "path": "driver/help/Server.HTML",
+      "sha256": "62a48a0a28b687752fe860a8d1ef05fc15ebbc7466ff5284adaef62ea550a6eb",
+      "bytes": 13033,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "複数ユーザでシステムを利用する X-TEA Driver",
+          "line": 20
+        },
+        {
+          "label": "■スタンドアロン型",
+          "line": 24
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 28
+        },
+        {
+          "label": "■DBと仕様書の共有",
+          "line": 33
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 43
+        },
+        {
+          "label": "【メモ】JavaDBをクライアント・サーバで利用する際の注意",
+          "line": 48
+        },
+        {
+          "label": "-h 0.0.0.0",
+          "line": 54
+        },
+        {
+          "label": "■「配布機構」の組込み",
+          "line": 58
+        },
+        {
+          "label": "配布機構",
+          "line": 64
+        },
+        {
+          "label": "（１）仕様書フォルダの設定",
+          "line": 70
+        },
+        {
+          "label": "（２）ログイン方法の通知",
+          "line": 85
+        },
+        {
+          "label": "■「DBサーバ」の組込み",
+          "line": 89
+        },
+        {
+          "label": "X-TEA Server",
+          "line": 93
+        },
+        {
+          "label": "（１）システム定義の設定",
+          "line": 97
+        },
+        {
+          "label": "（２）Tomcatの設定",
+          "line": 101
+        },
+        {
+          "label": "（３）実行と確認",
+          "line": 130
+        },
+        {
+          "label": "セキュリティ上の注意",
+          "line": 137
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Index.html"
+      ]
+    },
+    {
+      "path": "driver/help/Session.HTML",
+      "sha256": "f990ce1e5f35de76f68dbeb1e6147fb759de0c21344e7f7fa24ea77453b54a32",
+      "bytes": 54347,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "スクリプト内でのセッションオブジェクトの利用",
+          "line": 19
+        },
+        {
+          "label": "session",
+          "line": 22
+        },
+        {
+          "label": "１．セッション情報の操作 ２．テーブルの操作 ３．ファイルの操作 ４．システム制御テーブルの操作 ５．日付・時刻処理 ６．機能の呼び出し ７．進捗バーの制御 ８．ダイアログの制御 ９．WEBサービスの操作",
+          "line": 24
+        },
+        {
+          "label": "セッション情報の操作",
+          "line": 34
+        },
+        {
+          "label": "session.databaseName",
+          "line": 35
+        },
+        {
+          "label": "session.databaseUser",
+          "line": 36
+        },
+        {
+          "label": "session.databasePassword",
+          "line": 37
+        },
+        {
+          "label": "session.fileFolder",
+          "line": 38
+        },
+        {
+          "label": "session.fileName",
+          "line": 39
+        },
+        {
+          "label": "session.imageFileFolder",
+          "line": 40
+        },
+        {
+          "label": "session.logFileFolder",
+          "line": 41
+        },
+        {
+          "label": "session.outputFolder",
+          "line": 42
+        },
+        {
+          "label": "session.adminEmail",
+          "line": 43
+        },
+        {
+          "label": "session.sessionID",
+          "line": 44
+        },
+        {
+          "label": "session.userEmployeeNo",
+          "line": 45
+        },
+        {
+          "label": "session.userEmailAddress",
+          "line": 46
+        },
+        {
+          "label": "session.userID",
+          "line": 47
+        },
+        {
+          "label": "session.userName",
+          "line": 48
+        },
+        {
+          "label": "session.getAttribute(String ID)",
+          "line": 49
+        },
+        {
+          "label": "session.setAttribute(String ID, String value)",
+          "line": 50
+        },
+        {
+          "label": "session.getFunctionName(String ID)",
+          "line": 51
+        },
+        {
+          "label": "session.subDBListSize",
+          "line": 52
+        },
+        {
+          "label": "session.getSubDBName(int index)",
+          "line": 53
+        },
+        {
+          "label": "session.getSubDBUser(int index)",
+          "line": 54
+        },
+        {
+          "label": "session.getSubDBPassword(int index)",
+          "line": 55
+        },
+        {
+          "label": "session.getSystemProperty(String ID)",
+          "line": 56
+        },
+        {
+          "label": "テーブルの操作",
+          "line": 60
+        },
+        {
+          "label": ".compressTable(String tableID)",
+          "line": 61
+        },
+        {
+          "label": ".copyTableRecords(String fromTable, String intoTable, String type, int count, boolean isToCommitEachTime)",
+          "line": 62
+        },
+        {
+          "label": "session.createTableOperator(String sqlText) -",
+          "line": 78
+        },
+        {
+          "label": "session.createTableOperator(String operation, String tableID)",
+          "line": 81
+        },
+        {
+          "label": "session.commit() -",
+          "line": 84
+        },
+        {
+          "label": ".decodeBase64StringToByteArray(String value)",
+          "line": 85
+        },
+        {
+          "label": ".encodeByteArrayToBase64String(byte[] byteArray)",
+          "line": 86
+        },
+        {
+          "label": ".getTableName(String tableID)",
+          "line": 87
+        },
+        {
+          "label": ".getFieldName(String tableID, String fieldID)",
+          "line": 88
+        },
+        {
+          "label": ".getFieldType(String tableID, String fieldID)",
+          "line": 89
+        },
+        {
+          "label": ".getFieldSize(String tableID, String fieldID)",
+          "line": 90
+        },
+        {
+          "label": ".getFieldDecimal(String tableID, String fieldID)",
+          "line": 91
+        },
+        {
+          "label": "ファイルの操作",
+          "line": 93
+        },
+        {
+          "label": "session.showDialogToChooseFile(String fileExtention, String directory, String defaultFile)",
+          "line": 94
+        },
+        {
+          "label": "session.copyFile(String originalName, String newName)",
+          "line": 96
+        },
+        {
+          "label": "session.existsFile(String fileName)",
+          "line": 97
+        },
+        {
+          "label": "session.deleteFile(String fileName)",
+          "line": 98
+        },
+        {
+          "label": "session.renameFile(String currentName, String newName)",
+          "line": 99
+        },
+        {
+          "label": "session.createExcelFileOperator(String fileName)",
+          "line": 100
+        },
+        {
+          "label": "cloneSheet(int sheetIndex)",
+          "line": 102
+        },
+        {
+          "label": "setSheetNameAt(int sheetIndex, string value)",
+          "line": 104
+        },
+        {
+          "label": "getLastRowIndex(int sheetIndex)",
+          "line": 106
+        },
+        {
+          "label": "getValueAt(int sheetIndex, int rowIndex, int columnIndex)",
+          "line": 108
+        },
+        {
+          "label": "setValueAt(int sheetIndex, int rowIndex, int columnIndex, Object value)",
+          "line": 110
+        },
+        {
+          "label": "removeRowAt(int sheetIndex, int rowIndex)",
+          "line": 112
+        },
+        {
+          "label": "removeRowsBetween(int sheetIndex, int rowIndexFrom, int rowIndexThru)",
+          "line": 114
+        },
+        {
+          "label": "commit()",
+          "line": 116
+        },
+        {
+          "label": "session.createTextFileOperator(String operation, String fileName, String separator, String charset)",
+          "line": 131
+        },
+        {
+          "label": "getValueAt(int index)",
+          "line": 136
+        },
+        {
+          "label": "getColumnCount()",
+          "line": 139
+        },
+        {
+          "label": "getRowIndex()",
+          "line": 141
+        },
+        {
+          "label": "next()",
+          "line": 143
+        },
+        {
+          "label": "previous()",
+          "line": 145
+        },
+        {
+          "label": "addValue(Object value)",
+          "line": 147
+        },
+        {
+          "label": "addRow()",
+          "line": 149
+        },
+        {
+          "label": "execute()",
+          "line": 152
+        },
+        {
+          "label": "resetCursor()",
+          "line": 155
+        },
+        {
+          "label": "システム制御テーブルの操作",
+          "line": 172
+        },
+        {
+          "label": "session.getAnnualExchangeRate(String currency, int fYear, String type)",
+          "line": 173
+        },
+        {
+          "label": "session.getMonthlyExchangeRate(String currency, int fYear, int mSeq, String type)",
+          "line": 174
+        },
+        {
+          "label": "session.getMonthlyExchangeRate(String currency, String date, String type)",
+          "line": 175
+        },
+        {
+          "label": "session.getNextNumber(String ID)",
+          "line": 176
+        },
+        {
+          "label": "session.setNextNumber(String ID, String value)",
+          "line": 177
+        },
+        {
+          "label": "session.getSystemVariantFloat(String ID)",
+          "line": 178
+        },
+        {
+          "label": "session.getSystemVariantInteger(String ID)",
+          "line": 179
+        },
+        {
+          "label": "session.getSystemVariantString(String ID)",
+          "line": 180
+        },
+        {
+          "label": "session.setSystemVariant(String ID, String value)",
+          "line": 184
+        },
+        {
+          "label": "session.getTaxAmount(String date, int amount)",
+          "line": 185
+        },
+        {
+          "label": "session.getTaxAmount(String date, int amount, String kbKazei)",
+          "line": 186
+        },
+        {
+          "label": "session.getUserVariantDescription(String ID, String value)",
+          "line": 187
+        },
+        {
+          "label": "日付・時刻処理",
+          "line": 189
+        },
+        {
+          "label": "session.getDaysBetweenDates(String dateFrom, String dateThru, int countType, String kbCalendar)",
+          "line": 190
+        },
+        {
+          "label": "session.getMinutesBetweenTimes(String timeFrom, String timeThru)",
+          "line": 192
+        },
+        {
+          "label": "session.getOffsetDate(String date, int days, int countType, String kbCalendar)",
+          "line": 193
+        },
+        {
+          "label": "session.getOffsetDateTime(String date, String time, int minutes int countType, String kbCalendar)",
+          "line": 196
+        },
+        {
+          "label": "session.formatDate(String date, String format)",
+          "line": 198
+        },
+        {
+          "label": "session.formatTime(String time)",
+          "line": 199
+        },
+        {
+          "label": "session.getLastDateOfTheYearMonth(String yearMonth)",
+          "line": 200
+        },
+        {
+          "label": "session.getMonthsBetweenYearMonths(String yearMonthFrom, String yearMonthThru)",
+          "line": 201
+        },
+        {
+          "label": "session.getOffsetYearMonth(String yearMonth, int months)",
+          "line": 202
+        },
+        {
+          "label": "session.getTimeStamp()",
+          "line": 203
+        },
+        {
+          "label": "session.getThisMonth()",
+          "line": 207
+        },
+        {
+          "label": "session.getToday()",
+          "line": 210
+        },
+        {
+          "label": "session.isOffDate(String date, String kbCalendar)",
+          "line": 213
+        },
+        {
+          "label": "session.isValidDate(String date)",
+          "line": 214
+        },
+        {
+          "label": "session.isValidDateFormat(String date, String separator)",
+          "line": 215
+        },
+        {
+          "label": "session.isValidTime(String time, String format)",
+          "line": 216
+        },
+        {
+          "label": "session.getFYearOfDate(String date)",
+          "line": 217
+        },
+        {
+          "label": "session.getMSeqOfDate(String date)",
+          "line": 218
+        },
+        {
+          "label": "session.getErrorOfAccountDate(String date)",
+          "line": 219
+        },
+        {
+          "label": "session.getYearMonthOfFYearMSeq(String fYearMSeq)",
+          "line": 220
+        },
+        {
+          "label": "機能の呼び出し",
+          "line": 226
+        },
+        {
+          "label": "session.executeProgram(String programName)",
+          "line": 227
+        },
+        {
+          "label": "外部機能",
+          "line": 227
+        },
+        {
+          "label": "内部機能",
+          "line": 227
+        },
+        {
+          "label": "session.browseFile(String fileName)",
+          "line": 229
+        },
+        {
+          "label": "session.editFile(String fileName)",
+          "line": 230
+        },
+        {
+          "label": "進捗バーの制御",
+          "line": 235
+        },
+        {
+          "label": "session.startProgress(String text, int max)",
+          "line": 236
+        },
+        {
+          "label": "session.incrementProgress()",
+          "line": 237
+        },
+        {
+          "label": "session.endProgress()",
+          "line": 238
+        },
+        {
+          "label": "ダイアログの制御",
+          "line": 240
+        },
+        {
+          "label": "session.getOptionDialog()",
+          "line": 241
+        },
+        {
+          "label": "session.getInputDialog()",
+          "line": 264
+        },
+        {
+          "label": "addField(String キャプション値, String 入力タイプ, int 表示域, String パラメータID)",
+          "line": 265
+        },
+        {
+          "label": "request(String タイトル値)",
+          "line": 267
+        },
+        {
+          "label": "setMessage(String メッセージ値)",
+          "line": 268
+        },
+        {
+          "label": "setMessageHeight(int メッセージ領域の高さ)",
+          "line": 269
+        },
+        {
+          "label": "setWidth(int ダイアログの幅)",
+          "line": 270
+        },
+        {
+          "label": "setEditable(boolean 編集可フラグ)",
+          "line": 273
+        },
+        {
+          "label": "isEditable()",
+          "line": 274
+        },
+        {
+          "label": "getParmID()",
+          "line": 275
+        },
+        {
+          "label": "setSize(int 桁)",
+          "line": 276
+        },
+        {
+          "label": "setDecimal(int 小数桁)",
+          "line": 277
+        },
+        {
+          "label": "setValue(Object フィールド値)",
+          "line": 278
+        },
+        {
+          "label": "getValue()",
+          "line": 279
+        },
+        {
+          "label": "addItem(String 表現値, Object 内部値)",
+          "line": 280
+        },
+        {
+          "label": "getItemCount()",
+          "line": 281
+        },
+        {
+          "label": "setFileChooser(String ファイル選択ダイアログのタイトル, String 拡張子, String 初期フォルダ)",
+          "line": 285
+        },
+        {
+          "label": "setDirectoryChooser(String ファイル選択ダイアログのタイトル, String 初期フォルダ)",
+          "line": 287
+        },
+        {
+          "label": "setComment(String 文字列)",
+          "line": 288
+        },
+        {
+          "label": "session.getCheckListDialog()",
+          "line": 356
+        },
+        {
+          "label": "addRow(String Key値, String 表現値, boolean 選択済として追加)",
+          "line": 357
+        },
+        {
+          "label": "sortList(boolean 昇順でソートする)",
+          "line": 358
+        },
+        {
+          "label": "setWidth(int 幅)",
+          "line": 359
+        },
+        {
+          "label": "setListSelected(String keyList)",
+          "line": 361
+        },
+        {
+          "label": "getListSelected()",
+          "line": 362
+        },
+        {
+          "label": "isSelected(String Key値)",
+          "line": 363
+        },
+        {
+          "label": "WEBサービスの操作",
+          "line": 390
+        },
+        {
+          "label": "session.getDigestedValue(String value, String algorithm, int expand, String salt)",
+          "line": 391
+        },
+        {
+          "label": "session.getRandomString(int length, String characters)",
+          "line": 394
+        },
+        {
+          "label": "session.requestWebService(String uri, String encoding)",
+          "line": 396
+        },
+        {
+          "label": "session.createWebServiceRequest(String uri, String encoding)",
+          "line": 398
+        },
+        {
+          "label": "session.parseStringToGetXmlDocument(String data, String encoding)",
+          "line": 403
+        },
+        {
+          "label": "session.parseXmlDocumentToGetString(Document document)",
+          "line": 405
+        },
+        {
+          "label": "session.createXmlDocument(String name)",
+          "line": 407
+        },
+        {
+          "label": "session.createXmlNode(Document document, String name)",
+          "line": 409
+        },
+        {
+          "label": "session.getXmlNode(Element node, String name)",
+          "line": 411
+        },
+        {
+          "label": "session.getXmlNodeList(Element node, String name)",
+          "line": 414
+        },
+        {
+          "label": "session.getXmlNodeContent(Element node, String name)",
+          "line": 416
+        },
+        {
+          "label": "session.createJsonObject(String text)",
+          "line": 418
+        },
+        {
+          "label": "session.createJsonArray(String text)",
+          "line": 420
+        },
+        {
+          "label": "session.getJsonArray(JsonObject object, String key)",
+          "line": 422
+        },
+        {
+          "label": "session.getJsonObject(JsonObject object, String key)",
+          "line": 424
+        },
+        {
+          "label": "session.getJsonObject(JsonArray array, int index)",
+          "line": 427
+        }
+      ],
+      "anchors": [
+        {
+          "name": "セッション情報の操作",
+          "line": 34
+        },
+        {
+          "name": "テーブルの操作",
+          "line": 60
+        },
+        {
+          "name": "ファイルの操作",
+          "line": 93
+        },
+        {
+          "name": "システム制御テーブルの操作",
+          "line": 172
+        },
+        {
+          "name": "機能の呼び出し",
+          "line": 189
+        },
+        {
+          "name": "日付・時刻処理",
+          "line": 189
+        },
+        {
+          "name": "機能の呼び出し",
+          "line": 226
+        },
+        {
+          "name": "進捗バーの制御",
+          "line": 235
+        },
+        {
+          "name": "ダイアログの制御",
+          "line": 240
+        },
+        {
+          "name": "ＷＥＢサービスの操作",
+          "line": 390
+        }
+      ],
+      "links": [
+        "#システム制御テーブルの操作",
+        "#セッション情報の操作",
+        "#ダイアログの制御",
+        "#テーブルの操作",
+        "#ファイルの操作",
+        "#日付・時刻処理",
+        "#機能の呼び出し",
+        "#進捗バーの制御",
+        "#ＷＥＢサービスの操作",
+        "Index.html",
+        "Instance.HTML",
+        "WebService.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Subsystem.HTML",
+      "sha256": "cc9b0f3dc9d0602ed93fe4526cb81f39a4c5d7686358edf09884927ee20cc9cc",
+      "bytes": 3015,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「サブシステム一覧」のノード群",
+          "line": 17
+        },
+        {
+          "label": "サブシステム一覧",
+          "line": 24
+        },
+        {
+          "label": "サブシステム定義",
+          "line": 27
+        },
+        {
+          "label": "アプリケーション",
+          "line": 30
+        },
+        {
+          "label": "サブシステム",
+          "line": 30
+        },
+        {
+          "label": "テーブル",
+          "line": 30
+        },
+        {
+          "label": "機能",
+          "line": 30
+        },
+        {
+          "label": "【メモ】 サブシステム構成の重大さ",
+          "line": 32
+        },
+        {
+          "label": "凝集度",
+          "line": 33
+        },
+        {
+          "label": "結合度",
+          "line": 33
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "FunctionList.HTML",
+        "Index.html",
+        "Table.HTML",
+        "http://dbc.in.coocan.jp/methodology.html"
+      ]
+    },
+    {
+      "path": "driver/help/System.HTML",
+      "sha256": "d7a5cfd4ecf7eb0a91f8f1c0b15abbf5051e28cd6667cada7d599abe8a688440",
+      "bytes": 19182,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「システム」のノード",
+          "line": 20
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 24
+        },
+        {
+          "label": "＜システム名とバージョン＞",
+          "line": 26
+        },
+        {
+          "label": "システム起動ボタン＞",
+          "line": 29
+        },
+        {
+          "label": "＜ システムの説明＞",
+          "line": 36
+        },
+        {
+          "label": "＜ データベース設定＞",
+          "line": 41
+        },
+        {
+          "label": "JavaDB, H2, MySQL(MariaDB), PostgreSQL, Oracle, MS SQLServer, MS Access",
+          "line": 46
+        },
+        {
+          "label": "【メモ】ＤＢＭＳ切替時の注意",
+          "line": 76
+        },
+        {
+          "label": "＜ ログインスクリプト＞",
+          "line": 95
+        },
+        {
+          "label": "instanceオブジェクトは使えません。",
+          "line": 109
+        },
+        {
+          "label": "＜ スクリプト関数＞",
+          "line": 111
+        },
+        {
+          "label": "＜ その他の設定＞",
+          "line": 115
+        },
+        {
+          "label": "＜ 保守履歴＞",
+          "line": 169
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "DataTypeTable.pdf",
+        "EditCodes.HTML",
+        "Function100.HTML",
+        "Index.html",
+        "Server.HTML",
+        "Session.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/Table.HTML",
+      "sha256": "fa8ae51661695c93d100a051a5c20b6e437792d7994a801a3559fe3d4a71e84c",
+      "bytes": 47563,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "「テーブル一覧」のノード群",
+          "line": 20
+        },
+        {
+          "label": "両者を動的に統合して",
+          "line": 26
+        },
+        {
+          "label": "テーブル一覧",
+          "line": 31
+        },
+        {
+          "label": "テーブル定義",
+          "line": 36
+        },
+        {
+          "label": "Editorでの定義例",
+          "line": 38
+        },
+        {
+          "label": "定義要素の説明",
+          "line": 41
+        },
+        {
+          "label": "基本属性",
+          "line": 43
+        },
+        {
+          "label": "フィールド",
+          "line": 44
+        },
+        {
+          "label": "ＫＥＹ",
+          "line": 45
+        },
+        {
+          "label": "結合テーブル",
+          "line": 46
+        },
+        {
+          "label": "スクリプト",
+          "line": 47
+        },
+        {
+          "label": "使途要素",
+          "line": 48
+        },
+        {
+          "label": "データ",
+          "line": 49
+        },
+        {
+          "label": "＜ 基本属性＞",
+          "line": 51
+        },
+        {
+          "label": "テーブルID",
+          "line": 52
+        },
+        {
+          "label": "テーブル名",
+          "line": 53
+        },
+        {
+          "label": "モジュールID",
+          "line": 54
+        },
+        {
+          "label": "一次識別子",
+          "line": 55
+        },
+        {
+          "label": "データベース",
+          "line": 56
+        },
+        {
+          "label": "排他項目制御",
+          "line": 57
+        },
+        {
+          "label": "楽観的ロック制御",
+          "line": 57
+        },
+        {
+          "label": "「モジュールチェック」のボタン",
+          "line": 58
+        },
+        {
+          "label": "説明",
+          "line": 66
+        },
+        {
+          "label": "＜ フィールド＞",
+          "line": 72
+        },
+        {
+          "label": "フィールドID",
+          "line": 75
+        },
+        {
+          "label": "「物理フィールド」のチェックボックス",
+          "line": 76
+        },
+        {
+          "label": "仮想フィールド",
+          "line": 76
+        },
+        {
+          "label": "データタイプ",
+          "line": 77
+        },
+        {
+          "label": "桁数･小数桁数・マイナス可・編集タイプ",
+          "line": 78
+        },
+        {
+          "label": "ファイルタイプフィールド",
+          "line": 79
+        },
+        {
+          "label": "フィールド名",
+          "line": 81
+        },
+        {
+          "label": "カラム名",
+          "line": 82
+        },
+        {
+          "label": "「Null可」のチェックボックス",
+          "line": 83
+        },
+        {
+          "label": "「更新不可」のチェックボックス",
+          "line": 84
+        },
+        {
+          "label": "「拡張データタイプ」のラジオボタン",
+          "line": 85
+        },
+        {
+          "label": "―指定なし",
+          "line": 86
+        },
+        {
+          "label": "―漢字",
+          "line": 88
+        },
+        {
+          "label": "―半角カナ",
+          "line": 90
+        },
+        {
+          "label": "―自動採番値",
+          "line": 92
+        },
+        {
+          "label": "―ＵＲＬ",
+          "line": 94
+        },
+        {
+          "label": "―郵便番号",
+          "line": 96
+        },
+        {
+          "label": "―〒連動住所",
+          "line": 98
+        },
+        {
+          "label": "―電話番号",
+          "line": 101
+        },
+        {
+          "label": "―年月",
+          "line": 103
+        },
+        {
+          "label": "―年度",
+          "line": 105
+        },
+        {
+          "label": "―月序",
+          "line": 107
+        },
+        {
+          "label": "―画像ファイル",
+          "line": 109
+        },
+        {
+          "label": "―区分値",
+          "line": 111
+        },
+        {
+          "label": "―ブール値",
+          "line": 113
+        },
+        {
+          "label": "―リスト値",
+          "line": 115
+        },
+        {
+          "label": "【メモ】 「区分値」、「ブール値」、「リスト値」の使い分け",
+          "line": 118
+        },
+        {
+          "label": "【メモ】 バイナリデータの登録",
+          "line": 123
+        },
+        {
+          "label": "フィールド使途要素",
+          "line": 127
+        },
+        {
+          "label": "＜ ＫＥＹ＞",
+          "line": 136
+        },
+        {
+          "label": "最後のフィールドを行番号として処理する",
+          "line": 139
+        },
+        {
+          "label": "一次識別子を作り変えるための手順",
+          "line": 143
+        },
+        {
+          "label": "＜ 結合テーブル＞",
+          "line": 155
+        },
+        {
+          "label": "静的結合",
+          "line": 158
+        },
+        {
+          "label": "動的結合",
+          "line": 158
+        },
+        {
+          "label": "エイリアス",
+          "line": 163
+        },
+        {
+          "label": "同一のテーブルに対する複数の結合を設定する",
+          "line": 163
+        },
+        {
+          "label": "親子関係をなす２つのテーブルが同一のテーブルに対する結合を持つ場合でも、それぞれの結合定義に異なるエイリアスを与える",
+          "line": 166
+        },
+        {
+          "label": "結合先KEY項目",
+          "line": 167
+        },
+        {
+          "label": "結合元KEY項目",
+          "line": 168
+        },
+        {
+          "label": "レコード検索順",
+          "line": 169
+        },
+        {
+          "label": "レコード存在条件",
+          "line": 170
+        },
+        {
+          "label": "結合フィールド",
+          "line": 171
+        },
+        {
+          "label": "スクリプトで値を設定しないのであれば仮想フィールドを結合フィールドとして選択する意味はありません",
+          "line": 171
+        },
+        {
+          "label": "順序",
+          "line": 173
+        },
+        {
+          "label": "【メモ】 結合フィールドとスクリプトの使い分け",
+          "line": 175
+        },
+        {
+          "label": "＜ スクリプト＞",
+          "line": 179
+        },
+        {
+          "label": "業務ロジック",
+          "line": 180
+        },
+        {
+          "label": "仕様書としての可読性",
+          "line": 180
+        },
+        {
+          "label": "名称",
+          "line": 184
+        },
+        {
+          "label": "実行タイミング",
+          "line": 185
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.value",
+          "line": 190
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.oldValue",
+          "line": 191
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.valueChanged",
+          "line": 192
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.color",
+          "line": 193
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.enabled",
+          "line": 194
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.editable",
+          "line": 195
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.valueList",
+          "line": 196
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.prompter",
+          "line": 197
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.error",
+          "line": 198
+        },
+        {
+          "label": "テーブルID（またはエイリアス）_フィールドID.warning",
+          "line": 199
+        },
+        {
+          "label": "文字変数値の比較については、 項目１==項目２ とするより 項目１.equals(項目２) とするほうが確実",
+          "line": 267
+        },
+        {
+          "label": "スクリプトの構文検査",
+          "line": 270
+        },
+        {
+          "label": "＜ 使途要素＞",
+          "line": 278
+        },
+        {
+          "label": "＜ データ＞",
+          "line": 282
+        },
+        {
+          "label": "データ保守ユーティリティ",
+          "line": 283
+        },
+        {
+          "label": "Select Where",
+          "line": 285
+        },
+        {
+          "label": "Order By",
+          "line": 285
+        },
+        {
+          "label": "一覧",
+          "line": 285
+        },
+        {
+          "label": "EXCEL出力",
+          "line": 285
+        },
+        {
+          "label": "ID⇔名称",
+          "line": 287
+        },
+        {
+          "label": "削除",
+          "line": 290
+        },
+        {
+          "label": "編集モード",
+          "line": 290
+        },
+        {
+          "label": "追加モード",
+          "line": 290
+        },
+        {
+          "label": "コミット",
+          "line": 290
+        },
+        {
+          "label": "COMPRESS",
+          "line": 292
+        },
+        {
+          "label": "操作ログ",
+          "line": 294
+        },
+        {
+          "label": "インポート",
+          "line": 299
+        },
+        {
+          "label": "タブ区切ファイル",
+          "line": 299
+        },
+        {
+          "label": "【メモ】 データ保守ユーティリティ利用上の注意",
+          "line": 301
+        }
+      ],
+      "anchors": [
+        {
+          "name": "基本属性",
+          "line": 51
+        },
+        {
+          "name": "フィールド",
+          "line": 72
+        },
+        {
+          "name": "ＫＥＹ",
+          "line": 136
+        },
+        {
+          "name": "結合テーブル",
+          "line": 155
+        },
+        {
+          "name": "スクリプト",
+          "line": 179
+        },
+        {
+          "name": "テーブル使途",
+          "line": 278
+        },
+        {
+          "name": "データ",
+          "line": 282
+        }
+      ],
+      "links": [
+        "#スクリプト",
+        "#テーブル使途",
+        "#データ",
+        "#フィールド",
+        "#基本属性",
+        "#結合テーブル",
+        "#ＫＥＹ",
+        "DataTypeTable.pdf",
+        "Function000.HTML",
+        "Index.html",
+        "Instance.HTML",
+        "Session.html",
+        "Subsystem.HTML",
+        "System.HTML",
+        "http://dbc.in.coocan.jp/methodology.html",
+        "http://zip.cgis.biz/"
+      ]
+    },
+    {
+      "path": "driver/help/Tutorial.HTML",
+      "sha256": "ee5a39ce29295d1494b5bcc5a983d5ffe41c500c44f3935ddce65175fa6566af",
+      "bytes": 17649,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "チュートリアル",
+          "line": 19
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 21
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 21
+        },
+        {
+          "label": "１．データベースの開始とEditorの起動 ２．Hello-Worldプログラムの開発と実行 ３．データ処理プログラムの開発と実行(1) ４．メニュー定義の登録と実行",
+          "line": 22
+        },
+        {
+          "label": "５．データベース設定の確認 ６．テーブル定義の登録 ７．データ処理プログラムの開発と実行(2)",
+          "line": 26
+        },
+        {
+          "label": "データベースの開始とEditorの起動",
+          "line": 30
+        },
+        {
+          "label": "Hello-Worldプログラムの開発と実行",
+          "line": 35
+        },
+        {
+          "label": "データ処理プログラムの開発と実行(1)",
+          "line": 88
+        },
+        {
+          "label": "メニュー定義の登録と実行",
+          "line": 105
+        },
+        {
+          "label": "データベース設定の確認",
+          "line": 119
+        },
+        {
+          "label": "テーブル定義の登録",
+          "line": 128
+        },
+        {
+          "label": "データ処理プログラムの開発と実行(2)",
+          "line": 154
+        }
+      ],
+      "anchors": [
+        {
+          "name": "データベースの開始とEditorの起動",
+          "line": 30
+        },
+        {
+          "name": "Hello-Worldプログラムの開発と実行",
+          "line": 35
+        },
+        {
+          "name": "データ処理プログラムの開発と実行(1)",
+          "line": 88
+        },
+        {
+          "name": "メニュー定義の登録と実行",
+          "line": 105
+        },
+        {
+          "name": "機能の呼び出し",
+          "line": 119
+        },
+        {
+          "name": "データベース設定の確認",
+          "line": 119
+        },
+        {
+          "name": "テーブル定義の登録",
+          "line": 128
+        },
+        {
+          "name": "データ処理プログラムの開発と実行(2)",
+          "line": 154
+        }
+      ],
+      "links": [
+        "#Hello-Worldプログラムの開発と実行",
+        "#テーブル定義の登録",
+        "#データベースの開始とEditorの起動",
+        "#データベース設定の確認",
+        "#データ処理プログラムの開発と実行(1)",
+        "#データ処理プログラムの開発と実行(2)",
+        "#メニュー定義の登録と実行",
+        "Function000.HTML",
+        "Function100.HTML",
+        "Function200.HTML",
+        "Index.html",
+        "System.HTML"
+      ]
+    },
+    {
+      "path": "driver/help/WebService.HTML",
+      "sha256": "3cd3550298c463237171479eb1726e69f50f7e4b667f50ed92543516424a940d",
+      "bytes": 9507,
+      "encoding": "cp932",
+      "auditStatus": "unreviewed",
+      "sectionCandidates": [
+        {
+          "label": "Webサービスを公開する",
+          "line": 17
+        },
+        {
+          "label": "「Webサービス」とは",
+          "line": 21
+        },
+        {
+          "label": "・既存のWebサービスを利用する",
+          "line": 26
+        },
+        {
+          "label": "X-TEA Driver",
+          "line": 28
+        },
+        {
+          "label": "・新たなWebサービスを公開する",
+          "line": 32
+        },
+        {
+          "label": "X-TEA Server",
+          "line": 34
+        },
+        {
+          "label": "・Webサービスと社内サーバを連係させる",
+          "line": 44
+        },
+        {
+          "label": "X-TEA ServerをWebサービスコントローラとして組み込む手順",
+          "line": 50
+        },
+        {
+          "label": "（１）Webサービス用機能定義の開発",
+          "line": 54
+        },
+        {
+          "label": "X-TEA Editor",
+          "line": 55
+        },
+        {
+          "label": "（２）アプリサーバの設定",
+          "line": 61
+        },
+        {
+          "label": "（３）実行と確認",
+          "line": 99
+        },
+        {
+          "label": "セキュリティ上の注意",
+          "line": 107
+        }
+      ],
+      "anchors": [],
+      "links": [
+        "Function000.HTML",
+        "Index.html",
+        "Server.HTML",
+        "Session.HTML"
+      ]
+    }
+  ],
+  "supportingSources": [
+    {
+      "path": "modeler/help/XeadFileFormat.pdf",
+      "sha256": "8d6b18c347e2c72a7f1e4925bd4c952981f09f3d782e34ff47f195dd355e7e4c",
+      "bytes": 216810,
+      "auditStatus": "unreviewed"
+    },
+    {
+      "path": "driver/help/DataTypeTable.pdf",
+      "sha256": "79e256773aa9d21d96ce6d14a56e8d01c90ad06f02df6bf71dd68093a6753ab7",
+      "bytes": 48091,
+      "auditStatus": "unreviewed"
+    },
+    {
+      "path": "driver/help/XeafFileFormat.pdf",
+      "sha256": "d1dde1263b03c44d02ab2bbcb2963bf45c3c55e11b4e2a42349f218fd58835ef",
+      "bytes": 280185,
+      "auditStatus": "unreviewed"
+    },
+    {
+      "path": "modeler/Readme.txt",
+      "sha256": "7c4c0fa90b6996145c0f652f0ca590f597c1981951f37f0022c5d2832f8c6829",
+      "bytes": 5293,
+      "auditStatus": "unreviewed"
+    },
+    {
+      "path": "modeler/manualServer/README.txt",
+      "sha256": "f5b51cc03f66f92de18d4c843e486b150876b2f295c36ad4cfe2f27b058d00bd",
+      "bytes": 3180,
+      "auditStatus": "unreviewed"
+    },
+    {
+      "path": "driver/Readme.txt",
+      "sha256": "aff6d5e9bc91160b012b9f1fb317d9519d82cc8e3135fe322fe98d6685bd5f36",
+      "bytes": 8490,
+      "auditStatus": "unreviewed"
+    }
+  ]
+}
