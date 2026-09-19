@@ -18,6 +18,11 @@ import {
   runtimeDeleteSchema,
   runtimeQuerySchema,
   runtimeLayoutSchema,
+  saveApplicationSchema,
+  applyApplicationSchema,
+  executeQuerySchema,
+  recordValuesSchema,
+  recordWriteSchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -75,7 +80,8 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     onError: (c) => c.json({ error: 'データファイルは10MB以内で選んでください。' }, 413),
   });
   app.use('/api/*', (c, next) =>
-    c.req.path === '/api/imports' && c.req.method === 'POST'
+    (c.req.path === '/api/imports' && c.req.method === 'POST') ||
+    (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
       ? importLimit(c, next)
       : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
         ? dataLimit(c, next)
@@ -113,6 +119,92 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       }),
     )
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
+    .put('/api/projects/:id/application', jsonBody(saveApplicationSchema), (c) =>
+      c.json(
+        store.saveApplication(
+          c.req.param('id'),
+          c.req.valid('json').revision,
+          c.req.valid('json').definition,
+        ),
+      ),
+    )
+    .get('/api/projects/:id/application/plan/:documentId', (c) =>
+      c.json(store.planApplication(c.req.param('id'), c.req.param('documentId'))),
+    )
+    .post('/api/projects/:id/application/apply', jsonBody(applyApplicationSchema), (c) =>
+      c.json(
+        store.applyApplication(
+          c.req.param('id'),
+          c.req.valid('json').revision,
+          c.req.valid('json').documentId,
+        ),
+      ),
+    )
+    .get('/api/projects/:id/execute', (c) => c.json(store.activeApplication(c.req.param('id'))))
+    .get(
+      '/api/projects/:id/execute/:functionId/records',
+      zValidator('query', executeQuerySchema, (result, c) => {
+        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
+      }),
+      (c) =>
+        c.json(
+          store.applicationList(c.req.param('id'), c.req.param('functionId'), c.req.valid('query')),
+        ),
+    )
+    .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) =>
+      c.json(
+        store.applicationRecord(c.req.param('id'), c.req.param('functionId'), c.req.valid('json')),
+      ),
+    )
+    .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) =>
+      c.json(
+        {
+          record: store.writeApplicationRecord(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            'create',
+            c.req.valid('json'),
+          ),
+        },
+        201,
+      ),
+    )
+    .put('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) =>
+      c.json({
+        record: store.writeApplicationRecord(
+          c.req.param('id'),
+          c.req.param('functionId'),
+          'update',
+          c.req.valid('json'),
+        ),
+      }),
+    )
+    .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      store.writeApplicationRecord(
+        c.req.param('id'),
+        c.req.param('functionId'),
+        'delete',
+        c.req.valid('json'),
+      );
+      return c.json({ deleted: true as const });
+    })
+    .get(
+      '/api/projects/:id/execute/:functionId/references/:referenceId',
+      zValidator('query', executeQuerySchema, (result, c) => {
+        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
+      }),
+      (c) =>
+        c.json(
+          store.applicationReference(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.param('referenceId'),
+            c.req.valid('query').search,
+            c.req.valid('query').offset,
+          ),
+        ),
+    )
     .get('/api/projects/:id/runtime', (c) => c.json(store.runtimeWorkspace(c.req.param('id'))))
     .get('/api/projects/:id/runtime/layout', (c) => c.json(store.runtimeLayout(c.req.param('id'))))
     .put('/api/projects/:id/runtime/layout', jsonBody(runtimeLayoutSchema), (c) =>

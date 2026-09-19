@@ -1,0 +1,157 @@
+import { getQuickJS } from 'quickjs-emscripten';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import {
+  primaryKey,
+  type ModelDocument,
+  type ModelFunction,
+  type ModelTable,
+  type RecordValues,
+} from '@xtea/model';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { StorageError } from './errors';
+
+const quickJS = await getQuickJS();
+type OperatorRequest = {
+  operation: string;
+  table: string;
+  keys: [string, string | number | null][];
+  values: RecordValues;
+  order: string;
+};
+
+/** Rules run in a separate JS heap with explicitly provided APIs, never in the Node global scope. */
+export function evaluateRules(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  values: RecordValues,
+  event: string,
+  phase: string,
+): RecordValues {
+  const scripts = [...table.scripts, ...fn.scripts].filter(
+    (script) => script.event.split(';').includes(event) && (script.phase || '') === phase,
+  );
+  if (!scripts.length) return values;
+  const vm = quickJS.newContext();
+  vm.runtime.setMemoryLimit(16 * 1024 * 1024);
+  vm.runtime.setMaxStackSize(256 * 1024);
+  const deadline = Date.now() + 750;
+  vm.runtime.setInterruptHandler(() => Date.now() > deadline);
+  let operations = 0;
+  const bridge = vm.newFunction('__table', (request) => {
+    if (++operations > 1000) throw new Error('スクリプトのDB操作回数が上限を超えました。');
+    const input = JSON.parse(vm.getString(request)) as OperatorRequest;
+    const target = document.tables.find((item) => item.id === input.table);
+    if (!target) throw new Error('テーブルがありません: ' + input.table);
+    const params: SQLInputValue[] = [];
+    const conditions = input.keys.map(([key, value]) => {
+      const field = target.fields.find((item) => item.id === key);
+      if (!field || field.virtual) throw new Error('物理項目がありません: ' + key);
+      if (value === null) return quote(field.id) + ' IS NULL';
+      params.push(field.type === 'CHAR' ? String(value).padEnd(field.size) : String(value));
+      return quote(field.id) + ' = ?';
+    });
+    const from = quote(physicalTable(db, document.id, target.id));
+    const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+    let result: unknown;
+    if (input.operation.toLowerCase() === 'count')
+      result = Number(db.prepare('SELECT COUNT(*) AS n FROM ' + from + where).get(...params)!.n);
+    else if (input.operation.toLowerCase() === 'select') {
+      const order = input.order
+        ? input.order.split(';').map((id) => {
+            if (!target.fields.some((field) => field.id === id))
+              throw new Error('並べ替え項目がありません: ' + id);
+            return quote(id);
+          })
+        : primaryKey(target).map(quote);
+      const statement = db.prepare(
+        'SELECT * FROM ' +
+          from +
+          where +
+          (order.length ? ' ORDER BY ' + order.join(', ') : '') +
+          ' LIMIT 1000',
+      );
+      statement.setReadBigInts(true);
+      result = statement
+        .all(...params)
+        .map((row) =>
+          Object.fromEntries(
+            Object.entries(row).map(([key, value]) => [
+              key,
+              value === null ? null : String(value).trimEnd(),
+            ]),
+          ),
+        );
+    } else throw new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation);
+    return vm.newString(JSON.stringify(result));
+  });
+  vm.setProp(vm.global, '__table', bridge);
+  bridge.dispose();
+  const cells: Record<
+    string,
+    { value: string | null; oldValue: string | null; error: string; editable: boolean }
+  > = Object.create(null);
+  for (const field of table.fields)
+    cells[table.id + '_' + field.id] = {
+      value: values[field.id] ?? null,
+      oldValue: values[field.id] ?? null,
+      error: '',
+      editable: true,
+    };
+  const boot = `
+    const __cells = ${JSON.stringify(cells)};
+    for (const [key, value] of Object.entries(__cells)) globalThis[key] = value;
+    String.prototype.equals = function(value) { return String(this) === String(value); };
+    String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
+    class TableOperator {
+      constructor(operation, table) { if (!table) throw new Error('SQL文字列のTableOperatorは未対応です。'); this.operation=operation; this.table=table; this.keys=[]; this.values={}; this.order=''; this.rows=null; this.index=-1; }
+      addKeyValue(key,value) { this.keys.push([key,value]); }
+      setValueOf(key,value) { this.values[key]=value; }
+      setOrderBy(value) { this.order=value; }
+      execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; return result.length; } return result; }
+      next() { if (!this.rows) this.execute(); return ++this.index < this.rows.length; }
+      previous() { return --this.index >= 0; }
+      resetCursor() { this.index=-1; }
+      getValueOf(key) { return this.rows?.[this.index]?.[key] ?? null; }
+      getRowCount() { if (!this.rows) this.execute(); return this.rows?.length ?? 0; }
+    }
+    const instance = { functionID: ${JSON.stringify(fn.id)}, parmMap: {},
+      createTableOperator: (operation,table) => new TableOperator(operation,table),
+      cancelWithMessage: (message) => { throw new Error(message); },
+      getFieldObjectByID: (table,field) => __cells[table+'_'+field],
+      setVariant: (key,value) => { instance.parmMap[key]=value; }, getVariant: (key) => instance.parmMap[key],
+    };
+    const session = { createTableOperator: instance.createTableOperator };
+  `;
+  try {
+    const evaluate = (source: string) => {
+      const result = vm.evalCode(source);
+      if (result.error) {
+        const error = vm.dump(result.error) as { message?: string };
+        result.error.dispose();
+        throw new StorageError(
+          'ルールの実行を取り消しました: ' + (error.message ?? '実行エラー'),
+          422,
+        );
+      }
+      return result.value;
+    };
+    evaluate(boot).dispose();
+    const shared = document.scripts.find((script) => script.event === 'ScriptFunctions');
+    if (shared) evaluate(shared.text).dispose();
+    for (const script of scripts) evaluate(script.text).dispose();
+    const output = evaluate('JSON.stringify(__cells)');
+    const final = JSON.parse(vm.getString(output)) as typeof cells;
+    output.dispose();
+    const changed = { ...values };
+    for (const field of table.fields) {
+      const cell = final[table.id + '_' + field.id]!;
+      if (cell.error) throw new StorageError(cell.error, 422, field.id);
+      changed[field.id] = cell.value === null ? null : String(cell.value);
+    }
+    return changed;
+  } finally {
+    vm.dispose();
+  }
+}

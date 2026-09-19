@@ -32,8 +32,25 @@ import {
   type RuntimeDefinition,
   type RuntimeWorkspace,
   type RuntimeLayout,
+  newDocument,
+  type ApplicationDefinition,
+  type RecordValues,
+  type RecordWrite,
 } from '@xtea/model';
-import { importLegacyFiles } from '@xtea/legacy-import';
+import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
+import {
+  applicationState,
+  saveApplication,
+  applyApplication,
+  planApplication,
+  activeApplication,
+} from './application-store';
+import {
+  applicationList,
+  applicationRecord,
+  writeApplicationRecord,
+  referenceOptions,
+} from './application-runtime';
 import { openDatabase, transaction } from './sqlite';
 import { StorageError } from './errors';
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
@@ -238,6 +255,98 @@ export class ProjectStore {
 
   legacyDataOriginal(id: string) {
     return this.withLegacyData(id, (db) => dataOriginal(db));
+  }
+
+  private withApplication<T>(
+    id: string,
+    action: (db: DatabaseSync, initial: ApplicationDefinition) => T,
+  ): T {
+    const project = this.get(id);
+    let initial: ApplicationDefinition;
+    if (project.template === 'legacy') {
+      const bundle = this.legacy(id);
+      const trees = Object.fromEntries(
+        bundle.documents.map((source) => [
+          source.id,
+          JSON.parse(
+            readFileSync(join(this.directory(id), 'sources', source.id + '.json'), 'utf8'),
+          ) as XmlNode,
+        ]),
+      );
+      initial = applicationFromLegacy(bundle, trees);
+    } else
+      initial = {
+        formatVersion: 2,
+        documents: [newDocument('runtime', project.id, project.name)],
+        mappings: [],
+      };
+    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    try {
+      return action(db, initial);
+    } finally {
+      db.close();
+    }
+  }
+
+  application(id: string) {
+    return this.withApplication(id, (db, initial) => applicationState(db, initial));
+  }
+  saveApplication(id: string, revision: number, definition: ApplicationDefinition) {
+    return this.withApplication(id, (db, initial) =>
+      saveApplication(db, initial, revision, definition),
+    );
+  }
+  planApplication(id: string, documentId: string) {
+    return this.withApplication(id, (db, initial) => {
+      const state = applicationState(db, initial);
+      const document = state.definition.documents.find((item) => item.id === documentId);
+      if (!document || document.kind !== 'runtime')
+        throw new StorageError('実行用の定義を選択してください。', 422);
+      return {
+        revision: state.revision,
+        changes: planApplication(db, document),
+        issues: state.issues.filter((issue) => issue.document === documentId),
+      };
+    });
+  }
+  applyApplication(id: string, revision: number, document: string) {
+    return this.withApplication(id, (db, initial) =>
+      applyApplication(db, initial, revision, document, this.directory(id)),
+    );
+  }
+  activeApplication(id: string) {
+    return this.withApplication(id, (db) => activeApplication(db));
+  }
+  applicationList(
+    id: string,
+    functionId: string,
+    query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
+  ) {
+    return this.withApplication(id, (db) => applicationList(db, functionId, query));
+  }
+  applicationRecord(id: string, functionId: string, key: RecordValues) {
+    return this.withApplication(id, (db) => applicationRecord(db, functionId, key));
+  }
+  writeApplicationRecord(
+    id: string,
+    functionId: string,
+    operation: 'create' | 'update' | 'delete',
+    input: RecordWrite,
+  ) {
+    return this.withApplication(id, (db) =>
+      writeApplicationRecord(db, functionId, operation, input),
+    );
+  }
+  applicationReference(
+    id: string,
+    functionId: string,
+    referenceId: string,
+    search: string,
+    offset: number,
+  ) {
+    return this.withApplication(id, (db) =>
+      referenceOptions(db, functionId, referenceId, search, offset),
+    );
   }
 
   private runtimeDefinition(id: string, db: DatabaseSync, bundle: LegacyBundle) {

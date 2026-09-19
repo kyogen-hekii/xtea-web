@@ -1,0 +1,433 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import {
+  primaryKey,
+  sourceField,
+  type AppRecord,
+  type AppPage,
+  type ModelDocument,
+  type ModelTable,
+  type RecordValues,
+  type RecordWrite,
+} from '@xtea/model';
+import { activeApplication, physicalTable, quoteIdentifier as quote } from './application-store';
+import { evaluateRules } from './application-rules';
+import { StorageError } from './errors';
+import { transaction } from './sqlite';
+import { sqlValue } from './legacy-data';
+
+function fail(message: string, field?: string): never {
+  throw new StorageError(message, 422, field);
+}
+function context(db: DatabaseSync, functionId: string) {
+  const active = activeApplication(db);
+  const fn = active.document.functions.find((item) => item.id === functionId);
+  if (!fn) throw new StorageError('機能が見つかりません。', 404);
+  const table = active.document.tables.find((item) => item.id === fn.table);
+  if (!table) fail('使用するテーブルが見つかりません。');
+  if (!['XF100', 'XF200'].includes(fn.type))
+    fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
+  if (fn.attributes.FixedWhere || table.attributes.ActiveWhere || table.attributes.RangeKey)
+    fail('この機能の固定検索条件・範囲キーはまだ実行できません。');
+  return { ...active, fn, table };
+}
+function wire(value: SQLOutputValue | undefined, trim = false): string | null {
+  return value == null
+    ? null
+    : value instanceof Uint8Array
+      ? Buffer.from(value).toString('base64')
+      : trim
+        ? String(value).trimEnd()
+        : String(value);
+}
+function normalized(table: ModelTable, values: RecordValues): RecordValues {
+  const result: RecordValues = {};
+  for (const key of Object.keys(values))
+    if (!table.fields.some((field) => field.id === key)) fail('定義にない項目です: ' + key);
+  for (const field of table.fields.filter((field) => !field.virtual)) {
+    const value = values[field.id] ?? null;
+    if (
+      (!field.nullable || primaryKey(table).includes(field.id)) &&
+      (value === null || !value.trim())
+    )
+      fail(field.name + 'を入力してください。', field.id);
+    if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
+      fail(field.name + ': 文字を確認してください。', field.id);
+    try {
+      const padded = value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value;
+      sqlValue(
+        {
+          name: field.id,
+          type: field.type as Parameters<typeof sqlValue>[0]['type'],
+          size: field.size,
+          scale: field.scale,
+          nullable: field.nullable,
+        },
+        padded,
+      );
+      result[field.id] = padded;
+    } catch (error) {
+      if (error instanceof StorageError) fail(field.name + ': ' + error.message, field.id);
+      throw error;
+    }
+  }
+  return result;
+}
+function boundValue(table: ModelTable, fieldId: string, value: string | null): SQLInputValue {
+  const field = table.fields.find((field) => field.id === fieldId);
+  if (!field || field.virtual) fail('物理項目がありません: ' + fieldId);
+  return sqlValue(
+    {
+      name: field.id,
+      type: field.type as Parameters<typeof sqlValue>[0]['type'],
+      size: field.size,
+      scale: field.scale,
+      nullable: field.nullable,
+    },
+    value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value,
+  );
+}
+function keyCondition(table: ModelTable, key: RecordValues) {
+  const keys = primaryKey(table);
+  if (Object.keys(key).length !== keys.length || keys.some((id) => key[id] == null))
+    fail('レコードのキーを確認してください。');
+  return {
+    sql: keys.map((id) => quote(id) + ' = ?').join(' AND '),
+    params: keys.map((id) => boundValue(table, id, key[id]!)),
+  };
+}
+function revision(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  row: Record<string, SQLOutputValue>,
+): string {
+  const key = JSON.stringify(
+    primaryKey(table).map((id) =>
+      wire(row[id], table.fields.find((field) => field.id === id)?.type === 'CHAR'),
+    ),
+  );
+  const token =
+    db
+      .prepare(
+        'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+      )
+      .get(document.id, table.id, key)?.token ?? '';
+  return createHash('sha256')
+    .update(JSON.stringify([Object.entries(row).map(([key, value]) => [key, wire(value)]), token]))
+    .digest('hex');
+}
+function record(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  row: Record<string, SQLOutputValue>,
+): AppRecord {
+  const values = Object.fromEntries(
+    table.fields.map((field) => [field.id, wire(row[field.id], field.type === 'CHAR')]),
+  );
+  return {
+    key: Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])),
+    revision: revision(db, document, table, row),
+    values,
+  };
+}
+function rawRecord(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  key: RecordValues,
+) {
+  const condition = keyCondition(table, key);
+  const statement = db.prepare(
+    'SELECT * FROM ' + quote(physicalTable(db, document.id, table.id)) + ' WHERE ' + condition.sql,
+  );
+  statement.setReadBigInts(true);
+  const row = statement.get(...condition.params);
+  if (!row) throw new StorageError('レコードが見つかりません。', 404);
+  return row;
+}
+function references(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  values: RecordValues,
+): RecordValues {
+  const result: RecordValues = Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
+  );
+  for (const reference of table.references) {
+    const target = document.tables.find((item) => item.id === reference.target);
+    if (!target) fail('参照先が見つかりません: ' + reference.target);
+    const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
+    const params = reference.fields.map((id, index) => {
+      const value = result[id.includes('.') ? id : table.id + '.' + id] ?? null;
+      return value === null ? null : boundValue(target, keys[index]!, value);
+    });
+    if (params.every((value) => value === null || value === '')) continue;
+    const statement = db.prepare(
+      'SELECT * FROM ' +
+        quote(physicalTable(db, document.id, target.id)) +
+        ' WHERE ' +
+        keys.map((id) => quote(id) + ' = ?').join(' AND '),
+    );
+    statement.setReadBigInts(true);
+    const row = statement.get(...params);
+    for (const field of target.fields)
+      result[(reference.alias || reference.target) + '.' + field.id] = row
+        ? wire(row[field.id], field.type === 'CHAR')
+        : null;
+  }
+  return result;
+}
+export function applicationList(
+  db: DatabaseSync,
+  functionId: string,
+  query: { search?: string; offset?: number; sort?: string; direction?: 'asc' | 'desc' },
+): AppPage {
+  const { document, fn, table } = context(db, functionId);
+  const fields = table.fields.filter((field) => !field.virtual);
+  const searchFields = fn.filters.length
+    ? fn.filters
+        .map((filter) => sourceField(document, table, filter.source))
+        .filter((value) => value?.table.id === table.id)
+        .map((value) => value!.field)
+    : fields;
+  if (fn.filters.some((filter) => !/^(SCAN|CAPTION\([^)]*\)|,|\s)*$/.test(filter.options)))
+    fail('未対応の検索オプションがあるため実行できません。');
+  const search = query.search ?? '';
+  const where =
+    search && searchFields.length
+      ? ' WHERE ' +
+        searchFields
+          .map((field) => 'instr(lower(CAST(' + quote(field.id) + ' AS TEXT)), lower(?)) > 0')
+          .join(' OR ')
+      : '';
+  const params = search && searchFields.length ? searchFields.map(() => search) : [];
+  const sort = query.sort ? sourceField(document, table, query.sort) : undefined;
+  if (query.sort && (!sort || sort.table.id !== table.id)) fail('並べ替え項目を確認してください。');
+  const ordering = sort
+    ? [quote(sort.field.id) + (query.direction === 'desc' ? ' DESC' : ' ASC')]
+    : primaryKey(table).map(quote);
+  const physical = quote(physicalTable(db, document.id, table.id));
+  const total = Number(
+    db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
+  );
+  const statement = db.prepare(
+    'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering.join(', ') + ' LIMIT 50 OFFSET ?',
+  );
+  statement.setReadBigInts(true);
+  const records = statement.all(...params, query.offset ?? 0).map((row) => {
+    const item = record(db, document, table, row);
+    return { ...item, values: references(db, document, table, item.values) };
+  });
+  return { records, total, offset: query.offset ?? 0, limit: 50 };
+}
+export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
+  const { document, table } = context(db, functionId);
+  const item = record(db, document, table, rawRecord(db, document, table, key));
+  return { ...item, values: references(db, document, table, item.values) };
+}
+function validateReferences(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  values: RecordValues,
+) {
+  for (const reference of table.references) {
+    const target = document.tables.find((item) => item.id === reference.target)!;
+    const targetKeys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
+    const local = reference.fields.map((id) =>
+      id.includes('.') ? id.slice(id.indexOf('.') + 1) : id,
+    );
+    if (local.every((id) => values[id] == null || values[id] === '')) continue;
+    const params = local.map((id, index) =>
+      boundValue(target, targetKeys[index]!, values[id] ?? null),
+    );
+    if (
+      !db
+        .prepare(
+          'SELECT 1 FROM ' +
+            quote(physicalTable(db, document.id, target.id)) +
+            ' WHERE ' +
+            targetKeys.map((id) => quote(id) + ' = ?').join(' AND '),
+        )
+        .get(...params)
+    )
+      fail('参照先の' + target.name + 'が見つかりません。', local[0]);
+  }
+}
+function guardDelete(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  values: RecordValues,
+) {
+  for (const from of document.tables)
+    for (const ref of from.references.filter((ref) => ref.enforce && ref.target === table.id)) {
+      const keys = ref.targetFields.length ? ref.targetFields : primaryKey(table);
+      const local = ref.fields.map((id) => (id.includes('.') ? id.slice(id.indexOf('.') + 1) : id));
+      const params = local.map((id, index) => boundValue(from, id, values[keys[index]!] ?? null));
+      if (
+        db
+          .prepare(
+            'SELECT 1 FROM ' +
+              quote(physicalTable(db, document.id, from.id)) +
+              ' WHERE ' +
+              local.map((id) => quote(id) + ' = ?').join(' AND '),
+          )
+          .get(...params)
+      )
+        throw new StorageError(from.name + 'から参照されているため削除できません。', 409);
+    }
+}
+export function writeApplicationRecord(
+  db: DatabaseSync,
+  functionId: string,
+  operation: 'create' | 'update' | 'delete',
+  input: RecordWrite,
+): AppRecord | null {
+  return transaction(db, () => {
+    const { document, revision: definitionRevision, fn, table } = context(db, functionId);
+    if (fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
+    if (input.definitionRevision !== definitionRevision)
+      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+    const before =
+      operation !== 'create'
+        ? record(db, document, table, rawRecord(db, document, table, input.key ?? {}))
+        : null;
+    if (before && input.revision !== before.revision)
+      throw new StorageError(
+        '別の画面でデータが変更されています。入力を保持したまま最新版を確認してください。',
+        409,
+      );
+    let values = operation === 'delete' ? before!.values : { ...before?.values, ...input.values };
+    if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
+      fail('登録済みの主キーは変更できません。');
+    const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
+    for (const script of [...table.scripts, ...fn.scripts])
+      if (
+        script.event.split(';').some((value) => ['B' + event, 'A' + event].includes(value)) &&
+        !['', 'BR()', 'AR()'].includes(script.phase)
+      )
+        fail('このイベントの実行段階は未対応です: ' + script.phase);
+    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'BR()');
+    values = evaluateRules(db, document, table, fn, values, 'B' + event, '');
+    if (operation !== 'delete') {
+      values = normalized(table, values);
+      validateReferences(db, document, table, values);
+    } else guardDelete(db, document, table, values);
+    values = evaluateRules(db, document, table, fn, values, 'B' + event, 'AR()');
+    if (operation !== 'delete') values = normalized(table, values);
+    const key = Object.fromEntries(
+      primaryKey(table).map((id) => [id, values[id]!]),
+    ) as RecordValues;
+    const physical = quote(physicalTable(db, document.id, table.id));
+    const fields = table.fields.filter((field) => !field.virtual);
+    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+    const counterExists =
+      counter !== '*NONE' &&
+      db
+        .prepare('PRAGMA table_info(' + physical + ')')
+        .all()
+        .some((column) => column.name === counter);
+    try {
+      if (operation === 'create') {
+        const extra =
+          counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
+        db.prepare(
+          'INSERT INTO ' +
+            physical +
+            ' (' +
+            [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
+            ') VALUES (' +
+            [...fields, ...extra].map(() => '?').join(', ') +
+            ')',
+        ).run(
+          ...fields.map((field) => boundValue(table, field.id, values[field.id]!)),
+          ...extra.map(() => 0),
+        );
+      } else {
+        const condition = keyCondition(table, before!.key);
+        if (operation === 'delete')
+          db.prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql).run(
+            ...condition.params,
+          );
+        else {
+          const updateFields = fields.filter(
+            (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
+          );
+          const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
+          if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
+          if (assignments.length)
+            db.prepare(
+              'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
+            ).run(
+              ...updateFields.map((field) => boundValue(table, field.id, values[field.id]!)),
+              ...condition.params,
+            );
+        }
+      }
+    } catch (error) {
+      if (error instanceof Error && /constraint/i.test(error.message))
+        fail('キーの重複、必須項目、参照制約を確認してください。');
+      throw error;
+    }
+    evaluateRules(db, document, table, fn, values, 'A' + event, '');
+    const keyText = JSON.stringify(primaryKey(table).map((id) => values[id]?.trimEnd() ?? null));
+    db.prepare(
+      'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+    ).run(document.id, table.id, keyText, randomUUID());
+    const after =
+      operation === 'delete'
+        ? null
+        : record(db, document, table, rawRecord(db, document, table, key));
+    db.prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      randomUUID(),
+      document.id,
+      functionId,
+      operation,
+      new Date().toISOString(),
+      before ? JSON.stringify(before) : null,
+      after ? JSON.stringify(after) : null,
+    );
+    return after;
+  });
+}
+export function referenceOptions(
+  db: DatabaseSync,
+  functionId: string,
+  referenceId: string,
+  search: string,
+  offset: number,
+) {
+  const { document, table } = context(db, functionId);
+  const reference = table.references.find((item) => item.id === referenceId);
+  const target = document.tables.find((item) => item.id === reference?.target);
+  if (!target || !reference) throw new StorageError('参照定義がありません。', 404);
+  const fields = target.fields.filter((field) => !field.virtual);
+  const where = search
+    ? ' WHERE ' +
+      fields
+        .map((field) => 'instr(lower(CAST(' + quote(field.id) + ' AS TEXT)), lower(?)) > 0')
+        .join(' OR ')
+    : '';
+  const params = search ? fields.map(() => search) : [];
+  const physical = quote(physicalTable(db, document.id, target.id));
+  const statement = db.prepare(
+    'SELECT * FROM ' +
+      physical +
+      where +
+      ' ORDER BY ' +
+      primaryKey(target).map(quote).join(', ') +
+      ' LIMIT 50 OFFSET ?',
+  );
+  statement.setReadBigInts(true);
+  return {
+    table: target,
+    reference,
+    total: Number(db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n),
+    records: statement.all(...params, offset).map((row) => record(db, document, target, row)),
+    offset,
+  };
+}

@@ -6,6 +6,7 @@
   "dependencies": {
     "@xtea/model": "*",
     "@xtea/server": "*",
+    "@xyflow/react": "12.11.6",
     "hono": "4.13.8",
     "react": "19.3.0",
     "react-dom": "19.3.0"

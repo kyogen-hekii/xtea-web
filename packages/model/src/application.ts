@@ -1,0 +1,327 @@
+import { z } from 'zod';
+
+const id = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((value) => [...value].every((char) => char.charCodeAt(0) >= 32));
+const attributes = z.record(z.string().max(128), z.string().max(2_000_000));
+export const modelFieldSchema = z
+  .object({
+    id,
+    name: z.string().max(240),
+    type: z.string().max(80),
+    size: z.number().int().min(0).max(1_000_000),
+    scale: z.number().int().min(0).max(100),
+    nullable: z.boolean(),
+    virtual: z.boolean(),
+    description: z.string().max(20000),
+    attributes,
+  })
+  .strict();
+export const modelReferenceSchema = z
+  .object({
+    id,
+    target: id,
+    alias: z.string().max(128),
+    fields: z.array(id),
+    targetFields: z.array(id),
+    displayFields: z.array(id),
+    enforce: z.boolean(),
+    attributes,
+  })
+  .strict();
+export const modelScriptSchema = z
+  .object({
+    id,
+    name: z.string().max(240),
+    event: z.string().max(200),
+    phase: z.string().max(200),
+    text: z.string().max(2_000_000),
+    attributes,
+  })
+  .strict();
+export const modelTableSchema = z
+  .object({
+    id,
+    name: z.string().max(240),
+    code: z.string().max(128),
+    group: z.string().max(128),
+    description: z.string().max(20000),
+    fields: z.array(modelFieldSchema).max(2000),
+    keys: z.array(z.object({ type: z.string().max(32), fields: z.array(id) }).strict()),
+    references: z.array(modelReferenceSchema),
+    scripts: z.array(modelScriptSchema),
+    position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict(),
+    attributes,
+  })
+  .strict();
+export const screenFieldSchema = z
+  .object({
+    source: id,
+    caption: z.string().max(240),
+    options: z.string().max(8000),
+    visible: z.boolean(),
+  })
+  .strict();
+export const modelFunctionSchema = z
+  .object({
+    id,
+    name: z.string().max(240),
+    type: z.string().max(80),
+    group: z.string().max(128),
+    table: z.string().max(128),
+    description: z.string().max(20000),
+    columns: z.array(screenFieldSchema),
+    fields: z.array(screenFieldSchema),
+    filters: z.array(screenFieldSchema),
+    buttons: z.array(
+      z.object({ caption: z.string().max(240), action: z.string().max(2000) }).strict(),
+    ),
+    scripts: z.array(modelScriptSchema),
+    attributes,
+  })
+  .strict();
+export const modelDocumentSchema = z
+  .object({
+    id,
+    kind: z.enum(['design', 'runtime']),
+    name: z.string().max(240),
+    sourceHash: z.string().max(64),
+    tables: z.array(modelTableSchema).max(2000),
+    functions: z.array(modelFunctionSchema).max(5000),
+    relationships: z.array(
+      z.object({ id, type: z.string().max(128), from: id, to: id, attributes }).strict(),
+    ),
+    menus: z.array(z.object({ id, name: z.string().max(240), functions: z.array(id) }).strict()),
+    groups: z.array(z.object({ id, name: z.string().max(240) }).strict()),
+    scripts: z.array(modelScriptSchema),
+    attributes,
+  })
+  .strict();
+export const applicationSchema = z
+  .object({
+    formatVersion: z.literal(2),
+    documents: z.array(modelDocumentSchema).max(50),
+    mappings: z.array(
+      z
+        .object({
+          designDocument: id,
+          designId: id,
+          runtimeDocument: id,
+          runtimeId: id,
+          confirmed: z.boolean(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const saveApplicationSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    definition: applicationSchema,
+  })
+  .strict();
+export const executeQuerySchema = z.object({
+  search: z.string().max(200).default(''),
+  offset: z.coerce.number().int().min(0).max(500000).default(0),
+  sort: z.string().max(256).optional(),
+  direction: z.enum(['asc', 'desc']).default('asc'),
+});
+export const recordValuesSchema = z.record(
+  z.string().max(256),
+  z.string().max(1_000_000).nullable(),
+);
+export const recordWriteSchema = z
+  .object({
+    definitionRevision: z.number().int().positive(),
+    values: recordValuesSchema,
+    key: recordValuesSchema.optional(),
+    revision: z.string().max(128).optional(),
+  })
+  .strict();
+export const applyApplicationSchema = z
+  .object({ revision: z.number().int().nonnegative(), documentId: id })
+  .strict();
+export type ModelField = z.infer<typeof modelFieldSchema>;
+export type ModelReference = z.infer<typeof modelReferenceSchema>;
+export type ModelTable = z.infer<typeof modelTableSchema>;
+export type ModelFunction = z.infer<typeof modelFunctionSchema>;
+export type ModelDocument = z.infer<typeof modelDocumentSchema>;
+export type ModelScript = z.infer<typeof modelScriptSchema>;
+export type ApplicationDefinition = z.infer<typeof applicationSchema>;
+export type ScreenField = z.infer<typeof screenFieldSchema>;
+export type RecordValues = z.infer<typeof recordValuesSchema>;
+export type RecordWrite = z.infer<typeof recordWriteSchema>;
+export type DefinitionIssue = {
+  document: string;
+  target: string;
+  severity: 'error' | 'warning';
+  message: string;
+};
+export type ApplicationState = {
+  revision: number;
+  definition: ApplicationDefinition;
+  activeRevision: number | null;
+  activeDocument: string | null;
+  issues: DefinitionIssue[];
+};
+export type AppRecord = { key: RecordValues; revision: string; values: RecordValues };
+export type AppPage = { records: AppRecord[]; total: number; offset: number; limit: number };
+
+export function newDocument(
+  kind: ModelDocument['kind'],
+  documentId: string,
+  name: string,
+): ModelDocument {
+  return {
+    id: documentId,
+    kind,
+    name,
+    sourceHash: '',
+    tables: [],
+    functions: [],
+    relationships: [],
+    menus: [],
+    groups: [],
+    scripts: [],
+    attributes: {},
+  };
+}
+export function newTable(tableId: string, name: string, index = 0): ModelTable {
+  return {
+    id: tableId,
+    name,
+    code: tableId,
+    group: '',
+    description: '',
+    fields: [],
+    keys: [],
+    references: [],
+    scripts: [],
+    position: { x: (index % 4) * 310, y: Math.floor(index / 4) * 270 },
+    attributes: {},
+  };
+}
+export function newField(fieldId: string, name: string): ModelField {
+  return {
+    id: fieldId,
+    name,
+    type: 'VARCHAR',
+    size: 100,
+    scale: 0,
+    nullable: true,
+    virtual: false,
+    description: '',
+    attributes: {},
+  };
+}
+export function newFunction(functionId: string, table: ModelTable, type: string): ModelFunction {
+  const fields = table.fields.map((field) => ({
+    source: table.id + '.' + field.id,
+    caption: field.name,
+    options: '',
+    visible: true,
+  }));
+  return {
+    id: functionId,
+    name: table.name + (type === 'XF100' ? '一覧' : '編集'),
+    type,
+    group: table.group,
+    table: table.id,
+    description: '',
+    columns: type === 'XF100' ? fields : [],
+    fields: type === 'XF200' ? fields : [],
+    filters: [],
+    buttons: [],
+    scripts: [],
+    attributes: {},
+  };
+}
+export function primaryKey(table: ModelTable): string[] {
+  return table.keys.find((key) => key.type === 'PK')?.fields ?? [];
+}
+export function sourceField(document: ModelDocument, table: ModelTable, source: string) {
+  const separator = source.indexOf('.');
+  const qualifier = separator < 0 ? table.id : source.slice(0, separator);
+  const fieldId = separator < 0 ? source : source.slice(separator + 1);
+  const reference = table.references.find((ref) => (ref.alias || ref.target) === qualifier);
+  const target =
+    qualifier === table.id
+      ? table
+      : reference
+        ? document.tables.find((item) => item.id === reference.target)
+        : undefined;
+  const field = target?.fields.find((item) => item.id === fieldId);
+  return field && target ? { table: target, field, reference } : undefined;
+}
+export function validateApplication(definition: ApplicationDefinition): DefinitionIssue[] {
+  const issues: DefinitionIssue[] = [];
+  const duplicate = (values: string[]) =>
+    values.filter((value, index) => values.indexOf(value) !== index);
+  for (const document of definition.documents) {
+    const issue = (
+      target: string,
+      message: string,
+      severity: DefinitionIssue['severity'] = 'error',
+    ) => issues.push({ document: document.id, target, severity, message });
+    for (const value of duplicate(document.tables.map((item) => item.id)))
+      issue(value, 'テーブルIDが重複しています。');
+    for (const value of duplicate(document.functions.map((item) => item.id)))
+      issue(value, '機能IDが重複しています。');
+    for (const table of document.tables) {
+      for (const value of duplicate(table.fields.map((item) => item.id)))
+        issue(table.id, '項目IDが重複しています: ' + value);
+      for (const key of table.keys)
+        for (const field of key.fields)
+          if (!table.fields.some((item) => item.id === field))
+            issue(table.id, 'キー項目がありません: ' + field);
+      if (document.kind === 'runtime' && !primaryKey(table).length)
+        issue(table.id, '主キーを設定してください。');
+      for (const reference of table.references) {
+        const target = document.tables.find((item) => item.id === reference.target);
+        const targetFields = reference.targetFields.length
+          ? reference.targetFields
+          : target
+            ? primaryKey(target)
+            : [];
+        if (
+          !target ||
+          reference.fields.length !== targetFields.length ||
+          !reference.fields.length ||
+          reference.fields.some((field) => !sourceField(document, table, field)) ||
+          targetFields.some((field) => !target.fields.some((item) => item.id === field))
+        )
+          issue(table.id, '参照先・対応項目を確認してください: ' + reference.id);
+      }
+    }
+    for (const fn of document.functions) {
+      if (document.kind === 'design') continue;
+      const table = document.tables.find((item) => item.id === fn.table);
+      if (fn.type !== 'XF000' && !table) issue(fn.id, '使用テーブルがありません。');
+      if (table)
+        for (const field of [...fn.fields, ...fn.columns, ...fn.filters])
+          if (!sourceField(document, table, field.source))
+            issue(fn.id, '参照項目がありません: ' + field.source);
+    }
+    for (const relation of document.relationships)
+      if (
+        ![relation.from, relation.to].every((id) =>
+          document.tables.some((table) => table.id === id),
+        )
+      )
+        issue(relation.id, '関連線のテーブルがありません。');
+    for (const menu of document.menus)
+      for (const id of menu.functions)
+        if (!document.functions.some((fn) => fn.id === id))
+          issue(menu.id, 'メニューの機能がありません: ' + id);
+  }
+  for (const id of duplicate(definition.documents.map((item) => item.id)))
+    issues.push({
+      document: id,
+      target: id,
+      severity: 'error',
+      message: '文書IDが重複しています。',
+    });
+  return issues;
+}

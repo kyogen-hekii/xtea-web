@@ -38,7 +38,7 @@ function validDate(value: string) {
     new Date(value).toISOString().slice(0, 10) === value
   );
 }
-function sqlValue(column: DataColumn, value: string | null): SQLInputValue {
+export function sqlValue(column: DataColumn, value: string | null): SQLInputValue {
   if (value === null) {
     if (!column.nullable) invalid(column.name + ': NULLにできない項目です。');
     return null;

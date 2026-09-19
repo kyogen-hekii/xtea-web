@@ -6,6 +6,7 @@
   "exports": "./src/index.ts",
   "dependencies": {
     "@xtea/legacy-import": "0.1.0",
-    "@xtea/model": "*"
+    "@xtea/model": "*",
+    "quickjs-emscripten": "0.32.0"
   }
 }

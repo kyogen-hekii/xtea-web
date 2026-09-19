@@ -10,6 +10,7 @@ import {
 } from '@xtea/model';
 import { decodeXml, parseXml, LegacyImportError } from './xml';
 export { LegacyImportError } from './xml';
+export { applicationFromLegacy } from './application';
 
 export type ImportedSource = { document: LegacyDocument; bytes: Buffer; tree: XmlNode };
 const children = (node: XmlNode, name: string) =>

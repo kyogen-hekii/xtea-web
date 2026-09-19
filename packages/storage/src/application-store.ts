@@ -1,0 +1,266 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import {
+  applicationSchema,
+  validateApplication,
+  primaryKey,
+  type ApplicationDefinition,
+  type ApplicationState,
+  type ModelDocument,
+} from '@xtea/model';
+import { StorageError } from './errors';
+import { transaction } from './sqlite';
+
+export const quoteIdentifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
+export const hasTable = (db: DatabaseSync, name: string) =>
+  !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
+export const sqlType = (type: string) =>
+  ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type.toUpperCase())
+    ? 'INTEGER'
+    : type.includes('BINARY') || type.includes('BIT DATA')
+      ? 'BLOB'
+      : 'TEXT';
+export function applicationState(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+): ApplicationState {
+  const state = hasTable(db, 'xtea_application')
+    ? db.prepare('SELECT * FROM xtea_application WHERE id = 1').get()
+    : undefined;
+  const revision = Number(state?.draft ?? 0);
+  const definition = state
+    ? applicationSchema.parse(
+        JSON.parse(
+          String(
+            db
+              .prepare('SELECT definition FROM xtea_definition_versions WHERE revision = ?')
+              .get(revision)!.definition,
+          ),
+        ),
+      )
+    : initial;
+  return {
+    revision,
+    definition,
+    activeRevision: state?.active == null ? null : Number(state.active),
+    activeDocument: state?.document == null ? null : String(state.document),
+    issues: validateApplication(definition),
+  };
+}
+function initialize(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS xtea_definition_versions (revision INTEGER PRIMARY KEY, definition TEXT NOT NULL, created TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS xtea_application (id INTEGER PRIMARY KEY CHECK(id=1), draft INTEGER NOT NULL, active INTEGER, document TEXT) STRICT;
+    CREATE TABLE IF NOT EXISTS xtea_table_bindings (document TEXT NOT NULL, table_id TEXT NOT NULL, physical TEXT NOT NULL UNIQUE, definition TEXT NOT NULL, PRIMARY KEY(document,table_id)) STRICT;
+    CREATE TABLE IF NOT EXISTS xtea_app_versions (document TEXT NOT NULL, table_id TEXT NOT NULL, record_key TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY(document,table_id,record_key)) STRICT;
+    CREATE TABLE IF NOT EXISTS xtea_app_history (id TEXT PRIMARY KEY, document TEXT NOT NULL, function_id TEXT NOT NULL, operation TEXT NOT NULL, at TEXT NOT NULL, before_json TEXT, after_json TEXT) STRICT;`);
+}
+export function saveApplication(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+  expected: number,
+  definition: ApplicationDefinition,
+): ApplicationState {
+  const parsed = applicationSchema.parse(definition);
+  return transaction(db, () => {
+    const current = applicationState(db, initial);
+    if (current.revision !== expected)
+      throw new StorageError(
+        '別の画面で設計が変更されています。入力を保存する前に最新版を確認してください。',
+        409,
+      );
+    initialize(db);
+    const revision = expected + 1;
+    db.prepare('INSERT INTO xtea_definition_versions VALUES (?, ?, ?)').run(
+      revision,
+      JSON.stringify(parsed),
+      new Date().toISOString(),
+    );
+    db.prepare(
+      'INSERT INTO xtea_application VALUES (1, ?, NULL, NULL) ON CONFLICT(id) DO UPDATE SET draft=excluded.draft',
+    ).run(revision);
+    return applicationState(db, initial);
+  });
+}
+export function physicalTable(db: DatabaseSync, document: string, table: string): string {
+  const binding = hasTable(db, 'xtea_table_bindings')
+    ? db
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
+        .get(document, table)
+    : undefined;
+  if (!binding) throw new StorageError('データベースに適用されていないテーブルです: ' + table, 422);
+  return String(binding.physical);
+}
+export function activeApplication(db: DatabaseSync): { document: ModelDocument; revision: number } {
+  const state = hasTable(db, 'xtea_application')
+    ? db.prepare('SELECT active, document FROM xtea_application WHERE id = 1').get()
+    : undefined;
+  if (!state?.active) throw new StorageError('設計を保存し「実行に適用」を選んでください。', 422);
+  const definition = applicationSchema.parse(
+    JSON.parse(
+      String(
+        db
+          .prepare('SELECT definition FROM xtea_definition_versions WHERE revision = ?')
+          .get(state.active)!.definition,
+      ),
+    ),
+  );
+  const document = definition.documents.find((item) => item.id === state.document);
+  if (!document) throw new StorageError('実行用の定義が見つかりません。', 500);
+  return { document, revision: Number(state.active) };
+}
+export type SchemaChange = {
+  table: string;
+  name: string;
+  action: 'create' | 'reuse' | 'alter';
+  additions: string[];
+  errors: string[];
+};
+export function planApplication(db: DatabaseSync, document: ModelDocument): SchemaChange[] {
+  return document.tables.map((table) => {
+    const binding = hasTable(db, 'xtea_table_bindings')
+      ? db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
+          .get(document.id, table.id)
+      : undefined;
+    const imported =
+      document.sourceHash && hasTable(db, 'legacy_' + table.id) ? 'legacy_' + table.id : '';
+    const physical = binding ? String(binding.physical) : imported;
+    const existing = physical
+      ? db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all()
+      : [];
+    const fields = table.fields.filter((field) => !field.virtual);
+    const additions = fields
+      .filter((field) => !existing.some((column) => column.name === field.id))
+      .map((field) => field.id);
+    const errors: string[] = [];
+    if (!primaryKey(table).length) errors.push('主キーが必要です。');
+    if (primaryKey(table).some((id) => !fields.some((field) => field.id === id)))
+      errors.push('主キーに物理項目を指定してください。');
+    if (existing.length) {
+      const keys = existing
+        .filter((column) => Number(column.pk) > 0)
+        .sort((a, b) => Number(a.pk) - Number(b.pk))
+        .map((column) => String(column.name));
+      if (JSON.stringify(keys) !== JSON.stringify(primaryKey(table)))
+        errors.push('既存データの主キー変更には変換が必要です。');
+      for (const field of fields) {
+        const column = existing.find((item) => item.name === field.id);
+        if (column && String(column.type).toUpperCase() !== sqlType(field.type))
+          errors.push(field.name + ': 既存データの型変換が必要です。');
+        if (
+          !column &&
+          !field.nullable &&
+          Number(db.prepare('SELECT COUNT(*) AS n FROM ' + quoteIdentifier(physical)).get()!.n)
+        )
+          errors.push(field.name + ': 既存データがあるため、必須項目には初期値の設定が必要です。');
+      }
+    }
+    return {
+      table: table.id,
+      name: table.name,
+      action: existing.length ? (additions.length ? 'alter' : 'reuse') : 'create',
+      additions,
+      errors,
+    };
+  });
+}
+export function applyApplication(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+  expected: number,
+  documentId: string,
+  directory: string,
+): ApplicationState {
+  const state = applicationState(db, initial);
+  if (state.revision !== expected)
+    throw new StorageError('設計の版が変わっています。最新の差分を確認してください。', 409);
+  if (!expected) throw new StorageError('先に設計を保存してください。', 422);
+  const document = state.definition.documents.find((item) => item.id === documentId);
+  if (!document || document.kind !== 'runtime')
+    throw new StorageError('実行用の定義を選択してください。', 422);
+  const errors = state.issues.filter(
+    (issue) => issue.document === documentId && issue.severity === 'error',
+  );
+  // Function compatibility is diagnosed individually. Invalid schema cannot be applied.
+  const tableErrors = errors.filter((issue) =>
+    document.tables.some((table) => table.id === issue.target),
+  );
+  if (tableErrors.length)
+    throw new StorageError(
+      tableErrors.map((issue) => issue.target + ': ' + issue.message).join('\n'),
+      422,
+    );
+  const plan = planApplication(db, document);
+  if (plan.some((change) => change.errors.length))
+    throw new StorageError(
+      plan.flatMap((change) => change.errors.map((error) => change.name + ': ' + error)).join('\n'),
+      422,
+    );
+  const backups = join(directory, 'backups');
+  mkdirSync(backups, { recursive: true });
+  db.prepare('VACUUM INTO ?').run(join(backups, 'before-apply-' + randomUUID() + '.sqlite3'));
+  return transaction(db, () => {
+    if (applicationState(db, initial).revision !== expected)
+      throw new StorageError('設計が変更されました。再確認してください。', 409);
+    initialize(db);
+    for (const table of document.tables) {
+      const binding = db
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
+        .get(documentId, table.id);
+      const imported =
+        document.sourceHash && hasTable(db, 'legacy_' + table.id) ? 'legacy_' + table.id : '';
+      const physical = binding
+        ? String(binding.physical)
+        : imported ||
+          'app_' +
+            createHash('sha256')
+              .update(documentId + '\0' + table.id)
+              .digest('hex')
+              .slice(0, 24);
+      const fields = table.fields.filter((field) => !field.virtual);
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      if (!hasTable(db, physical)) {
+        const columns = fields.map(
+          (field) =>
+            quoteIdentifier(field.id) +
+            ' ' +
+            sqlType(field.type) +
+            (!field.nullable || primaryKey(table).includes(field.id) ? ' NOT NULL' : ''),
+        );
+        if (counter !== '*NONE' && !fields.some((field) => field.id === counter))
+          columns.push(quoteIdentifier(counter) + ' INTEGER NOT NULL DEFAULT 0');
+        db.exec(
+          'CREATE TABLE ' +
+            quoteIdentifier(physical) +
+            ' (' +
+            columns.join(', ') +
+            ', PRIMARY KEY (' +
+            primaryKey(table).map(quoteIdentifier).join(', ') +
+            ')) STRICT',
+        );
+      } else {
+        const existing = db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all();
+        for (const field of fields)
+          if (!existing.some((column) => column.name === field.id))
+            db.exec(
+              'ALTER TABLE ' +
+                quoteIdentifier(physical) +
+                ' ADD COLUMN ' +
+                quoteIdentifier(field.id) +
+                ' ' +
+                sqlType(field.type),
+            );
+      }
+      db.prepare(
+        'INSERT INTO xtea_table_bindings VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id) DO UPDATE SET definition=excluded.definition',
+      ).run(documentId, table.id, physical, JSON.stringify(table));
+    }
+    db.prepare('UPDATE xtea_application SET active=?, document=? WHERE id=1').run(
+      expected,
+      documentId,
+    );
+    return applicationState(db, initial);
+  });
+}
