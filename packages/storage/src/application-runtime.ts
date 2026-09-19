@@ -22,6 +22,7 @@ import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { sqlValue } from './legacy-data';
 import { compileQuery, type RuntimeQuery } from './application-query';
+import { selectEvaluated } from './application-evaluated-query';
 
 function fail(message: string, field?: string): never {
   throw new StorageError(message, 422, field);
@@ -282,25 +283,44 @@ function listRecords(
     params,
     ordering,
     filterDefaults,
+    evaluated,
   } = compileQuery(db, document, table, fn, query, condition);
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
   );
   if (limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
+  if (evaluated && total > 1000)
+    fail(
+      '計算・参照項目の検索は候補1000行までです。物理項目の条件で絞り込んでください。結果を省略せず、処理を中止しました。',
+    );
+  if (evaluated && preview && evaluated.columns.some((column) => column.field.virtual))
+    fail('見出し選択での仮想項目の検索は未対応です。');
   const statement = db.prepare(
     'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering + ' LIMIT ? OFFSET ?',
   );
   statement.setReadBigInts(true);
-  const records = statement.all(...params, limit, query.offset ?? 0).map((row) => {
-    const item = record(db, document, table, row);
+  const deadline = Date.now() + 10_000;
+  const records = statement
+    .all(...params, evaluated ? 1000 : limit, evaluated ? 0 : (query.offset ?? 0))
+    .map((row) => {
+      if (evaluated && Date.now() > deadline)
+        fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
+      const item = record(db, document, table, row);
+      return {
+        ...item,
+        values: preview
+          ? references(db, document, table, item.values)
+          : readValues(db, document, table, fn, item.values, ambient),
+      };
+    });
+  if (evaluated)
     return {
-      ...item,
-      values: preview
-        ? references(db, document, table, item.values)
-        : readValues(db, document, table, fn, item.values, ambient),
+      ...selectEvaluated(records, evaluated, query.offset ?? 0, limit),
+      offset: query.offset ?? 0,
+      limit,
+      filterDefaults,
     };
-  });
   return { records, total, offset: query.offset ?? 0, limit, filterDefaults };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {

@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T08:15:50.331Z",
+  "verifiedAt": "2026-09-19T09:01:25.943Z",
   "scope": "Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.",
   "sessionStartup": {
     "succeeded": true,
@@ -74,14 +74,14 @@
     {
       "id": "AF023",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: cannot read property 'replace' of null"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "AF024",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: cannot read property 'replace' of null"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "AF100",
@@ -416,8 +416,8 @@
     {
       "id": "DF120",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索・並べ替えに使える物理項目がありません: DT110.STSIHARAI"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "DF800",
@@ -518,8 +518,8 @@
     {
       "id": "MF020",
       "type": "XF100",
-      "status": "blocked",
-      "reason": "検索・並べ替えに使える物理項目がありません: MT020.DTKIJYUNWORK"
+      "status": "read-succeeded",
+      "total": 0
     },
     {
       "id": "MF021",
@@ -607,15 +607,15 @@
     }
   ],
   "readSummary": {
-    "withRows": 60,
-    "empty": 20,
-    "blocked": 14
+    "withRows": 62,
+    "empty": 22,
+    "blocked": 10
   },
   "headerDetailSmoke": [
     {
       "id": "AF011",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n1030",
@@ -626,21 +626,21 @@
         {
           "id": "n1039",
           "table": "AT021",
-          "status": "blocked",
-          "reason": "検索・並べ替えに使える物理項目がありません: AT021.KBPRESENT"
+          "status": "read-succeeded",
+          "total": 1
         }
       ]
     },
     {
       "id": "AF021",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n1091",
           "table": "AT021",
-          "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: cannot read property 'replace' of null"
+          "status": "read-succeeded",
+          "total": 1
         }
       ]
     },
@@ -932,7 +932,7 @@
       "id": "JF041",
       "type": "XF310",
       "status": "blocked",
-      "reason": "既に取消されているため、この処理を実行できません。"
+      "reason": "完成数＞０として報告されているため、材料明細の更新は許されません。"
     },
     {
       "id": "HF025",

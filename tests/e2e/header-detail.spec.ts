@@ -39,7 +39,7 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   await added.getByLabel('作業名', { exact: true }).fill('追加の作業');
   await added.getByLabel('費用', { exact: true }).fill('999999999999999999.12');
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('まとめて保存しました');
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('一括編集の名前');
   await expect(added.getByLabel('費用', { exact: true })).toHaveValue('999999999999999999.12');
   const aggregate = await (

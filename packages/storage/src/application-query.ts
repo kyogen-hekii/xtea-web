@@ -13,7 +13,7 @@ import {
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   bindQueryValue as bind,
-  decimalField as decimal,
+  orderedExpression,
   registerQueryFunctions,
 } from './application-sql';
 import { StorageError } from './errors';
@@ -26,13 +26,18 @@ export type RuntimeQuery = {
   direction?: 'asc' | 'desc';
   filters?: string;
 };
+export type EvaluatedQuery = {
+  columns: { source: string; name: string; field: ModelField }[];
+  where: string;
+  params: SQLInputValue[];
+  ordering: string;
+};
 function fail(message: string): never {
   throw new StorageError(message, 422);
 }
-const numeric = (field: ModelField) =>
-  ['DECIMAL', 'NUMERIC', 'SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type);
+type Clause = { before: string; after: string; params: SQLInputValue[]; afterRead: boolean };
 
-/** Compile only validated identifiers and operators; every supplied value remains a bound parameter. */
+/** Physical predicates narrow candidates; computed predicates run on complete read-event results. */
 export function compileQuery(
   db: DatabaseSync,
   document: ModelDocument,
@@ -43,54 +48,44 @@ export function compileQuery(
 ) {
   registerQueryFunctions(db);
   const base = quote('xtea_base');
-  let aliasIndex = 0;
-  function expression(source: string, path: string[] = []): { sql: string; field: ModelField } {
+  const columns = new Map<string, EvaluatedQuery['columns'][number]>();
+  function expression(source: string, path: string[] = []) {
     if (path.includes(source) || path.length > 20) fail('結合の循環を確認してください: ' + source);
     const resolved = sourceField(document, table, source);
-    if (!resolved || resolved.field.virtual)
-      fail('検索・並べ替えに使える物理項目がありません: ' + source);
-    if (!resolved.reference)
-      return { sql: base + '.' + quote(resolved.field.id), field: resolved.field };
-    const ref = resolved.reference;
-    const target = resolved.table;
-    if (target.attributes.ActiveWhere || target.attributes.RangeKey || ref.attributes.FixedWhere)
-      fail('結合先の固定条件・範囲キーは未対応です: ' + ref.target);
-    const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
-    if (
-      !keys.length ||
-      keys.length !== ref.fields.length ||
-      !target.keys.some(
-        (key) =>
-          ['PK', 'SK'].includes(key.type) &&
-          key.fields.length === keys.length &&
-          key.fields.every((field) => keys.includes(field)),
+    if (!resolved) fail('検索・並べ替えに使える項目がありません: ' + source);
+    const { reference: ref, table: target, field } = resolved;
+    if (ref) {
+      if (target.attributes.ActiveWhere || target.attributes.RangeKey || ref.attributes.FixedWhere)
+        fail('結合先の固定条件・範囲キーは未対応です: ' + ref.target);
+      const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
+      if (
+        !keys.length ||
+        keys.length !== ref.fields.length ||
+        !target.keys.some(
+          (key) =>
+            ['PK', 'SK'].includes(key.type) &&
+            key.fields.length === keys.length &&
+            key.fields.every((id) => keys.includes(id)),
+        )
       )
-    )
-      fail('検索用の結合は一意のキーに対応させてください: ' + ref.id);
-    const alias = quote('xtea_ref_' + aliasIndex++);
-    const conditions = keys.map((key, index) => {
-      const column = target.fields.find((field) => field.id === key && !field.virtual);
-      if (!column) fail('結合キーがありません: ' + key);
-      const local = expression(ref.fields[index]!, [...path, source]);
-      const remote = alias + '.' + quote(key);
-      return column.type === 'CHAR' || local.field.type === 'CHAR'
-        ? 'rtrim(' + remote + ') = rtrim(' + local.sql + ')'
-        : remote + ' = ' + local.sql;
-    });
+        fail('検索用の結合は一意のキーに対応させてください: ' + ref.id);
+      keys.forEach((key, index) => {
+        if (!target.fields.some((item) => item.id === key && !item.virtual))
+          fail('結合キーがありません: ' + key);
+        expression(ref.fields[index]!, [...path, source]);
+      });
+    }
+    const canonical = (ref ? ref.alias || ref.target : table.id) + '.' + field.id;
+    let column = columns.get(canonical);
+    if (!column) {
+      column = { source: canonical, name: 'c' + columns.size, field };
+      columns.set(canonical, column);
+    }
     return {
-      field: resolved.field,
-      sql:
-        '(SELECT ' +
-        alias +
-        '.' +
-        quote(resolved.field.id) +
-        ' FROM ' +
-        quote(physicalTable(db, document.id, target.id)) +
-        ' AS ' +
-        alias +
-        ' WHERE ' +
-        conditions.join(' AND ') +
-        ')',
+      field,
+      before: base + '.' + quote(field.id),
+      after: quote(column.name),
+      afterRead: field.virtual || !!ref,
     };
   }
   let supplied: Record<string, string | null> = {};
@@ -105,7 +100,7 @@ export function compileQuery(
     if (Object.keys(supplied).some((key) => Number(key) >= fn.filters.length))
       fail('定義にない検索条件です。');
   }
-  const groups: { id: string; clauses: string[]; params: SQLInputValue[] }[] = [];
+  const groups: { id: string; clauses: Clause[] }[] = [];
   const filterDefaults: Record<string, string> = {};
   fn.filters.forEach((filter, index) => {
     const tokens = optionTokens(filter.options);
@@ -119,7 +114,7 @@ export function compileQuery(
     const id = filter.source + ':' + operand;
     let group = groups.at(-1);
     if (!group || group.id !== id) {
-      group = { id, clauses: [], params: [] };
+      group = { id, clauses: [] };
       groups.push(group);
     }
     const hasValue = Object.hasOwn(supplied, String(index));
@@ -134,69 +129,76 @@ export function compileQuery(
     }
     if (!value) return;
     const source = expression(filter.source);
+    let predicate: (sql: string) => string;
+    let params: SQLInputValue[];
     if (operand === 'SCAN' || operand === 'GENERIC') {
-      group.clauses.push(
+      predicate = (sql) =>
         'instr(xtea_upper(CAST(' +
-          source.sql +
-          ' AS TEXT)), xtea_upper(?)) ' +
-          (operand === 'GENERIC' ? '= 1' : '> 0'),
-      );
-      group.params.push(value);
-    } else if (operand === 'EQ' && ["''", '""', "'", '"'].includes(value))
-      group.clauses.push(
-        '(' + source.sql + ' IS NULL OR rtrim(CAST(' + source.sql + " AS TEXT)) = '')",
-      );
-    else {
+        sql +
+        ' AS TEXT)), xtea_upper(?)) ' +
+        (operand === 'GENERIC' ? '= 1' : '> 0');
+      params = [value];
+    } else if (operand === 'EQ' && ["''", '""', "'", '"'].includes(value)) {
+      predicate = (sql) => '(' + sql + ' IS NULL OR rtrim(CAST(' + sql + " AS TEXT)) = '')";
+      params = [];
+    } else {
       const operator = { EQ: '=', GE: '>=', GT: '>', LE: '<=', LT: '<' }[
         operand as 'EQ' | 'GE' | 'GT' | 'LE' | 'LT'
       ];
-      const bound = bind(source.field, value);
-      group.clauses.push(
-        decimal(source.field)
-          ? 'xtea_number_key(' +
-              source.sql +
-              ', ' +
-              source.field.scale +
-              ') ' +
-              operator +
-              ' xtea_number_key(?, ' +
-              source.field.scale +
-              ')'
-          : source.sql + ' ' + operator + ' ?',
-      );
-      group.params.push(bound);
+      predicate = (sql) =>
+        orderedExpression(source.field, sql) +
+        ' ' +
+        operator +
+        ' ' +
+        orderedExpression(source.field, '?');
+      params = [bind(source.field, value)];
     }
+    group.clauses.push({
+      before: predicate(source.before),
+      after: predicate(source.after),
+      params,
+      afterRead: source.afterRead,
+    });
   });
-  const conditions = [
-    ...(parent ? [parent.sql] : []),
-    ...groups
-      .filter((group) => group.clauses.length)
-      .map((group) => '(' + group.clauses.join(' OR ') + ')'),
-  ];
-  const params = [...(parent?.params ?? []), ...groups.flatMap((group) => group.params)];
+  const before: string[] = parent ? [parent.sql] : [];
+  const after: string[] = [];
+  const params: SQLInputValue[] = [...(parent?.params ?? [])];
+  const afterParams: SQLInputValue[] = [];
+  const addGroup = (clauses: Clause[]) => {
+    if (!clauses.length) return;
+    const deferred = clauses.some((clause) => clause.afterRead);
+    (deferred ? after : before).push(
+      '(' + clauses.map((clause) => (deferred ? clause.after : clause.before)).join(' OR ') + ')',
+    );
+    (deferred ? afterParams : params).push(...clauses.flatMap((clause) => clause.params));
+  };
+  groups.forEach((group) => addGroup(group.clauses));
   if (query.search) {
     const sources = fn.filters.length
       ? fn.filters.map((filter) => filter.source)
       : table.fields.filter((field) => !field.virtual).map((field) => field.id);
-    conditions.push(
-      '(' +
-        sources
-          .map(
-            (source) =>
-              'instr(xtea_upper(CAST(' + expression(source).sql + ' AS TEXT)), xtea_upper(?)) > 0',
-          )
-          .join(' OR ') +
-        ')',
+    addGroup(
+      sources.map((name) => {
+        const source = expression(name);
+        const predicate = (sql: string) =>
+          'instr(xtea_upper(CAST(' + sql + ' AS TEXT)), xtea_upper(?)) > 0';
+        return {
+          before: predicate(source.before),
+          after: predicate(source.after),
+          params: [query.search!],
+          afterRead: source.afterRead,
+        };
+      }),
     );
-    params.push(...sources.map(() => query.search!));
   }
   const order = (source: string, descending: boolean) => {
-    const resolved = expression(source);
-    const sql =
-      numeric(resolved.field) && decimal(resolved.field)
-        ? 'xtea_number_key(' + resolved.sql + ', ' + resolved.field.scale + ')'
-        : resolved.sql;
-    return sql + (descending ? ' DESC' : ' ASC');
+    const value = expression(source);
+    const suffix = descending ? ' DESC' : ' ASC';
+    return {
+      before: orderedExpression(value.field, value.before) + suffix,
+      after: orderedExpression(value.field, value.after) + suffix,
+      afterRead: value.afterRead,
+    };
   };
   const ordering = query.sort
     ? [order(query.sort, query.direction === 'desc')]
@@ -207,14 +209,24 @@ export function compileQuery(
           const match = /^(.*?)(?:\((A|D)\)|\s+(ASC|DESC))?$/.exec(entry.trim())!;
           return order(match[1]!, match[2] === 'D' || match[3] === 'DESC');
         });
-  ordering.push(...primaryKey(table).map((id) => base + '.' + quote(id)));
+  const keyOrder = primaryKey(table).map((id) => order(id, false));
+  ordering.push(...keyOrder);
+  const where = (parts: string[]) =>
+    parts.length ? ' WHERE ' + parts.map((part) => '(' + part + ')').join(' AND ') : '';
+  const needsEvaluation = after.length > 0 || ordering.some((item) => item.afterRead);
   return {
     from: quote(physicalTable(db, document.id, table.id)) + ' AS ' + base,
-    where: conditions.length
-      ? ' WHERE ' + conditions.map((part) => '(' + part + ')').join(' AND ')
-      : '',
+    where: where(before),
     params,
-    ordering: ordering.join(', '),
+    ordering: (needsEvaluation ? keyOrder : ordering).map((item) => item.before).join(', '),
     filterDefaults,
+    evaluated: needsEvaluation
+      ? ({
+          columns: [...columns.values()],
+          where: where(after),
+          params: afterParams,
+          ordering: ordering.map((item) => item.after).join(', '),
+        } satisfies EvaluatedQuery)
+      : undefined,
   };
 }
