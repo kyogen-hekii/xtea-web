@@ -16,7 +16,7 @@
     "browserCasesPassed": 15
   },
   "status": "in_progress",
-  "nextCriterion": "G00.1",
+  "nextCriterion": "G01.2",
   "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
   "statusMeaning": {
     "pending": "未着手",
@@ -132,7 +132,9 @@
             "packages/storage/src/application-table-evaluator.test.ts",
             "packages/storage/src/application-execution.test.ts"
           ],
-          "commits": [],
+          "commits": [
+            "60fcdf7"
+          ],
           "notes": [
             "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。自動採番・全型/オプション・全画面取引と全原版比較は残る。"
           ]
@@ -154,7 +156,9 @@
             "packages/storage/src/application-table-evaluator.test.ts",
             "packages/storage/src/application-execution.test.ts"
           ],
-          "commits": [],
+          "commits": [
+            "60fcdf7"
+          ],
           "notes": [
             "基本CRUD/checkOnly/キー/値/参照/フィールド取得と親子取引を部分実装。自動採番・全型/オプション・全画面取引と全原版比較は残る。"
           ]
@@ -169,7 +173,8 @@
             "packages/storage/src/application.test.ts"
           ],
           "commits": [
-            "b640429"
+            "b640429",
+            "60fcdf7"
           ],
           "notes": [
             "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。"
@@ -521,5 +526,25 @@
     "確認した環境と未解決の差",
     "関連コミット"
   ],
-  "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。"
+  "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
+  "latestVerification": {
+    "date": "2026-09-19",
+    "implementationCommit": "60fcdf7",
+    "environment": "Windows x64 / Node 24.19.0 / Edge",
+    "vitestPassed": 105,
+    "browserRegressionCasesPassed": 15,
+    "evaluatorBrowserCasePassed": true,
+    "typecheckLintFormat": "pass",
+    "build": "pass (existing bundle-size warning)",
+    "inventoryConsistency": "pass",
+    "originalBusinessData": {
+      "tables": 58,
+      "rows": 744,
+      "sha256": "e7665e05ba7f08ab7657a36d829f8339bbd1672151e7dbebe20f4bea135c5269",
+      "draft": 2,
+      "active": 2,
+      "unchanged": true
+    },
+    "scope": "G00とG01の部分実装の証拠。36条件全体の合格を示すものではない。"
+  }
 }
