@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { primaryKey, type ModelDocument, type ModelTable, type RecordValues } from '@xtea/model';
+import {
+  autoNumberId,
+  primaryKey,
+  type ModelDocument,
+  type ModelTable,
+  type RecordValues,
+} from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
@@ -9,10 +15,13 @@ import {
   keyCondition,
   normalized,
   validateReferences,
+  validateUniqueKeys,
   wire,
 } from './application-record-values';
 import { runtimeSession, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
+import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
+import { automaticNumbers } from './application-numbering';
 
 type Entry = {
   table: ModelTable;
@@ -28,6 +37,7 @@ type Operation = {
   checkOnly: boolean;
   session: RuntimeSession;
   changed: boolean;
+  endNumberingPreview?: () => void;
 };
 export type EvaluatorRequest = { id?: number; action: string; args: unknown[] };
 
@@ -35,6 +45,7 @@ export type EvaluatorRequest = { id?: number; action: string; args: unknown[] };
 export class TableEvaluators {
   private entries: Entry[] = [];
   private operations: Operation[] = [];
+  private ended = new Set<string>();
   constructor(
     private db: DatabaseSync,
     private document: ModelDocument,
@@ -92,6 +103,9 @@ export class TableEvaluators {
     }
     this.db.exec('RELEASE ' + op.savepoint);
     this.operations.pop();
+    this.ended.add(op.savepoint);
+    op.endNumberingPreview?.();
+    recoverNumbering(this.db);
     if (!abort && !op.checkOnly && op.changed) this.noteWrite();
     return null;
   }
@@ -221,12 +235,16 @@ export class TableEvaluators {
         checkOnly: arg === true,
         session: structuredClone(runtimeSession(this.db)),
         changed: false,
+        endNumberingPreview: arg === true ? beginNumberingPreview(this.db) : undefined,
       });
-      return null;
+      return savepoint;
     }
     const operation = this.operations.at(-1);
+    if (input.action === 'abort' && this.ended.has(String(arg))) return null;
     if (!operation || operation.id !== input.id)
       throw new Error('TableEvaluatorの処理順序が不正です。');
+    if ((input.action === 'abort' || input.action === 'finish') && arg !== operation.savepoint)
+      throw new Error('TableEvaluatorの終了対象が一致しません。');
     if (input.action === 'abort' || input.action === 'finish')
       return this.finish(input.action === 'abort');
     if (input.action !== 'persist')
@@ -238,12 +256,14 @@ export class TableEvaluators {
     if (!['insert', 'update', 'delete'].includes(kind))
       throw new Error('更新操作を確認してください。');
     // Unsupported automatic values are never silently stored as blanks or caller-supplied IDs.
-    if (
-      kind === 'insert' &&
-      (table.attributes.DetailRowNumberAuto === 'T' ||
-        table.fields.some((field) => /AUTO_NUMBER\(/.test(field.attributes.TypeOptions ?? '')))
-    )
-      throw new Error('TableEvaluatorの自動採番はまだ対応していません。');
+    if (kind === 'insert' && table.attributes.DetailRowNumberAuto === 'T')
+      throw new Error('TableEvaluatorの明細内連番はまだ対応していません。');
+    const auto =
+      kind === 'insert'
+        ? table.fields
+            .filter((field) => !field.virtual && autoNumberId(field))
+            .map((field) => field.id)
+        : [];
     let values = inputValues;
     let before: RecordValues | null = null;
     if (kind !== 'insert') {
@@ -266,29 +286,11 @@ export class TableEvaluators {
         throw new StorageError('登録済みの主キーは変更できません。', 422, primaryKey(table)[0]);
     }
     try {
-      if (kind !== 'delete') values = { ...inputValues, ...normalized(table, inputValues) };
+      if (kind !== 'delete') values = { ...inputValues, ...normalized(table, inputValues, auto) };
       if (kind === 'delete') guardDelete(this.db, this.document, table, values);
       else {
         validateReferences(this.db, this.document, table, values);
-        // Check-only validates unique keys without issuing an INSERT/UPDATE or consuming a number.
-        for (const key of table.keys.filter((key) => ['PK', 'SK'].includes(key.type))) {
-          if (key.fields.some((id) => values[id] == null)) continue;
-          const where = key.fields.map((id) => quote(id) + ' = ?').join(' AND ');
-          const exclude = before ? keyCondition(table, this.key(table, before)) : null;
-          const duplicate = this.db
-            .prepare(
-              'SELECT 1 FROM ' +
-                this.from(table) +
-                ' WHERE ' +
-                where +
-                (exclude ? ' AND NOT (' + exclude.sql + ')' : ''),
-            )
-            .get(
-              ...key.fields.map((id) => boundValue(table, id, values[id]!)),
-              ...(exclude?.params ?? []),
-            );
-          if (duplicate) throw new StorageError('キーが重複しています。', 422, key.fields[0]);
-        }
+        validateUniqueKeys(this.db, this.document, table, values, before, auto);
       }
     } catch (error) {
       if (error instanceof StorageError && error.status !== 500)
@@ -296,6 +298,13 @@ export class TableEvaluators {
       throw error;
     }
     if (operation.checkOnly) return { count: 0, values };
+    const generated = kind === 'insert' ? automaticNumbers(this.db, this.document, table) : {};
+    values = { ...values, ...generated };
+    if (kind !== 'delete') {
+      values = { ...values, ...normalized(table, values) };
+      validateReferences(this.db, this.document, table, values);
+      validateUniqueKeys(this.db, this.document, table, values, before);
+    }
     const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
     const hasCounter =
       counter.toUpperCase() !== '*NONE' &&
@@ -339,6 +348,6 @@ export class TableEvaluators {
       { literalValues: true },
     );
     operation.changed = true;
-    return { count, values };
+    return { count, values, generated };
   }
 }

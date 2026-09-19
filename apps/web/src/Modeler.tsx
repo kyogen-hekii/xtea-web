@@ -11,7 +11,15 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { newField, newTable, primaryKey, type ModelDocument, type ModelTable } from '@xtea/model';
+import {
+  autoNumberId,
+  optionTokens,
+  newField,
+  newTable,
+  primaryKey,
+  type ModelDocument,
+  type ModelTable,
+} from '@xtea/model';
 import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
 
@@ -529,6 +537,37 @@ function TableEditor({
                 />
               </label>
             </div>
+            <label>
+              自動採番のID
+              <input
+                aria-label={field.id + ' の採番ID'}
+                value={autoNumberId(field) ?? ''}
+                placeholder="空欄なら手入力"
+                onChange={(event) =>
+                  onChange({
+                    ...table,
+                    fields: table.fields.map((item) =>
+                      item.id === field.id
+                        ? {
+                            ...item,
+                            attributes: {
+                              ...item.attributes,
+                              TypeOptions: [
+                                ...optionTokens(item.attributes.TypeOptions ?? '').filter(
+                                  (option) => !option.startsWith('AUTO_NUMBER('),
+                                ),
+                                ...(event.target.value
+                                  ? ['AUTO_NUMBER(' + event.target.value + ')']
+                                  : []),
+                              ].join(','),
+                            },
+                          }
+                        : item,
+                    ),
+                  })
+                }
+              />
+            </label>
             <label className="check-label">
               <input
                 type="checkbox"

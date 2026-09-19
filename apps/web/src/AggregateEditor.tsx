@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   primaryKey,
+  autoNumberId,
   detailKeyMapping,
   sourceField,
   applyFormPrompt,
@@ -367,6 +368,7 @@ function Fields({
       const { field } = resolved;
       const local = !resolved.reference && resolved.table.id === table.id;
       const disabled =
+        (!original && !!autoNumberId(field)) ||
         !local ||
         field.virtual ||
         locked.includes(field.id) ||
@@ -377,6 +379,7 @@ function Fields({
         value:
           (local ? values[field.id] : (values[item.source] ?? original?.values[item.source])) ?? '',
         disabled,
+        placeholder: !original && autoNumberId(field) ? '保存時に採番' : undefined,
         required: !field.nullable && !disabled,
         onChange: (event: { target: { value: string } }) =>
           onChange({ ...values, [field.id]: event.target.value || (field.nullable ? null : '') }),

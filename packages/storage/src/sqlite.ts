@@ -1,10 +1,23 @@
 import { DatabaseSync, backup } from 'node:sqlite';
 import { resolve } from 'node:path';
+import { recoverNumbering } from './numbering-journal';
 
 export function openDatabase(path: string, readOnly = false): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly, timeout: 5000, enableForeignKeyConstraints: true });
   db.exec('PRAGMA foreign_keys = ON');
+  try {
+    recoverNumbering(db, readOnly);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return db;
+}
+
+export function endTransaction(db: DatabaseSync, commit: boolean) {
+  if (commit) recoverNumbering(db);
+  db.exec(commit ? 'COMMIT' : 'ROLLBACK');
+  if (!commit) recoverNumbering(db);
 }
 
 /** The callback must finish synchronously; no I/O awaits inside a transaction. */
@@ -13,10 +26,10 @@ export function transaction<T>(db: DatabaseSync, operation: () => T): T {
   try {
     const result = operation();
     if (result instanceof Promise) throw new Error('Transaction callbacks must be synchronous.');
-    db.exec('COMMIT');
+    endTransaction(db, true);
     return result;
   } catch (error) {
-    db.exec('ROLLBACK');
+    if (db.isTransaction) endTransaction(db, false);
     throw error;
   }
 }

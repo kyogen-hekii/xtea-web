@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   primaryKey,
+  autoNumberId,
   sourceField,
   applyFormPrompt,
   type AppPage,
@@ -602,6 +603,7 @@ export function RecordForm({
                 const local =
                   resolved.table.id === table.id && item.source.startsWith(table.id + '.');
                 const disabled =
+                  ((!record || copy) && !!autoNumberId(field)) ||
                   !local ||
                   field.virtual ||
                   /(?:^|,)NO_EDIT(?:,|$)/.test(item.options) ||
@@ -612,7 +614,12 @@ export function RecordForm({
                 return (
                   <label key={index}>
                     {item.caption || field.name}
-                    {!field.nullable && local && <span className="required">必須</span>}
+                    {!field.nullable && local && !disabled && (
+                      <span className="required">必須</span>
+                    )}
+                    {local && (!record || copy) && autoNumberId(field) && (
+                      <span className="muted"> 保存時に採番</span>
+                    )}
                     <div className="reference-input">
                       {field.type === 'BOOLEAN' ? (
                         <select
@@ -635,6 +642,9 @@ export function RecordForm({
                       ) : field.type === 'LONG VARCHAR' ||
                         (field.type === 'VARCHAR' && field.size > 150) ? (
                         <textarea
+                          placeholder={
+                            (!record || copy) && autoNumberId(field) ? '保存時に採番' : undefined
+                          }
                           aria-label={item.caption || field.name}
                           rows={3}
                           value={
@@ -655,6 +665,9 @@ export function RecordForm({
                         />
                       ) : (
                         <input
+                          placeholder={
+                            (!record || copy) && autoNumberId(field) ? '保存時に採番' : undefined
+                          }
                           aria-label={item.caption || field.name}
                           type={field.type === 'DATE' ? 'date' : 'text'}
                           value={

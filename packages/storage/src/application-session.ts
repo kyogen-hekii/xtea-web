@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { ModelDocument, RecordValues } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
+import { getNextNumber, setNextNumber } from './application-numbering';
 
 export type RuntimeSession = {
   id: string;
@@ -216,6 +217,8 @@ export function sessionApi(
     return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
   };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
+    getNextNumber: (id) => getNextNumber(db, document, id),
+    setNextNumber: (id, value) => setNextNumber(db, document, id, value),
     getSessionID: () => state.id,
     getAttribute: (id) =>
       Object.hasOwn(state.attributes, String(id)) ? (state.attributes[String(id)] ?? null) : null,

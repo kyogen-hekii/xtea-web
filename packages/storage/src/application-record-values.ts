@@ -19,11 +19,15 @@ export function wire(value: SQLOutputValue | undefined, trim = false): string | 
         : String(value);
 }
 
-export function normalized(table: ModelTable, values: RecordValues): RecordValues {
+export function normalized(
+  table: ModelTable,
+  values: RecordValues,
+  skip: string[] = [],
+): RecordValues {
   const result: RecordValues = {};
   for (const key of Object.keys(values))
     if (!table.fields.some((field) => field.id === key)) fail('定義にない項目です: ' + key);
-  for (const field of table.fields.filter((field) => !field.virtual)) {
+  for (const field of table.fields.filter((field) => !field.virtual && !skip.includes(field.id))) {
     let value = values[field.id] ?? null;
     if (
       value !== null &&
@@ -67,6 +71,40 @@ export function normalized(table: ModelTable, values: RecordValues): RecordValue
     }
   }
   return result;
+}
+
+export function validateUniqueKeys(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  values: RecordValues,
+  before?: RecordValues | null,
+  skip: string[] = [],
+) {
+  const from = quote(physicalTable(db, document.id, table.id));
+  for (const key of table.keys.filter((key) => ['PK', 'SK'].includes(key.type))) {
+    if (key.fields.some((id) => values[id] == null || skip.includes(id))) continue;
+    const where = key.fields.map((id) => quote(id) + ' = ?').join(' AND ');
+    const exclude = before
+      ? keyCondition(
+          table,
+          Object.fromEntries(primaryKey(table).map((id) => [id, before[id] ?? null])),
+        )
+      : null;
+    const duplicate = db
+      .prepare(
+        'SELECT 1 FROM ' +
+          from +
+          ' WHERE ' +
+          where +
+          (exclude ? ' AND NOT (' + exclude.sql + ')' : ''),
+      )
+      .get(
+        ...key.fields.map((id) => boundValue(table, id, values[id]!)),
+        ...(exclude?.params ?? []),
+      );
+    if (duplicate) throw new StorageError('キーが重複しています。', 422, key.fields[0]);
+  }
 }
 
 export function boundValue(

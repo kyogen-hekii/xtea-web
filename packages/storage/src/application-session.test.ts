@@ -151,7 +151,7 @@ test('failed reads and late write failures discard attribute changes along with 
   expect(store.activeApplication(id).session.attributes.Reads).toBe(reads);
 });
 
-test('failed startup is retried without partially published attributes and unsupported APIs are named', () => {
+test('failed startup is retried without partially published attributes when numbering configuration is missing', () => {
   const { store, id, definition } = setup();
   definition.documents[0]!.scripts[0]!.text = `
     if (session.getAttribute('Partial')) throw new Error('部分状態が漏れた');
@@ -160,7 +160,7 @@ test('failed startup is retried without partially published attributes and unsup
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, 'AGENDA');
   for (let i = 0; i < 2; i++)
-    expect(() => store.activeApplication(id)).toThrow('未対応のSession APIです: getNextNumber');
+    expect(() => store.activeApplication(id)).toThrow('NumberingTableの定義を確認してください。');
   definition.documents[0]!.scripts[0]!.text = `session.setAttribute('__proto__', '安全な文字列'); session.setAttribute('Prior', session.getAttribute('constructor') === null ? 'none' : 'bad');`;
   store.saveApplication(id, 2, definition);
   store.applyApplication(id, 3, 'AGENDA');

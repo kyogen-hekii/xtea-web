@@ -1,3 +1,4 @@
+import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { newAsyncContext } from 'quickjs-emscripten';
@@ -19,6 +20,8 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
 import { applicationList } from './application-runtime';
+import { endTransaction } from './sqlite';
+import { numberingChanges, recoverNumbering } from './numbering-journal';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -54,7 +57,8 @@ export class ScriptExecution {
     if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
       throw new StorageError('この検索要求は終了しています。', 409);
     const session = structuredClone(this.session);
-    const changes = () => this.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const changes = () =>
+      Number(this.db.prepare('SELECT total_changes() AS n').get()!.n) - numberingChanges(this.db);
     const before = changes();
     this.offered.clear();
     this.db.exec('SAVEPOINT xtea_selection');
@@ -72,6 +76,7 @@ export class ScriptExecution {
       return page;
     } catch (error) {
       this.db.exec('ROLLBACK TO xtea_selection; RELEASE xtea_selection');
+      recoverNumbering(this.db);
       Object.assign(this.session, session);
       throw error;
     }
@@ -233,7 +238,7 @@ export class ScriptExecution {
         throw new Error(
           '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
         );
-      this.db.exec('ROLLBACK');
+      endTransaction(this.db, false);
       this.publishSession(structuredClone(this.session));
       this.state = {
         ...this.state,
@@ -242,14 +247,19 @@ export class ScriptExecution {
         pending: undefined,
       };
     } catch (error) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      let failure = error;
+      try {
+        if (this.db.isTransaction) endTransaction(this.db, false);
+      } catch (recoveryError) {
+        failure = recoveryError;
+      }
       this.resetSession();
       this.publishSession(structuredClone(this.session));
       this.state = {
         ...this.state,
         status: this.stopped ? 'cancelled' : 'failed',
         pending: undefined,
-        error: error instanceof Error ? error.message : '処理に失敗しました。',
+        error: failure instanceof Error ? failure.message : '処理に失敗しました。',
       };
     } finally {
       clearTimeout(this.timer);
@@ -361,7 +371,7 @@ export class ScriptExecution {
         }
         case 'commit':
           if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
-          this.db.exec('COMMIT');
+          endTransaction(this.db, true);
           this.dirty = false;
           this.state.commits++;
           this.checkpoint = structuredClone(this.session);
@@ -369,7 +379,7 @@ export class ScriptExecution {
           this.db.exec('BEGIN IMMEDIATE');
           break;
         case 'rollback':
-          this.db.exec('ROLLBACK');
+          endTransaction(this.db, false);
           this.db.exec('BEGIN IMMEDIATE');
           this.dirty = false;
           this.resetSession();
@@ -445,4 +455,3 @@ export class ScriptExecution {
     }
   }
 }
-import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';

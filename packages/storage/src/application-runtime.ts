@@ -5,12 +5,14 @@ import {
   boundValue,
   keyCondition,
   validateReferences,
+  validateUniqueKeys,
   guardDelete,
 } from './application-record-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  autoNumberId,
   sourceField,
   detailKeyMapping,
   functionFixedWhere,
@@ -33,6 +35,7 @@ import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
+import { automaticNumbers } from './application-numbering';
 
 function context(db: DatabaseSync, functionId: string) {
   const active = runtimeApplication(db);
@@ -443,6 +446,11 @@ function prepareWrite(
   if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
     fail('登録済みの主キーは変更できません。');
   for (const field of Object.keys(input.values)) {
+    if (
+      operation === 'create' &&
+      table.fields.some((item) => item.id === field && autoNumberId(item))
+    )
+      continue;
     if (Object.hasOwn(links, field)) {
       if (
         String(boundValue(table, field, input.values[field]!)) !==
@@ -497,8 +505,15 @@ function prepareWrite(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );
   if (operation !== 'delete') {
-    values = { ...values, ...normalized(table, values) };
+    const auto =
+      operation === 'create'
+        ? table.fields
+            .filter((field) => !field.virtual && autoNumberId(field))
+            .map((field) => field.id)
+        : [];
+    values = { ...values, ...normalized(table, values, auto) };
     validateReferences(db, document, table, values);
+    validateUniqueKeys(db, document, table, values, before?.values, auto);
   } else guardDelete(db, document, table, values);
   const prepared = { table, fn, operation, values, before, event, scope, scopeWrites };
   assertWriteKeys(prepared, links);
@@ -525,7 +540,17 @@ function persistWrite(
   prepared: PreparedWrite,
   deferAfter = false,
 ): AppRecord | null {
-  const { table, fn, operation, values, before, event, scope } = prepared;
+  const { table, fn, operation, before, event, scope } = prepared;
+  let values = prepared.values;
+  if (operation === 'create') {
+    const generated = automaticNumbers(db, document, table);
+    values = { ...values, ...generated };
+    values = { ...values, ...normalized(table, values) };
+    validateReferences(db, document, table, values);
+    validateUniqueKeys(db, document, table, values);
+    prepared.values = values;
+    for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
+  }
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
   const physical = quote(physicalTable(db, document.id, table.id));
   const fields = table.fields.filter((field) => !field.virtual);

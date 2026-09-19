@@ -46,6 +46,34 @@ export function DefinitionEditor({
           <p className="muted">一覧や入力画面の定義を、共通の実行エンジンが読み取ります。</p>
         </div>
       </div>
+      <details className="field-definition">
+        <summary>採番の設定</summary>
+        <div className="field-definition-body">
+          <label>
+            採番制御テーブル
+            <select
+              aria-label="採番制御テーブル"
+              value={document.attributes.NumberingTable ?? ''}
+              onChange={(event) =>
+                onChange({
+                  ...document,
+                  attributes: { ...document.attributes, NumberingTable: event.target.value },
+                })
+              }
+            >
+              <option value="">使用しない</option>
+              {document.tables.map((table) => (
+                <option key={table.id} value={table.id}>
+                  {table.name}（{table.id}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="muted">
+            接頭辞・次の番号・桁数は、このテーブルの各採番IDに設定します。自動で番号を付ける項目には「モデルを設計」で採番IDを指定してください。
+          </p>
+        </div>
+      </details>
       <div className="editor-create">
         <select
           aria-label="画面の使用テーブル"

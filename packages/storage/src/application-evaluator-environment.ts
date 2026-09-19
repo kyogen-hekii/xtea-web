@@ -113,19 +113,20 @@ export const evaluatorEnvironment = `
     }
     write(kind,checkOnly) {
       const event={insert:'C',update:'U',delete:'D'}[kind];
-      this.request('begin',!!checkOnly);
+      const token=this.request('begin',!!checkOnly);
       try {
         for (const field of Object.values(this.cells)) { field.error=''; field.warning=''; }
         this.references('B'+event);
-        if (Object.values(this.cells).some(field=>field.isError())) { this.request('abort'); return 0; }
+        if (Object.values(this.cells).some(field=>field.isError())) { this.request('abort',token); return 0; }
         const result=this.request('persist',{kind,values:this.values()});
         if (result.error) {
           this.getFieldOf(this.table.id+'_'+result.field).setError(result.error);
-          this.request('abort'); return 0;
+          this.request('abort',token); return 0;
         }
+        for (const [id,value] of Object.entries(result.generated ?? {})) this.getFieldOf(this.table.id+'_'+id).value=value;
         if (result.count===1) this.event('A'+event,'');
-        this.request('finish'); return result.count;
-      } catch (error) { this.request('abort'); throw error; }
+        this.request('finish',token); return result.count;
+      } catch (error) { this.request('abort',token); throw error; }
     }
     insert(checkOnly=false) { return this.write('insert',checkOnly); }
     update(checkOnly=false) { return this.write('update',checkOnly); }

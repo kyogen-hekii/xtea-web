@@ -256,6 +256,10 @@ export type AppAggregate = {
   definitionRevision: number;
 };
 export type ModelField = z.infer<typeof modelFieldSchema>;
+export function autoNumberId(field: ModelField): string | undefined {
+  const option = /(?:^|,)\s*AUTO_NUMBER\(([^()]*)\)/.exec(field.attributes.TypeOptions ?? '');
+  return option?.[1]?.trim() || undefined;
+}
 export type ModelReference = z.infer<typeof modelReferenceSchema>;
 export type ModelTable = z.infer<typeof modelTableSchema>;
 export type ModelFunction = z.infer<typeof modelFunctionSchema>;
