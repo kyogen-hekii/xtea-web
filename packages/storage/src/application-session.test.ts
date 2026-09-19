@@ -8,6 +8,7 @@ import { sessionFixture } from '../../../tests/fixtures/session';
 import { ProjectStore } from './index';
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { openDatabase } from './sqlite';
+import { evaluateLoginScript } from './application-rules';
 
 function setup(prefix = 'AGENDA') {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-session-')));
@@ -56,6 +57,80 @@ test('login runs once per client, project and active revision; drafts do not res
   expect(store.activeApplication(id, 'a').session.id).not.toBe(first.id);
   store.endApplicationSession(id, 'b');
   expect(store.activeApplication(id, 'b').session.id).not.toBe(second.id);
+});
+
+test('tax lookup selects effective dates and categories from renamed tables and matches Java float truncation', () => {
+  for (const categorized of [false, true]) {
+    const { store, id, definition } = setup(categorized ? 'DUTY' : 'TAX');
+    const doc = definition.documents[0]!;
+    const rates = newTable(categorized ? 'alternate_rates' : 'date_rates', '税率設定');
+    rates.fields = [
+      { ...newField('DTSTART', '適用開始日'), type: 'DATE', size: 10, nullable: false },
+      { ...newField('VLTAXRATE', '率'), type: 'NUMERIC', size: 8, scale: 5, nullable: false },
+      ...(categorized
+        ? [{ ...newField('KBKAZEI', '区分'), type: 'CHAR' as const, size: 2, nullable: false }]
+        : []),
+    ];
+    rates.keys = [{ type: 'PK', fields: [...(categorized ? ['KBKAZEI'] : []), 'DTSTART'] }];
+    doc.tables.push(rates);
+    doc.functions.push(newFunction('rate_edit', rates, 'XF200'));
+    doc.attributes.TaxTable = rates.id;
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, doc.id);
+    const write = (DTSTART: string, VLTAXRATE: string, KBKAZEI = 'A') =>
+      store.writeApplicationRecord(id, 'rate_edit', 'create', {
+        definitionRevision: 2,
+        values: { DTSTART, VLTAXRATE, ...(categorized ? { KBKAZEI } : {}) },
+      });
+    write('2000-01-01', '0.03000');
+    write('2010-01-01', '0.08000');
+    write('2020-01-01', '1.00000');
+    write('2030-01-01', '3.00000');
+    if (categorized) write('2010-01-01', '0.04000', 'B');
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      const state = newRuntimeSession(db, doc, 2);
+      bindSession(db, state, doc);
+      const api = sessionApi(db, doc);
+      const tax = (date: string | null, amount: number) =>
+        api.getTaxAmount!(date, amount, ...(categorized ? ['A'] : []));
+      expect(tax('1999-12-31', 100)).toBe(0);
+      expect(tax('2009-12-31', 100)).toBe(3);
+      expect(tax('2010-01-01', 100)).toBe(8); // Float multiplication must round before truncation: not 7.
+      expect(tax('2010-01-01', 999)).toBe(79);
+      expect(tax('2010-01-01', -999)).toBe(-79);
+      expect(tax('2010-01-01', -1)).toBe(0);
+      expect(tax('2020-01-01', 16777217)).toBe(16777216); // Java int -> float conversion, intentional compatibility.
+      expect(tax('2030-01-01', 1000000000)).toBe(2147483647);
+      expect(tax('2030-01-01', -1000000000)).toBe(-2147483648);
+      expect(tax('', 100)).toBe(0);
+      expect(tax(null, 100)).toBe(0);
+      expect(() => tax('2027-02-29', 100)).toThrow('存在しない日付');
+      expect(() => tax('2010-01-01', 1.5)).toThrow('32ビットの整数');
+      expect(() => tax('2010-01-01', 2147483648)).toThrow('32ビットの整数');
+      if (categorized) {
+        expect(api.getTaxAmount!('2010-01-01', 100, 'B')).toBe(4);
+        expect(api.getTaxAmount!('2010-01-01', 100, "' OR 1=1 --")).toBe(0);
+        expect(() => api.getTaxAmount!('2010-01-01', 100)).toThrow('課税区分');
+      } else expect(() => api.getTaxAmount!('2010-01-01', 100, 'A')).toThrow('TaxTable');
+      evaluateLoginScript(db, {
+        ...doc,
+        scripts: [
+          {
+            id: 'tax',
+            name: '',
+            event: 'LoginScript',
+            phase: '',
+            attributes: {},
+            text: `session.setAttribute('ComputedTax', session.getTaxAmount('2010-01-01', -999${categorized ? ", 'A'" : ''}));`,
+          },
+        ],
+      });
+      expect(state.attributes.ComputedTax).toBe('-79');
+    } finally {
+      db.close();
+    }
+  }
 });
 
 test('failed reads and late write failures discard attribute changes along with business changes', () => {

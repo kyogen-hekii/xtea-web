@@ -186,6 +186,35 @@ export function sessionApi(
       ? /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
       : format === 'HH:MM:SS' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/.test(text);
   };
+  const taxAmount = (input: unknown, amount: unknown, category?: unknown) => {
+    if (input == null || input === '') return 0;
+    const date = iso(dateParts(input));
+    const integer = Number(amount);
+    if (!Number.isInteger(integer) || integer < -2147483648 || integer > 2147483647)
+      throw new Error('getTaxAmountの金額は32ビットの整数で指定してください。');
+    const columns = ['DTSTART', 'VLTAXRATE', ...(category === undefined ? [] : ['KBKAZEI'])];
+    const table = controlTable(db, document, 'TaxTable', columns);
+    if (!table) throw new Error('TaxTableが設定されていません。');
+    const rows = db
+      .prepare(
+        'SELECT DTSTART, VLTAXRATE FROM ' +
+          table +
+          ' WHERE DTSTART <= ?' +
+          (category === undefined ? '' : ' AND rtrim(KBKAZEI) = ?') +
+          ' ORDER BY DTSTART DESC LIMIT 2',
+      )
+      .all(date, ...(category === undefined ? [] : [String(category).trimEnd()]));
+    if (!rows.length) return 0;
+    if (rows.length > 1 && rows[0]!.DTSTART === rows[1]!.DTSTART)
+      throw new Error('同じ開始日の税率が複数あります。課税区分を指定してください。');
+    const text = String(rows[0]!.VLTAXRATE).trim();
+    const rate = Math.fround(Number(text));
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(rate))
+      throw new Error('税率の数値を確認してください。');
+    // The original API uses int * float, then floor/ceil toward zero and Java's int cast.
+    const result = Math.trunc(Math.fround(Math.fround(integer) * rate));
+    return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
+  };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
     getSessionID: () => state.id,
     getAttribute: (id) =>
@@ -219,6 +248,7 @@ export function sessionApi(
     },
     getSystemVariantInteger: (id) => numericVariant(id, true),
     getSystemVariantFloat: (id) => numericVariant(id, false),
+    getTaxAmount: taxAmount,
     getToday: localDate,
     getThisMonth: () => localDate().replaceAll('-', '').slice(0, 6),
     getTimeStamp: () => {

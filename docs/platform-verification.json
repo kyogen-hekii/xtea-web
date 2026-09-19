@@ -1,5 +1,5 @@
 {
-  "verifiedAt": "2026-09-19T08:02:26.926Z",
+  "verifiedAt": "2026-09-19T08:15:50.331Z",
   "scope": "Import, value equality, schema activation, session startup and first-page reads only. Not full application compatibility.",
   "sessionStartup": {
     "succeeded": true,
@@ -266,8 +266,8 @@
     {
       "id": "KF021",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "total": 1
     },
     {
       "id": "FF010",
@@ -308,8 +308,8 @@
     {
       "id": "HF014",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "HF020",
@@ -494,8 +494,8 @@
     {
       "id": "HF027",
       "type": "XF200",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "total": 2
     },
     {
       "id": "HF021A",
@@ -607,9 +607,9 @@
     }
   ],
   "readSummary": {
-    "withRows": 57,
+    "withRows": 60,
     "empty": 20,
-    "blocked": 17
+    "blocked": 14
   },
   "headerDetailSmoke": [
     {
@@ -665,8 +665,21 @@
     {
       "id": "KF023",
       "type": "XF300",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n1555",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 3
+        },
+        {
+          "id": "n1569",
+          "table": "FT100",
+          "status": "read-succeeded",
+          "total": 3
+        }
+      ]
     },
     {
       "id": "FF011",
@@ -684,19 +697,19 @@
     {
       "id": "HF012",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "rows": 2
     },
     {
       "id": "HF013",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n1756",
           "table": "HT011",
-          "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+          "status": "read-succeeded",
+          "total": 2
         }
       ]
     },
@@ -924,27 +937,40 @@
     {
       "id": "HF025",
       "type": "XF300",
-      "status": "partial",
+      "status": "read-succeeded",
       "tabs": [
         {
           "id": "n3029",
           "table": "HT011",
-          "status": "blocked",
-          "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+          "status": "read-succeeded",
+          "total": 2
         }
       ]
     },
     {
       "id": "HF026",
       "type": "XF300",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "tabs": [
+        {
+          "id": "n3051",
+          "table": "DT100",
+          "status": "read-succeeded",
+          "total": 1
+        },
+        {
+          "id": "n3076",
+          "table": "FT100",
+          "status": "read-succeeded",
+          "total": 1
+        }
+      ]
     },
     {
       "id": "HF023",
       "type": "XF310",
-      "status": "blocked",
-      "reason": "ルールの実行を取り消しました: 仮想フィールドの設定 [AR/AR()]: 未対応のSession APIです: getTaxAmount"
+      "status": "read-succeeded",
+      "rows": 2
     },
     {
       "id": "DF121",

@@ -18,6 +18,7 @@
 | --- | --- |
 | セッション | getSessionID / sessionID、getAttribute、setAttribute、getFunctionName。setAttributeはキー・値をtrimする。未設定getAttributeはnull |
 | システム変数 | getSystemVariantString / Integer / Float。定義のVariantsTableを参照し、IDVARIANT・TXTYPE・TXVALUEというDriverの制御表の列契約を解釈する。テーブルIDは固定しない。未登録は空文字/0。無効な数値・重複IDは失敗。FloatはJava float相当の精度 |
+| 税額 | getTaxAmount(date, amount[, category])。定義のTaxTableのDTSTART / VLTAXRATE、区分指定時はKBKAZEIを参照。指定日以下で最新の開始日の率を選ぶ。開始日より前/該当区分なし/空日付は0。テーブル名や現在の税率を本体に埋め込まない |
 | 現在日時 | getToday / today、getThisMonth / thisMonth、getTimeStamp / timeStamp。サーバーOSのローカル日時。セッション開始日に固定せず呼出時点の値 |
 | 日付・休日 | getOffsetDate、getDaysBetweenDates、isOffDate。countType=0は日数、1は定義のCalendarTableの休日のみ除外。KBCALENDAR・DTOFFを開始時に読み、途中のDB変更は次のセッションで反映。既定のカレンダー区分は00。週末を自動で休日にしない |
 | 年月 | getOffsetYearMonth、getMonthsBetweenYearMonths、getLastDateOfTheYearMonth |
@@ -26,6 +27,8 @@
 | DB読取 | session.createTableOperator。共通のSelect / Countアダプター |
 
 日付だけの演算はUTC上の暦日を用い、夏時間の23/25時間日で日数を失わない。開始月が1月で12月締日を過ぎる場合も、会計期間は翌年の第1月とする。年月は6桁を返す。公開旧ソースには第13月、年月のゼロ埋め不足、夏時間の日数切捨てにつながる箇所があるため、ここは文書の暦日・年月の意味を採用している。配布版との全境界比較は未完了として残す。異常値の扱いも完全互換ではなく、Webでは数値・日付・設定の不整合を処理失敗として明示する。
+
+税額APIは元の署名に合わせて金額を32ビット整数に限定し、Javaのint→float、float同士の乗算、正数のfloor/負数のceil、intへの変換を再現する。負の金額もゼロ方向に端数を除き、返す値に負のゼロを残さない。これは元のAPIとの互換処理であり、一般のDECIMAL保存・検索の精度とは別。大きな金額では元のfloatの丸めを含み、結果のオーバーフローはJava intの上下限になる。率は呼出時に読む。制御表未設定・壊れた率・同一開始日の区分が未特定で複数候補の場合は、黙って0や任意の率を返さず失敗させる。Javaの暗黙の引数変換や例外後の既定値と差がある箇所は未互換として残す。
 
 ## 検索条件
 
@@ -37,4 +40,6 @@
 
 `application-session.test.ts` はログイン一回、ブラウザー/プロジェクト/適用版の分離、下書き分離、開始失敗の再試行、読取/保存失敗時の属性取消、検索条件、うるう日、負のオフセット、休日区分、締日と年度、任意の制御表IDを検証する。サーバーテストでCookieの継続と分離、E2Eで日付初期条件の表示・変更・リセット・終了と再開を確認する。
 
-認証、終了時処理、採番と別接続コミット、システム変数更新、税・為替・区分、日付書式、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。Session APIを一括して互換済みとはしない。
+税額テストでは任意のテーブルIDと課税区分、率の開始日境界、ゼロ/負数、32ビット浮動小数の丸めとint範囲、QuickJS経由の実行を確認する。
+
+認証、終了時処理、採番と別接続コミット、システム変数更新、為替・区分、日付書式、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。Session APIを一括して互換済みとはしない。

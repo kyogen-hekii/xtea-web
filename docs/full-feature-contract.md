@@ -63,7 +63,7 @@ python tools/inventory-xtea-help.py "$env:LOCALAPPDATA\XTeaLab" docs/xtea-help-s
 | D390 | XF390の見出し・明細帳票 | driver/help/Function390.HTML | 汎用実行は未実装 |
 | D01 | 各機能タイプの属性・オプション・イベント順・引数/戻り値・連続呼出 | driver/help/Function*.HTML、Instance.HTML | 要精査。タイプ名への対応だけでは完了にしない |
 | D02 | TableOperator、TableEvaluator、トランザクション、検証・導出・競合 | driver/help/Instance.HTML、Table.HTML | 共通CRUD・競合・一部ルールを実装。全APIは未完了 |
-| D03 | session/instance/フィールドAPI、採番・区分値・日付・ダイアログ・進捗・状態 | driver/help/Session.HTML、Instance.HTML | 属性、日付・休日・会計期間、システム変数読取を部分実装。API別の範囲と差はsession-runtime.md。採番等は未完了 |
+| D03 | session/instance/フィールドAPI、採番・区分値・日付・ダイアログ・進捗・状態 | driver/help/Session.HTML、Instance.HTML | 属性、日付・休日・会計期間、システム変数読取、税額計算を部分実装。API別の範囲と差はsession-runtime.md。採番等は未完了 |
 | D04 | ファイル・画像・表計算・帳票・書式・外部呼出などの入出力 | driver/help/Session.HTML、EditCodes.HTML、Function*.HTML | 未実装、要精査 |
 | X01 | XML仕様・文字コード・型・旧形式の入出力/マージと出自保持 | modeler/help/XeadFileFormat.pdf、driver/help/XeafFileFormat.pdf、DataTypeTable.pdf、両Index.html | 原本保持の一部のみ。形式全体は未精査 |
 | X02 | DB接続/共有/配布、X-TEA Server、Webサービス利用・公開 | driver/help/System.HTML、Server.HTML、WebService.HTML | 未実装、周辺/同梱機能も一覧に残して要精査 |
