@@ -276,6 +276,17 @@ public final class DriverProbe {
       retained.addKeyValue("ID", "A"); retained.clear(); retained.addKeyValue("ID", "B");
       output.put("clear", map("sqlAfterClear", retained.getSQLToSelect(), "selected", retained.select()));
       output.put("fieldControls",fieldControls(session,(Unsafe)unsafeField.get(null)));
+      XFTableEvaluator_Field field = new XFTableEvaluator(instance, "PROBE_ROWS").getFieldOf("PROBE_ROWS_LABEL");
+      field.setValue("after"); field.setOldValue("before");
+      field.setEditable(false); field.setEnabled(false); field.setColor("red");
+      field.setValueList(new String[]{"after","other"});
+      field.setError("first error"); field.setError("second error"); field.setError("first error");
+      field.setWarning("first warning"); field.setWarning("second warning"); field.setWarning("first warning");
+      Map<String,Object> evaluatorField = map("value",field.getValue(),"oldValue",field.getOldValue(),"changed",field.isValueChanged(),
+        "editable",field.isEditable(),"enabled",field.isEnabled(),"color",field.getColor(),"valueList",Arrays.asList(field.getValueList()),
+        "error",field.getError(),"warning",field.getWarning());
+      field.setError(false); field.setValueList(null);
+      output.put("evaluatorFieldControls",map("field",evaluatorField,"cleared",map("error",field.getError(),"warning",field.getWarning(),"valueList",Arrays.asList(field.getValueList()))));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }

@@ -6,7 +6,7 @@
     "architecture": "x64",
     "java": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"\n"
   },
-  "probeSha256": "8ae2fe432661155fb85918d67a65622f8bd72aeac39240ef8b7aa2f2a7cd9916",
+  "probeSha256": "3a8c3a901de570e7d0ec2592f809fcd90d3ef2b413dfad1d87c95fd92411a002",
   "jarHashes": {
     "activation.jar": "31c68a8743f42ac43b439a382e9b4c9116ba392dbb2d30bdebfb3529c23c753a",
     "commons-codec-1.4.jar": "6aa4234c74f3a1035751a25822545867c8c3727125a642b6e049665d1863631b",
@@ -912,6 +912,24 @@
       },
       "description": "受付",
       "unknownDescription": ""
+    },
+    "evaluatorFieldControls": {
+      "field": {
+        "value": "after",
+        "oldValue": "before",
+        "changed": true,
+        "editable": false,
+        "enabled": true,
+        "color": "red",
+        "valueList": [],
+        "error": "first error second error first error",
+        "warning": "first warning second warning first warning"
+      },
+      "cleared": {
+        "error": "",
+        "warning": "",
+        "valueList": []
+      }
     }
   },
   "pinned": {
@@ -1710,6 +1728,24 @@
       },
       "description": "受付",
       "unknownDescription": ""
+    },
+    "evaluatorFieldControls": {
+      "field": {
+        "value": "after",
+        "oldValue": "before",
+        "changed": true,
+        "editable": false,
+        "enabled": true,
+        "color": "red",
+        "valueList": [],
+        "error": "first error second error first error",
+        "warning": "first warning second warning first warning"
+      },
+      "cleared": {
+        "error": "",
+        "warning": "",
+        "valueList": []
+      }
     }
   },
   "limitations": [
