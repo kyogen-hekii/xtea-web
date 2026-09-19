@@ -105,6 +105,26 @@ run('javac', [
 ]);
 const pinned = probe([sourceClasses, binaryClasses], 'source');
 const same = isDeepStrictEqual({ ...binary, version: null }, { ...pinned, version: null });
+const differences: string[] = [];
+function compare(left: unknown, right: unknown, path: string) {
+  if (isDeepStrictEqual(left, right)) return;
+  if (
+    left &&
+    right &&
+    typeof left === 'object' &&
+    typeof right === 'object' &&
+    !Array.isArray(left) &&
+    !Array.isArray(right)
+  ) {
+    for (const key of new Set([...Object.keys(left), ...Object.keys(right)]))
+      compare(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key],
+        path ? path + '.' + key : key,
+      );
+  } else differences.push(path);
+}
+compare({ ...binary, version: null }, { ...pinned, version: null }, '');
 for (const name of jars)
   if (hash(join(lab, 'driver', name)) !== jarHashes[name])
     throw new Error('Original JAR changed: ' + name);
@@ -128,12 +148,13 @@ writeFileSync(
       encodings,
       originalFilesUnchanged: true,
       comparedBehaviorEqual: same,
+      differences,
       binary,
       pinned,
       limitations: [
         'Swing constructor and login bypassed',
         'No original application DB opened',
-        'Only authored basic evaluator and numbering cases; no screen, refer, output or concurrency evidence',
+        'Authored evaluator, numbering and selected XF200 field components; full screen lifecycle, refer, output and concurrency are not compared',
       ],
     },
     null,

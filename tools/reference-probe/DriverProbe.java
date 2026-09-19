@@ -29,6 +29,65 @@ public final class DriverProbe {
     field.setAccessible(true);
     field.set(target, value);
   }
+  static Object get(Object target, String name) throws Exception {
+    Field field = target.getClass().getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(target);
+  }
+  static Map<String,Object> fieldControls(Session session, Unsafe unsafe) throws Exception {
+    List<Object> booleans = new ArrayList<Object>();
+    for (String options : Arrays.asList("BOOLEAN(T;F)", "BOOLEAN(Y)", "BOOLEAN(1;0)")) {
+      XFCheckBox check = new XFCheckBox(options);
+      List<Object> values = new ArrayList<Object>();
+      for (String value : Arrays.asList(check.getTrueValue(), check.getFalseValue(), "?")) {
+        check.setValue(value);
+        values.add(map("input",value,"internal",check.getInternalValue(),"selected",check.isSelected()));
+      }
+      booleans.add(map("options",options,"trueValue",check.getTrueValue(),"falseValue",check.getFalseValue(),"values",values));
+    }
+    XF200 dialog = (XF200)unsafe.allocateInstance(XF200.class);
+    set(dialog,"session_",session); set(dialog,"fieldList",new ArrayList<XF200_Field>());
+    set(dialog,"operatorList",new ArrayList<XFTableOperator>()); set(dialog,"processLog",new StringBuffer());
+    set(dialog,"exceptionStream",System.err);
+    List<Object> choices = new ArrayList<Object>();
+    for (String options : Arrays.asList("VALUES(first;second;日本語)","VALUES(first;;second;)","KUBUN(STATUS)")) {
+      for (boolean nullable : new boolean[]{false,true}) {
+        XF200_ComboBox box = new XF200_ComboBox("PROBE_ROWS.ID",options,dialog,null,nullable);
+        javax.swing.JComboBox<?> items = (javax.swing.JComboBox<?>)get(box,"jComboBox");
+        List<Object> displayed = new ArrayList<Object>();
+        for (int i=0;i<items.getItemCount();i++) {
+          box.setSelectedIndex(i);
+          displayed.add(map("value",box.getInternalValue(),"label",box.getExternalValue()));
+        }
+        choices.add(map("options",options,"nullable",nullable,"items",displayed));
+      }
+    }
+    XFTextField text = new XFTextField("STRING",20,0,"","","Dialog");
+    text.setEditable(false);
+    XF200_Field field = (XF200_Field)unsafe.allocateInstance(XF200_Field.class);
+    set(field,"component",text); set(field,"dataType","CHAR");
+    set(field,"dialog_",dialog); set(field,"jPanelField",new javax.swing.JPanel());
+    set(field,"dataTypeOptions",""); set(field,"fieldOptions",""); set(field,"tabIndex",-1);
+    org.w3c.dom.Element element = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Field");
+    element.setAttribute("DataSource","PROBE_ROWS.ID"); set(field,"functionFieldElement_",element);
+    set(field,"jLabelField",new javax.swing.JLabel()); set(field,"errorMessage",""); set(field,"warningMessage","");
+    field.setOldValue("before"); field.setValue("after");
+    field.setEditable(false); field.setEnabled(false); field.setColor("red");
+    field.setValueList(new String[]{"after","other"});
+    field.setError("first error"); field.setError("second error"); field.setError("first error");
+    field.setWarning("first warning"); field.setWarning("second warning"); field.setWarning("first warning");
+    String[] valueList = field.getValueList();
+    Map<String,Object> state = map("value",field.getValue(),"oldValue",field.getOldValue(),"changed",field.isValueChanged(),
+      "editable",field.isEditable(),"enabled",field.isEnabled(),"color",field.getColor(),"valueList",valueList == null ? null : Arrays.asList(valueList),
+      "error",field.getError(),"warning",field.getWarning());
+    field.setError(false);
+    String clearListError = "";
+    try { field.setValueList(null); } catch (Exception error) { clearListError = error.getClass().getSimpleName(); }
+    String[] remaining = field.getValueList();
+    Map<String,Object> cleared = map("error",field.getError(),"warning",field.getWarning(),"valueList",remaining == null ? null : Arrays.asList(remaining),"clearListError",clearListError);
+    return map("booleans",booleans,"choices",choices,"field",state,"cleared",cleared,
+      "description",session.getUserVariantDescription("STATUS","A"),"unknownDescription",session.getUserVariantDescription("STATUS","missing"));
+  }
   static Map<String, Object> map(Object... pairs) {
     Map<String, Object> map = new LinkedHashMap<String, Object>();
     for (int i = 0; i < pairs.length; i += 2) map.put(String.valueOf(pairs[i]), pairs[i + 1]);
@@ -103,12 +162,14 @@ public final class DriverProbe {
         statement.execute("CREATE TABLE PROBE_NUMBERS (IDNUMBER VARCHAR(16) PRIMARY KEY, NRCURRENT INT, NRNUMDIGIT INT, TXPREFIX VARCHAR(8), FGWITHCD CHAR(1), UPDCOUNTER INT)");
         statement.execute("INSERT INTO PROBE_NUMBERS VALUES ('PLAIN',9,1,'P','F',0),('CHECK',0,3,'C','T',0)");
         statement.execute("CREATE TABLE PROBE_PENDING (ID INT PRIMARY KEY)");
+        statement.execute("CREATE TABLE PROBE_CHOICES (IDUSERKUBUN CHAR(16), KBUSERKUBUN CHAR(8), TXUSERKUBUN VARCHAR(40), SQLIST INT, PRIMARY KEY(IDUSERKUBUN,KBUSERKUBUN))");
+        statement.execute("INSERT INTO PROBE_CHOICES VALUES ('STATUS','Z',' 最後 ',20),('STATUS','A',' 受付 ',10),('OTHER','A','別区分',1)");
         statement.execute("CREATE TABLE PROBE_AUTO (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60), UPDCOUNTER INT DEFAULT 0)");
         for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE"))
           statement.execute("CREATE TABLE " + name + " (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60)" +
             (name.equals("PROBE_NONE") ? "" : "," + (name.equals("PROBE_ROWS") ? "UPDCOUNTER" : "VERSION") + " INT DEFAULT 0") + ")");
       }
-      String xml = "<System><Table ID='PROBE_NUMBERS'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE")
+      String xml = "<System><Table ID='PROBE_NUMBERS'/><Table ID='PROBE_CHOICES'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE")
         + table("PROBE_AUTO", "").replace("ID='ID' Name='ID'", "ID='ID' Name='ID' TypeOptions='AUTO_NUMBER(PLAIN)'") + "</System>";
       DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
       factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -123,6 +184,8 @@ public final class DriverProbe {
       set(session, "tableList", document.getElementsByTagName("Table"));
       set(session, "databaseName", url);
       set(session, "numberingTable", "PROBE_NUMBERS");
+      set(session, "userVariantsTable", "PROBE_CHOICES");
+      set(session, "systemFont", "Dialog");
       set(session, "connectionAutoCommit", auto);
       set(session, "connectionManualCommit", manual);
       set(session, "scriptEngineManager", new ScriptEngineManager());
@@ -212,6 +275,7 @@ public final class DriverProbe {
       XFTableEvaluator retained = new XFTableEvaluator(instance, "PROBE_ROWS");
       retained.addKeyValue("ID", "A"); retained.clear(); retained.addKeyValue("ID", "B");
       output.put("clear", map("sqlAfterClear", retained.getSQLToSelect(), "selected", retained.select()));
+      output.put("fieldControls",fieldControls(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }
