@@ -42,9 +42,26 @@ test('a form rule waits for input and a child screen, survives reload and resume
   await input.getByRole('button', { name: '確定', exact: true }).click();
   const child = page.getByRole('dialog', { name: '子の処理記録', exact: true });
   await expect(child).toBeVisible();
+  // Hold the recovery response to expose the gap between rendering a suspended
+  // dialog and receiving its current state. Editing in that gap lost the first field.
+  let resumeRecovery!: () => void;
+  const recoveryGate = new Promise<void>((resolve) => {
+    resumeRecovery = resolve;
+  });
+  const recoveryUrl = /\/execute\/runs\/[^/]+$/;
+  await page.route(recoveryUrl, async (route) => {
+    if (route.request().method() === 'GET') await recoveryGate;
+    await route.continue();
+  });
   await page.reload();
+  await expect(child.getByLabel('番号', { exact: true })).toBeDisabled();
+  await expect(child.getByRole('button', { name: '保存する', exact: true })).toBeDisabled();
+  resumeRecovery();
+  await expect(child.getByLabel('番号', { exact: true })).toBeEnabled();
+  await page.unroute(recoveryUrl);
   await child.getByLabel('番号', { exact: true }).fill('CHILD');
   await child.getByLabel('内容', { exact: true }).fill('子で保存');
+  await expect(child.getByLabel('番号', { exact: true })).toHaveValue('CHILD');
   await child.getByRole('button', { name: '保存する', exact: true }).click();
   const parent = page.getByRole('dialog', { name: '親のメモ', exact: true });
   await expect(parent.getByLabel('呼出の状態', { exact: true })).toHaveValue(

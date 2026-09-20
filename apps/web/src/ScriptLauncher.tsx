@@ -43,7 +43,7 @@ export function ScriptLauncher({
   onClose?: () => void;
 }) {
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(!!initialState || autoStart);
   const [error, setError] = useState('');
   const [values, setValues] = useState<ScriptParameters>({});
   const mounted = useRef(false);
@@ -90,12 +90,7 @@ export function ScriptLauncher({
   useEffect(() => {
     mounted.current = true;
     // A browser reload can recover the suspended run via the authenticated session.
-    if (initialState)
-      void request('/runs/' + initialState.id, 'GET')
-        .then(receive)
-        .catch((error) => {
-          if (mounted.current) setError(errorMessage(error));
-        });
+    if (initialState) started.current ??= request('/runs/' + initialState.id, 'GET');
     else if (autoStart) {
       started.current ??= request('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
         requestId: crypto.randomUUID(),
@@ -111,10 +106,17 @@ export function ScriptLauncher({
           });
         return state;
       });
-      void started.current.then(receive).catch((error) => {
-        if (mounted.current) setError(errorMessage(error));
-      });
     }
+    // Do not accept edits until recovery finishes: receive replaces the draft.
+    // Share the request across StrictMode mounts so a late duplicate cannot reset it.
+    void started.current
+      ?.then(receive)
+      .catch((error) => {
+        if (mounted.current) setError(errorMessage(error));
+      })
+      .finally(() => {
+        if (mounted.current) setBusy(false);
+      });
     return () => {
       mounted.current = false;
       const run = current.current;
