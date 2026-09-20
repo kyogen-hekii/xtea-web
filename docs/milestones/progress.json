@@ -55,7 +55,10 @@
             "docs/multi-row-runtime.md",
             "docs/inventory/driver-multi-row-reference.json",
             "packages/storage/src/application-multi-row.test.ts",
-            "tests/e2e/multi-row.spec.ts"
+            "tests/e2e/multi-row.spec.ts",
+            "docs/inventory/driver-column-value-reference.md",
+            "docs/inventory/driver-column-value-reference.json",
+            "packages/storage/src/application-column-values.test.ts"
           ],
           "commits": [
             "34a4921",
@@ -69,7 +72,9 @@
             "0b4249f",
             "e76ee99",
             "b9e4402",
-            "2532707"
+            "2532707",
+            "b365789",
+            "2398456"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -81,7 +86,8 @@
             "配布版/固定ソースの元の登録ボタンを6ケースで実行比較。登録/検査/拒否/AC終了/後続成功/後続99で、共有確定・キー引数・後続優先・親10が一致。GUI/検査/イベント/子は注入。連続追加の選択と後続例外表示はソース確認に留まる。",
             "原版XF200.callFunctionをNashornから実行し、成功/取消/子確定/99を配布版と固定ソースで比較。戻り値Map置換、項目/旧値/variant保持、親の先行変更を含む共有確定が一致。子処理/項目は注入で入力ダイアログGUIは未比較。",
             "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。",
-            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。"
+            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
+            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。"
           ]
         },
         {
@@ -414,19 +420,25 @@
             "docs/multi-row-runtime.md",
             "docs/inventory/driver-multi-row-reference.json",
             "packages/storage/src/application-multi-row.test.ts",
-            "tests/e2e/multi-row.spec.ts"
+            "tests/e2e/multi-row.spec.ts",
+            "docs/inventory/driver-column-value-reference.md",
+            "docs/inventory/driver-column-value-reference.json",
+            "packages/storage/src/application-column-values.test.ts"
           ],
           "commits": [
             "97ba68a",
             "42a5077",
             "e294799",
             "b9e4402",
-            "2532707"
+            "2532707",
+            "b365789",
+            "2398456"
           ],
           "notes": [
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
             "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
-            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。"
+            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
+            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。"
           ]
         },
         {
@@ -835,7 +847,10 @@
             "docs/multi-row-runtime.md",
             "docs/inventory/driver-multi-row-reference.json",
             "packages/storage/src/application-multi-row.test.ts",
-            "tests/e2e/multi-row.spec.ts"
+            "tests/e2e/multi-row.spec.ts",
+            "docs/inventory/driver-column-value-reference.md",
+            "docs/inventory/driver-column-value-reference.json",
+            "packages/storage/src/application-column-values.test.ts"
           ],
           "commits": [
             "97ba68a",
@@ -847,7 +862,9 @@
             "0b4249f",
             "e76ee99",
             "b9e4402",
-            "2532707"
+            "2532707",
+            "b365789",
+            "2398456"
           ],
           "notes": [
             "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
@@ -855,7 +872,8 @@
             "全23ファイル137件のVitest成功。Edge全体実行では既存19件成功、追加2件のEditorラベル/外部API適用による古い画面状態を修正し、UIで保存/適用する2件が成功（計21件）。型/lint/format/ビルド成功。390px画面と後続画面を目視確認。",
             "全24ファイル147件のVitest成功。Edge全22件と内部変数名修正後の関連6件成功。型/lint/format/ビルド/台帳検査成功。待機を含む4ケースは個別テストへ分け、5秒制限を延ばさず解決。実環境で入力/子/再読込/親復帰/保存/再起動後の取消、390pxとブラウザーエラー0を確認。",
             "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。",
-            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。"
+            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
+            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。"
           ]
         },
         {
@@ -878,11 +896,11 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-20",
-    "implementationCommit": "2532707",
-    "originalReferenceCommit": "b9e4402",
+    "implementationCommit": "2398456",
+    "originalReferenceCommit": "b365789",
     "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 165,
-    "browserRegressionCasesPassed": 25,
+    "vitestPassed": 175,
+    "browserRegressionCasesPassed": 26,
     "typecheckLintFormat": "pass",
     "build": "pass (existing bundle-size warning)",
     "inventoryConsistency": "pass",
@@ -906,11 +924,11 @@
       "reloadAndCancel": "新サーバーへ反映後も成功、ブラウザーエラー0",
       "pageErrors": 0
     },
-    "scope": "CheckListDialogとXF100 RETURN_ROWSをXF000/保持するXF200から呼出。複数行のコード10・列連結・画面保持・直前の呼出元復帰、提示記録の照合、共有確定を検証。祖先/MENU復帰、NULL列、InputDialogプロンプト、他型等は未完了。M1全体の完了証拠ではない。",
-    "liveServerCommit": "2532707",
+    "scope": "XF100 RETURN_ROWSでDB読取のNULLとルール代入/初期化を区別し、元DB値を変更せず原版の返信規則を適用。参照欠損時の事前代入を保持。Java Double精度落ち・全型のNULL・祖先/MENU復帰・InputDialogプロンプト等は未完了。M1全体の完了証拠ではない。",
+    "liveServerCommit": "2398456",
     "liveServerPort": 4317,
     "recordMobile390pxVerified": true,
-    "unitFollowup": "全26ファイル165件成功。",
+    "unitFollowup": "全27ファイル175件成功。",
     "liveRecordDemo": {
       "project": "f392b8d0-c6a6-4e77-b854-a079733e2d5e",
       "url": "http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run",
@@ -921,7 +939,7 @@
       "name": "単票呼出と入力保持の動作例",
       "example": "examples/record-call.json"
     },
-    "browserFollowup": "全体実行で24件成功。保持する複数行画面のテストは通知/読込の2個のstatus要素を区別するよう修正し、複数行2件再実行成功（計25ケース）。",
+    "browserFollowup": "全26件を一度の全体実行で成功。NULL列の表示/複数返信/再実行を追加。",
     "recordFrameAudit": {
       "report": "docs/record-frame-verification.json",
       "openedAndCancelled": 46,
@@ -948,7 +966,7 @@
       "example": "examples/record-continuation.json"
     },
     "liveProjectsIdle": 12,
-    "sourceReferenceLimitations": "原版RETURN_ROWS/EXITを6ケース実行。列・行・選択を注入し、GUI描画とcloseを記録アダプターに置換。原版DB読取・NULL/Java数値型の正規化・完全なGUI/共有確定の比較ではない。",
+    "sourceReferenceLimitations": "実XF100_Columnの初期化/読取/setter/getterを9型63ケースで両版比較。DB演算子の戻り値を注入し、実SQL/ドライバー変換と全GUIは含まない。Webは対応8物理型を試験し、小数の精度保持と原版Double丸めの差を残す。欠損参照の保持は原版ソースを根拠とする。",
     "liveRecordRuleCallDemo": {
       "project": "a090616b-6cee-4283-885c-53bef77f5945",
       "url": "http://127.0.0.1:4317/#/projects/a090616b-6cee-4283-885c-53bef77f5945/run",
@@ -958,7 +976,7 @@
       "savedAmount": "999999999999999999.99"
     },
     "recordRuleCallMobile390pxVerified": true,
-    "nextWork": "G02の祖先/MENUを含む予約引数/戻り先、NULL列の元型正規化、InputDialog内・候補からの多段呼出、その後XF110/310等の型別状態を共通呼出へ接続。",
+    "nextWork": "G02の祖先/MENUを含む予約引数/戻り先、InputDialog内・候補からの多段呼出、その後XF110/310等の型別状態を共通呼出へ接続。数値のJava型/文字列とWeb精度保持の差は別途互換契約を整理。",
     "checkListMobile390pxVerified": true,
     "previousFollowupFixCommit": "84dcdbd",
     "liveCheckListDemo": {
@@ -970,11 +988,9 @@
       "rowsAdded": 2
     },
     "goalControl": {
-      "observedStatus": "blocked",
-      "restartAttempt": "create_goal rejected because unfinished goal exists",
-      "requiredUserCommand": "/goal resume",
+      "observedStatus": "active",
       "scopeUnchanged": true,
-      "note": "ツールはresume不可。未達のM1をcompleteにはせず、ユーザーの継続指示で通常実装を進めている。"
+      "note": "get_goalでactiveを確認。M1全36条件を維持して継続実装中。再作成は不要。"
     },
     "multiRowMobile390pxVerified": true,
     "liveMultiRowDemo": {
@@ -983,7 +999,8 @@
       "example": "examples/multi-row.json",
       "pageErrors": [],
       "checks": "reload/multiple pages/implicit keys/return to caller/close without selection/mobile",
-      "rows": 65
+      "rows": 65,
+      "followup": "2398456反映後も再読込/ページ間選択/返信/未返信終了成功。ブラウザーエラー0。NULL画面の追加ケースは隔離したE2Eプロジェクトで検証。"
     }
   }
 }
