@@ -1,0 +1,81 @@
+{
+  "format": "xtea-review-provenance",
+  "version": 1,
+  "date": "2026-09-21",
+  "issue": "R18",
+  "coordinator": "実装担当(piセッション)",
+  "sessionLog": {
+    "path": "C:\\Users\\me\\.pi\\agent\\sessions\\--C--Users-me-Documents-obsidian-jobsidilife-09_Captures-hirokaji-workspace-xtea-web--\\2026-09-20T12-12-20-120Z_01a0bebb-4918-748c-afca-688bd173565d.jsonl",
+    "sha256AtExtraction": "3a7ae9fbb5e21e044cd23b41fe0b5b76acab7cd4ab97164bdd64242008f939b4",
+    "note": "レビューは pi -p --no-session で実行されるためレビュー側セッションファイルは存在しない。出力はこの実装セッションのJSONLにbash toolResultとして記録されている。"
+  },
+  "rounds": [
+    {
+      "round": "1",
+      "jsonlLine": 658,
+      "timestamp": "2026-09-20T14:26:42.465Z",
+      "chars": 3888,
+      "sha256": "0fe93c09a16bda69d9ea723d5bd78893d823e6a220d2f48f1e821cf5323ca325",
+      "label": "初回レビュー(RV-01〜07)",
+      "file": "docs/review/reports/R18-294ed76-report-1.md"
+    },
+    {
+      "round": "2",
+      "jsonlLine": 778,
+      "timestamp": "2026-09-20T15:02:54.766Z",
+      "chars": 2811,
+      "sha256": "52c696844cdc2a8f282cc4ddb0c94c5a3ff89dd7272f5c45b16374318f78194e",
+      "label": "再レビュー2回目(RV-03未解消・RV-08新規)",
+      "file": "docs/review/reports/R18-294ed76-report-2.md"
+    },
+    {
+      "round": "3",
+      "jsonlLine": 840,
+      "timestamp": "2026-09-20T15:41:10.537Z",
+      "chars": 2428,
+      "sha256": "0205f4b1f04370a73b622e679e6cc2d602b9f733655976c1c60e5e11288049e6",
+      "label": "再レビュー3回目(RV-03/08解消確認・RV-09新規)",
+      "file": "docs/review/reports/R18-294ed76-report-3.md"
+    },
+    {
+      "round": "4",
+      "jsonlLine": 848,
+      "timestamp": "2026-09-20T15:49:49.100Z",
+      "chars": 1883,
+      "sha256": "bee17357a374ab0509a0196fd9392b6ae72ea77471f18f3b904616f1d372f84d",
+      "label": "再レビュー4回目(RV-09境界未解消・RV-10新規)",
+      "file": "docs/review/reports/R18-294ed76-report-4.md"
+    },
+    {
+      "round": "5",
+      "jsonlLine": 866,
+      "timestamp": "2026-09-20T15:57:21.745Z",
+      "chars": 2479,
+      "sha256": "64745846d20ba8b8f14292398671f6b16983d68fde8852848059a4d9bfdf8f22",
+      "label": "再レビュー5回目(RV-11新規・report-4誤りの指摘)",
+      "file": "docs/review/reports/R18-294ed76-report-5.md"
+    },
+    {
+      "round": "6",
+      "jsonlLine": 988,
+      "timestamp": "2026-09-20T17:01:04.277Z",
+      "chars": 2116,
+      "sha256": "e69097da6f7a7c455cac616b75fe7d8bef3abe8549a2d48e6593d04cbf614c26",
+      "label": "再レビュー6回目(RV-01〜10解消維持・RV-11未解消・RV-12来歴指摘)",
+      "file": "docs/review/reports/R18-294ed76-report-6.md"
+    },
+    {
+      "round": "7(閉じ確認)",
+      "jsonlLine": 1017,
+      "timestamp": "2026-09-20T17:06:16.290Z",
+      "label": "閉じ確認(RV-11部分受入を確認・RV-12来歴確認不足として継続)",
+      "file": "docs/review/reports/R18-294ed76-report-7.md"
+    }
+  ],
+  "extractionRule": "各JSONL行のテキストから「## 1. 結論」以降を抜き出した。直前のbash出力(パッチ件数・vp check警告など)は含まない。",
+  "annotations": [
+    "report-4の判定表(RV-09/RV-10を解消扱い)と本文(未解消/新規)の不一致は原文由来であり、原文を保持して注記する。",
+    "report-5とreport-6は近い内容である(5回目で指摘した来歴問題の修正後に6回目を実行したため)。同一ハッシュではない。",
+    "report-1〜4の抽出元行はbash echo接頭辞を含むため、本文は「## 1. 結論」から始める。"
+  ]
+}
