@@ -1,0 +1,171 @@
+{
+  "date": "2026-09-20",
+  "implementationCommit": "b17535d",
+  "originalReferenceCommit": "1cdfc76",
+  "environment": "Windows x64 / Node 24.19.0 / Edge",
+  "vitestPassed": 214,
+  "browserRegressionCasesPassed": 30,
+  "typecheckLintFormat": "pass",
+  "build": "pass (existing bundle-size warning)",
+  "inventoryConsistency": "pass",
+  "fieldChoicesMobile390pxVerified": true,
+  "originalBusinessData": {
+    "tables": 58,
+    "rows": 744,
+    "sha256": "e7665e05ba7f08ab7657a36d829f8339bbd1672151e7dbebe20f4bea135c5269",
+    "draft": 2,
+    "active": 2,
+    "unchanged": true
+  },
+  "liveFieldChoicesDemo": {
+    "project": "f31f0d03-ad88-4a8b-b794-81254854347f",
+    "url": "http://127.0.0.1:4317/#/projects/f31f0d03-ad88-4a8b-b794-81254854347f",
+    "name": "候補付き入力の動作例",
+    "recordCreatedThroughUI": "R001",
+    "savedCode": "N",
+    "savedFalse": "",
+    "savedDecimal": "2500.00",
+    "reloadAndCancel": "新サーバーへ反映後も成功、ブラウザーエラー0",
+    "pageErrors": 0
+  },
+  "scope": "XF200の番号付きボタンの取込/編集/操作制限と旧投影の元XMLからのメタデータ復元。再読込時の入力消失を修正。原版初期化順差をADR 0005へ記録し、他型/全予約引数/全イベントは未完了。",
+  "liveServerCommit": "b17535d",
+  "liveServerPort": 4317,
+  "recordMobile390pxVerified": true,
+  "unitFollowup": "全30ファイル214件成功（--maxWorkers=1 --testTimeout=30000）。その後の変更は復元中UI操作の制御とブラウザー試験。",
+  "liveRecordDemo": {
+    "project": "f392b8d0-c6a6-4e77-b854-a079733e2d5e",
+    "url": "http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run",
+    "pageErrors": [],
+    "checks": "reject/reload/check/save/reopen/cancel",
+    "savedTitle": "入力を保って保存したメモ",
+    "savedAmount": "999999999999999999.99",
+    "name": "単票呼出と入力保持の動作例",
+    "example": "examples/record-call.json"
+  },
+  "browserFollowup": "初回全体で29成功/1失敗。再読込中の入力消失を特定し、応答保留試験で修正前の失敗を再現。修正後の関連8件と全30件が成功。",
+  "recordFrameAudit": {
+    "report": "docs/record-frame-verification.json",
+    "openedAndCancelled": 46,
+    "blocked": 1,
+    "dataChangingCases": 0,
+    "scope": "First source row EDIT, empty table ADD, then cancellation; no save or original GUI comparison"
+  },
+  "liveRecordPromptDemo": {
+    "project": "6b687b78-bc15-4ac5-a8f0-2203ad123797",
+    "url": "http://127.0.0.1:4317/#/projects/6b687b78-bc15-4ac5-a8f0-2203ad123797/run",
+    "pageErrors": [],
+    "checks": "ordinary form/prompt/reload/reference prompt/cancel/check/save/filter retention",
+    "savedAmount": "999999999999999999.99",
+    "name": "単票と候補選択の動作例",
+    "example": "examples/record-prompt.json",
+    "followup": "b17535d反映後も既存編集/参照表示プロンプト/親取消成功。ブラウザーエラー0。"
+  },
+  "recordContinuationMobile390pxVerified": true,
+  "liveRecordContinuationDemo": {
+    "project": "49ea5083-6258-4fbc-b5c9-9af358840336",
+    "url": "http://127.0.0.1:4317/#/projects/49ea5083-6258-4fbc-b5c9-9af358840336/run",
+    "pageErrors": [],
+    "checks": "numbering/continue choice/reload/preserved fields/cancel/after-insert child/return to list",
+    "example": "examples/record-continuation.json"
+  },
+  "liveProjectsIdle": 14,
+  "sourceReferenceLimitations": "XF200.fetchTableRecord/setupFunctionKeysAndButtons/ButtonAction/EDIT・COPY遷移を原版2版35ケースで比較。実ボタン/配置/有効状態を観測し、周辺窓/読取/検査は注入。execute全体・GUI全寿命・XF300/310の比較ではない。初回番号配列が未設定の原版挙動はWebで踏襲しない（ADR 0005）。",
+  "liveRecordRuleCallDemo": {
+    "project": "a090616b-6cee-4283-885c-53bef77f5945",
+    "url": "http://127.0.0.1:4317/#/projects/a090616b-6cee-4283-885c-53bef77f5945/run",
+    "pageErrors": [],
+    "checks": "rule input/child/reload/parent/check/save/reopen/input cancellation/child cancellation/parent cancellation",
+    "example": "examples/record-rule-call.json",
+    "savedAmount": "999999999999999999.99"
+  },
+  "recordRuleCallMobile390pxVerified": true,
+  "nextWork": "XF300/310の型別ボタン・タブ予約引数を原版比較し、共通実行フレームへの接続を進める。InputDialog内/候補からの多段呼出、XF110の型別状態も残る。",
+  "checkListMobile390pxVerified": true,
+  "previousFollowupFixCommit": "84dcdbd",
+  "liveCheckListDemo": {
+    "project": "d0306586-2a92-4b64-b9ea-e8ffd723eb33",
+    "url": "http://127.0.0.1:4317/#/projects/d0306586-2a92-4b64-b9ea-e8ffd723eb33/run",
+    "example": "examples/check-list.json",
+    "pageErrors": [],
+    "checks": "multiple initial choices/reload/filter/hidden checks/save/cancel/mobile",
+    "rowsAdded": 2
+  },
+  "goalControl": {
+    "observedStatus": "active",
+    "scopeUnchanged": true,
+    "note": "get_goalでactiveを再確認。M1全36条件を維持し、未完了のまま継続する。"
+  },
+  "multiRowMobile390pxVerified": true,
+  "liveMultiRowDemo": {
+    "project": "9979dc6d-604a-497d-a981-c74294ed057b",
+    "url": "http://127.0.0.1:4317/#/projects/9979dc6d-604a-497d-a981-c74294ed057b/run",
+    "example": "examples/multi-row.json",
+    "pageErrors": [],
+    "checks": "reload/multiple pages/implicit keys/return to caller/close without selection/mobile",
+    "rows": 65,
+    "followup": "2398456反映後も再読込/ページ間選択/返信/未返信終了成功。ブラウザーエラー0。NULL画面の追加ケースは隔離したE2Eプロジェクトで検証。"
+  },
+  "liveWebCommit": "b17535d",
+  "returnRoutingMobile390pxVerified": true,
+  "liveReturnRoutingDemo": {
+    "project": "f8189a55-8ff3-48c0-9945-861949d14708",
+    "url": "http://127.0.0.1:4317/#/projects/f8189a55-8ff3-48c0-9945-861949d14708/run",
+    "example": "examples/return-routing.json",
+    "pageErrors": [],
+    "checks": "three levels/reload/RETURN_ROWS/MENU/NULL typed zero/re-entry/mobile/data unchanged",
+    "rows": 3,
+    "followup": "b17535d反映後も3段呼出/再読込/返信/MENU/NULL/再実行成功。3件のデータ不変、ブラウザーエラー0。"
+  },
+  "selectionExitMobile390pxVerified": true,
+  "liveSelectionExitDemos": {
+    "results": [
+      {
+        "id": "653582d9-b581-405a-a5a2-1940131d807e",
+        "checks": "close via Escape/00/shared commit/reload/selection/input cancellation/mobile",
+        "dataUnchanged": true
+      },
+      {
+        "id": "f9885bfb-4830-4ef4-bf5e-1e47301a9e15",
+        "checks": "close via Escape/00/shared commit/reload/selection/input cancellation/mobile",
+        "dataUnchanged": true
+      }
+    ],
+    "pageErrors": []
+  },
+  "ownedExampleDefinitionUpdates": [
+    {
+      "id": "653582d9-b581-405a-a5a2-1940131d807e",
+      "previousRepositoryCommit": "87b6e7b43904606c7f0dd8bd09ce88217c97e158",
+      "revision": 2,
+      "businessDataUnchanged": true
+    },
+    {
+      "id": "f9885bfb-4830-4ef4-bf5e-1e47301a9e15",
+      "previousRepositoryCommit": "60fcdf7fd0fa5072175aa2bc4aa9ae3970fbe7b7",
+      "revision": 2,
+      "businessDataUnchanged": true
+    }
+  ],
+  "previousVerificationCommit": "1f756e0",
+  "followupFixCommit": "5aa899c",
+  "buttonsMobile390pxVerified": true,
+  "liveButtonsDemo": {
+    "project": "6b403649-c572-445c-bac8-ed8dd9da9499",
+    "url": "http://127.0.0.1:4317/#/projects/6b403649-c572-445c-bac8-ed8dd9da9499/run",
+    "example": "examples/buttons.json",
+    "pageErrors": [],
+    "checks": "disabled edit/delete/save; reload/copy/check/close/Escape/re-entry/mobile; one seed row unchanged",
+    "rows": 1
+  },
+  "legacyButtonMetadataAudit": {
+    "functions": 47,
+    "buttons": 210,
+    "numberedBefore": 0,
+    "numberedAfter": 210,
+    "revision": 2,
+    "active": 2,
+    "definitionUnchanged": true,
+    "definitionHash": "0827687a76f7d5f368a4a5477d6a124325a4e22a1b7e4a5cbc7a36a90df6291f"
+  }
+}

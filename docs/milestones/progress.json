@@ -83,7 +83,12 @@
             "packages/legacy-import/src/import.test.ts",
             "apps/web/src/ButtonEditor.tsx",
             "tests/e2e/buttons.spec.ts",
-            "examples/buttons.json"
+            "examples/buttons.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "34a4921",
@@ -106,7 +111,9 @@
             "07b6da5",
             "fe57c83",
             "1cdfc76",
-            "b17535d"
+            "b17535d",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -122,7 +129,8 @@
             "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。",
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
-            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。"
+            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
+            "2026-09-20 XF300仕上げ: XF300の制御・操作・Map変更72ケースを原版2版で比較し、版・ハッシュを保存。原版全体の既知差と今回の配列一致を区別する。"
           ]
         },
         {
@@ -135,19 +143,27 @@
             "tools/verify-driver-reference.ts",
             "tools/reference-probe/DriverProbe.java",
             "docs/inventory/driver-record-reference.md",
-            "docs/inventory/driver-record-reference.json"
+            "docs/inventory/driver-record-reference.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "34a4921",
             "432fa3b",
             "8a7704a",
-            "3e81214"
+            "3e81214",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
             "採番の符号/幅0/整数とカウンタ繰上り、AUTO_NUMBERの検査/作成/rollbackを配布版と固定ソースで追加比較。両版一致。原版の並列・障害試験は含まない。",
             "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
-            "登録のBC→キー検査→書込→AC→共有commit→後続機能→終了を原版6ケースで追加確認。全型のイベント表と実画面は未完了。"
+            "登録のBC→キー検査→書込→AC→共有commit→後続機能→終了を原版6ケースで追加確認。全型のイベント表と実画面は未完了。",
+            "2026-09-20 XF300仕上げ: 見出し/明細RuleStepsの非同期継続・項目保持をWeb試験へ追加。全イベントの原版行列は残る。"
           ]
         },
         {
@@ -174,7 +190,12 @@
             "packages/storage/src/application-selection-exit.test.ts",
             "packages/storage/src/application-record-prompt.test.ts",
             "tests/e2e/execution.spec.ts",
-            "examples/interactive-flow.json"
+            "examples/interactive-flow.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "34a4921",
@@ -187,7 +208,9 @@
             "d76dcca",
             "e1cad4a",
             "07b6da5",
-            "fe57c83"
+            "fe57c83",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -197,7 +220,8 @@
             "登録後の呼出元rollbackで親の先行書込と登録がともに残ること、後続99でも親10であることを原版比較で確認。後続例外/未確定書込の全契約は引き続き未検証。",
             "元Session.commitと一時Derbyで子確定後に親rollbackしても両者の書込が残ることを確認。原版は99でもcallFunctionの次の文へ進む。Webの99後の確定拒否という最終終了契約は、この比較で互換を証明したものではない。",
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
-            "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。"
+            "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
+            "2026-09-20 XF300仕上げ: closeFunctionの99非commitをWebへ反映。子例外時は共有commit済みと未確定を分けて回復する試験を追加。全型の原版取引契約は残る。"
           ]
         },
         {
@@ -212,7 +236,12 @@
             "docs/inventory/driver-field-reference.md",
             "docs/inventory/driver-field-reference.json",
             "docs/inventory/driver-record-reference.md",
-            "docs/inventory/driver-record-reference.json"
+            "docs/inventory/driver-record-reference.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "34a4921",
@@ -220,7 +249,9 @@
             "41fea2a",
             "48dfbfd",
             "8a7704a",
-            "5b06dce"
+            "5b06dce",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -228,7 +259,8 @@
             "VALUES/KUBUN/BOOLEAN・区分名称・項目setter/getterを配布版と固定ソースで比較。動的setValueListで旧値/getValueList/null解除の版差3点を発見し記録。全画面の寿命は対象外。",
             "配布版/固定ソースの実Evaluator項目で警告/エラー重複、解除、enabled/valueList無操作を比較し、画面項目との差を確認。画面全体のライフサイクル比較ではない。",
             "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
-            "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。"
+            "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。",
+            "2026-09-20 XF300仕上げ: 同じ原版比較器と一時DerbyへMap変更3ケースを追加。専用Web fixtureで複合キー・異なるIDの呼出を確認。"
           ]
         }
       ]
@@ -450,7 +482,12 @@
             "packages/storage/src/application-selection-exit.test.ts",
             "tests/e2e/execution.spec.ts",
             "examples/interactive-flow.json",
-            "apps/web/src/ScriptLauncher.tsx"
+            "apps/web/src/ScriptLauncher.tsx",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "45a6dfc",
@@ -467,7 +504,9 @@
             "e1cad4a",
             "07b6da5",
             "fe57c83",
-            "5aa899c"
+            "5aa899c",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "共通フレームへ接続する前段として一回の要求のRuleExecutionを分離。6型の入力待ちをまたぐフレームと親子呼出は未実装。次はこの状態をサーバー側で画面寿命まで保持し、読込ルールの再実行による副作用を防ぐ接続を進める。",
@@ -480,7 +519,8 @@
             "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
-            "再読込時の復元GET完了前に入力すると遅延応答で消える競合を修正。復元中は操作不可にし、StrictModeの復元要求を共有。応答を保留する試験は修正前に失敗し、修正後の全30ブラウザー試験で成功。"
+            "再読込時の復元GET完了前に入力すると遅延応答で消える競合を修正。復元中は操作不可にし、StrictModeの復元要求を共有。応答を保留する試験は修正前に失敗し、修正後の全30ブラウザー試験で成功。",
+            "2026-09-20 XF300仕上げ: XF000/保持XF200→XF300→子→親復帰を接続。読取ルールの対話を共通replyの継続として扱う。全6型・通常起動の一本化は未了。"
           ]
         },
         {
@@ -526,7 +566,12 @@
             "packages/legacy-import/src/import.test.ts",
             "apps/web/src/ButtonEditor.tsx",
             "tests/e2e/buttons.spec.ts",
-            "examples/buttons.json"
+            "examples/buttons.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "97ba68a",
@@ -542,7 +587,9 @@
             "07b6da5",
             "fe57c83",
             "1cdfc76",
-            "b17535d"
+            "b17535d",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
@@ -551,7 +598,8 @@
             "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。",
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
-            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。"
+            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
+            "2026-09-20 XF300仕上げ: タブ/ボタン指定の消費とINITIAL_MESSAGE、HEADER/CALL/ADDのMapと終了コードを実装。全型・全予約引数は未了。"
           ]
         },
         {
@@ -637,7 +685,12 @@
             "packages/legacy-import/src/import.test.ts",
             "apps/web/src/ButtonEditor.tsx",
             "tests/e2e/buttons.spec.ts",
-            "examples/buttons.json"
+            "examples/buttons.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "97ba68a",
@@ -645,14 +698,17 @@
             "e294799",
             "02b12f8",
             "1cdfc76",
-            "b17535d"
+            "b17535d",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
             "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
             "コピー時の非自動キーを保持し、編集可否を初期化。原版固定ソースに合わせ、削除は照会から操作する。ContinueAdd/FunctionAfterInsertの未対応検査は追加/複写時だけに限定し、既存行のEDIT/照会を阻害しない。連続追加/登録後機能そのものは未対応。",
             "ContinueAdd/FunctionAfterInsertを実装。各登録を確定して選択、続行で同じ入力/項目/variantを維持しAUTO_NUMBERだけ次回用へ戻す。終了10/続行後取消11と最後のキー、再送、手入力キー重複を検証。後続は共有確定後にキーを受け取り、子取消/例外/99でも親10を保持。明細内連番と全型/引数・原版GUI選択は残る。",
-            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。"
+            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
+            "2026-09-20 XF300仕上げ: XF300のHEADER/ADD/CALL/EXITを実装。明細行からの呼出/返信、全初期読込指定、XF100等の残りは維持。"
           ]
         }
       ]
@@ -744,7 +800,12 @@
             "packages/legacy-import/src/import.test.ts",
             "apps/web/src/ButtonEditor.tsx",
             "tests/e2e/buttons.spec.ts",
-            "examples/buttons.json"
+            "examples/buttons.json",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "8f2df51",
@@ -752,13 +813,16 @@
             "8c75431",
             "02b12f8",
             "1cdfc76",
-            "b17535d"
+            "b17535d",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "採番制御表の選択と項目AUTO_NUMBERの編集を保存/適用/実行まで接続。対象6型/XF290の全編集項目は未完了。",
             "区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。",
             "XF200の連続入力/登録後機能/InitialMsgをEditorで編集・保存・再読込・適用して実行。存在しない後続IDを消さずに保持し、未対応の型とともに警告する。対象6型/XF290の全編集は未完了。",
-            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。"
+            "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
+            "2026-09-20 XF300仕上げ: 既存ButtonEditorで明細の番号と配置を変更し、保存→再読込→適用→実行のE2Eを追加。未実行属性まで対応済みとはしない。"
           ]
         },
         {
@@ -964,7 +1028,12 @@
             "tests/e2e/record-continuation.spec.ts",
             "docs/record-rule-call-runtime.md",
             "packages/storage/src/application-record-rule-call.test.ts",
-            "tests/e2e/record-rule-call.spec.ts"
+            "tests/e2e/record-rule-call.spec.ts",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "549dade",
@@ -976,7 +1045,9 @@
             "02b12f8",
             "45e050b",
             "84dcdbd",
-            "b17535d"
+            "b17535d",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "原本コピー58表744件の全値照合と初回読取を再実行。単票/一覧88成功・6未対応、見出し明細41成功・5データなし・2業務ルール拒否。原本不変。更新/取消/出力と45個のXF000の実行は本試験外であり合格ではない。",
@@ -984,7 +1055,9 @@
             "原本コピーの全47 XF200で先頭行EDIT（空表はADD）→取消を監査。43成功・4停止、全ケースで業務/採番/監査/更新版不変。AF013のJavaImporter、ZF083/LF011/LF021のADD時連続追加/後続機能が未対応。保存/全引数/原版GUI全比較は含めない。",
             "連続追加/登録後機能の対応後に原本コピー47単票を再監査。46起動/取消・1停止（AF013のJavaImporter）、全ケース業務/採番/監査/更新版不変。保存/全業務シナリオや原版GUIの互換率ではない。",
             "非同期単票ルールへ接続後も原本コピー47単票は46起動/取消・1停止（JavaImporter）。業務/採番/監査/更新版は全ケース不変。実環境58表744件・定義版2も不変。全業務シナリオ/保存/原版GUI比較ではない。",
-            "番号付きボタン反映後も原本コピー47単票中46起動/取消・1停止（既知のJavaImporter依存）。業務/採番/監査/更新版の変更0、入力ファイル不変。保存や全業務シナリオの証拠ではない。"
+            "番号付きボタン反映後も原本コピー47単票中46起動/取消・1停止（既知のJavaImporter依存）。業務/採番/監査/更新版の変更0、入力ファイル不変。保存や全業務シナリオの証拠ではない。",
+            "2026-09-20 XF300仕上げ: 共有RuleSteps変更後の原本コピー単票監査と原本ハッシュ照合を再実施する。最終の実測値はM1台帳latestVerificationに記録する。",
+            "53d37be: コピー47件中46件open/cancel、既存JavaImporter依存1件blocked、DB変更0。稼働原本58表744件・版2・正規化ハッシュ不変。"
           ]
         },
         {
@@ -1038,7 +1111,12 @@
             "apps/web/src/ButtonEditor.tsx",
             "tests/e2e/buttons.spec.ts",
             "examples/buttons.json",
-            "apps/web/src/ScriptLauncher.tsx"
+            "apps/web/src/ScriptLauncher.tsx",
+            "docs/header-execution-runtime.md",
+            "docs/inventory/driver-header-execution-reference.md",
+            "packages/storage/src/application-header-execution.test.ts",
+            "tests/e2e/header-execution.spec.ts",
+            "examples/header-execution.json"
           ],
           "commits": [
             "97ba68a",
@@ -1060,7 +1138,9 @@
             "fe57c83",
             "1cdfc76",
             "b17535d",
-            "5aa899c"
+            "5aa899c",
+            "e93dd07",
+            "53d37be"
           ],
           "notes": [
             "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
@@ -1073,7 +1153,9 @@
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
             "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
-            "再読込時の復元GET完了前に入力すると遅延応答で消える競合を修正。復元中は操作不可にし、StrictModeの復元要求を共有。応答を保留する試験は修正前に失敗し、修正後の全30ブラウザー試験で成功。"
+            "再読込時の復元GET完了前に入力すると遅延応答で消える競合を修正。復元中は操作不可にし、StrictModeの復元要求を共有。応答を保留する試験は修正前に失敗し、修正後の全30ブラウザー試験で成功。",
+            "2026-09-20 XF300仕上げ: 今回の対象版で全単体・型/lint/format・隔離ビルド・Edgeを実行し、最終結果をM1台帳に記録する。M1全条件が対象版で完成したという合格にはしない。",
+            "53d37be: 全233単体/31ファイル成功。Edge全体31成功+旧import応答待ち1失敗、該当2件を変更せず再実行して成功（32ケースすべて確認）。型/lint/format/隔離build/台帳検査成功。4317へ同じbuildを反映、専用例の子保存・復元・390pxと15プロジェクトidleを確認。"
           ]
         },
         {
@@ -1096,173 +1178,81 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-20",
-    "implementationCommit": "b17535d",
-    "originalReferenceCommit": "1cdfc76",
-    "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 214,
-    "browserRegressionCasesPassed": 30,
+    "implementationCommit": "53d37be",
+    "originalReferenceCommit": "e93dd07",
+    "previousVerification": "docs/inventory/verification-before-header-execution.json",
+    "environment": "Windows / Node 24.19.0 / Edge; Mac未検証",
+    "scope": "停止時点の未コミットXF300接続を仕上げた区切り。M1/全機能の完了ではない。",
+    "vitestPassed": 233,
+    "vitestFilesPassed": 31,
+    "browserRegressionCasesPassed": 32,
+    "browserExecution": {
+      "fullRun": {
+        "passed": 31,
+        "failed": 1
+      },
+      "followup": {
+        "file": "tests/e2e/legacy.spec.ts",
+        "passed": 2,
+        "codeChanged": false
+      },
+      "note": "全体実行の旧形式import試験1件が応答待ちで5秒タイムアウト。traceではprojects/importsが未応答。該当2件を変更せず再実行して成功。同一ビルドで32件すべての成功を確認。"
+    },
     "typecheckLintFormat": "pass",
-    "build": "pass (existing bundle-size warning)",
-    "inventoryConsistency": "pass",
-    "fieldChoicesMobile390pxVerified": true,
+    "build": "pass; staged web and server copied together; existing JS chunk-size advisory",
+    "inventoryConsistency": "pass; 142 items = partial 81 / none 61",
+    "handoffConsistency": "97 issues / 3453 local links pass. Historical snapshot hashes intentionally differ after implementation; related issues updated.",
+    "originalReference": {
+      "path": "docs/inventory/driver-header-execution-reference.json",
+      "controls": 45,
+      "actions": 27,
+      "binaryVersion": "1.3.36",
+      "sourceVersion": "1.3.34",
+      "arraysEqual": true,
+      "limit": "Injected surrounding UI/child/read behavior; not a full GUI or all-event comparison."
+    },
     "originalBusinessData": {
       "tables": 58,
       "rows": 744,
-      "sha256": "e7665e05ba7f08ab7657a36d829f8339bbd1672151e7dbebe20f4bea135c5269",
       "draft": 2,
       "active": 2,
+      "sha256": "e7665e05ba7f08ab7657a36d829f8339bbd1672151e7dbebe20f4bea135c5269",
       "unchanged": true
     },
-    "liveFieldChoicesDemo": {
-      "project": "f31f0d03-ad88-4a8b-b794-81254854347f",
-      "url": "http://127.0.0.1:4317/#/projects/f31f0d03-ad88-4a8b-b794-81254854347f",
-      "name": "候補付き入力の動作例",
-      "recordCreatedThroughUI": "R001",
-      "savedCode": "N",
-      "savedFalse": "",
-      "savedDecimal": "2500.00",
-      "reloadAndCancel": "新サーバーへ反映後も成功、ブラウザーエラー0",
-      "pageErrors": 0
-    },
-    "scope": "XF200の番号付きボタンの取込/編集/操作制限と旧投影の元XMLからのメタデータ復元。再読込時の入力消失を修正。原版初期化順差をADR 0005へ記録し、他型/全予約引数/全イベントは未完了。",
-    "liveServerCommit": "b17535d",
-    "liveServerPort": 4317,
-    "recordMobile390pxVerified": true,
-    "unitFollowup": "全30ファイル214件成功（--maxWorkers=1 --testTimeout=30000）。その後の変更は復元中UI操作の制御とブラウザー試験。",
-    "liveRecordDemo": {
-      "project": "f392b8d0-c6a6-4e77-b854-a079733e2d5e",
-      "url": "http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run",
-      "pageErrors": [],
-      "checks": "reject/reload/check/save/reopen/cancel",
-      "savedTitle": "入力を保って保存したメモ",
-      "savedAmount": "999999999999999999.99",
-      "name": "単票呼出と入力保持の動作例",
-      "example": "examples/record-call.json"
-    },
-    "browserFollowup": "初回全体で29成功/1失敗。再読込中の入力消失を特定し、応答保留試験で修正前の失敗を再現。修正後の関連8件と全30件が成功。",
     "recordFrameAudit": {
-      "report": "docs/record-frame-verification.json",
+      "path": "docs/inventory/header-execution-record-frames.json",
       "openedAndCancelled": 46,
       "blocked": 1,
+      "blockedFunction": "AF013",
+      "reason": "Existing JavaImporter dependency",
       "dataChangingCases": 0,
-      "scope": "First source row EDIT, empty table ADD, then cancellation; no save or original GUI comparison"
+      "limit": "XF200 copy open/cancel; not all XF300 source functions."
     },
-    "liveRecordPromptDemo": {
-      "project": "6b687b78-bc15-4ac5-a8f0-2203ad123797",
-      "url": "http://127.0.0.1:4317/#/projects/6b687b78-bc15-4ac5-a8f0-2203ad123797/run",
-      "pageErrors": [],
-      "checks": "ordinary form/prompt/reload/reference prompt/cancel/check/save/filter retention",
-      "savedAmount": "999999999999999999.99",
-      "name": "単票と候補選択の動作例",
-      "example": "examples/record-prompt.json",
-      "followup": "b17535d反映後も既存編集/参照表示プロンプト/親取消成功。ブラウザーエラー0。"
-    },
-    "recordContinuationMobile390pxVerified": true,
-    "liveRecordContinuationDemo": {
-      "project": "49ea5083-6258-4fbc-b5c9-9af358840336",
-      "url": "http://127.0.0.1:4317/#/projects/49ea5083-6258-4fbc-b5c9-9af358840336/run",
-      "pageErrors": [],
-      "checks": "numbering/continue choice/reload/preserved fields/cancel/after-insert child/return to list",
-      "example": "examples/record-continuation.json"
-    },
-    "liveProjectsIdle": 14,
-    "sourceReferenceLimitations": "XF200.fetchTableRecord/setupFunctionKeysAndButtons/ButtonAction/EDIT・COPY遷移を原版2版35ケースで比較。実ボタン/配置/有効状態を観測し、周辺窓/読取/検査は注入。execute全体・GUI全寿命・XF300/310の比較ではない。初回番号配列が未設定の原版挙動はWebで踏襲しない（ADR 0005）。",
-    "liveRecordRuleCallDemo": {
-      "project": "a090616b-6cee-4283-885c-53bef77f5945",
-      "url": "http://127.0.0.1:4317/#/projects/a090616b-6cee-4283-885c-53bef77f5945/run",
-      "pageErrors": [],
-      "checks": "rule input/child/reload/parent/check/save/reopen/input cancellation/child cancellation/parent cancellation",
-      "example": "examples/record-rule-call.json",
-      "savedAmount": "999999999999999999.99"
-    },
-    "recordRuleCallMobile390pxVerified": true,
-    "nextWork": "XF300/310の型別ボタン・タブ予約引数を原版比較し、共通実行フレームへの接続を進める。InputDialog内/候補からの多段呼出、XF110の型別状態も残る。",
-    "checkListMobile390pxVerified": true,
-    "previousFollowupFixCommit": "84dcdbd",
-    "liveCheckListDemo": {
-      "project": "d0306586-2a92-4b64-b9ea-e8ffd723eb33",
-      "url": "http://127.0.0.1:4317/#/projects/d0306586-2a92-4b64-b9ea-e8ffd723eb33/run",
-      "example": "examples/check-list.json",
-      "pageErrors": [],
-      "checks": "multiple initial choices/reload/filter/hidden checks/save/cancel/mobile",
-      "rowsAdded": 2
-    },
-    "goalControl": {
-      "observedStatus": "active",
-      "scopeUnchanged": true,
-      "note": "get_goalでactiveを再確認。M1全36条件を維持し、未完了のまま継続する。"
-    },
-    "multiRowMobile390pxVerified": true,
-    "liveMultiRowDemo": {
-      "project": "9979dc6d-604a-497d-a981-c74294ed057b",
-      "url": "http://127.0.0.1:4317/#/projects/9979dc6d-604a-497d-a981-c74294ed057b/run",
-      "example": "examples/multi-row.json",
-      "pageErrors": [],
-      "checks": "reload/multiple pages/implicit keys/return to caller/close without selection/mobile",
-      "rows": 65,
-      "followup": "2398456反映後も再読込/ページ間選択/返信/未返信終了成功。ブラウザーエラー0。NULL画面の追加ケースは隔離したE2Eプロジェクトで検証。"
-    },
-    "liveWebCommit": "b17535d",
-    "returnRoutingMobile390pxVerified": true,
-    "liveReturnRoutingDemo": {
-      "project": "f8189a55-8ff3-48c0-9945-861949d14708",
-      "url": "http://127.0.0.1:4317/#/projects/f8189a55-8ff3-48c0-9945-861949d14708/run",
-      "example": "examples/return-routing.json",
-      "pageErrors": [],
-      "checks": "three levels/reload/RETURN_ROWS/MENU/NULL typed zero/re-entry/mobile/data unchanged",
-      "rows": 3,
-      "followup": "b17535d反映後も3段呼出/再読込/返信/MENU/NULL/再実行成功。3件のデータ不変、ブラウザーエラー0。"
-    },
-    "selectionExitMobile390pxVerified": true,
-    "liveSelectionExitDemos": {
-      "results": [
-        {
-          "id": "653582d9-b581-405a-a5a2-1940131d807e",
-          "checks": "close via Escape/00/shared commit/reload/selection/input cancellation/mobile",
-          "dataUnchanged": true
-        },
-        {
-          "id": "f9885bfb-4830-4ef4-bf5e-1e47301a9e15",
-          "checks": "close via Escape/00/shared commit/reload/selection/input cancellation/mobile",
-          "dataUnchanged": true
-        }
-      ],
+    "liveWebCommit": "53d37be",
+    "liveServerCommit": "53d37be",
+    "liveServerPort": 4317,
+    "livePid": 18052,
+    "liveProjectsIdle": 15,
+    "liveHeaderDemo": {
+      "project": "b186b53f-4592-45f1-b650-de12b1f6227b",
+      "url": "http://127.0.0.1:4317/#/projects/b186b53f-4592-45f1-b650-de12b1f6227b/run",
+      "example": "examples/header-execution.json",
+      "checks": "seed/tabs/child save/return/reload/390px/close",
       "pageErrors": []
     },
-    "ownedExampleDefinitionUpdates": [
-      {
-        "id": "653582d9-b581-405a-a5a2-1940131d807e",
-        "previousRepositoryCommit": "87b6e7b43904606c7f0dd8bd09ce88217c97e158",
-        "revision": 2,
-        "businessDataUnchanged": true
-      },
-      {
-        "id": "f9885bfb-4830-4ef4-bf5e-1e47301a9e15",
-        "previousRepositoryCommit": "60fcdf7fd0fa5072175aa2bc4aa9ae3970fbe7b7",
-        "revision": 2,
-        "businessDataUnchanged": true
-      }
-    ],
-    "previousVerificationCommit": "1f756e0",
-    "followupFixCommit": "5aa899c",
-    "buttonsMobile390pxVerified": true,
-    "liveButtonsDemo": {
-      "project": "6b403649-c572-445c-bac8-ed8dd9da9499",
-      "url": "http://127.0.0.1:4317/#/projects/6b403649-c572-445c-bac8-ed8dd9da9499/run",
-      "example": "examples/buttons.json",
-      "pageErrors": [],
-      "checks": "disabled edit/delete/save; reload/copy/check/close/Escape/re-entry/mobile; one seed row unchanged",
-      "rows": 1
+    "headerMobile390pxVerified": true,
+    "deployedBuildSha256": {
+      "server/index.mjs": "5912b66d92bd5ba28169595072a84c87c6b432a6d00854e1e2d980839b96380f",
+      "web/favicon.svg": "ec6bb9304e0aa9333c583dbc73bc50a3d5d679719e1c6810ae87344cd1665dae",
+      "web/index.html": "a1ef3044882aa22b2a91d66204c65c26f16bdd242c2209524af01172a841c91a",
+      "web/assets/index-7bltf2sA.js": "4fbaafd56b4f04299e1a2dfe2574b7e0a7b2fd9415b1ba8b1ea0459db7e128f3",
+      "web/assets/index-CavHEoCA.css": "5cb63c88944ed5cf15ef31144158374e744b313df31c13f61581ca5c7c747129"
     },
-    "legacyButtonMetadataAudit": {
-      "functions": 47,
-      "buttons": 210,
-      "numberedBefore": 0,
-      "numberedAfter": 210,
-      "revision": 2,
-      "active": 2,
-      "definitionUnchanged": true,
-      "definitionHash": "0827687a76f7d5f368a4a5477d6a124325a4e22a1b7e4a5cbc7a36a90df6291f"
-    }
+    "goalControl": {
+      "observedStatus": "paused",
+      "scopeUnchanged": true,
+      "note": "長期M1ゴールはpausedを確認。ユーザー指定の未コミット分だけを仕上げ、新しい区切りへ自動継続しない。"
+    },
+    "nextWork": "docs/header-execution-runtime.md の残件。キー入力、明細行呼出/返信、InitialReadCount/全タブ、通常起動統合、XF110/310等。"
   }
 }
