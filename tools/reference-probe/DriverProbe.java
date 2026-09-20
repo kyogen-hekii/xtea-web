@@ -173,6 +173,29 @@ public final class DriverProbe {
     }
     return output;
   }
+  static class ColumnOperator extends XFTableOperator {
+    Object value;
+    ColumnOperator() throws Exception { super(null,null,"Select","PROBE_ROWS"); }
+    public Object getValueOf(String field) { return value; }
+  }
+  static List<Object> columnValues(Unsafe unsafe) throws Exception {
+    List<Object> result=new ArrayList<Object>();
+    ColumnOperator operator=(ColumnOperator)unsafe.allocateInstance(ColumnOperator.class);
+    for(String type:Arrays.asList("CHAR","VARCHAR","INTEGER","BIGINT","DECIMAL","DOUBLE","DATE","TIME","TIMESTAMP")) {
+      for(String mode:Arrays.asList("initialize","read-null","read-empty","set-null","set-empty","read-value","set-value")) {
+        XF100_Column column=(XF100_Column)unsafe.allocateInstance(XF100_Column.class);
+        set(column,"dataType",type);set(column,"tableAlias","ROWS");set(column,"fieldID","VALUE");
+        String value=type.equals("DATE")?"2026-09-20":type.equals("TIME")?"12:34:56":type.equals("TIMESTAMP")?"2026-09-20 12:34:56":type.equals("DECIMAL")||type.equals("DOUBLE")?"999999999999999999.99":type.equals("INTEGER")||type.equals("BIGINT")?"42":"  text  ";
+        if(mode.equals("initialize")) column.initialize();
+        if(mode.startsWith("read")) { operator.value=mode.equals("read-null")?null:mode.equals("read-empty")?"":value;column.setValueOfResultSet(operator); }
+        if(mode.startsWith("set")) column.setValue(mode.equals("set-null")?null:mode.equals("set-empty")?"":value);
+        Object internal=column.getInternalValue();
+        result.add(map("type",type,"mode",mode,"input",mode.endsWith("value")?value:mode.endsWith("empty")?"":null,
+          "value",internal,"valueType",internal==null?null:internal.getClass().getName(),"replyText",internal==null?null:internal.toString()));
+      }
+    }
+    return result;
+  }
   static XF200_Field promptField(Unsafe unsafe,XF200 dialog,String id,String value) throws Exception {
     XF200_Field field=(XF200_Field)unsafe.allocateInstance(XF200_Field.class);
     set(field,"component",new XFTextField("STRING",60,0,"","","Dialog"));
@@ -553,6 +576,7 @@ public final class DriverProbe {
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
       output.put("xf200RuleCalls",recordRuleCalls(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf100ColumnValues",columnValues((Unsafe)unsafeField.get(null)));
       output.put("xf100MultiRows",multiRows((Unsafe)unsafeField.get(null)));
       output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
