@@ -8,6 +8,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from './application';
+import type { ScriptParameters } from './execution';
 
 export type PromptCall = {
   functionId: string;
@@ -76,17 +77,7 @@ export function multipleSelectionReturn(
   table: ModelTable,
   records: AppRecord[],
 ): RecordValues {
-  const sources = new Set([
-    ...fn.columns.map((column) => column.source),
-    ...functionKeyFields(fn, table).map((key) => table.id + '.' + key),
-    ...(fn.attributes.OrderBy ?? '')
-      .split(';')
-      .filter(Boolean)
-      .map((entry) => {
-        const source = entry.trim().replace(/(?:\([AD]\)|\s+(?:ASC|DESC))$/, '');
-        return source.includes('.') ? source : table.id + '.' + source;
-      }),
-  ]);
+  const sources = selectionColumnSources(fn, table);
   const returned: RecordValues = {};
   for (const source of sources) {
     let value = '';
@@ -100,6 +91,51 @@ export function multipleSelectionReturn(
     returned[source] = value;
   }
   return { ...returned, RETURN_CODE: '10' };
+}
+
+function selectionColumnSources(fn: ModelFunction, table: ModelTable) {
+  return new Set([
+    ...fn.columns.map((column) => column.source),
+    ...functionKeyFields(fn, table).map((key) => table.id + '.' + key),
+    ...(fn.attributes.OrderBy ?? '')
+      .split(';')
+      .filter(Boolean)
+      .map((entry) => {
+        const source = entry.trim().replace(/(?:\([AD]\)|\s+(?:ASC|DESC))$/, '');
+        return source.includes('.') ? source : table.id + '.' + source;
+      }),
+  ]);
+}
+
+/** Original NULL button supplies basic-type sentinels and leaves RETURN_CODE unchanged. */
+export function nullSelectionReturn(
+  document: ModelDocument,
+  fn: ModelFunction,
+  table: ModelTable,
+): ScriptParameters {
+  const sources =
+    fn.attributes.ParmType === 'COLUMNS'
+      ? [...selectionColumnSources(fn, table)]
+      : functionKeyFields(fn, table);
+  return Object.fromEntries(
+    sources.map((source) => {
+      const field = sourceField(document, table, source)?.field;
+      if (!field) throw new Error('返信する列がありません: ' + source);
+      const numeric = [
+        'INTEGER',
+        'SMALLINT',
+        'BIGINT',
+        'DOUBLE',
+        'DECIMAL',
+        'FLOAT',
+        'DOUBLE PRECISION',
+        'NUMERIC',
+        'REAL',
+      ].includes(field.type);
+      const binary = ['BINARY', 'VARBINARY', 'BLOB', 'CLOB', 'BYTEA'].includes(field.type);
+      return [source, numeric ? 0 : binary ? null : ''];
+    }),
+  );
 }
 
 export function functionKeyFields(fn: ModelFunction, table: ModelTable) {
@@ -139,12 +175,17 @@ export function selectionReturn(
   return { ...parameters, ...Object.fromEntries(entries), RETURN_CODE: '00' };
 }
 
-export function promptResult(call: PromptCall, returned: RecordValues): RecordValues {
+export function promptResult(call: PromptCall, returned: ScriptParameters): RecordValues {
   if (returned.RETURN_CODE !== '00') return {};
   return Object.fromEntries(
     call.get
       .filter(({ from }) => returned[from] != null)
-      .map(({ from, to }) => [to, returned[from]!]),
+      .map(({ from, to }) => {
+        const value = returned[from];
+        if (!['string', 'number', 'boolean'].includes(typeof value))
+          throw new Error('受け取る項目の値を確認してください: ' + from);
+        return [to, String(value)];
+      }),
   );
 }
 

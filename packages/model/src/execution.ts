@@ -87,6 +87,7 @@ export type ScriptDialog =
       functionId: string;
       referenceId?: string;
       multiple?: boolean;
+      allowNull?: boolean;
       selected?: { key: RecordValues; revision: string }[];
       title: string;
       message: string;
@@ -105,7 +106,17 @@ export const executionReplySchema = z
     stepId: z.uuid(),
     cancel: z.boolean().default(false),
     action: z
-      .enum(['save', 'check', 'edit', 'copy', 'delete', 'prompt', 'reference', 'returnRows'])
+      .enum([
+        'save',
+        'check',
+        'edit',
+        'copy',
+        'delete',
+        'prompt',
+        'reference',
+        'returnRows',
+        'returnNull',
+      ])
       .optional(),
     source: z.string().max(256).optional(),
     choice: z.number().int().min(0).max(199).optional(),

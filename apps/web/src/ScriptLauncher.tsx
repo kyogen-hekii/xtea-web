@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   AppPage,
   ExecuteQuery,
@@ -15,6 +15,7 @@ import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
+import { ExecutionReturnContext } from './ExecutionReturnContext';
 
 export function ScriptLauncher({
   id,
@@ -49,6 +50,7 @@ export function ScriptLauncher({
   const current = useRef<ExecutionState | undefined>(initialState);
   const started = useRef<Promise<ExecutionState> | undefined>(undefined);
   const finished = useRef('');
+  const handleReturn = useContext(ExecutionReturnContext);
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
     const response = await fetch(base + path, {
@@ -82,7 +84,7 @@ export function ScriptLauncher({
     );
     if (['completed', 'cancelled'].includes(next.status) && finished.current !== next.id) {
       finished.current = next.id;
-      onFinished?.(next);
+      if (!handleReturn(next)) onFinished?.(next);
     }
   }
   useEffect(() => {
@@ -278,6 +280,9 @@ export function ScriptLauncher({
           }}
           onReturn={() => undefined}
           onSelect={select}
+          onReturnNull={
+            selection.allowNull ? () => reply(false, undefined, 'returnNull') : undefined
+          }
           selected={selection.selected}
           message={selection.message}
           onSelectRows={

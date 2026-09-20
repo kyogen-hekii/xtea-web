@@ -1,0 +1,174 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "ReturnRoutingDemo",
+      "kind": "runtime",
+      "name": "一覧の複数行返信",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "ReturnRoutingDemo_Rows",
+          "name": "記録",
+          "code": "ReturnRoutingDemo_Rows",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "LABEL",
+              "name": "対象名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "AMOUNT",
+              "name": "金額",
+              "type": "DECIMAL",
+              "size": 20,
+              "scale": 2,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "ReturnRoutingDemo_Start",
+          "name": "選んでメニューへ戻る",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "ReturnRoutingDemo_StartScript",
+              "name": "ReturnRoutingDemo_StartScript",
+              "event": "execute",
+              "phase": "",
+              "text": "\n    for(var id=1;id<=3;id++) {\n      var find=instance.createTableOperator('Select','ReturnRoutingDemo_Rows');find.addKeyValue('ID',id);\n      if(!find.next()) {\n        var op=instance.createTableOperator('Insert','ReturnRoutingDemo_Rows');op.setValueOf('ID',id);\n        op.setValueOf('LABEL',instance.parmMap.get('EMPTY')?(id===1?'':'third'):'row'+id);\n        op.setValueOf('AMOUNT',id===1?'999999999999999999.99':'0');op.execute();\n      }\n    }\n    instance.parmMap.put('CONTEXT','keep');\n    \n    instance.parmMap.put('RETURN_TO','MENU');instance.callFunction('ReturnRoutingDemo_Middle');\n    instance.returnMap.put('RETURN_MESSAGE',instance.returnMap.get('RETURN_CODE')==='10'?'選択した行: '+String(instance.returnMap.get('ReturnRoutingDemo_Rows.ID')).split('<ListSeparator>').join('、'):'行を返信せずに戻りました。');\n  \ninstance.returnMap.put('ROOT_RESUMED',true);\n    if(instance.returnMap.get('ID')===0) instance.returnMap.put('RETURN_MESSAGE','指定を解除して戻りました。');",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "ReturnRoutingDemo_Select",
+          "name": "複数の行を選択",
+          "type": "XF100",
+          "group": "",
+          "table": "ReturnRoutingDemo_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "ReturnRoutingDemo_Rows.LABEL",
+              "caption": "対象名",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ReturnRoutingDemo_Rows.AMOUNT",
+              "caption": "金額",
+              "options": "",
+              "visible": false
+            }
+          ],
+          "fields": [],
+          "filters": [],
+          "buttons": [
+            {
+              "action": "RETURN_ROWS",
+              "caption": "選択した行を返信"
+            },
+            {
+              "action": "NULL",
+              "caption": "指定を解除して戻る"
+            }
+          ],
+          "scripts": [],
+          "attributes": {
+            "ParmType": "KEYS"
+          }
+        },
+        {
+          "id": "ReturnRoutingDemo_Middle",
+          "name": "子処理",
+          "type": "XF000",
+          "group": "",
+          "table": "ReturnRoutingDemo_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "middle",
+              "name": "middle",
+              "event": "execute",
+              "phase": "",
+              "attributes": {},
+              "text": "\n    instance.setVariant('held','middle');\n    instance.callFunction('ReturnRoutingDemo_Select');\n    instance.returnMap.put('MIDDLE_RESUMED',instance.getVariant('held'));\n  "
+            }
+          ],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "MAIN",
+          "name": "メイン",
+          "functions": ["ReturnRoutingDemo_Start", "ReturnRoutingDemo_Select"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

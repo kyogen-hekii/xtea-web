@@ -400,7 +400,7 @@ export class RecordInvocation {
       (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
     );
     const requested = parameters.INSTANCE_MODE;
-    for (const option of ['DISABLED_BUTTON_LIST', 'DISABLED_TAB_LIST', 'FOCUS_TAB', 'RETURN_TO'])
+    for (const option of ['DISABLED_BUTTON_LIST', 'DISABLED_TAB_LIST', 'FOCUS_TAB'])
       if (parameters[option] != null) fail('この単票呼出で未対応の予約引数です: ' + option);
     if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
       fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
@@ -593,6 +593,7 @@ export class RecordInvocation {
       const target = promptTarget(document, call);
       return {
         functionId: target.fn.id,
+        allowNull: target.fn.buttons.some((button) => button.action === 'NULL'),
         title: target.fn.name,
         parameters: promptParameters(call, (name) => this.scope[name]),
       };
@@ -609,7 +610,7 @@ export class RecordInvocation {
     };
   }
 
-  applySelection(action: 'prompt' | 'reference', source: string, returned: RecordValues) {
+  applySelection(action: 'prompt' | 'reference', source: string, returned: ScriptParameters) {
     const { document, fn, table } = this.ctx;
     const selection = this.selection(action, source);
     let mapped: RecordValues;
@@ -623,11 +624,12 @@ export class RecordInvocation {
       mapped = Object.fromEntries(
         ref.fields.map((name, index) => [
           name.includes('.') ? name : table.id + '.' + name,
-          returned[keys[index]!] ?? null,
+          returned[keys[index]!] == null ? null : String(returned[keys[index]!]),
         ]),
       );
       for (const field of target.fields)
-        mapped[(ref.alias || ref.target) + '.' + field.id] = returned[field.id] ?? null;
+        mapped[(ref.alias || ref.target) + '.' + field.id] =
+          returned[field.id] == null ? null : String(returned[field.id]);
     }
     const offered = this.dialog();
     for (const [name, value] of Object.entries(mapped)) {

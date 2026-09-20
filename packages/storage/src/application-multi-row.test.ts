@@ -155,12 +155,17 @@ test('closing before a return keeps code 00; whole-run cancellation rolls back p
   }
 });
 
-test('unsupported ancestor return targets fail visibly and roll back pending parent writes', async () => {
+test('MENU return preserves its target and commits the selected list before the parent resumes', async () => {
   const f = setup('Target', 3, 'none');
   const state = await f.start({ RETURN_TO: 'MENU' });
-  expect(state.status).toBe('failed');
-  expect(state.error).toContain('祖先・メニュー');
-  expect(f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').total).toBe(0);
+  const page = f.query(state);
+  const done = await f.reply(state, {
+    action: 'returnRows',
+    selections: select([page.records[0]!]),
+  });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_TO).toBe('MENU');
+  expect(f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').total).toBe(3);
 });
 
 test('read-rule writes on a later page invalidate earlier cached selections', async () => {

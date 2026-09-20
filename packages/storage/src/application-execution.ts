@@ -9,6 +9,7 @@ import {
   promptTarget,
   selectionReturn,
   multipleSelectionReturn,
+  nullSelectionReturn,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
@@ -212,6 +213,18 @@ export class ScriptExecution {
     const dialog = pending.dialog;
     const values: ScriptParameters = {};
     if (!input.cancel) {
+      if (input.action === 'returnNull') {
+        if (dialog.kind !== 'selection' || !dialog.allowNull || dialog.referenceId)
+          throw new StorageError('この画面では空値を返信できません。', 422);
+        const { fn, table } = promptTarget(
+          this.document,
+          { functionId: dialog.functionId, put: [], get: [] },
+          true,
+        );
+        if (!fn.buttons.some((button) => button.action === 'NULL'))
+          throw new StorageError('空値返信のボタンが定義されていません。', 422);
+        Object.assign(values, nullSelectionReturn(this.document, fn, table));
+      }
       if (dialog.kind === 'checklist') {
         if (
           !input.checked ||
@@ -223,12 +236,16 @@ export class ScriptExecution {
       if (dialog.kind === 'record') {
         if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
-        else if (input.action === 'returnRows' || !dialog.actions.includes(input.action ?? 'save'))
+        else if (
+          input.action === 'returnRows' ||
+          input.action === 'returnNull' ||
+          !dialog.actions.includes(input.action ?? 'save')
+        )
           throw new StorageError('この単票では実行できない操作です。', 422);
         this.recordFrame!.accept(input.values);
         Object.assign(values, input.values);
       }
-      if (dialog.kind === 'selection' && dialog.multiple) {
+      if (dialog.kind === 'selection' && dialog.multiple && input.action !== 'returnNull') {
         if (
           input.action !== 'returnRows' ||
           !input.selections?.length ||
@@ -262,7 +279,7 @@ export class ScriptExecution {
           );
         }
       }
-      if (dialog.kind === 'selection' && !dialog.multiple) {
+      if (dialog.kind === 'selection' && !dialog.multiple && input.action !== 'returnNull') {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
           throw new StorageError('候補を再検索して行を選び直してください。', 409);
@@ -410,7 +427,8 @@ export class ScriptExecution {
           return { parameters, returnMap: frame.cancelled() };
         }
         const action = reply.action ?? 'save';
-        if (action === 'returnRows') throw new Error('単票では複数行返信を実行できません。');
+        if (action === 'returnRows' || action === 'returnNull')
+          throw new Error('単票では行返信を実行できません。');
         const attempt = this.boundary();
         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
         if (action === 'check') this.previewDepth++;
@@ -418,9 +436,10 @@ export class ScriptExecution {
         try {
           if (action === 'prompt' || action === 'reference') {
             const source = reply.source ?? '';
+            const target = frame.selection(action, source);
             const selection = await this.dialog({
               kind: 'selection',
-              ...frame.selection(action, source),
+              ...target,
               message: '',
               options: [],
               fields: [],
@@ -429,11 +448,12 @@ export class ScriptExecution {
             if (selection.cancel) {
               this.endBoundary(attempt, true);
             } else {
-              frame.applySelection(
-                action,
-                source,
-                selection.values as Record<string, string | null>,
-              );
+              if (selection.action === 'returnNull') this.commit();
+              frame.applySelection(action, source, {
+                ...target.parameters,
+                RETURN_CODE: '00',
+                ...selection.values,
+              });
               this.endBoundary(attempt);
             }
             message = '';
@@ -612,7 +632,6 @@ export class ScriptExecution {
             String(input.args[0]),
             scriptParametersSchema.parse(input.args[1]),
             depth + 1,
-            callerId,
           );
         } catch (error) {
           this.failedChild = true;
@@ -621,7 +640,8 @@ export class ScriptExecution {
         const returned = (result as { returnMap: ScriptParameters }).returnMap;
         if (
           this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000' &&
-          returned.RETURN_TO === callerId
+          returned.RETURN_TO != null &&
+          String(returned.RETURN_TO) === callerId
         )
           delete returned.RETURN_TO;
         if ((result as { returnMap: ScriptParameters }).returnMap.RETURN_CODE === '99')
@@ -654,7 +674,6 @@ export class ScriptExecution {
     functionId: string,
     parameters: ScriptParameters,
     depth: number,
-    callerId?: string,
   ): Promise<{ parameters: ScriptParameters; returnMap: ScriptParameters }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
@@ -664,18 +683,8 @@ export class ScriptExecution {
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
       const multiple = fn.buttons.some((button) => button.action === 'RETURN_ROWS');
-      if (
-        multiple &&
-        parameters.RETURN_TO != null &&
-        parameters.RETURN_TO !== '' &&
-        parameters.RETURN_TO !== functionId &&
-        parameters.RETURN_TO !== callerId
-      )
-        throw new Error(
-          '複数行返信の戻り先は自画面または直前の呼出元を指定してください。祖先・メニューへの復帰は未対応です。',
-        );
-      if (multiple && parameters.DISABLED_BUTTON_LIST != null)
-        throw new Error('複数行返信のボタン無効指定は未対応です。');
+      if (parameters.DISABLED_BUTTON_LIST != null)
+        throw new Error('一覧のボタン無効指定は未対応です。');
       const filters = Object.fromEntries(
         fn.filters
           .filter((field) => Object.hasOwn(parameters, field.source))
@@ -698,6 +707,7 @@ export class ScriptExecution {
             {
               kind: 'selection',
               multiple: true,
+              allowNull: fn.buttons.some((button) => button.action === 'NULL'),
               selected,
               functionId,
               parameters: filters,
@@ -713,8 +723,12 @@ export class ScriptExecution {
             return { parameters, returnMap: returned };
           }
           returned = { ...returned, ...reply.values };
+          if (reply.action === 'returnNull') {
+            this.commit();
+            return { parameters, returnMap: returned };
+          }
           selected = reply.selections!;
-          const target = returned.RETURN_TO;
+          const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
           if (target === functionId) delete returned.RETURN_TO;
           else if (target) {
             this.commit();
@@ -726,6 +740,7 @@ export class ScriptExecution {
       }
       const reply = await this.dialog({
         kind: 'selection',
+        allowNull: fn.buttons.some((button) => button.action === 'NULL'),
         functionId,
         parameters: filters,
         title: fn.name,
@@ -733,9 +748,14 @@ export class ScriptExecution {
         options: [],
         fields: [],
       });
+      if (reply.action === 'returnNull') this.commit();
       return {
         parameters,
-        returnMap: { ...parameters, ...(reply.cancel ? { RETURN_CODE: '01' } : reply.values) },
+        returnMap: {
+          ...parameters,
+          RETURN_CODE: '00',
+          ...(reply.cancel ? { RETURN_CODE: '01' } : reply.values),
+        },
       };
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);

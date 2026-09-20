@@ -7,6 +7,7 @@ import {
   promptParameters,
   promptResult,
   selectionReturn,
+  nullSelectionReturn,
   sourceField,
   type AppPage,
   type AppRecord,
@@ -121,6 +122,7 @@ export function FunctionPrompt({
   loadPage,
   onSelect,
   onSelectRows,
+  onReturnNull,
   selected = [],
   message,
   busy = false,
@@ -136,6 +138,7 @@ export function FunctionPrompt({
   loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
   onSelect?: (record: AppRecord) => Promise<void>;
   onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
+  onReturnNull?: () => void;
   selected?: NonNullable<ExecutionReply['selections']>;
   message?: string;
   busy?: boolean;
@@ -340,6 +343,32 @@ export function FunctionPrompt({
           </>
         )}
         <div className="modal-actions">
+          {(onReturnNull || !loadPage) && fn.buttons.some((button) => button.action === 'NULL') && (
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => {
+                try {
+                  if (onReturnNull) onReturnNull();
+                  else
+                    onReturn({
+                      ...parameters,
+                      RETURN_CODE: '00',
+                      ...Object.fromEntries(
+                        Object.entries(nullSelectionReturn(document, fn, table)).map(
+                          ([key, value]) => [key, value == null ? null : String(value)],
+                        ),
+                      ),
+                    });
+                } catch (error) {
+                  setError(errorMessage(error));
+                }
+              }}
+            >
+              {fn.buttons.find((button) => button.action === 'NULL')?.caption || '空値を返信'}
+            </button>
+          )}
           {onSelectRows && (
             <>
               <span className="muted">{selectedRows.length}件を選択</span>
@@ -357,7 +386,9 @@ export function FunctionPrompt({
           {fn.buttons
             .filter(
               (button) =>
-                button.action !== 'EXIT' && !(onSelectRows && button.action === 'RETURN_ROWS'),
+                button.action !== 'EXIT' &&
+                !(onSelectRows && button.action === 'RETURN_ROWS') &&
+                !((onReturnNull || !loadPage) && button.action === 'NULL'),
             )
             .map((button, index) => (
               <button

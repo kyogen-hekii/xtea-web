@@ -14,6 +14,7 @@ import { HeaderDetailRunner } from './HeaderDetailRunner';
 import { MetadataFilters } from './MetadataFilters';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
+import { ExecutionReturnContext } from './ExecutionReturnContext';
 
 export function ApplicationRunner({
   id,
@@ -48,6 +49,7 @@ export function ApplicationRunner({
   }
   const [menuId, setMenuId] = useState('');
   const [error, setError] = useState('');
+  const [menuMessage, setMenuMessage] = useState('');
   useEffect(() => {
     if (!activeRevision) return;
     if (ended) return;
@@ -103,118 +105,140 @@ export function ApplicationRunner({
   const fn = active.document.functions.find((item) => item.id === functionId);
   const menu = active.document.menus.find((item) => item.id === menuId);
   return (
-    <section>
-      {active.document.attributes.UserTable && (
-        <p className="runtime-scope-note">
-          個人用の実行セッションです。元の利用者認証・ユーザー属性はまだ利用できません。
-        </p>
-      )}
-      <div className="studio-toolbar">
-        <div>
-          <p className="eyebrow">DRIVER</p>
-          <h2>{active.document.name}</h2>
-        </div>
-        <span className="pill neutral">実行版 {active.revision}</span>
-        <button
-          className="button subtle"
-          onClick={() => {
-            void api.api.projects[':id'].execute.session
-              .$delete({ param: { id }, json: {} })
-              .then(readResponse)
-              .then(() => {
-                setActive(undefined);
-                setEnded(true);
-                setHistory([]);
-                setParameters(undefined);
-              })
-              .catch((error) => setError(errorMessage(error)));
-          }}
-        >
-          セッションを終了
-        </button>
-      </div>
-      <div className="runner-layout">
-        <aside className="function-browser">
-          <select
-            aria-label="実行メニュー"
-            value={menuId}
-            onChange={(event) => setMenuId(event.target.value)}
-          >
-            <option value="">すべての機能</option>
-            {active.document.menus.map((menu) => (
-              <option key={menu.id} value={menu.id}>
-                {menu.name}
-              </option>
-            ))}
-          </select>
-          {active.document.functions
-            .filter((item) => !menu || menu.functions.includes(item.id))
-            .map((item) => (
-              <button
-                key={item.id}
-                className={functionId === item.id ? 'selected' : ''}
-                onClick={() => {
-                  setFunctionId(item.id);
-                  setParameters(undefined);
-                  setHistory([]);
-                }}
-              >
-                <strong>{item.name}</strong>
-                <span>
-                  <code>{item.id}</code>
-                  <small>{item.type}</small>
-                </span>
-              </button>
-            ))}
-        </aside>
-        {fn ? (
-          <div className="runner-content">
-            {history.length > 0 && (
-              <button className="text-button" onClick={back}>
-                ← 前の画面に戻る
-              </button>
-            )}
-            {fn.type === 'XF000' || active.execution?.functionId === fn.id ? (
-              <ScriptLauncher
-                key={fn.id}
-                id={id}
-                fn={fn}
-                document={active.document}
-                definitionRevision={active.revision}
-                parameters={parameters}
-                initialState={active.execution?.functionId === fn.id ? active.execution : undefined}
-              />
-            ) : ['XF300', 'XF310'].includes(fn.type) ? (
-              <HeaderDetailRunner
-                key={fn.id + JSON.stringify(parameters)}
-                id={id}
-                document={active.document}
-                fn={fn}
-                definitionRevision={active.revision}
-                initialKey={parameters}
-                onNavigate={navigate}
-                onBack={back}
-              />
-            ) : (
-              <FunctionRunner
-                key={fn.id + JSON.stringify(parameters)}
-                id={id}
-                document={active.document}
-                fn={fn}
-                definitionRevision={active.revision}
-                onNavigate={navigate}
-                initialKey={parameters}
-              />
-            )}
-          </div>
-        ) : (
-          <div className="empty-state">
-            <h3>機能がありません</h3>
-            <p>「画面・ルールを設計」で画面を作成してください。</p>
-          </div>
+    <ExecutionReturnContext.Provider
+      value={(state) => {
+        if (state.status !== 'completed' || state.result?.RETURN_TO !== 'MENU') return false;
+        setFunctionId('');
+        setParameters(undefined);
+        setHistory([]);
+        setActive((current) => (current ? { ...current, execution: undefined } : current));
+        setMenuMessage(String(state.result.RETURN_MESSAGE || 'メニューに戻りました。'));
+        return true;
+      }}
+    >
+      <section>
+        {active.document.attributes.UserTable && (
+          <p className="runtime-scope-note">
+            個人用の実行セッションです。元の利用者認証・ユーザー属性はまだ利用できません。
+          </p>
         )}
-      </div>
-    </section>
+        <div className="studio-toolbar">
+          <div>
+            <p className="eyebrow">DRIVER</p>
+            <h2>{active.document.name}</h2>
+          </div>
+          <span className="pill neutral">実行版 {active.revision}</span>
+          <button
+            className="button subtle"
+            onClick={() => {
+              void api.api.projects[':id'].execute.session
+                .$delete({ param: { id }, json: {} })
+                .then(readResponse)
+                .then(() => {
+                  setActive(undefined);
+                  setEnded(true);
+                  setHistory([]);
+                  setParameters(undefined);
+                })
+                .catch((error) => setError(errorMessage(error)));
+            }}
+          >
+            セッションを終了
+          </button>
+        </div>
+        <div className="runner-layout">
+          <aside className="function-browser">
+            <select
+              aria-label="実行メニュー"
+              value={menuId}
+              onChange={(event) => setMenuId(event.target.value)}
+            >
+              <option value="">すべての機能</option>
+              {active.document.menus.map((menu) => (
+                <option key={menu.id} value={menu.id}>
+                  {menu.name}
+                </option>
+              ))}
+            </select>
+            {active.document.functions
+              .filter((item) => !menu || menu.functions.includes(item.id))
+              .map((item) => (
+                <button
+                  key={item.id}
+                  className={functionId === item.id ? 'selected' : ''}
+                  onClick={() => {
+                    setFunctionId(item.id);
+                    setParameters(undefined);
+                    setHistory([]);
+                    setMenuMessage('');
+                  }}
+                >
+                  <strong>{item.name}</strong>
+                  <span>
+                    <code>{item.id}</code>
+                    <small>{item.type}</small>
+                  </span>
+                </button>
+              ))}
+          </aside>
+          {fn ? (
+            <div className="runner-content">
+              {history.length > 0 && (
+                <button className="text-button" onClick={back}>
+                  ← 前の画面に戻る
+                </button>
+              )}
+              {fn.type === 'XF000' || active.execution?.functionId === fn.id ? (
+                <ScriptLauncher
+                  key={fn.id}
+                  id={id}
+                  fn={fn}
+                  document={active.document}
+                  definitionRevision={active.revision}
+                  parameters={parameters}
+                  initialState={
+                    active.execution?.functionId === fn.id ? active.execution : undefined
+                  }
+                />
+              ) : ['XF300', 'XF310'].includes(fn.type) ? (
+                <HeaderDetailRunner
+                  key={fn.id + JSON.stringify(parameters)}
+                  id={id}
+                  document={active.document}
+                  fn={fn}
+                  definitionRevision={active.revision}
+                  initialKey={parameters}
+                  onNavigate={navigate}
+                  onBack={back}
+                />
+              ) : (
+                <FunctionRunner
+                  key={fn.id + JSON.stringify(parameters)}
+                  id={id}
+                  document={active.document}
+                  fn={fn}
+                  definitionRevision={active.revision}
+                  onNavigate={navigate}
+                  initialKey={parameters}
+                />
+              )}
+            </div>
+          ) : (
+            <div className="empty-state">
+              {menuMessage && <p role="status">{menuMessage}</p>}
+              <h3>
+                {active.document.functions.length ? '機能を選択してください' : '機能がありません'}
+              </h3>
+              <p>
+                {active.document.functions.length
+                  ? 'メニューから実行する機能を選べます。'
+                  : '「画面・ルールを設計」で画面を作成してください。'}
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+    </ExecutionReturnContext.Provider>
   );
 }
 function FunctionRunner({
