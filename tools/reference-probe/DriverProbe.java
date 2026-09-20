@@ -59,6 +59,61 @@ public final class DriverProbe {
     public void cancelWithException(Exception error) { throw new IllegalStateException(error); }
     public void cancelWithScriptException(javax.script.ScriptException error,String name) { throw new IllegalStateException(error); }
   }
+  static class ButtonRecord extends ActionDialog {
+    ButtonRecord() { super(); }
+    public java.awt.Dimension getPreferredSize() { return new java.awt.Dimension(1000,700); }
+    public void setTitle(String title) { }
+    void setFocusOnComponent() { }
+    public int fetchReferTableRecords(String events,boolean check,String specific) { return 0; }
+  }
+  static class ButtonTable extends XF200_PrimaryTable {
+    ButtonTable() { super(null,null); }
+    public String getTableID() { return "PROBE_ROWS"; }
+    public String getSQLToSelect() { return "SELECT * FROM PROBE_ROWS WHERE ID='A'"; }
+    public void setUpdateCounterValue(XFTableOperator operator) { }
+    public int runScript(String event,String phase) { return 0; }
+  }
+  static List<Object> recordButtons(Session session,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String mode:Arrays.asList("DISPLAY","EDIT","ADD","COPY","INQ")) for(Object disabled:Arrays.asList(null,"","2","2,3","2, 3",",,2,,99",Integer.valueOf(2))) {
+      ButtonRecord dialog=(ButtonRecord)unsafe.allocateInstance(ButtonRecord.class);
+      dialog.probeSession=session;dialog.events=new ArrayList<String>();
+      org.w3c.dom.Element definition=DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream((
+        "<Function ID='BUTTONS'><Button Position='6' Number='10' Caption='Exit' Action='EXIT'/>"+
+        "<Button Position='4' Number='2' Caption='Edit' Action='EDIT'/><Button Position='1' Number='3' Caption='Copy' Action='COPY'/>"+
+        "<Button Position='3' Number='8' Caption='Delete' Action='DELETE'/><Button Position='2' Number='5' Caption='Output' Action='OUTPUT'/></Function>"
+      ).getBytes(StandardCharsets.UTF_8))).getDocumentElement();
+      set(dialog,"session_",session);set(dialog,"functionElement_",definition);set(dialog,"panelMode_",mode.equals("INQ")?"DISPLAY":mode);
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();
+      if(disabled!=null) parameters.put("DISABLED_BUTTON_LIST",disabled);if(mode.equals("INQ"))parameters.put("INSTANCE_MODE","INQ");
+      set(dialog,"parmMap_",parameters);set(dialog,"returnMap_",new java.util.HashMap<String,Object>());
+      set(dialog,"primaryTable_",unsafe.allocateInstance(ButtonTable.class));set(dialog,"fieldList",new ArrayList<XF200_Field>());
+      set(dialog,"columnOldValueMap",new java.util.HashMap<String,Object>());set(dialog,"jPanelMain",new javax.swing.JPanel());set(dialog,"messageList",new ArrayList<String>());
+      javax.swing.JButton[] buttons=new javax.swing.JButton[7];ButtonAction[] actions=new ButtonAction[7];String[] numbers=new String[7];Arrays.fill(numbers,"");
+      for(int i=0;i<7;i++){buttons[i]=new javax.swing.JButton();actions[i]=new ButtonAction(buttons[i]);}
+      set(dialog,"jButtonArray",buttons);set(dialog,"actionButtonArray",actions);set(dialog,"jButtonNumberArray",numbers);set(dialog,"actionDefinitionArray",new String[7]);
+      // Actual execute ordering: an existing-row fetch precedes button setup.
+      dialog.fetchTableRecord();dialog.setupFunctionKeysAndButtons();
+      List<Object> initial=buttonStates(dialog,buttons);
+      // A second fetch uses the already assigned numbers and toggles the actual Swing buttons.
+      dialog.fetchTableRecord();List<Object> fetched=buttonStates(dialog,buttons);
+      List<Integer> clicked=new ArrayList<Integer>();
+      for(int i=0;i<7;i++){final int slot=i;buttons[i].addActionListener(event->clicked.add(slot));if(buttons[i].isVisible())actions[i].actionPerformed(null);}
+      Map<String,Object> result=map("mode",mode,"disabled",disabled,"initial",initial,"afterFetch",fetched,"clickedSlots",clicked,"parameters",new LinkedHashMap<String,Object>(parameters));
+      if(mode.equals("DISPLAY")) {
+        dialog.doButtonActionSetEditMode();result.put("afterEdit",buttonStates(dialog,buttons));
+        set(dialog,"panelMode_","DISPLAY");dialog.setupFunctionKeysAndButtons();dialog.fetchTableRecord();
+        dialog.doButtonActionSetCopyMode();result.put("afterCopy",buttonStates(dialog,buttons));
+      }
+      output.add(result);
+    }
+    return output;
+  }
+  static List<Object> buttonStates(XF200 dialog,javax.swing.JButton[] buttons) throws Exception {
+    List<Object> result=new ArrayList<Object>();String[] numbers=(String[])get(dialog,"jButtonNumberArray");String[] actions=(String[])get(dialog,"actionDefinitionArray");
+    for(int i=0;i<buttons.length;i++)result.add(map("position",i,"number",numbers[i],"action",actions[i],"visible",buttons[i].isVisible(),"enabled",buttons[i].isEnabled()));
+    return result;
+  }
   static class ActionTable extends XF200_PrimaryTable {
     ActionDialog owner; boolean closing;
     ActionTable() { super(null,null); }
@@ -672,6 +727,7 @@ public final class DriverProbe {
         "error",field.getError(),"warning",field.getWarning());
       field.setError(false); field.setValueList(null);
       output.put("evaluatorFieldControls",map("field",evaluatorField,"cleared",map("error",field.getError(),"warning",field.getWarning(),"valueList",Arrays.asList(field.getValueList()))));
+      output.put("xf200Buttons",recordButtons(session,(Unsafe)unsafeField.get(null)));
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
