@@ -283,7 +283,7 @@ export function ScriptLauncher({
         <ExecutionRecord
           dialog={record}
           title={
-            embedded
+            embedded && record.functionId === fn.id
               ? fn.name +
                 { DISPLAY: 'を照会', EDIT: 'を編集', ADD: 'を登録', COPY: 'を複写' }[record.mode]
               : undefined

@@ -372,6 +372,7 @@ export class RecordInvocation {
   private before: AppRecord | null = null;
   private mode: RecordDialog['mode'];
   private supplied = new Set<string>();
+  private savedKey: RecordValues = {};
 
   constructor(
     private db: DatabaseSync,
@@ -395,13 +396,6 @@ export class RecordInvocation {
       fail('キー付きADDによる原版の読出・複写はこの経路では未対応です。照会から複写してください。');
     this.mode =
       requested === 'ADD' || !completeKey ? 'ADD' : requested === 'EDIT' ? 'EDIT' : 'DISPLAY';
-    if (this.mode === 'ADD') this.assertCreationSupported();
-  }
-
-  private assertCreationSupported() {
-    const { fn } = this.ctx;
-    if (fn.attributes.ContinueAdd === 'T' || fn.attributes.FunctionAfterInsert)
-      fail('この単票呼出の連続追加・登録後機能は未対応です。');
   }
 
   open() {
@@ -536,7 +530,7 @@ export class RecordInvocation {
       kind: 'record',
       functionId: fn.id,
       title: fn.name,
-      message: message || String(this.parameters.INITIAL_MESSAGE ?? ''),
+      message: message || String(this.parameters.INITIAL_MESSAGE ?? fn.attributes.InitialMsg ?? ''),
       messageKind,
       options: [],
       fields: [],
@@ -640,7 +634,6 @@ export class RecordInvocation {
 
   transition(action: 'edit' | 'copy') {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
-    if (action === 'copy') this.assertCreationSupported();
     const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'copy') {
@@ -693,16 +686,36 @@ export class RecordInvocation {
       }
     if (action === 'check') return null;
     const saved = persistWrite(this.db, this.rules, this.ctx.document, prepared);
+    this.savedKey = saved?.key ?? this.before?.key ?? {};
     return {
       ...this.rules.returnMap(),
-      ...(saved?.key ?? this.before?.key),
+      ...this.savedKey,
       RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30',
     };
+  }
+
+  afterInsert() {
+    if (this.mode !== 'ADD' && this.mode !== 'COPY') return undefined;
+    const { fn } = this.ctx;
+    return {
+      functionId: fn.attributes.FunctionAfterInsert || '',
+      parameters: { ...this.savedKey },
+      continueAdd: fn.attributes.ContinueAdd === 'T',
+    };
+  }
+
+  continueAdding() {
+    const { table, fn } = this.ctx;
+    // Original XF200 keeps the invocation and inputs; only generated numbers are reset.
+    for (const field of table.fields)
+      if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
+    return fn.attributes.InitialMsg || '登録しました。次の内容を入力してください。';
   }
 
   cancelled() {
     return {
       ...this.rules.returnMap(),
+      ...this.savedKey,
       RETURN_CODE: this.mode === 'DISPLAY' ? '01' : this.mode === 'EDIT' ? '21' : '11',
     };
   }

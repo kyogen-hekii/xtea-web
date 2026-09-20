@@ -263,12 +263,13 @@ export class ScriptExecution {
     this.db.exec('BEGIN IMMEDIATE');
   }
 
-  private async record(functionId: string, parameters: ScriptParameters) {
+  private async record(functionId: string, parameters: ScriptParameters, depth: number) {
     const frame = new RecordInvocation(this.db, functionId, parameters);
-    const checkpoint = structuredClone(this.session);
-    const wasDirty = this.dirty;
+    let checkpoint = structuredClone(this.session);
+    let wasDirty = this.dirty;
     const boundary = 'record_' + randomUUID().replaceAll('-', '');
     this.db.exec('SAVEPOINT ' + boundary);
+    const parentFrame = this.recordFrame;
     this.recordFrame = frame;
     try {
       frame.open();
@@ -337,6 +338,27 @@ export class ScriptExecution {
             released = true;
             // XF200 completes its own save by committing the shared Session transaction.
             this.commit();
+            const after = action === 'save' ? frame.afterInsert() : undefined;
+            if (after?.functionId) {
+              await this.afterInsert(after.functionId, after.parameters, depth + 1);
+            } else if (after?.continueAdd) {
+              const choice = await this.dialog({
+                kind: 'option',
+                title: '続けて登録',
+                message: '登録しました。続けて入力しますか？',
+                options: ['終了する', '続けて登録'],
+                fields: [],
+              });
+              this.guard();
+              if (!choice.cancel && choice.choice === 1) {
+                checkpoint = structuredClone(this.session);
+                wasDirty = this.dirty;
+                this.db.exec('SAVEPOINT ' + boundary);
+                message = frame.continueAdding();
+                checked = true;
+                continue;
+              }
+            }
             return { parameters, returnMap: result! };
           }
         } catch (error) {
@@ -358,8 +380,41 @@ export class ScriptExecution {
         }
       }
     } finally {
-      this.recordFrame = undefined;
+      this.recordFrame = parentFrame;
       frame.close();
+    }
+  }
+
+  private async afterInsert(functionId: string, parameters: ScriptParameters, depth: number) {
+    const failedBefore = this.failedChild;
+    try {
+      const result = await this.invoke(functionId, parameters, depth);
+      this.guard();
+      if (this.failedChild || result.returnMap.RETURN_CODE === '99' || this.dirty)
+        throw new Error(
+          String(result.returnMap.RETURN_MESSAGE ?? '後続機能が正常に終了しませんでした。'),
+        );
+    } catch (error) {
+      if (this.stopped) throw error;
+      // Parent insertion is already committed. Discard only the child's pending work;
+      // any explicit child commits remain durable. Original XF200 ignores its return map.
+      endTransaction(this.db, false);
+      this.resetSession();
+      this.dirty = false;
+      this.failedChild = failedBefore;
+      this.db.exec('BEGIN IMMEDIATE');
+      const message =
+        '登録は完了しました。登録後の処理で問題が発生しました: ' +
+        (error instanceof Error ? error.message : String(error));
+      this.state.logs.push(message);
+      await this.dialog({
+        kind: 'option',
+        title: '登録後の処理',
+        message,
+        options: ['閉じる'],
+        fields: [],
+      });
+      this.guard();
     }
   }
   private async run() {
@@ -415,7 +470,7 @@ export class ScriptExecution {
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
-    if (fn.type === 'XF200') return this.record(functionId, parameters);
+    if (fn.type === 'XF200') return this.record(functionId, parameters, depth);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] });
       const filters = Object.fromEntries(

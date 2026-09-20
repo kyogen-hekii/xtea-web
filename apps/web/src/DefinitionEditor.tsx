@@ -201,6 +201,72 @@ export function DefinitionEditor({
                 見出し・明細画面では見出しに適用します。空欄なら制限しません。
               </small>
             </label>
+            {fn.type === 'XF200' && (
+              <section aria-label="登録後の動作">
+                <h3>登録後の動作</h3>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={fn.attributes.ContinueAdd === 'T'}
+                    onChange={(event) =>
+                      replace({
+                        ...fn,
+                        attributes: {
+                          ...fn.attributes,
+                          ContinueAdd: event.target.checked ? 'T' : 'F',
+                        },
+                      })
+                    }
+                  />
+                  登録後に続けて入力する
+                </label>
+                <label>
+                  登録後に開く機能
+                  <select
+                    aria-label="登録後に開く機能"
+                    value={fn.attributes.FunctionAfterInsert ?? ''}
+                    onChange={(event) =>
+                      replace({
+                        ...fn,
+                        attributes: { ...fn.attributes, FunctionAfterInsert: event.target.value },
+                      })
+                    }
+                  >
+                    <option value="">指定なし</option>
+                    {fn.attributes.FunctionAfterInsert &&
+                      !document.functions.some(
+                        (item) => item.id === fn.attributes.FunctionAfterInsert,
+                      ) && (
+                        <option value={fn.attributes.FunctionAfterInsert}>
+                          {fn.attributes.FunctionAfterInsert}（定義なし）
+                        </option>
+                      )}
+                    {document.functions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.id})
+                      </option>
+                    ))}
+                  </select>
+                  <small className="muted">
+                    指定した場合は連続入力より優先し、登録を保存してから開きます。
+                  </small>
+                </label>
+                <label>
+                  入力時の案内
+                  <textarea
+                    aria-label="入力時の案内"
+                    rows={2}
+                    value={fn.attributes.InitialMsg ?? ''}
+                    onChange={(event) =>
+                      replace({
+                        ...fn,
+                        attributes: { ...fn.attributes, InitialMsg: event.target.value },
+                      })
+                    }
+                  />
+                </label>
+              </section>
+            )}
             {!['XF300', 'XF310'].includes(fn.type) && (
               <FieldList
                 title="一覧の表示項目"

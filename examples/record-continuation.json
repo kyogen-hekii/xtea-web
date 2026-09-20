@@ -1,0 +1,410 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "QuickNotes",
+      "kind": "runtime",
+      "name": "連続登録と登録後の確認",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "QuickNotes_Control",
+          "name": "採番制御",
+          "code": "QuickNotes_Control",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "IDNUMBER",
+              "name": "採番ID",
+              "type": "CHAR",
+              "size": 16,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NRCURRENT",
+              "name": "NRCURRENT",
+              "type": "INTEGER",
+              "size": 10,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NRNUMDIGIT",
+              "name": "NRNUMDIGIT",
+              "type": "INTEGER",
+              "size": 10,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TXPREFIX",
+              "name": "接頭辞",
+              "type": "VARCHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "FGWITHCD",
+              "name": "チェック文字",
+              "type": "CHAR",
+              "size": 1,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["IDNUMBER"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "QuickNotes_Rows",
+          "name": "記録",
+          "code": "QuickNotes_Rows",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "CHAR",
+              "size": 30,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {
+                "TypeOptions": "AUTO_NUMBER(PLAIN)"
+              }
+            },
+            {
+              "id": "LABEL",
+              "name": "名称",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TRACE",
+              "name": "検査回数",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": true,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [
+            {
+              "id": "BC",
+              "name": "BC",
+              "event": "BC",
+              "phase": "BR()",
+              "text": "\n      var held=instance.getVariant('held');\n      if(held && held!==QuickNotes_Rows_LABEL) throw new Error('field object replaced');\n      instance.setVariant('held',QuickNotes_Rows_LABEL);\n      var n=(instance.getVariant('checks')||0)+1;instance.setVariant('checks',n);\n      QuickNotes_Rows_TRACE.value=String(n);\n      if(QuickNotes_Rows_LABEL.value==='reject') QuickNotes_Rows_LABEL.setError('この名称は登録できません');\n    ",
+              "attributes": {}
+            },
+            {
+              "id": "AC",
+              "name": "AC",
+              "event": "AC",
+              "phase": "",
+              "text": "\n      var op=instance.createTableOperator('Insert','QuickNotes_Log');\n      op.addValue('ID',QuickNotes_Rows_ID.value);op.addValue('TEXT',QuickNotes_Rows_LABEL.value);op.execute();\n    ",
+              "attributes": {}
+            }
+          ],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "QuickNotes_Log",
+          "name": "実行履歴",
+          "code": "QuickNotes_Log",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "識別子",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TEXT",
+              "name": "内容",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "QuickNotes_Start",
+          "name": "採番を準備",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "var row=instance.createTableOperator('Select','QuickNotes_Control');row.addKeyValue('IDNUMBER','PLAIN');\nif(!row.next()) { var put=instance.createTableOperator('Insert','QuickNotes_Control');put.addValue('IDNUMBER','PLAIN');put.addValue('NRCURRENT',1);put.addValue('NRNUMDIGIT',5);put.addValue('TXPREFIX','N');put.addValue('FGWITHCD','F');put.execute();instance.commit(); }\ninstance.returnMap.put('RETURN_MESSAGE','準備できました。「連続して登録」または「登録して確認」で新規登録してください。');",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "QuickNotes_Edit",
+          "name": "連続して登録",
+          "type": "XF200",
+          "group": "",
+          "table": "QuickNotes_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "QuickNotes_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Rows.LABEL",
+              "caption": "名称",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Rows.TRACE",
+              "caption": "検査回数",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "ContinueAdd": "T",
+            "InitialMsg": "名称を入力してください。"
+          }
+        },
+        {
+          "id": "QuickNotes_After",
+          "name": "登録した記録の確認",
+          "type": "XF200",
+          "group": "",
+          "table": "QuickNotes_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "QuickNotes_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Rows.LABEL",
+              "caption": "名称",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Rows.TRACE",
+              "caption": "検査回数",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "QuickNotes_Seed",
+          "name": "採番設定",
+          "type": "XF200",
+          "group": "",
+          "table": "QuickNotes_Control",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "QuickNotes_Control.IDNUMBER",
+              "caption": "採番ID",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Control.NRCURRENT",
+              "caption": "NRCURRENT",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Control.NRNUMDIGIT",
+              "caption": "NRNUMDIGIT",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Control.TXPREFIX",
+              "caption": "接頭辞",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Control.FGWITHCD",
+              "caption": "チェック文字",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "QuickNotes_EditAfter",
+          "name": "登録して確認",
+          "type": "XF200",
+          "group": "",
+          "table": "QuickNotes_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "QuickNotes_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Rows.LABEL",
+              "caption": "名称",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "QuickNotes_Rows.TRACE",
+              "caption": "検査回数",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "ContinueAdd": "T",
+            "InitialMsg": "名称を入力してください。",
+            "FunctionAfterInsert": "QuickNotes_After"
+          }
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "main",
+          "name": "メニュー",
+          "functions": ["QuickNotes_Start", "QuickNotes_Edit", "QuickNotes_EditAfter"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {
+        "NumberingTable": "QuickNotes_Control"
+      }
+    }
+  ],
+  "mappings": []
+}

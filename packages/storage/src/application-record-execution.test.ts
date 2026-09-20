@@ -238,10 +238,9 @@ test('insert-only features do not block an existing record edit or inquiry', asy
   state = await f.start(f.form.id, { ID: 'A' });
   expect(record(state).mode).toBe('DISPLAY');
   state = await f.reply(state, 'copy');
-  expect(record(state).message).toContain('連続追加・登録後機能');
-  expect(record(state).mode).toBe('DISPLAY');
+  expect(record(state).mode).toBe('COPY');
   await f.store.cancelExecution(f.id, state.id, 'owner');
   const add = await f.start(f.form.id, { INSTANCE_MODE: 'ADD' });
-  expect(add.status).toBe('failed');
-  expect(add.error).toContain('連続追加・登録後機能');
+  expect(record(add).mode).toBe('ADD');
+  await f.store.cancelExecution(f.id, add.id, 'owner');
 });

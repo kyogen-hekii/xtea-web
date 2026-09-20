@@ -33,6 +33,6 @@
 
 既存RecordFormの別HTTP要求による読取/保存を削除し、保持する単票へ統合した。通常一覧・見出し明細からの単票入口も同じ基盤へ接続した。[通常フォームと候補選択](record-prompt-runtime.md)を参照。
 
-単票ルール自身のcallFunction・InputDialog・明示commit/rollback、XF100/110/300/310の画面全体、全予約引数・機能ボタン・連続追加・登録後機能を共通実行へ接続する必要がある。DISABLED_BUTTON_LIST/TAB_LIST、FOCUS_TAB、RETURN_TO、キー付きADD、ContinueAdd、FunctionAfterInsertはこの経路で明示的に未対応とする。
+単票ルール自身のcallFunction・InputDialog・明示commit/rollback、XF100/110/300/310の画面全体、全予約引数・機能ボタンを共通実行へ接続する必要がある。DISABLED_BUTTON_LIST/TAB_LIST、FOCUS_TAB、RETURN_TO、キー付きADDはこの経路で明示的に未対応とする。連続追加と登録後機能は[対応済みの範囲と取引境界](record-continuation-runtime.md)を参照。
 
 原版PROMPT_LISTの参照値初期化除外、全型/色変換、画面イベントの全順序も未完了。動的候補APIでは公開固定ソースの旧値保持/候補解除を採用しており、配布版の既知の差を全互換として扱わない。G01/G02の全条件を合格にはしない。

@@ -478,6 +478,19 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       if (document.kind === 'design') continue;
       const table = document.tables.find((item) => item.id === fn.table);
       if (fn.type !== 'XF000' && !table) issue(fn.id, '使用テーブルがありません。');
+      if (fn.type === 'XF200' && fn.attributes.FunctionAfterInsert) {
+        const target = document.functions.find(
+          (item) => item.id === fn.attributes.FunctionAfterInsert,
+        );
+        if (!target)
+          issue(
+            fn.id,
+            '登録後に開く機能がありません: ' + fn.attributes.FunctionAfterInsert,
+            'warning',
+          );
+        else if (!['XF000', 'XF100', 'XF200'].includes(target.type))
+          issue(fn.id, '登録後の呼出で未対応の機能タイプです: ' + target.type, 'warning');
+      }
       if (table)
         for (const field of [
           ...fn.fields,
