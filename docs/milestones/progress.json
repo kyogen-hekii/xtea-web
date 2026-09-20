@@ -1241,11 +1241,11 @@
       "limit": "XF200 copy open/cancel; not all XF300 source functions."
     },
     "independentReview": {
-      "reports": "docs/review/reports/R18-294ed76.md + report-1..6",
+      "reports": "docs/review/reports/R18-294ed76.md + report-1..8 + provenance.json",
       "reviewer": "独立エージェント(pi -p / openai-codex gpt-6-astra / 読取専用ツール)",
-      "rounds": 6,
-      "outcome": "RV-01..10 fixed and confirmed (RV-08 confirmed resolved). RV-11 (Java 8 Double.toString digit selection) remains an unresolved compatibility difference, recorded as partial acceptance in open-questions U16; R18 stays partial. Final round conclusion was '確認不足' (not a full pass) pending closure confirmation on the corrected report set.",
-      "correction": "報告ファイルの来歴訂正: 2〜6回目を受信時に保存していなかったため、セッションログから報告1〜6を書き起こし直した(6a44eff)。report-5は誤って初回報告の copies だったものを差し替え。"
+      "rounds": 9,
+      "outcome": "RV-01..10 fixed and confirmed (RV-08 confirmed resolved in round 6). RV-11 (Java 8 Double.toString digit selection) remains an unresolved compatibility difference, recorded as partial acceptance in open-questions U16; R18 stays partial. Round 7 flagged report provenance (RV-12); rounds 8-9 reviewed the provenance evidence — round 9 confirmed the report bodies match the session log and flagged aggregate-record mismatches, which were corrected after round 9; round 10 (final closure confirmation) follows.",
+      "provenance": "docs/review/reports/R18-294ed76-provenance.json (JSONL行番号・タイムスタンプ・抽出文SHA256・message ID・検証スクリプト)"
     },
     "liveWebCommit": "e839366",
     "liveServerCommit": "e839366",

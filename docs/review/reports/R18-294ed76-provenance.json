@@ -6,9 +6,9 @@
   "coordinator": "実装担当(piセッション)",
   "sessionLog": {
     "path": "C:\\Users\\me\\.pi\\agent\\sessions\\--C--Users-me-Documents-obsidian-jobsidilife-09_Captures-hirokaji-workspace-xtea-web--\\2026-09-20T12-12-20-120Z_01a0bebb-4918-748c-afca-688bd173565d.jsonl",
-    "note": "レビューは pi -p --no-session で実行されるためレビュー側セッションファイルは存在しない。出力はこの実装セッションのJSONLにbash toolResultとして記録される。ファイルは追記型のため行番号は安定する。"
+    "note": "レビューは pi -p --no-session で実行されるためレビュー側セッションファイルは存在しない。出力はこの実装セッションのJSONLにtoolResultとして記録される。1回目は report.md へのリダイレクト後の`read`結果、2回目以降はbash toolResultである。ファイルは追記型のため行番号は安定する。"
   },
-  "extractionRule": "toolResultの本文から「## 1. 結論」以降を機械抽出した(直前のbash出力: パッチ件数表示・vp check警告などは除外)。抽出後に手編集はしていない。",
+  "extractionRule": "toolResult本文に含まれる文字列のうち「## 1. 結論」を含む最長のものを取得し、その「## 1. 結論」以降のみを機械抽出した。直前のbash出力(パッチ件数表示・vp check警告など)は含まない。抽出後の手編集はしていない。保存はUTF-8・LF改行・末尾改行なし。検証は同一手順の再抽出と保存ファイルのバイト一致比較(verification.allMatch)。",
   "falsePositives": [
     "JSONL 1024行目(17:07:37)は report-6 の先頭を表示する head コマンドの出力であり、レビュー報告ではない(抽出対象から除外)。"
   ],
@@ -25,7 +25,9 @@
       "chars": 3888,
       "sha256": "0fe93c09a16bda69d9ea723d5bd78893d823e6a220d2f48f1e821cf5323ca325",
       "label": "初回レビュー(RV-01〜07)",
-      "file": "docs/review/reports/R18-294ed76-report-1.md"
+      "file": "docs/review/reports/R18-294ed76-report-1.md",
+      "toolName": "read",
+      "messageId": "2668cecd"
     },
     {
       "round": "2",
@@ -34,7 +36,9 @@
       "chars": 2811,
       "sha256": "52c696844cdc2a8f282cc4ddb0c94c5a3ff89dd7272f5c45b16374318f78194e",
       "label": "再レビュー2回目(RV-03未解消・RV-08新規)",
-      "file": "docs/review/reports/R18-294ed76-report-2.md"
+      "file": "docs/review/reports/R18-294ed76-report-2.md",
+      "toolName": "bash",
+      "messageId": "af9b0e4f"
     },
     {
       "round": "3",
@@ -43,7 +47,9 @@
       "chars": 2219,
       "sha256": "0a134d5219c9a575d0e99e47a4b0a7ba2ee419d33df30f2718c07de822af12c5",
       "label": "再レビュー3回目(RV-03/08解消確認・RETURN_ROWS文字列化を新規指摘)",
-      "file": "docs/review/reports/R18-294ed76-report-3.md"
+      "file": "docs/review/reports/R18-294ed76-report-3.md",
+      "toolName": "bash",
+      "messageId": "25bd3602"
     },
     {
       "round": "4",
@@ -52,7 +58,9 @@
       "chars": 2428,
       "sha256": "0205f4b1f04370a73b622e679e6cc2d602b9f733655976c1c60e5e11288049e6",
       "label": "再レビュー4回目(RV-09境界未解消・RV-10新規)",
-      "file": "docs/review/reports/R18-294ed76-report-4.md"
+      "file": "docs/review/reports/R18-294ed76-report-4.md",
+      "toolName": "bash",
+      "messageId": "a8428cfc"
     },
     {
       "round": "5",
@@ -61,7 +69,9 @@
       "chars": 1883,
       "sha256": "bee17357a374ab0509a0196fd9392b6ae72ea77471f18f3b904616f1d372f84d",
       "label": "再レビュー5回目(RV-09/RV-10解消確認・RV-11新規)",
-      "file": "docs/review/reports/R18-294ed76-report-5.md"
+      "file": "docs/review/reports/R18-294ed76-report-5.md",
+      "toolName": "bash",
+      "messageId": "0867a418"
     },
     {
       "round": "6",
@@ -70,7 +80,9 @@
       "chars": 2479,
       "sha256": "64745846d20ba8b8f14292398671f6b16983d68fde8852848059a4d9bfdf8f22",
       "label": "再レビュー6回目(RV-08解消・RV-11未解消・部分受入の位置付け要求)",
-      "file": "docs/review/reports/R18-294ed76-report-6.md"
+      "file": "docs/review/reports/R18-294ed76-report-6.md",
+      "toolName": "bash",
+      "messageId": "7844302b"
     },
     {
       "round": "7",
@@ -79,7 +91,9 @@
       "chars": 2116,
       "sha256": "e69097da6f7a7c455cac616b75fe7d8bef3abe8549a2d48e6593d04cbf614c26",
       "label": "再レビュー7回目・閉じ確認(RV-11部分受入を確認・来歴が閉じられずRV-12)",
-      "file": "docs/review/reports/R18-294ed76-report-7.md"
+      "file": "docs/review/reports/R18-294ed76-report-7.md",
+      "toolName": "bash",
+      "messageId": "8bc99c83"
     },
     {
       "round": "8",
@@ -88,11 +102,15 @@
       "chars": 1761,
       "sha256": "71e2c25af24d886f3e6a1342a0370c6dc6010e9d4c0adda8fc8976692a011440",
       "label": "再レビュー8回目・RV-12閉じ確認(未解消: 来歴対応の不足を具体的に指摘)",
-      "file": "docs/review/reports/R18-294ed76-report-8.md"
+      "file": "docs/review/reports/R18-294ed76-report-8.md",
+      "toolName": "bash",
+      "messageId": "call_d51d4479f5fa43ce8b97a055"
     }
   ],
   "verification": {
-    "method": "各報告は、JSONLの該当toolResultに含まれる「## 1. 結論」以降の最長テキストを機械抽出して保存した。検証は同一手順の再抽出と保存ファイルのバイト一致比較。",
-    "allMatch": true
+    "method": "同一手順(「## 1. 結論」以降の最長テキスト抽出)の再抽出と、保存ファイル(UTF-8/LF/末尾改行なし)とのバイト一致比較。",
+    "script": ".scratch/review-r18/verify-reports.py(実行: python .scratch/review-r18/verify-reports.py)",
+    "allMatch": true,
+    "checkedAt": "2026-09-21"
   }
 }
