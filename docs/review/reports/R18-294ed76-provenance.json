@@ -108,8 +108,9 @@
     }
   ],
   "verification": {
-    "method": "同一手順(「## 1. 結論」以降の最長テキスト抽出)の再抽出と、保存ファイル(UTF-8/LF/末尾改行なし)とのバイト一致比較。",
+    "method": "保存ファイルをバイナリ読取し、JSONL該当toolResult本文の「## 1. 結論」以降をUTF-8エンコードしたバイト列と比較。改行はLFのみ(LF/末尾改行の扱い: 原文がLFで終わるため保存文件もLFで終わる=抽出バイト列に一致)。文字コードはUTF-8固定。",
     "script": ".scratch/review-r18/verify-reports.py(実行: python .scratch/review-r18/verify-reports.py)",
+    "result": "全8件が byteMatch: True / lfOnly: True / trailingNewline: True",
     "allMatch": true,
     "checkedAt": "2026-09-21"
   }
