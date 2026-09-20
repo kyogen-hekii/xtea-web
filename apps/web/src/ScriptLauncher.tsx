@@ -13,6 +13,7 @@ import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
+import { ExecutionHeader } from './ExecutionHeader';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
@@ -160,8 +161,23 @@ export function ScriptLauncher({
     },
     [base, state?.id, pending?.stepId],
   );
+  const queryHeader = useCallback(
+    (query: ExecuteQuery) => {
+      if (busy || !state || !pending) return;
+      void act('/runs/' + state.id + '/reply', 'POST', {
+        stepId: pending.stepId,
+        action: 'headerQuery',
+        query,
+        values: {},
+      });
+      // act uses the same authenticated run and reply/replay contract as every screen action.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [busy, state?.id, pending?.stepId],
+  );
   const selection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
   const record = pending?.dialog.kind === 'record' ? pending.dialog : undefined;
+  const header = pending?.dialog.kind === 'header' ? pending.dialog : undefined;
   const selectionFunction =
     selection && document.functions.find((item) => item.id === selection.functionId);
   const selectionTable =
@@ -323,6 +339,22 @@ export function ScriptLauncher({
           }}
         />
       )}
+      {pending && header && (
+        <ExecutionHeader
+          key={header.functionId + ':' + header.tab}
+          id={id}
+          document={document}
+          dialog={header}
+          busy={busy}
+          error={error}
+          onQuery={queryHeader}
+          onTab={(tab) => reply(false, undefined, 'headerTab', tab)}
+          onButton={(button) => reply(false, undefined, 'headerButton', button)}
+          onClose={() => {
+            if (!busy) reply(true);
+          }}
+        />
+      )}
       {pending?.dialog.kind === 'checklist' && (
         <ExecutionCheckList
           key={pending.stepId}
@@ -339,7 +371,7 @@ export function ScriptLauncher({
           }
         />
       )}
-      {pending && !selection && !record && pending.dialog.kind !== 'checklist' && (
+      {pending && !selection && !record && !header && pending.dialog.kind !== 'checklist' && (
         <Modal
           title={pending.dialog.title}
           onClose={() => {

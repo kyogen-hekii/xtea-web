@@ -22,7 +22,12 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
-import { applicationList, referenceOptions, RecordInvocation } from './application-runtime';
+import {
+  applicationList,
+  referenceOptions,
+  RecordInvocation,
+  HeaderInvocation,
+} from './application-runtime';
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 import { CheckList } from './application-check-list';
@@ -55,6 +60,7 @@ export class ScriptExecution {
   private offeredOrder = new Map<string, number>();
   private selectionQuery = '';
   private recordFrame?: RecordInvocation;
+  private headerFrame?: HeaderInvocation;
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
 
@@ -236,14 +242,17 @@ export class ScriptExecution {
       if (dialog.kind === 'record') {
         if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
-        else if (
-          input.action === 'returnRows' ||
-          input.action === 'returnNull' ||
-          !dialog.actions.includes(input.action ?? 'save')
-        )
+        else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
           throw new StorageError('この単票では実行できない操作です。', 422);
         this.recordFrame!.accept(input.values);
         Object.assign(values, input.values);
+      }
+      if (dialog.kind === 'header') {
+        if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
+        else if (input.action === 'headerButton') this.headerFrame!.button(input.source ?? '');
+        else if (input.action === 'headerQuery' && input.query)
+          this.headerFrame!.validateTab(dialog.tab);
+        else throw new StorageError('この見出し・明細画面では実行できない操作です。', 422);
       }
       if (dialog.kind === 'selection' && dialog.multiple && input.action !== 'returnNull') {
         if (
@@ -424,10 +433,16 @@ export class ScriptExecution {
         this.guard();
         if (reply.cancel) {
           this.endBoundary(boundary, true);
-          return { parameters, returnMap: frame.cancelled() };
+          return { parameters: frame.rules.parameterMap(), returnMap: frame.cancelled() };
         }
         const action = reply.action ?? 'save';
-        if (action === 'returnRows' || action === 'returnNull')
+        if (
+          action === 'returnRows' ||
+          action === 'returnNull' ||
+          action === 'headerTab' ||
+          action === 'headerButton' ||
+          action === 'headerQuery'
+        )
           throw new Error('単票では行返信を実行できません。');
         const attempt = this.boundary();
         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
@@ -506,7 +521,7 @@ export class ScriptExecution {
                 continue;
               }
             }
-            return { parameters, returnMap: result! };
+            return { parameters: frame.rules.parameterMap(), returnMap: result! };
           }
         } catch (error) {
           if (released) throw error;
@@ -561,6 +576,85 @@ export class ScriptExecution {
         fields: [],
       });
       this.guard();
+    }
+  }
+
+  private async header(functionId: string, parameters: ScriptParameters, depth: number) {
+    const frame = new HeaderInvocation(this.db, functionId, parameters);
+    const parentFrame = this.headerFrame;
+    this.headerFrame = frame;
+    const boundary = this.boundary();
+    try {
+      await frame.rules.enableAsync(
+        (input) => this.control(input, depth, functionId),
+        () => {
+          this.dirty = true;
+        },
+      );
+      let message = await frame.open();
+      for (;;) {
+        const reply = await this.dialog(frame.dialog(message));
+        this.guard();
+        if (reply.cancel) {
+          const result = frame.result();
+          this.endBoundary(boundary);
+          if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+          return result;
+        }
+        if (reply.action === 'headerTab') {
+          await frame.selectTab(reply.source!);
+          message = '';
+          continue;
+        }
+        if (reply.action === 'headerQuery') {
+          await frame.query(reply.query!);
+          message = '';
+          continue;
+        }
+        const button = frame.button(reply.source!);
+        if (button.action === 'EXIT') {
+          const result = frame.result(true);
+          this.endBoundary(boundary);
+          if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+          return result;
+        }
+        const target = frame.target(reply.source!);
+        const attempt = this.boundary();
+        const failedBefore = this.failedChild;
+        let result;
+        try {
+          result = await this.invoke(target.functionId, target.parameters, depth + 1);
+          this.guard();
+          if (button.action === 'ADD') frame.rules.replaceParameters(result.parameters);
+          if (this.failedChild !== failedBefore || String(result.returnMap.RETURN_CODE) === '99')
+            throw new Error(
+              String(result.returnMap.RETURN_MESSAGE ?? '子の処理が正常に終了しませんでした。'),
+            );
+          this.endBoundary(attempt);
+        } catch (error) {
+          this.endBoundary(attempt, true);
+          if (this.stopped) throw error;
+          this.failedChild = failedBefore;
+          message =
+            '子の処理を終了しました: ' + (error instanceof Error ? error.message : String(error));
+          this.state.logs.push(message);
+          continue;
+        }
+        if (await frame.afterChild(button.action, result.returnMap)) {
+          const returned = frame.result();
+          this.endBoundary(boundary);
+          if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+          return returned;
+        }
+        message = String(result.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
+      }
+    } finally {
+      try {
+        this.endBoundary(boundary, true);
+      } finally {
+        this.headerFrame = parentFrame;
+        frame.rules.close();
+      }
     }
   }
   private async run() {
@@ -689,6 +783,7 @@ export class ScriptExecution {
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (fn.type === 'XF200') return this.record(functionId, parameters, depth);
+    if (fn.type === 'XF300') return this.header(functionId, parameters, depth);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
       const multiple = fn.buttons.some((button) => button.action === 'RETURN_ROWS');

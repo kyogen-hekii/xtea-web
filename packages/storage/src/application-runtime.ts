@@ -25,6 +25,9 @@ import {
   recordButtons,
   buttonDefinitions,
   disabledButtonNumbers,
+  headerRestrictions,
+  headerButtons,
+  headerCallTarget,
   type AppRecord,
   type AppPage,
   type ModelDocument,
@@ -37,6 +40,8 @@ import {
   type AppAggregate,
   type ScriptParameters,
   type RecordDialog,
+  type HeaderDialog,
+  type ExecuteQuery,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication } from './application-session';
@@ -281,7 +286,10 @@ export function applicationList(
     ),
   );
 }
-function listRecords(
+function listRecords(...args: Parameters<typeof listRecordSteps>): AppPage {
+  return runRuleSteps(args[1], listRecordSteps(...args));
+}
+function* listRecordSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
@@ -292,7 +300,7 @@ function listRecords(
   ambient?: RecordValues,
   preview = false,
   limit = 50,
-): AppPage {
+): RuleSteps<AppPage> {
   const {
     from: physical,
     where,
@@ -316,33 +324,37 @@ function listRecords(
     'SELECT * FROM ' + physical + where + ' ORDER BY ' + ordering + ' LIMIT ? OFFSET ?',
   );
   statement.setReadBigInts(true);
+  const records: AppRecord[] = [];
   const deadline = Date.now() + 10_000;
-  const records = statement
-    .all(...params, evaluated ? 1000 : limit, evaluated ? 0 : (query.offset ?? 0))
-    .map((row) => {
-      if (evaluated && Date.now() > deadline)
-        fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
-      const item = record(db, document, table, row);
-      const values = preview
-        ? references(db, rules, document, table, item.values)
-        : readValues(db, rules, document, table, fn, item.values, ambient);
-      return {
-        ...item,
-        values,
-        ...(!preview && fn.type === 'XF100'
-          ? {
-              replyValues: rules.columnReplyValues(values),
-              selectionKeys: Object.fromEntries(
-                functionKeyFields(fn, table).map((key) => [
-                  key,
-                  // eslint-disable-next-line no-control-regex -- Original TableOperator uses Java String.trim().
-                  item.values[key]?.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '') ?? '',
-                ]),
-              ),
-            }
-          : {}),
-      };
+  // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
+  for (const row of statement.all(
+    ...params,
+    evaluated ? 1000 : limit,
+    evaluated ? 0 : (query.offset ?? 0),
+  )) {
+    if (evaluated && !rules.interactive && Date.now() > deadline)
+      fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
+    const item = record(db, document, table, row);
+    const values = preview
+      ? yield* referenceSteps(db, rules, document, table, item.values)
+      : yield* readValueSteps(db, rules, document, table, fn, item.values, ambient);
+    records.push({
+      ...item,
+      values,
+      ...(!preview && fn.type === 'XF100'
+        ? {
+            replyValues: rules.columnReplyValues(values),
+            selectionKeys: Object.fromEntries(
+              functionKeyFields(fn, table).map((key) => [
+                key,
+                // eslint-disable-next-line no-control-regex -- Original TableOperator uses Java String.trim().
+                item.values[key]?.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '') ?? '',
+              ]),
+            ),
+          }
+        : {}),
     });
+  }
   const choices = screenChoices(db, document, table, fn);
   if (evaluated)
     return {
@@ -824,19 +836,22 @@ function* readValueSteps(
     scope,
   );
 }
-function loadHeader(
+function loadHeader(...args: Parameters<typeof loadHeaderSteps>): AppRecord {
+  return runRuleSteps(args[1], loadHeaderSteps(...args));
+}
+function* loadHeaderSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   fn: ModelFunction,
   key: RecordValues,
-) {
+): RuleSteps<AppRecord> {
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
     fail('見出しのキーを入力してください。');
   const scope: RecordValues = {};
-  const prepared = rules.evaluate(table, fn, key, 'BR', '', undefined, scope);
+  const prepared = yield [table, fn, key, 'BR', '', undefined, scope];
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
   const statement = db.prepare(
     'SELECT * FROM ' +
@@ -858,7 +873,7 @@ function loadHeader(
     item.values[field.id] = prepared[field.id] ?? null;
   return {
     ...item,
-    values: readValues(db, rules, document, table, fn, item.values, undefined, scope),
+    values: yield* readValueSteps(db, rules, document, table, fn, item.values, undefined, scope),
     fieldChoices: screenChoices(db, document, table, fn),
   };
 }
@@ -877,6 +892,212 @@ function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
   )
     fail('明細の表示項目を確認してください。');
   return { ...active, headerTable: active.table, table, detail };
+}
+
+/** One XF300 invocation: header, read-rule VM, tab restrictions and search positions survive children. */
+export class HeaderInvocation {
+  private ctx: ReturnType<typeof context>;
+  readonly rules: RuleExecution;
+  private header!: AppRecord;
+  private tabs: HeaderDialog['tabs'] = [];
+  private tab = '';
+  private buttons: HeaderDialog['buttons'] = [];
+  private disabled = new Set<string>();
+  private queries = new Map<string, ExecuteQuery>();
+  private pages = new Map<string, AppPage>();
+  private key: RecordValues;
+
+  constructor(
+    private db: DatabaseSync,
+    functionId: string,
+    parameters: ScriptParameters,
+  ) {
+    this.ctx = context(db, functionId);
+    const { document, fn, table } = this.ctx;
+    if (fn.type !== 'XF300') fail('見出し・明細照会の機能を指定してください。');
+    if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
+    if (fn.details.some((detail) => detail.attributes.InitialReadCount))
+      fail('共通呼出でのInitialReadCountは未対応です。通常のページ検索を使用してください。');
+    const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
+    this.key = Object.fromEntries(
+      keys.map((key) => {
+        const value = parameters[table.id + '.' + key] ?? parameters[key];
+        if (value == null || !['string', 'number', 'boolean'].includes(typeof value))
+          fail('見出しキーを呼出引数に指定してください: ' + key);
+        return [key, String(value)];
+      }),
+    );
+    this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key });
+  }
+
+  async read() {
+    const { document, fn, table } = this.ctx;
+    this.header = await runRuleStepsAsync(
+      this.rules,
+      loadHeaderSteps(this.db, this.rules, document, table, fn, this.key),
+    );
+    const controls = headerRestrictions(fn, this.rules.parameterMap());
+    this.tabs = controls.tabs;
+    this.disabled = controls.disabledButtons;
+    this.rules.replaceParameters(controls.parameters);
+  }
+
+  async open() {
+    await this.read();
+    this.tab = this.tabs.find((tab) => tab.enabled)?.id ?? '';
+    this.setupButtons();
+    await this.loadTab();
+    const parameters = this.rules.parameterMap();
+    const message = String(parameters.INITIAL_MESSAGE ?? '');
+    delete parameters.INITIAL_MESSAGE;
+    this.rules.replaceParameters(parameters);
+    return message;
+  }
+
+  private async loadTab(refresh = false) {
+    if (!this.tabs.some((tab) => tab.id === this.tab && tab.enabled)) return;
+    if (!refresh && this.pages.has(this.tab)) return;
+    const detail = this.ctx.fn.details.find((detail) => detail.id === this.tab)!;
+    const editable = detail.filters.some(
+      (field) => !/(HIDDEN|NON_EDITABLE|NO_EDIT)/.test(field.options),
+    );
+    if (!editable || detail.attributes.InitialListing === 'T' || this.queries.has(this.tab))
+      await this.query(this.queries.get(this.tab) ?? {});
+    else this.pages.delete(this.tab);
+  }
+
+  private setupButtons() {
+    this.buttons = headerButtons(this.ctx.document, this.ctx.fn, this.tab, this.disabled);
+  }
+
+  validateTab(id: string) {
+    if (!this.tabs.some((tab) => tab.id === id && tab.enabled))
+      fail('この明細タブは選択できません。');
+  }
+
+  async selectTab(id: string) {
+    this.validateTab(id);
+    this.tab = id;
+    this.setupButtons();
+    await this.loadTab();
+  }
+
+  button(id: string) {
+    const button = this.buttons.find((button) => button.id === id && button.enabled);
+    if (!button) fail('この見出し・明細画面では実行できない操作です。');
+    return button;
+  }
+
+  target(id: string) {
+    const button = this.button(id),
+      { fn } = this.ctx;
+    const detail = fn.details.find((detail) => detail.id === this.tab)!;
+    const parameters = this.rules.parameterMap();
+    if (button.action === 'HEADER')
+      return headerCallTarget(fn.attributes.HeaderFunction ?? '', parameters, true);
+    if (button.action === 'ADD')
+      return headerCallTarget(
+        (detail.attributes.DetailFunction ?? '').split(',')[0]!,
+        parameters,
+        false,
+      );
+    if (button.action.startsWith('CALL('))
+      return headerCallTarget(button.action.slice(5, -1), parameters, true);
+    fail('このボタンには呼出先がありません。');
+  }
+
+  async query(query: ExecuteQuery): Promise<AppPage> {
+    this.validateTab(this.tab);
+    const { document, fn, headerTable, table, detail } = detailContext(
+      this.db,
+      this.ctx.fn.id,
+      this.tab,
+    );
+    const scoped = detailFunction(fn, detail);
+    const parameters = this.rules.parameterMap();
+    const filters = Object.fromEntries(
+      detail.filters
+        .filter((field) => Object.hasOwn(parameters, field.source))
+        .map((field) => {
+          const value = parameters[field.source];
+          if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
+            fail('明細検索の引数が不正です: ' + field.source);
+          return [field.source, value == null ? null : String(value)];
+        }),
+    );
+    await this.rules.evaluateAsync(table, scoped, {}, 'BR', '', undefined, {
+      ...this.header.values,
+    });
+    const page = await runRuleStepsAsync(
+      this.rules,
+      listRecordSteps(
+        this.db,
+        this.rules,
+        document,
+        table,
+        scoped,
+        { ...query, offset: Number(query.offset ?? 0), parameters: JSON.stringify(filters) },
+        detailCondition(headerTable, table, detail, this.header.values),
+        this.header.values,
+      ),
+    );
+    this.queries.set(this.tab, { ...query });
+    this.pages.set(this.tab, page);
+    return page;
+  }
+
+  dialog(message = ''): HeaderDialog {
+    return {
+      kind: 'header',
+      functionId: this.ctx.fn.id,
+      title: this.ctx.fn.name,
+      message,
+      options: [],
+      fields: [],
+      header: this.header,
+      tabs: this.tabs,
+      tab: this.tab,
+      query: this.queries.get(this.tab) ?? {},
+      page: this.pages.get(this.tab),
+      buttons: this.buttons,
+    };
+  }
+
+  async afterChild(action: string, result: ScriptParameters) {
+    const code = String(result.RETURN_CODE ?? '00');
+    const returned = this.rules.returnMap();
+    let close = false;
+    if (action !== 'ADD' && code === '30') {
+      returned.RETURN_CODE = '30';
+      close = true;
+    } else if (
+      (action === 'HEADER' && code === '20') ||
+      (action.startsWith('CALL(') && ['10', '20'].includes(code))
+    ) {
+      await this.read();
+      this.pages.clear();
+      await this.loadTab(true);
+      Object.assign(returned, this.rules.returnMap());
+      returned.RETURN_CODE = code;
+    } else if (action === 'ADD' && code === '10') {
+      returned.RETURN_CODE = code;
+      await this.loadTab(true);
+    }
+    const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
+    if (target === this.ctx.fn.id) delete returned.RETURN_TO;
+    else if (target) {
+      close = true;
+      if (target === 'MENU') returned.RETURN_TO = 'MENU';
+    }
+    this.rules.replaceReturnMap(returned);
+    return close;
+  }
+
+  result(exitButton = false) {
+    const returned = this.rules.returnMap();
+    if (exitButton) returned.RETURN_TO = '';
+    return { parameters: this.rules.parameterMap(), returnMap: returned };
+  }
 }
 function detailCondition(
   headerTable: ModelTable,

@@ -1,0 +1,695 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "HeaderDemo",
+      "kind": "runtime",
+      "name": "見出し・明細の共通呼出",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "HeaderDemo_PROJECT",
+          "name": "プロジェクト",
+          "code": "HeaderDemo_PROJECT",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "TENANT",
+              "name": "年度",
+              "type": "INTEGER",
+              "size": 4,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "CODE",
+              "name": "コード",
+              "type": "CHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TITLE",
+              "name": "プロジェクト名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["TENANT", "CODE"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "HeaderDemo_TASK",
+          "name": "作業",
+          "code": "HeaderDemo_TASK",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "YEAR",
+              "name": "所属年度",
+              "type": "INTEGER",
+              "size": 4,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "OWNER",
+              "name": "所属コード",
+              "type": "CHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "SEQ",
+              "name": "作業番号",
+              "type": "INTEGER",
+              "size": 6,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "LABEL",
+              "name": "作業名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "COST",
+              "name": "費用",
+              "type": "DECIMAL",
+              "size": 20,
+              "scale": 2,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["YEAR", "OWNER", "SEQ"]
+            }
+          ],
+          "references": [
+            {
+              "id": "owner",
+              "target": "HeaderDemo_PROJECT",
+              "alias": "project",
+              "fields": ["YEAR", "OWNER"],
+              "targetFields": ["TENANT", "CODE"],
+              "displayFields": ["TITLE"],
+              "enforce": true,
+              "attributes": {}
+            }
+          ],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "HeaderDemo_NOTE",
+          "name": "メモ",
+          "code": "HeaderDemo_NOTE",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "DAY",
+              "name": "日付",
+              "type": "DATE",
+              "size": 10,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "REF",
+              "name": "対象コード",
+              "type": "CHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TEXT",
+              "name": "メモ",
+              "type": "VARCHAR",
+              "size": 500,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["DAY"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "HeaderDemo_START",
+          "name": "見出し・明細の呼出",
+          "type": "XF000",
+          "group": "",
+          "table": "HeaderDemo_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "rule",
+              "name": "rule",
+              "event": "execute",
+              "phase": "",
+              "attributes": {},
+              "text": "\nvar found=instance.createTableOperator('Select','HeaderDemo_PROJECT');found.addKeyValue('TENANT',2026);found.addKeyValue('CODE','A');\nif(!found.next()) {\n  var put=instance.createTableOperator('Insert','HeaderDemo_PROJECT');put.addValue('TENANT',2026);put.addValue('CODE','A');put.addValue('TITLE','共通呼出の動作例');put.execute();\n  var task=instance.createTableOperator('Insert','HeaderDemo_TASK');task.addValue('YEAR',2026);task.addValue('OWNER','A');task.addValue('SEQ',1);task.addValue('LABEL','見出しを編集して戻ってみる');task.execute();instance.commit();\n}\ninstance.parmMap.put('INITIAL_MESSAGE','タブを切り替え、検索や見出しの編集を試せます。');\n\n    instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');\n    var result = instance.callFunction('HeaderDemo_INQUIRY');\n    instance.returnMap.putAll(result);\n  "
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "HeaderDemo_LIST",
+          "name": "プロジェクト一覧",
+          "type": "XF100",
+          "group": "",
+          "table": "HeaderDemo_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "HeaderDemo_PROJECT.TENANT",
+              "caption": "年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.CODE",
+              "caption": "コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.TITLE",
+              "caption": "プロジェクト名",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "DetailFunction": "HeaderDemo_INQUIRY"
+          }
+        },
+        {
+          "id": "HeaderDemo_INQUIRY",
+          "name": "プロジェクトの詳細",
+          "type": "XF300",
+          "group": "",
+          "table": "HeaderDemo_PROJECT",
+          "headerKeys": [],
+          "details": [
+            {
+              "id": "tasks",
+              "name": "作業",
+              "table": "HeaderDemo_TASK",
+              "headerFields": ["TENANT", "CODE"],
+              "keyFields": ["YEAR", "OWNER", "SEQ"],
+              "columns": [
+                {
+                  "source": "HeaderDemo_TASK.YEAR",
+                  "caption": "所属年度",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.OWNER",
+                  "caption": "所属コード",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.SEQ",
+                  "caption": "作業番号",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.LABEL",
+                  "caption": "作業名",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.COST",
+                  "caption": "費用",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "project.TITLE",
+                  "caption": "関連プロジェクト",
+                  "options": "",
+                  "visible": true
+                }
+              ],
+              "filters": [],
+              "buttons": [
+                {
+                  "caption": "見出しを編集",
+                  "action": "HEADER",
+                  "number": "2",
+                  "position": 4
+                },
+                {
+                  "caption": "子の追加処理",
+                  "action": "ADD",
+                  "number": "3",
+                  "position": 1
+                },
+                {
+                  "caption": "子を呼び出す",
+                  "action": "CALL(HeaderDemo_CHILD,EXTRA:call)",
+                  "number": "8",
+                  "position": 3
+                },
+                {
+                  "caption": "終了する",
+                  "action": "EXIT",
+                  "number": "10",
+                  "position": 6
+                }
+              ],
+              "scripts": [],
+              "attributes": {
+                "DetailFunction": "HeaderDemo_CHILD"
+              }
+            },
+            {
+              "id": "notes",
+              "name": "メモ",
+              "table": "HeaderDemo_NOTE",
+              "headerFields": ["CODE"],
+              "keyFields": ["REF", "DAY"],
+              "columns": [
+                {
+                  "source": "HeaderDemo_NOTE.DAY",
+                  "caption": "日付",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_NOTE.REF",
+                  "caption": "対象コード",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_NOTE.TEXT",
+                  "caption": "メモ",
+                  "options": "",
+                  "visible": true
+                }
+              ],
+              "filters": [],
+              "buttons": [
+                {
+                  "caption": "見出しを編集",
+                  "action": "HEADER",
+                  "number": "2",
+                  "position": 4
+                },
+                {
+                  "caption": "子の追加処理",
+                  "action": "ADD",
+                  "number": "3",
+                  "position": 1
+                },
+                {
+                  "caption": "子を呼び出す",
+                  "action": "CALL(HeaderDemo_CHILD,EXTRA:call)",
+                  "number": "8",
+                  "position": 3
+                },
+                {
+                  "caption": "終了する",
+                  "action": "EXIT",
+                  "number": "10",
+                  "position": 6
+                }
+              ],
+              "scripts": [],
+              "attributes": {
+                "DetailFunction": "HeaderDemo_CHILD"
+              }
+            }
+          ],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "HeaderDemo_PROJECT.TENANT",
+              "caption": "年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.CODE",
+              "caption": "コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.TITLE",
+              "caption": "プロジェクト名",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {
+            "HeaderFunction": "HeaderDemo_PROJECT_EDIT"
+          }
+        },
+        {
+          "id": "HeaderDemo_PROJECT_EDIT",
+          "name": "プロジェクト編集",
+          "type": "XF200",
+          "group": "",
+          "table": "HeaderDemo_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "HeaderDemo_PROJECT.TENANT",
+              "caption": "年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.CODE",
+              "caption": "コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.TITLE",
+              "caption": "プロジェクト名",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "HeaderDemo_TASK_EDIT",
+          "name": "作業編集",
+          "type": "XF200",
+          "group": "",
+          "table": "HeaderDemo_TASK",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "HeaderDemo_TASK.YEAR",
+              "caption": "所属年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_TASK.OWNER",
+              "caption": "所属コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_TASK.SEQ",
+              "caption": "作業番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_TASK.LABEL",
+              "caption": "作業名",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_TASK.COST",
+              "caption": "費用",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "HeaderDemo_NOTE_EDIT",
+          "name": "メモ編集",
+          "type": "XF200",
+          "group": "",
+          "table": "HeaderDemo_NOTE",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "HeaderDemo_NOTE.DAY",
+              "caption": "日付",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_NOTE.REF",
+              "caption": "対象コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_NOTE.TEXT",
+              "caption": "メモ",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "HeaderDemo_BATCH",
+          "name": "プロジェクトと作業を一括編集",
+          "type": "XF310",
+          "group": "",
+          "table": "HeaderDemo_PROJECT",
+          "headerKeys": [],
+          "details": [
+            {
+              "id": "tasks",
+              "name": "作業",
+              "table": "HeaderDemo_TASK",
+              "headerFields": ["TENANT", "CODE"],
+              "keyFields": ["YEAR", "OWNER", "SEQ"],
+              "columns": [
+                {
+                  "source": "HeaderDemo_TASK.YEAR",
+                  "caption": "所属年度",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.OWNER",
+                  "caption": "所属コード",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.SEQ",
+                  "caption": "作業番号",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.LABEL",
+                  "caption": "作業名",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "HeaderDemo_TASK.COST",
+                  "caption": "費用",
+                  "options": "",
+                  "visible": true
+                },
+                {
+                  "source": "project.TITLE",
+                  "caption": "関連プロジェクト",
+                  "options": "",
+                  "visible": true
+                }
+              ],
+              "filters": [],
+              "buttons": [],
+              "scripts": [],
+              "attributes": {
+                "DetailFunction": "HeaderDemo_TASK_EDIT"
+              }
+            }
+          ],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "HeaderDemo_PROJECT.TENANT",
+              "caption": "年度",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.CODE",
+              "caption": "コード",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "HeaderDemo_PROJECT.TITLE",
+              "caption": "プロジェクト名",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [
+            {
+              "caption": "保存する",
+              "action": "UPDATE"
+            },
+            {
+              "caption": "行を追加",
+              "action": "ADD_ROW"
+            }
+          ],
+          "scripts": [],
+          "attributes": {
+            "HeaderFunction": "HeaderDemo_PROJECT_EDIT"
+          }
+        },
+        {
+          "id": "HeaderDemo_CHILD",
+          "name": "子の処理",
+          "type": "XF000",
+          "group": "",
+          "table": "HeaderDemo_PROJECT",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "rule",
+              "name": "rule",
+              "event": "execute",
+              "phase": "",
+              "attributes": {},
+              "text": "instance.parmMap.put('CHILD_CHANGED', 'yes'); instance.returnMap.put('RETURN_CODE', instance.parmMap.get('CHILD_CODE') || '00');"
+            }
+          ],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

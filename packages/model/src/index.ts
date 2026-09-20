@@ -36,3 +36,4 @@ export * from './prompt';
 export * from './execution';
 export * from './record-buttons';
 export * from './button-definitions';
+export * from './header-controls';

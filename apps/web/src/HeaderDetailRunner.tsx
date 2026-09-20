@@ -10,6 +10,7 @@ import {
   type ModelFunction,
   type ModelDetail,
   type RecordValues,
+  type ExecuteQuery,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
@@ -324,27 +325,37 @@ function HeaderPicker({
     </div>
   );
 }
-function DetailTable({
+const emptyDetailQuery: ExecuteQuery = {};
+export function DetailTable({
   id,
   document,
   fn,
   detail,
   headerKey,
   onOpen,
+  executionPage,
+  onQuery,
+  initialQuery = emptyDetailQuery,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
   detail: ModelDetail;
   headerKey: RecordValues;
-  onOpen: (record: AppRecord) => void;
+  onOpen?: (record: AppRecord) => void;
+  executionPage?: AppPage;
+  onQuery?: (query: ExecuteQuery) => void;
+  initialQuery?: ExecuteQuery;
 }) {
-  const [page, setPage] = useState<AppPage>();
-  const [search, setSearch] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [sort, setSort] = useState('');
-  const [filterValues, setFilterValues] = useState<RecordValues>({});
-  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
+  const [localPage, setPage] = useState<AppPage>();
+  const page = onQuery ? executionPage : localPage;
+  const [search, setSearch] = useState(initialQuery.search ?? '');
+  const [offset, setOffset] = useState(Number(initialQuery.offset ?? 0));
+  const [sort, setSort] = useState(initialQuery.sort ?? '');
+  const [filterValues, setFilterValues] = useState<RecordValues>(() =>
+    JSON.parse(initialQuery.filters ?? '{}'),
+  );
+  const [direction, setDirection] = useState<'asc' | 'desc'>(initialQuery.direction ?? 'asc');
   const [error, setError] = useState('');
   const table = document.tables.find((item) => item.id === detail.table);
   useEffect(() => {
@@ -352,21 +363,34 @@ function DetailTable({
     setPage(undefined);
     setError('');
     const timer = setTimeout(() => {
-      void api.api.projects[':id'].execute[':functionId'].details[':detailId']
+      const query = {
+        search,
+        offset,
+        direction,
+        ...(sort ? { sort } : {}),
+        filters: JSON.stringify(filterValues),
+      };
+      if (onQuery) {
+        if (
+          search !== (initialQuery.search ?? '') ||
+          offset !== Number(initialQuery.offset ?? 0) ||
+          sort !== (initialQuery.sort ?? '') ||
+          direction !== (initialQuery.direction ?? 'asc') ||
+          JSON.stringify(filterValues) !== (initialQuery.filters ?? '{}')
+        )
+          onQuery(query);
+        return;
+      }
+      const request = api.api.projects[':id'].execute[':functionId'].details[':detailId']
         .$post({
           param: { id, functionId: fn.id, detailId: detail.id },
           json: {
             key: headerKey,
-            query: {
-              search,
-              offset,
-              direction,
-              ...(sort ? { sort } : {}),
-              filters: JSON.stringify(filterValues),
-            },
+            query,
           },
         })
-        .then(readResponse)
+        .then(readResponse);
+      void request
         .then((value) => {
           if (live) setPage(value);
         })
@@ -378,10 +402,23 @@ function DetailTable({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, detail.id, headerKey, search, offset, sort, direction, filterValues]);
+  }, [
+    id,
+    fn.id,
+    detail.id,
+    headerKey,
+    search,
+    offset,
+    sort,
+    direction,
+    filterValues,
+    onQuery,
+    initialQuery,
+  ]);
   if (!table) return <Notice>明細テーブルが見つかりません。</Notice>;
   const columns = detail.columns.filter((column) => column.visible);
   const canOpen =
+    !!onOpen &&
     !!detail.attributes.DetailFunction &&
     document.functions.some((item) => item.id === detail.attributes.DetailFunction);
   return (
@@ -394,6 +431,7 @@ function DetailTable({
         values={filterValues}
         defaults={page?.filterDefaults}
         choices={page?.fieldChoices}
+        promptsDisabled={!!onQuery}
         onChange={(values) => {
           setFilterValues(values);
           setOffset(0);
@@ -411,7 +449,30 @@ function DetailTable({
         />
       </label>
       {error && <Notice>{error}</Notice>}
-      {!page && !error && <Loading />}
+      {onQuery && (
+        <button
+          className="button secondary small"
+          type="button"
+          onClick={() =>
+            onQuery({
+              search,
+              offset,
+              direction,
+              ...(sort ? { sort } : {}),
+              filters: JSON.stringify(filterValues),
+            })
+          }
+        >
+          明細を再検索
+        </button>
+      )}
+      {!page &&
+        !error &&
+        (onQuery ? (
+          <p className="muted">検索条件を指定して「明細を再検索」を押してください。</p>
+        ) : (
+          <Loading />
+        ))}
       {page && (
         <>
           <div className="table-wrap">
@@ -445,7 +506,7 @@ function DetailTable({
                   <tr
                     key={JSON.stringify(record.key)}
                     onDoubleClick={() => {
-                      if (canOpen) onOpen(record);
+                      if (canOpen) onOpen?.(record);
                     }}
                   >
                     {columns.map((column, index) => (
@@ -458,7 +519,7 @@ function DetailTable({
                     ))}
                     {canOpen && (
                       <td>
-                        <button className="text-button" onClick={() => onOpen(record)}>
+                        <button className="text-button" onClick={() => onOpen?.(record)}>
                           詳細を開く
                         </button>
                       </td>

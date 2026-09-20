@@ -700,3 +700,15 @@
 .button-definition > .text-button {
   margin-top: 12px;
 }
+.modal:has(.execution-header) {
+  width: min(1040px, calc(100vw - 32px));
+}
+.execution-header-content {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.execution-header .detail-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+}

@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { executeQuerySchema, recordValuesSchema, type RecordValues } from './application';
+import {
+  executeQuerySchema,
+  recordValuesSchema,
+  type RecordValues,
+  type AppRecord,
+  type AppPage,
+  type ExecuteQuery,
+} from './application';
 import type { FieldChoiceMap } from './field-options';
 
 export const scriptParametersSchema = z.record(z.string().max(128), z.json());
@@ -88,9 +95,31 @@ export type RecordDialog = {
   actions: RecordAction[];
   buttons: RecordButton[];
 };
+export type HeaderDialog = {
+  kind: 'header';
+  functionId: string;
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  header: AppRecord;
+  tabs: { id: string; name: string; enabled: boolean }[];
+  tab: string;
+  query: ExecuteQuery;
+  page?: AppPage;
+  buttons: {
+    id: string;
+    caption: string;
+    number?: string;
+    action: string;
+    enabled: boolean;
+    reason?: string;
+  }[];
+};
 export type ScriptDialog =
   | CheckListDialog
   | RecordDialog
+  | HeaderDialog
   | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
   | {
       kind: 'selection';
@@ -126,9 +155,13 @@ export const executionReplySchema = z
         'reference',
         'returnRows',
         'returnNull',
+        'headerTab',
+        'headerButton',
+        'headerQuery',
       ])
       .optional(),
     source: z.string().max(256).optional(),
+    query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(199).optional(),
     checked: z.array(z.string().max(128)).max(200).optional(),
     selection: z

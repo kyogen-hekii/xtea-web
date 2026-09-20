@@ -66,6 +66,10 @@ export class RuleExecution {
     this.onWrite = onWrite;
   }
 
+  get interactive() {
+    return !!this.asyncVm;
+  }
+
   private context() {
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
     if (this.vm) return this.vm;
@@ -315,6 +319,20 @@ export class RuleExecution {
     } finally {
       result.dispose();
     }
+  }
+
+  replaceParameters(parameters: ScriptParameters) {
+    this.deadline = Date.now() + 750;
+    this.eval(
+      `instance.parmMap.clear(); instance.parmMap.putAll(${JSON.stringify(parameters)});`,
+    ).dispose();
+  }
+
+  replaceReturnMap(values: ScriptParameters) {
+    this.deadline = Date.now() + 750;
+    this.eval(
+      `instance.returnMap.clear(); instance.returnMap.putAll(${JSON.stringify(values)});`,
+    ).dispose();
   }
 
   returnMap(): ScriptParameters {

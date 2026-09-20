@@ -433,7 +433,7 @@ export class ProjectStore {
       throw new StorageError('実行定義が変更されています。再読み込みしてください。', 409);
     if (
       !active.document.functions.some(
-        (fn) => fn.id === functionId && ['XF000', 'XF200'].includes(fn.type),
+        (fn) => fn.id === functionId && ['XF000', 'XF200', 'XF300'].includes(fn.type),
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);

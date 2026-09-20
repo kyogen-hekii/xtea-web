@@ -19,6 +19,7 @@ export function MetadataFilters({
   values,
   defaults,
   choices,
+  promptsDisabled = false,
   onChange,
 }: {
   id: string;
@@ -28,6 +29,7 @@ export function MetadataFilters({
   values: RecordValues;
   defaults?: RecordValues;
   choices?: FieldChoiceMap;
+  promptsDisabled?: boolean;
   onChange: (values: RecordValues) => void;
 }) {
   if (!fields.length) return null;
@@ -99,7 +101,10 @@ export function MetadataFilters({
               document={document}
               options={item.options}
               caption={caption}
-              disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
+              disabled={
+                promptsDisabled ||
+                options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
+              }
               read={(source) => {
                 const index = fields.findIndex((field) => field.source === source);
                 return index < 0 ? undefined : current(index);
@@ -118,6 +123,11 @@ export function MetadataFilters({
                 onChange(next);
               }}
             />
+            {promptsDisabled && options.some((option) => option.startsWith('PROMPT_CALL')) && (
+              <small className="muted">
+                この呼出経路の候補画面は未対応です。値を直接入力してください。
+              </small>
+            )}
             {options.some((option) => option.startsWith('PROMPT_LIST')) && (
               <small className="muted">値を直接指定できます。候補一覧は準備中です。</small>
             )}
