@@ -161,6 +161,31 @@ public final class DriverProbe {
     }
     return output;
   }
+  static List<Object> singleSelectionExits(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String parmType:Arrays.asList("KEYS","COLUMNS")) for(String action:Arrays.asList("row","row-none","exit","close","cancel-then-close","error")) {
+      manual.rollback();try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_PENDING"); }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      RoutingSession owner=routingSession(session,unsafe);ClosingList dialog=(ClosingList)unsafe.allocateInstance(ClosingList.class);
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE","00");returned.put("CONTEXT","keep");returned.put("RETURN_TO","ROOT");returned.put("DISABLED_BUTTON_LIST","1,2");
+      routingFields(dialog,owner,"SELECT",returned);set(dialog,"messageList",new ArrayList<String>());set(dialog,"detailFunctionID","");
+      ((org.w3c.dom.Element)get(dialog,"functionElement_")).setAttribute("ParmType",parmType);
+      Object headers=unsafe.allocateInstance(Class.forName("xeadDriver.XF100$TableHeadersRenderer"));set(headers,"isWithCheckBox_",false);set(dialog,"headersRenderer",headers);
+      TableModelReadOnly model=new TableModelReadOnly();model.addColumn("");set(dialog,"tableModelMain",model);
+      java.util.HashMap<String,Object> keys=new java.util.HashMap<String,Object>();keys.put("ID","A");
+      java.util.HashMap<String,Object> values=new java.util.HashMap<String,Object>();values.put("ROWS.ID","rule changed");values.put("ROWS.LABEL",null);values.put("ROWS.AMOUNT","0.0");
+      XF100_RowNumber row=new XF100_RowNumber(1,keys,values,new ArrayList<TableCellReadOnly>());model.addRow(new Object[]{row});
+      javax.swing.JTable table=new javax.swing.JTable(model);set(dialog,"jTableMain",table);
+      if(action.equals("row")) table.setRowSelectionInterval(0,0);
+      if(action.startsWith("row")) dialog.processRow(false);
+      else if(action.equals("exit")) dialog.doButtonAction("EXIT");
+      else if(action.equals("error")) dialog.setErrorAndCloseFunction();
+      else { if(action.equals("cancel-then-close")) dialog.cancelWithMessage("");dialog.closeFunction(); }
+      Map<String,Object> result=map("parmType",parmType,"action",action,"returnMap",returned,"trace",owner.events);
+      manual.rollback();result.put("afterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));output.add(result);
+    }
+    return output;
+  }
   /** Original request/OK/cancel logic, with only native window operations replaced. */
   static class CheckListWindow extends XFCheckListDialog {
     String action; List<String> selected; List<Object> presented;
@@ -654,6 +679,7 @@ public final class DriverProbe {
       output.put("xf100ColumnValues",columnValues((Unsafe)unsafeField.get(null)));
       output.put("returnRouting",returnRouting(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf100NullReturns",nullReturns(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf100SingleSelectionExits",singleSelectionExits(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf100MultiRows",multiRows((Unsafe)unsafeField.get(null)));
       output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
