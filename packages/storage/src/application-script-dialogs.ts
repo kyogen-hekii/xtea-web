@@ -8,7 +8,7 @@ class OptionDialog {
   getRowCount() { return this.options.length; }
   setWidth() {}
   request(title) {
-    const reply=control('dialog',{kind:'option',title:String(title),message:'',options:this.options,fields:[]});
+    const reply=__xteaControl('dialog',{kind:'option',title:String(title),message:'',options:this.options,fields:[]});
     return reply.cancel ? -1 : reply.choice;
   }
 }
@@ -47,7 +47,7 @@ class InputDialog {
   }
   getValueOfFieldByParmID(id) { return this.fields.find(field=>field.parmID===id)?.getValue() ?? null; }
   request(title) {
-    const reply=control('dialog',{kind:'input',title:String(title),message:this.message,options:[],fields:this.fields.map(f=>f.state)});
+    const reply=__xteaControl('dialog',{kind:'input',title:String(title),message:this.message,options:[],fields:this.fields.map(f=>f.state)});
     if(reply.cancel)return -1;
     for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key))field.setValue(reply.values[field.state.key]);
     return 0;

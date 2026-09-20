@@ -98,7 +98,7 @@ test('screen call return-map replacement and field retention agree with the orig
       m.script(
         'execute',
         '',
-        "if(instance.parmMap.get('ID')!=='source') throw new Error('argument');instance.returnMap.put('VALUE','child value');",
+        "var control='child value';if(instance.parmMap.get('ID')!=='source') throw new Error('argument');instance.returnMap.put('VALUE',control);",
       ),
     ];
   });

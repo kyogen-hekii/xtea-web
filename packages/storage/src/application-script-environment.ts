@@ -49,7 +49,7 @@ export function scriptHostEnvironment(
     }
     const __variants = new ScriptMap();
     const __parameters = JSON.parse(${JSON.stringify(JSON.stringify(parameters))});
-    const control = (action,...args) => JSON.parse(__control(JSON.stringify({action,args})));
+    const __xteaControl = (action,...args) => JSON.parse(__control(JSON.stringify({action,args})));
     const instance = {
       functionID: ${JSON.stringify(functionId)},
       parmMap: new ScriptMap(__parameters),
@@ -58,18 +58,18 @@ export function scriptHostEnvironment(
       getParmMap() { return this.parmMap; }, getReturnMap() { return this.returnMap; },
       createTableOperator: (operation,table) => new TableOperator(operation,table),
       createTableEvaluator: (table) => new TableEvaluator(table),
-      cancelWithMessage: (message) => { control('cancel',String(message)); },
+      cancelWithMessage: (message) => { __xteaControl('cancel',String(message)); },
       getFieldObjectByID: (table,field) => __cells[table+'_'+field],
       setVariant: (key,value) => { __variants.put(key,value); }, getVariant: (key) => __variants.get(key),
-      commit: () => control('commit'), rollback: () => control('rollback'),
+      commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
       executeScript: (text) => (0,eval)(String(text)),
       callFunction(id) {
-        const child=control('call',String(id),this.parmMap.toJSON());
+        const child=__xteaControl('call',String(id),this.parmMap.toJSON());
         this.parmMap.clear(); this.parmMap.putAll(child.parameters);
         this.returnMap=new ScriptMap(child.returnMap);
       },
-      setProcessLog: (text) => control('log',String(text)),
-      setStatusMessage: (text,replace=false) => control('status',String(text),!!replace),
+      setProcessLog: (text) => __xteaControl('log',String(text)),
+      setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
     };
     const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
       get(target, name) {
