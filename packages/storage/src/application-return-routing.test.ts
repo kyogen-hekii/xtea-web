@@ -242,15 +242,18 @@ test('a forged NULL action is rejected and cancellation still rolls back parent 
 });
 
 test.each([false, true])(
-  'unimplemented button restrictions fail before a NULL action can bypass them (multiple=%s)',
+  'XF100 echoes DISABLED_BUTTON_LIST without treating it as an XF200 button restriction (multiple=%s)',
   async (multiple) => {
     const f = returnRoutingFixture('Restricted');
     if (!multiple)
       f.selection.buttons = f.selection.buttons.filter((button) => button.action !== 'RETURN_ROWS');
     const s = setup(f.definition, f.root.id);
     const state = await s.start({ DISABLED_BUTTON_LIST: '0' });
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain('ボタン無効指定は未対応');
-    expect(s.store.applicationList(s.id, f.selection.id, {}, 'owner').total).toBe(0);
+    expect(state.status, state.error).toBe('waiting');
+    const done = await s.reply(state, { action: 'returnNull' });
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ DISABLED_BUTTON_LIST: '0', ID: 0 });
+    expect(done.commits).toBe(1);
+    expect(s.store.applicationList(s.id, f.selection.id, {}, 'owner').total).toBe(3);
   },
 );

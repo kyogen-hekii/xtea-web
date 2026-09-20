@@ -16,7 +16,7 @@ import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
-function setup(prefix: string, keys = false, nullTitle = false) {
+function setup(prefix: string, keys = false, nullTitle = false, ruleNull = false) {
   const definition = promptFixture(prefix),
     document = definition.documents[0]!;
   const table = document.tables[1]!,
@@ -69,6 +69,17 @@ function setup(prefix: string, keys = false, nullTitle = false) {
    var count=(instance.getVariant('count')||0)+1;instance.setVariant('count',count);${table.id}_TRACE.value=String(count);
  `,
   });
+  if (ruleNull)
+    document.functions
+      .find((fn) => fn.id === prefix + '_SELECT')!
+      .scripts.push({
+        id: 'explicit-null',
+        name: 'explicit-null',
+        event: 'AR',
+        phase: 'BR()',
+        attributes: {},
+        text: `${project.id}_TITLE.value=null;`,
+      });
   const root = newFunction(prefix + '_START', project, 'XF000');
   root.scripts = [
     {
@@ -132,7 +143,7 @@ function record(state: ExecutionState) {
   return state.pending!.dialog as RecordDialog;
 }
 
-test('a record prompt shares the parent transaction, keeps draft and VM through cancel/reload, and accepts only offered rows', async () => {
+test('a record prompt shares the parent transaction, keeps draft and VM through close/reload, and accepts only offered rows', async () => {
   for (const prefix of ['Link', 'Other']) {
     const f = setup(prefix),
       s = f.source;
@@ -187,14 +198,20 @@ test('a record prompt shares the parent transaction, keeps draft and VM through 
     expect(f.raw(f.table.id)).toHaveLength(0);
     state = await f.reply(state, { action: 'save' });
     expect(state.status, state.error).toBe('completed');
-    expect(state.commits).toBe(1);
+    expect(state.commits).toBe(3);
     expect(f.raw(f.project.id)).toHaveLength(3);
-    expect(f.raw(f.audit.id).map((row) => row.LABEL)).toEqual(['A計画', 'C計画']);
+    expect(f.raw(f.audit.id).map((row) => row.LABEL)).toEqual([
+      'A計画',
+      'B計画',
+      'C計画',
+      'A計画',
+      'C計画',
+    ]);
     expect(f.raw(f.table.id)[0]!.COST).toBe('999999999999999999.99');
   }
 });
 
-test('KEYS selection echoes sent parameters and original prompt cancellation/null leave input unchanged', async () => {
+test('KEYS echoes parameters; physical NULL columns clear mapped text and selection commits survive parent cancellation', async () => {
   const original = JSON.parse(
     readFileSync(
       new URL('../../../docs/inventory/driver-record-reference.json', import.meta.url),
@@ -230,7 +247,8 @@ test('KEYS selection echoes sent parameters and original prompt cancellation/nul
     [s + 'LABEL']: 'unsaved value',
   });
   await f.reply(state, { cancel: true });
-  expect(f.raw(f.audit.id)).toEqual([]);
+  expect(f.raw(f.audit.id).map((row) => row.LABEL)).toEqual(['B計画']);
+  expect(f.raw(f.project.id)).toHaveLength(3);
   const nullable = setup('NullReply', false, true);
   state = await nullable.start();
   state = await nullable.reply(state, {
@@ -242,11 +260,10 @@ test('KEYS selection echoes sent parameters and original prompt cancellation/nul
   state = await nullable.reply(state, {
     selection: { key: candidate.key, revision: candidate.revision },
   });
-  expect(record(state).values[nullable.source + 'LABEL']).toBe(
-    original.binary.xf200Prompts.find((item: { case: string }) => item.case === 'null').value,
-  );
+  // A physical VARCHAR NULL becomes an empty XF100 column; injected map null above skips assignment.
+  expect(record(state).values[nullable.source + 'LABEL']).toBe('');
   await nullable.reply(state, { cancel: true });
-  expect(nullable.raw(nullable.audit.id)).toEqual([]);
+  expect(nullable.raw(nullable.audit.id).map((row) => row.LABEL)).toEqual(['A計画', '', 'C計画']);
 });
 
 test('reference selection is server-owned, cancellation discards parent writes and protected prompt keys never partially apply', async () => {
@@ -295,4 +312,25 @@ test('reference selection is server-owned, cancellation discards parent writes a
   });
   await f.reply(state, { cancel: true });
   expect(f.raw(f.table.id)[0]!.LABEL).toBe('original');
+});
+
+test('an explicit rule NULL in the child return map skips assignment to the retained parent field', async () => {
+  const f = setup('RuleNullReply', false, true, true);
+  let state = await f.start();
+  state = await f.reply(state, {
+    action: 'prompt',
+    source: f.source + 'OWNER',
+    values: { [f.source + 'LABEL']: 'unsaved value' },
+  });
+  const row = f.query(state).records.find((row) => row.key.CODE === 'B')!;
+  state = await f.reply(state, { selection: { key: row.key, revision: row.revision } });
+  expect(record(state).values).toMatchObject({
+    [f.source + 'OWNER']: 'B',
+    [f.source + 'LABEL']: 'unsaved value',
+    [f.source + 'TRACE']: '1',
+  });
+  expect(state.commits).toBe(1);
+  await f.reply(state, { cancel: true });
+  expect(f.raw(f.project.id)).toHaveLength(3);
+  expect(f.raw(f.table.id)).toHaveLength(0);
 });

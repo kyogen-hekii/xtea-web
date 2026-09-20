@@ -88,7 +88,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   await expect(dialog.getByLabel('検査回数', { exact: true })).toHaveValue('1');
   await expect(dialog.getByLabel('関連名', { exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: '関連名を検索して選択', exact: true }).click();
-  await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(dialog.getByLabel('検査回数', { exact: true })).toHaveValue('1');
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
   await expect(dialog.getByLabel('検査回数', { exact: true })).toHaveValue('2');

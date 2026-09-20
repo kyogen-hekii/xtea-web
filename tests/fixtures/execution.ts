@@ -100,6 +100,8 @@ export function selectionExecutionFixture(prefix = 'Selection') {
   document.functions.push(newFunction(prefix + '_Results', receipt, 'XF100'));
   root.scripts[0]!.text = `
     for(var id=1;id<=2;id++) {
+      var existing=instance.createTableOperator('Select','${table.id}'); existing.addKeyValue('ID',id);
+      if(existing.next()) continue;
       var insert=instance.createTableOperator('Insert','${table.id}');
       insert.setValueOf('ID',id); insert.setValueOf('COUNT',id);
       insert.setValueOf('NOTE','対象'+id); insert.execute();
@@ -107,9 +109,9 @@ export function selectionExecutionFixture(prefix = 'Selection') {
     instance.parmMap.put('${table.id}.COUNT',2);
     instance.parmMap.put('CONTEXT',{message:'保持する引数'});
     instance.callFunction('${selection.id}');
-    if(instance.returnMap.get('RETURN_CODE') === '01') {
+    if(!instance.returnMap.containsKey('${table.id}.ID')) {
       instance.rollback();
-      instance.returnMap.put('RETURN_MESSAGE','選択を取り消しました。');
+      instance.returnMap.put('RETURN_MESSAGE','行を選ばずに戻りました。');
     } else {
       var selected=instance.returnMap.get('${table.id}.ID');
       var input=session.getInputDialog();

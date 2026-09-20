@@ -58,7 +58,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   await page.getByRole('button', { name: '選択コードを検索して選択', exact: true }).click();
   await prompt.getByLabel('検索条件 候補名').fill('A');
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
-  await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(page.getByLabel('検索条件 選択コード')).toHaveValue('B');
 
   await page.getByRole('button', { name: /作業編集.*WEB_TASK_EDIT/ }).click();
@@ -69,7 +69,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   await form.getByLabel('作業名', { exact: true }).fill('未保存の名前');
   await form.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
-  await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(form.getByLabel('作業名', { exact: true })).toHaveValue('未保存の名前');
   await form.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
   await prompt
@@ -106,7 +106,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
     .getByRole('button', { name: 'この行を選択' })
     .click();
   await expect(prompt.getByRole('alert')).toContainText('変更できないキー項目');
-  await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('未保存の編集');
   await row.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
   await prompt

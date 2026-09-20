@@ -433,7 +433,7 @@ test('XF000 numbering survives normal completion without commit, cancellation an
   }
 });
 
-test('numbering during a child search is independently durable and does not require a business commit', async () => {
+test('numbering during a child search is durable and normal list close commits without an explicit caller commit', async () => {
   const {
     db,
     store,
@@ -468,7 +468,7 @@ test('numbering during a child search is independently durable and does not requ
     expect(store.queryExecution(id, first.id, stepId, {}).total).toBe(1);
     const done = await store.replyExecution(id, first.id, { stepId, cancel: true, values: {} });
     expect(done.status, done.error).toBe('completed');
-    expect(done.commits).toBe(0);
+    expect(done.commits).toBe(1);
     expect(controls().find((row) => row.IDNUMBER === 'PLAIN')).toMatchObject({ NRCURRENT: 1 });
     expect(db.prepare('SELECT ID,LABEL FROM ' + table).all()).toEqual([
       { ID: 'seed'.padEnd(30), LABEL: '検索行' },

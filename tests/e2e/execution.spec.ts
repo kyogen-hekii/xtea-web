@@ -93,8 +93,13 @@ test('a script opens a searchable function, resumes from the selected row and up
   let dialog = page.getByRole('dialog', { name: '対象の選択' });
   await expect(dialog.getByRole('row').filter({ hasText: '対象2' })).toHaveCount(1);
   await expect(dialog.getByRole('row').filter({ hasText: '対象1' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('選択を取り消しました');
+  await expect(dialog).toContainText('それまでに行った変更が確定します');
+  await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('行を選ばずに戻りました');
+  const committedResponse = await page.request.get(base + '/execute/BrowserSelection_Edit/records');
+  expect(committedResponse.ok(), await committedResponse.text()).toBe(true);
+  const committed = await committedResponse.json();
+  expect(committed.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1', '2']);
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await page.reload();
   dialog = page.getByRole('dialog', { name: '対象の選択' });
@@ -108,6 +113,7 @@ test('a script opens a searchable function, resumes from the selected row and up
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await dialog.getByRole('button', { name: 'この行を選択' }).click();
   const input = page.getByRole('dialog', { name: '選択した対象の更新' });
   await input.getByLabel('変更後の数量').fill('8');

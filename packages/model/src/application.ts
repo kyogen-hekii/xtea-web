@@ -290,6 +290,8 @@ export type AppRecord = {
   values: RecordValues;
   /** Column return values may normalize DB NULLs without replacing stored/displayed values. */
   replyValues?: RecordValues;
+  /** Function key values are captured before read rules change column display values. */
+  selectionKeys?: RecordValues;
   fieldChoices?: FieldChoiceMap;
 };
 export type AppPage = {

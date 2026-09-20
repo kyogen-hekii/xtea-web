@@ -21,6 +21,7 @@ import {
   promptResult,
   detailKeyMapping,
   functionFixedWhere,
+  functionKeyFields,
   type AppRecord,
   type AppPage,
   type ModelDocument,
@@ -326,7 +327,16 @@ function listRecords(
         ...item,
         values,
         ...(!preview && fn.type === 'XF100'
-          ? { replyValues: rules.columnReplyValues(values) }
+          ? {
+              replyValues: rules.columnReplyValues(values),
+              selectionKeys: Object.fromEntries(
+                functionKeyFields(fn, table).map((key) => [
+                  key,
+                  // eslint-disable-next-line no-control-regex -- Original TableOperator uses Java String.trim().
+                  item.values[key]?.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '') ?? '',
+                ]),
+              ),
+            }
           : {}),
       };
     });

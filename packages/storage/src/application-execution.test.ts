@@ -211,7 +211,7 @@ test('script selection sees staged writes, returns server columns, and commits b
       'owner',
     );
     expect(done.status, done.error).toBe('completed');
-    expect(done.commits).toBe(1);
+    expect(done.commits).toBe(2);
     expect(done.result).toMatchObject({
       CONTEXT: { message: '保持する引数' },
       [model.table.id + '.NOTE']: '対象2',
@@ -227,7 +227,7 @@ test('script selection sees staged writes, returns server columns, and commits b
   }
 });
 
-test('selection cancel returns 01 and the parent can roll back; later input cancel discards both tables', async () => {
+test('selection close returns 00 and commits; later input cancellation keeps only already committed rows', async () => {
   const { store, id, model, start, rows } = fixture(
     'CancelSelect',
     undefined,
@@ -241,8 +241,13 @@ test('selection cancel returns 01 and the parent can roll back; later input canc
     'owner',
   );
   expect(cancelled.status, cancelled.error).toBe('completed');
-  expect(cancelled.result?.RETURN_CODE).toBe('01');
-  expect(rows()).toEqual([]);
+  expect(cancelled.result?.RETURN_CODE).toBe('00');
+  expect(cancelled.commits).toBe(1);
+  const committed = [
+    { ID: 1, COUNT: 1, NOTE: '対象1' },
+    { ID: 2, COUNT: 2, NOTE: '対象2' },
+  ];
+  expect(rows()).toEqual(committed);
   const again = await start();
   const page = store.queryExecution(id, again.id, again.pending!.stepId, {}, 'owner');
   const selected = page.records[0]!;
@@ -264,7 +269,8 @@ test('selection cancel returns 01 and the parent can roll back; later input canc
     'owner',
   );
   expect(done.status).toBe('failed');
-  expect(rows()).toEqual([]);
+  expect(done.commits).toBe(1);
+  expect(rows()).toEqual(committed);
   expect(store.applicationList(id, model.document.functions.at(-1)!.id, {}, 'owner').total).toBe(0);
 });
 

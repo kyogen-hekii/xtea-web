@@ -190,14 +190,27 @@ export function FunctionPrompt({
     };
   }, [id, fn.id, search, filters, offset, sort, direction, parameters, loadPage]);
   const columns = fn.columns.filter((column) => column.visible);
+  const close = () => {
+    if (loadPage) onClose();
+    else {
+      try {
+        onReturn({ ...parameters, RETURN_CODE: '00' });
+      } catch (error) {
+        setError(errorMessage(error));
+      }
+    }
+  };
   return (
-    <Modal title={fn.name} onClose={onClose}>
+    <Modal title={fn.name} onClose={close} busy={busy}>
       <div className="function-prompt" data-runtime-prompt>
         <p className="muted">
           {onSelectRows
             ? '返信する行にチェックを付けてください。検索条件や並び順を変えると選択を解除します。'
             : '行を選ぶと、呼び出し元の処理に戻ります。'}
         </p>
+        {loadPage && (
+          <p className="muted">この一覧を閉じると、この処理でそれまでに行った変更が確定します。</p>
+        )}
         {message && <p role="status">{message}</p>}
         <label>
           候補を検索
@@ -401,8 +414,8 @@ export function FunctionPrompt({
                 {button.caption}（未対応）
               </button>
             ))}
-          <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
-            {onSelectRows ? '閉じて戻る' : 'キャンセル'}
+          <button type="button" className="button secondary" disabled={busy} onClick={close}>
+            閉じて戻る
           </button>
         </div>
       </div>

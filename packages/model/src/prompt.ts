@@ -60,7 +60,7 @@ export function promptTarget(document: ModelDocument, call: PromptCall, allowMul
   if (!table) throw new Error('プロンプトの使用テーブルがありません。');
   const returned =
     fn.attributes.ParmType === 'COLUMNS'
-      ? fn.columns.map((column) => column.source)
+      ? [...selectionColumnSources(fn, table)]
       : functionKeyFields(fn, table);
   for (const pair of call.get)
     if (!returned.includes(pair.from) && !call.put.some((put) => put.to === pair.from))
@@ -167,10 +167,16 @@ export function selectionReturn(
 ): RecordValues {
   const entries =
     fn.attributes.ParmType === 'COLUMNS'
-      ? fn.columns.map((column) => [column.source, record.values[column.source] ?? null])
+      ? [...selectionColumnSources(fn, table)].map((source) => [
+          source,
+          (record.replyValues ?? record.values)[source] ?? null,
+        ])
       : functionKeyFields(fn, table).map((key) => [
           key,
-          record.values[table.id + '.' + key] ?? null,
+          record.selectionKeys?.[key] ??
+            record.key[key] ??
+            record.values[table.id + '.' + key] ??
+            null,
         ]);
   return { ...parameters, ...Object.fromEntries(entries), RETURN_CODE: '00' };
 }

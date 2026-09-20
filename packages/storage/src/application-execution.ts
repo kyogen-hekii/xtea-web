@@ -437,6 +437,16 @@ export class ScriptExecution {
           if (action === 'prompt' || action === 'reference') {
             const source = reply.source ?? '';
             const target = frame.selection(action, source);
+            if (action === 'prompt') {
+              // A real XF100 prompt has the same close/commit contract as callFunction.
+              const result = await this.invoke(target.functionId, target.parameters, depth + 1);
+              this.guard();
+              frame.applySelection(action, source, result.returnMap);
+              this.endBoundary(attempt);
+              message = '';
+              checked = false;
+              continue;
+            }
             const selection = await this.dialog({
               kind: 'selection',
               ...target,
@@ -448,7 +458,6 @@ export class ScriptExecution {
             if (selection.cancel) {
               this.endBoundary(attempt, true);
             } else {
-              if (selection.action === 'returnNull') this.commit();
               frame.applySelection(action, source, {
                 ...target.parameters,
                 RETURN_CODE: '00',
@@ -683,8 +692,6 @@ export class ScriptExecution {
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
       const multiple = fn.buttons.some((button) => button.action === 'RETURN_ROWS');
-      if (parameters.DISABLED_BUTTON_LIST != null)
-        throw new Error('一覧のボタン無効指定は未対応です。');
       const filters = Object.fromEntries(
         fn.filters
           .filter((field) => Object.hasOwn(parameters, field.source))
@@ -697,66 +704,45 @@ export class ScriptExecution {
             return [field.source, value === null ? null : String(value)];
           }),
       );
-      if (multiple) {
-        let returned: ScriptParameters = { ...parameters, RETURN_CODE: '00' };
-        let selected: NonNullable<ExecutionReply['selections']> = [];
-        let message = '';
-        let repeated = false;
-        for (;;) {
-          const reply = await this.dialog(
-            {
-              kind: 'selection',
-              multiple: true,
-              allowNull: fn.buttons.some((button) => button.action === 'NULL'),
-              selected,
-              functionId,
-              parameters: filters,
-              title: fn.name,
-              message,
-              options: [],
-              fields: [],
-            },
-            repeated,
-          );
-          if (reply.cancel) {
-            this.commit();
-            return { parameters, returnMap: returned };
-          }
-          returned = { ...returned, ...reply.values };
-          if (reply.action === 'returnNull') {
-            this.commit();
-            return { parameters, returnMap: returned };
-          }
-          selected = reply.selections!;
-          const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
-          if (target === functionId) delete returned.RETURN_TO;
-          else if (target) {
-            this.commit();
-            return { parameters, returnMap: returned };
-          }
-          message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
-          repeated = true;
+      let returned: ScriptParameters = { ...parameters, RETURN_CODE: '00' };
+      let selected: NonNullable<ExecutionReply['selections']> = [];
+      let message = '';
+      let repeated = false;
+      for (;;) {
+        const reply = await this.dialog(
+          {
+            kind: 'selection',
+            multiple,
+            allowNull: fn.buttons.some((button) => button.action === 'NULL'),
+            selected,
+            functionId,
+            parameters: filters,
+            title: fn.name,
+            message,
+            options: [],
+            fields: [],
+          },
+          repeated,
+        );
+        if (reply.cancel) {
+          this.commit();
+          return { parameters, returnMap: returned };
         }
+        returned = { ...returned, ...reply.values };
+        if (!multiple || reply.action === 'returnNull') {
+          this.commit();
+          return { parameters, returnMap: returned };
+        }
+        selected = reply.selections!;
+        const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
+        if (target === functionId) delete returned.RETURN_TO;
+        else if (target) {
+          this.commit();
+          return { parameters, returnMap: returned };
+        }
+        message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
+        repeated = true;
       }
-      const reply = await this.dialog({
-        kind: 'selection',
-        allowNull: fn.buttons.some((button) => button.action === 'NULL'),
-        functionId,
-        parameters: filters,
-        title: fn.name,
-        message: '',
-        options: [],
-        fields: [],
-      });
-      if (reply.action === 'returnNull') this.commit();
-      return {
-        parameters,
-        returnMap: {
-          ...parameters,
-          RETURN_CODE: '00',
-          ...(reply.cancel ? { RETURN_CODE: '01' } : reply.values),
-        },
-      };
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
     if (fn.attributes.TimerOption) throw new Error('タイマー・コンソールの自動実行は未対応です。');
