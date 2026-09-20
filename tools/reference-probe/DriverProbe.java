@@ -126,10 +126,11 @@ public final class DriverProbe {
     }
   }
   static class PromptSession extends Session {
-    java.util.HashMap<String,Object> answer; Map<String,Object> received; List<String> events; Runnable effect;
+    java.util.HashMap<String,Object> answer; Map<String,Object> received; List<String> events; Runnable effect; boolean mutateParameters;
     PromptSession() { super((String[])null,null); }
     public java.util.HashMap<String,Object> executeFunction(String id,java.util.HashMap<String,Object> parameters) {
       received=map("function",id,"parameters",new LinkedHashMap<String,Object>(parameters));
+      if(mutateParameters) { parameters.put("CHILD_CHANGED","yes"); parameters.remove("REMOVE_ME"); }
       if(events!=null) events.add("child:"+id);
       if(effect!=null) effect.run();
       return answer;
@@ -221,6 +222,12 @@ public final class DriverProbe {
       dialog.doButtonAction(action);
       Map<String,Object> row=map("action",action,"childCode",code,"child",child.received,"state",headerControlState(dialog),"events",new ArrayList<String>(child.events));
       manual.rollback();row.put("afterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));output.add(row);
+    }
+    for(String action:Arrays.asList("HEADER","ADD","CALL(CHILD)")) {
+      RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE","00");child.mutateParameters=true;
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");parameters.put("REMOVE_ME","present");
+      HeaderProbe dialog=headerProbe(child,unsafe,parameters);dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);dialog.doButtonAction(action);
+      output.add(map("action",action,"mutateParameters",true,"child",child.received,"state",headerControlState(dialog)));
     }
     for(String code:Arrays.asList("00","20","30","99")) {
       manual.rollback();try(Statement statement=auto.createStatement()){statement.execute("DELETE FROM PROBE_PENDING");}
