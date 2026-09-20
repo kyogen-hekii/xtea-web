@@ -1,0 +1,629 @@
+diff --git a/apps/web/src/HeaderDetailRunner.tsx b/apps/web/src/HeaderDetailRunner.tsx
+index e998923276d110502606a771a922c3218a9efa19..f7fea67b160664ca936609109230ec049bac9db9 100644
+--- a/apps/web/src/HeaderDetailRunner.tsx
++++ b/apps/web/src/HeaderDetailRunner.tsx
+@@ -10,6 +10,7 @@ import {
+   type ModelFunction,
+   type ModelDetail,
+   type RecordValues,
++  type ExecuteQuery,
+ } from '@xtea/model';
+ import { api, readResponse, errorMessage } from './api';
+ import { Loading, Notice } from './components';
+@@ -324,27 +325,31 @@ function HeaderPicker({
+     </div>
+   );
+ }
+-function DetailTable({
++export function DetailTable({
+   id,
+   document,
+   fn,
+   detail,
+   headerKey,
+   onOpen,
++  loadPage,
++  initialQuery = {},
+ }: {
+   id: string;
+   document: ModelDocument;
+   fn: ModelFunction;
+   detail: ModelDetail;
+   headerKey: RecordValues;
+-  onOpen: (record: AppRecord) => void;
++  onOpen?: (record: AppRecord) => void;
++  loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
++  initialQuery?: ExecuteQuery;
+ }) {
+   const [page, setPage] = useState<AppPage>();
+-  const [search, setSearch] = useState('');
+-  const [offset, setOffset] = useState(0);
+-  const [sort, setSort] = useState('');
+-  const [filterValues, setFilterValues] = useState<RecordValues>({});
+-  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
++  const [search, setSearch] = useState(initialQuery.search ?? '');
++  const [offset, setOffset] = useState(Number(initialQuery.offset ?? 0));
++  const [sort, setSort] = useState(initialQuery.sort ?? '');
++  const [filterValues, setFilterValues] = useState<RecordValues>(() => JSON.parse(initialQuery.filters ?? '{}'));
++  const [direction, setDirection] = useState<'asc' | 'desc'>(initialQuery.direction ?? 'asc');
+   const [error, setError] = useState('');
+   const table = document.tables.find((item) => item.id === detail.table);
+   useEffect(() => {
+@@ -352,21 +357,17 @@ function DetailTable({
+     setPage(undefined);
+     setError('');
+     const timer = setTimeout(() => {
+-      void api.api.projects[':id'].execute[':functionId'].details[':detailId']
++      const query = { search, offset, direction, ...(sort ? { sort } : {}), filters: JSON.stringify(filterValues) };
++      const request = loadPage ? loadPage(query) : api.api.projects[':id'].execute[':functionId'].details[':detailId']
+         .$post({
+           param: { id, functionId: fn.id, detailId: detail.id },
+           json: {
+             key: headerKey,
+-            query: {
+-              search,
+-              offset,
+-              direction,
+-              ...(sort ? { sort } : {}),
+-              filters: JSON.stringify(filterValues),
+-            },
++            query,
+           },
+         })
+-        .then(readResponse)
++        .then(readResponse);
++      void request
+         .then((value) => {
+           if (live) setPage(value);
+         })
+@@ -378,10 +379,11 @@ function DetailTable({
+       live = false;
+       clearTimeout(timer);
+     };
+-  }, [id, fn.id, detail.id, headerKey, search, offset, sort, direction, filterValues]);
++  }, [id, fn.id, detail.id, headerKey, search, offset, sort, direction, filterValues, loadPage]);
+   if (!table) return <Notice>明細テーブルが見つかりません。</Notice>;
+   const columns = detail.columns.filter((column) => column.visible);
+   const canOpen =
++    !!onOpen &&
+     !!detail.attributes.DetailFunction &&
+     document.functions.some((item) => item.id === detail.attributes.DetailFunction);
+   return (
+@@ -445,7 +447,7 @@ function DetailTable({
+                   <tr
+                     key={JSON.stringify(record.key)}
+                     onDoubleClick={() => {
+-                      if (canOpen) onOpen(record);
++                      if (canOpen) onOpen?.(record);
+                     }}
+                   >
+                     {columns.map((column, index) => (
+@@ -458,7 +460,7 @@ function DetailTable({
+                     ))}
+                     {canOpen && (
+                       <td>
+-                        <button className="text-button" onClick={() => onOpen(record)}>
++                        <button className="text-button" onClick={() => onOpen?.(record)}>
+                           詳細を開く
+                         </button>
+                       </td>
+diff --git a/apps/web/src/ScriptLauncher.tsx b/apps/web/src/ScriptLauncher.tsx
+index ae465e2c6af40b86b1ca98a6d11dac9b65cf5f15..c7d008a18ed82d296ad40959854a8bbe459a43b3 100644
+--- a/apps/web/src/ScriptLauncher.tsx
++++ b/apps/web/src/ScriptLauncher.tsx
+@@ -13,6 +13,7 @@ import { Modal, Notice } from './components';
+ import { errorMessage } from './api';
+ import { FunctionPrompt } from './FunctionPrompt';
+ import { ExecutionRecord } from './ExecutionRecord';
++import { ExecutionHeader } from './ExecutionHeader';
+ import { ReferencePicker } from './ReferencePicker';
+ import { ExecutionCheckList } from './ExecutionCheckList';
+ import { ExecutionReturnContext } from './ExecutionReturnContext';
+@@ -162,6 +163,7 @@ export function ScriptLauncher({
+   );
+   const selection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
+   const record = pending?.dialog.kind === 'record' ? pending.dialog : undefined;
++  const header = pending?.dialog.kind === 'header' ? pending.dialog : undefined;
+   const selectionFunction =
+     selection && document.functions.find((item) => item.id === selection.functionId);
+   const selectionTable =
+@@ -323,6 +325,7 @@ export function ScriptLauncher({
+           }}
+         />
+       )}
++      {pending && header && <ExecutionHeader key={pending.stepId} id={id} document={document} dialog={header} busy={busy} error={error} loadPage={loadSelection} onTab={tab => reply(false, undefined, 'headerTab', tab)} onButton={button => reply(false, undefined, 'headerButton', button)} onClose={() => { if (!busy) reply(true); }} />}
+       {pending?.dialog.kind === 'checklist' && (
+         <ExecutionCheckList
+           key={pending.stepId}
+@@ -339,7 +342,7 @@ export function ScriptLauncher({
+           }
+         />
+       )}
+-      {pending && !selection && !record && pending.dialog.kind !== 'checklist' && (
++      {pending && !selection && !record && !header && pending.dialog.kind !== 'checklist' && (
+         <Modal
+           title={pending.dialog.title}
+           onClose={() => {
+diff --git a/apps/web/src/studio.css b/apps/web/src/studio.css
+index effb46ba83bf4e9904d9a73901ad8101d31add1c..0c36dc37003ac51ec5765b1e268c1abd47faa72e 100644
+--- a/apps/web/src/studio.css
++++ b/apps/web/src/studio.css
+@@ -700,3 +700,15 @@
+ .button-definition > .text-button {
+   margin-top: 12px;
+ }
++.modal:has(.execution-header) {
++  width: min(1040px, calc(100vw - 32px));
++}
++.execution-header-content {
++  padding: 0;
++  border: 0;
++  min-width: 0;
++}
++.execution-header .detail-tabs {
++  max-width: 100%;
++  overflow-x: auto;
++}
+diff --git a/packages/model/src/execution.ts b/packages/model/src/execution.ts
+index 6c832b36db32dfbe0bcb53acbbcade603811cf55..57cf3f470b95cc1a6433b6c020ecc35bae9df53f 100644
+--- a/packages/model/src/execution.ts
++++ b/packages/model/src/execution.ts
+@@ -1,5 +1,5 @@
+ import { z } from 'zod';
+-import { executeQuerySchema, recordValuesSchema, type RecordValues } from './application';
++import { executeQuerySchema, recordValuesSchema, type RecordValues, type AppRecord, type ExecuteQuery } from './application';
+ import type { FieldChoiceMap } from './field-options';
+ 
+ export const scriptParametersSchema = z.record(z.string().max(128), z.json());
+@@ -88,9 +88,23 @@ export type RecordDialog = {
+   actions: RecordAction[];
+   buttons: RecordButton[];
+ };
++export type HeaderDialog = {
++  kind: 'header';
++  functionId: string;
++  title: string;
++  message: string;
++  options: string[];
++  fields: ScriptDialogField[];
++  header: AppRecord;
++  tabs: { id: string; name: string; enabled: boolean }[];
++  tab: string;
++  query: ExecuteQuery;
++  buttons: { id: string; caption: string; number?: string; action: string; enabled: boolean; reason?: string }[];
++};
+ export type ScriptDialog =
+   | CheckListDialog
+   | RecordDialog
++  | HeaderDialog
+   | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
+   | {
+       kind: 'selection';
+@@ -126,6 +140,8 @@ export const executionReplySchema = z
+         'reference',
+         'returnRows',
+         'returnNull',
++        'headerTab',
++        'headerButton',
+       ])
+       .optional(),
+     source: z.string().max(256).optional(),
+diff --git a/packages/model/src/index.ts b/packages/model/src/index.ts
+index b4527e18237fb7925685540fd7e869c16ff67354..0c82932b2c5e8abc21d9996ad500937b9d3dd4ce 100644
+--- a/packages/model/src/index.ts
++++ b/packages/model/src/index.ts
+@@ -36,3 +36,4 @@ export * from './prompt';
+ export * from './execution';
+ export * from './record-buttons';
+ export * from './button-definitions';
++export * from './header-controls';
+diff --git a/packages/storage/src/application-execution.ts b/packages/storage/src/application-execution.ts
+index 990a8d633eb459a4f5632e69886b1bd720a72025..49eda3aa865c4943a88d4f206de2e61245a5bc3a 100644
+--- a/packages/storage/src/application-execution.ts
++++ b/packages/storage/src/application-execution.ts
+@@ -22,7 +22,7 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
+ import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+ import { bindSession, sessionApi, type RuntimeSession } from './application-session';
+ import { StorageError } from './errors';
+-import { applicationList, referenceOptions, RecordInvocation } from './application-runtime';
++import { applicationList, referenceOptions, RecordInvocation, HeaderInvocation } from './application-runtime';
+ import { endTransaction } from './sqlite';
+ import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
+ import { CheckList } from './application-check-list';
+@@ -55,6 +55,7 @@ export class ScriptExecution {
+   private offeredOrder = new Map<string, number>();
+   private selectionQuery = '';
+   private recordFrame?: RecordInvocation;
++  private headerFrame?: HeaderInvocation;
+   private boundaries: Boundary[] = [];
+   private previewDepth = 0;
+ 
+@@ -109,6 +110,24 @@ export class ScriptExecution {
+   query(stepId: string, query: Parameters<typeof applicationList>[2]) {
+     this.guard();
+     const pending = this.state.pending;
++    if (pending?.stepId === stepId && pending.dialog.kind === 'header' && this.headerFrame) {
++      const session = structuredClone(this.session);
++      const changes = () => Number(this.db.prepare('SELECT total_changes() AS n').get()!.n) - numberingChanges(this.db);
++      const before = changes();
++      this.db.exec('SAVEPOINT xtea_header_query');
++      try {
++        const page = this.headerFrame.query(query);
++        pending.dialog.query = { ...query };
++        this.db.exec('RELEASE xtea_header_query');
++        if (changes() !== before) this.dirty = true;
++        return page;
++      } catch (error) {
++        this.db.exec('ROLLBACK TO xtea_header_query; RELEASE xtea_header_query');
++        recoverNumbering(this.db);
++        Object.assign(this.session, session);
++        throw error;
++      }
++    }
+     if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
+       throw new StorageError('この検索要求は終了しています。', 409);
+     const session = structuredClone(this.session);
+@@ -237,14 +256,17 @@ export class ScriptExecution {
+         if (input.action === 'prompt' || input.action === 'reference')
+           this.recordFrame!.selection(input.action, input.source ?? '');
+         else if (
+-          input.action === 'returnRows' ||
+-          input.action === 'returnNull' ||
+-          !dialog.actions.includes(input.action ?? 'save')
++          !dialog.actions.some(action => action === (input.action ?? 'save'))
+         )
+           throw new StorageError('この単票では実行できない操作です。', 422);
+         this.recordFrame!.accept(input.values);
+         Object.assign(values, input.values);
+       }
++      if (dialog.kind === 'header') {
++        if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
++        else if (input.action === 'headerButton') this.headerFrame!.button(input.source ?? '');
++        else throw new StorageError('この見出し・明細画面では実行できない操作です。', 422);
++      }
+       if (dialog.kind === 'selection' && dialog.multiple && input.action !== 'returnNull') {
+         if (
+           input.action !== 'returnRows' ||
+@@ -427,7 +449,7 @@ export class ScriptExecution {
+           return { parameters, returnMap: frame.cancelled() };
+         }
+         const action = reply.action ?? 'save';
+-        if (action === 'returnRows' || action === 'returnNull')
++        if (action === 'returnRows' || action === 'returnNull' || action === 'headerTab' || action === 'headerButton')
+           throw new Error('単票では行返信を実行できません。');
+         const attempt = this.boundary();
+         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
+@@ -563,6 +585,52 @@ export class ScriptExecution {
+       this.guard();
+     }
+   }
++
++  private async header(functionId: string, parameters: ScriptParameters, depth: number) {
++    const frame = new HeaderInvocation(this.db, functionId, parameters);
++    const parentFrame = this.headerFrame;
++    this.headerFrame = frame;
++    const boundary = this.boundary();
++    try {
++      frame.open();
++      let message = '';
++      for (;;) {
++        const reply = await this.dialog(frame.dialog(message));
++        this.guard();
++        if (reply.cancel) {
++          const result = frame.result();
++          this.endBoundary(boundary);
++          this.commit();
++          return result;
++        }
++        if (reply.action === 'headerTab') {
++          frame.selectTab(reply.source!);
++          message = '';
++          continue;
++        }
++        const button = frame.button(reply.source!);
++        if (button.action === 'EXIT') {
++          const result = frame.result(true);
++          this.endBoundary(boundary);
++          this.commit();
++          return result;
++        }
++        const target = frame.target(reply.source!);
++        const result = await this.invoke(target.functionId, target.parameters, depth + 1);
++        this.guard();
++        if (frame.afterChild(button.action, result.returnMap)) {
++          const returned = frame.result();
++          this.endBoundary(boundary);
++          this.commit();
++          return returned;
++        }
++        message = String(result.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
++      }
++    } finally {
++      try { this.endBoundary(boundary, true); }
++      finally { this.headerFrame = parentFrame; frame.rules.close(); }
++    }
++  }
+   private async run() {
+     try {
+       this.db.exec('BEGIN IMMEDIATE');
+@@ -689,6 +757,7 @@ export class ScriptExecution {
+     const fn = this.document.functions.find((item) => item.id === functionId);
+     if (!fn) throw new Error('機能がありません: ' + functionId);
+     if (fn.type === 'XF200') return this.record(functionId, parameters, depth);
++    if (fn.type === 'XF300') return this.header(functionId, parameters, depth);
+     if (fn.type === 'XF100') {
+       promptTarget(this.document, { functionId, put: [], get: [] }, true);
+       const multiple = fn.buttons.some((button) => button.action === 'RETURN_ROWS');
+diff --git a/packages/storage/src/application-rule-execution.ts b/packages/storage/src/application-rule-execution.ts
+index 5ea453844c7e91951b6837a319cf2fc2ca5b9239..0e83433ef445e72ea7831f33feb92d06e05efd96 100644
+--- a/packages/storage/src/application-rule-execution.ts
++++ b/packages/storage/src/application-rule-execution.ts
+@@ -317,6 +317,16 @@ export class RuleExecution {
+     }
+   }
+ 
++  replaceParameters(parameters: ScriptParameters) {
++    this.deadline = Date.now() + 750;
++    this.eval(`instance.parmMap.clear(); instance.parmMap.putAll(${JSON.stringify(parameters)});`).dispose();
++  }
++
++  replaceReturnMap(values: ScriptParameters) {
++    this.deadline = Date.now() + 750;
++    this.eval(`instance.returnMap.clear(); instance.returnMap.putAll(${JSON.stringify(values)});`).dispose();
++  }
++
+   returnMap(): ScriptParameters {
+     this.deadline = Date.now() + 750;
+     const result = this.eval('JSON.stringify(instance.returnMap)');
+diff --git a/packages/storage/src/application-runtime.ts b/packages/storage/src/application-runtime.ts
+index 261482fe53fd60ad6ed749c9ebb934029f85ecd7..16a1dddac83ec0d2776122a6de32e1f50ca72487 100644
+--- a/packages/storage/src/application-runtime.ts
++++ b/packages/storage/src/application-runtime.ts
+@@ -25,6 +25,9 @@ import {
+   recordButtons,
+   buttonDefinitions,
+   disabledButtonNumbers,
++  headerRestrictions,
++  headerButtons,
++  headerCallTarget,
+   type AppRecord,
+   type AppPage,
+   type ModelDocument,
+@@ -37,6 +40,8 @@ import {
+   type AppAggregate,
+   type ScriptParameters,
+   type RecordDialog,
++  type HeaderDialog,
++  type ExecuteQuery,
+ } from '@xtea/model';
+ import { physicalTable, quoteIdentifier as quote } from './application-store';
+ import { runtimeApplication } from './application-session';
+@@ -878,6 +883,122 @@ function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
+     fail('明細の表示項目を確認してください。');
+   return { ...active, headerTable: active.table, table, detail };
+ }
++
++/** One XF300 invocation: header, read-rule VM, tab restrictions and search positions survive children. */
++export class HeaderInvocation {
++  private ctx: ReturnType<typeof context>;
++  readonly rules: RuleExecution;
++  private header!: AppRecord;
++  private tabs: HeaderDialog['tabs'] = [];
++  private tab = '';
++  private buttons: HeaderDialog['buttons'] = [];
++  private disabled = new Set<string>();
++  private queries = new Map<string, ExecuteQuery>();
++  private key: RecordValues;
++
++  constructor(private db: DatabaseSync, functionId: string, parameters: ScriptParameters) {
++    this.ctx = context(db, functionId);
++    const { document, fn, table } = this.ctx;
++    if (fn.type !== 'XF300') fail('見出し・明細照会の機能を指定してください。');
++    if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
++    const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
++    this.key = Object.fromEntries(keys.map(key => {
++      const value = parameters[table.id + '.' + key] ?? parameters[key];
++      if (value == null || !['string', 'number', 'boolean'].includes(typeof value))
++        fail('見出しキーを呼出引数に指定してください: ' + key);
++      return [key, String(value)];
++    }));
++    this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key });
++  }
++
++  read() {
++    const { document, fn, table } = this.ctx;
++    this.header = loadHeader(this.db, this.rules, document, table, fn, this.key);
++    const controls = headerRestrictions(fn, this.rules.parameterMap());
++    this.tabs = controls.tabs;
++    this.disabled = controls.disabledButtons;
++    this.rules.replaceParameters(controls.parameters);
++  }
++
++  open() {
++    this.read();
++    this.tab = this.tabs.find(tab => tab.enabled)?.id ?? '';
++    this.setupButtons();
++  }
++
++  private setupButtons() {
++    this.buttons = headerButtons(this.ctx.document, this.ctx.fn, this.tab, this.disabled);
++  }
++
++  validateTab(id: string) {
++    if (!this.tabs.some(tab => tab.id === id && tab.enabled)) fail('この明細タブは選択できません。');
++  }
++
++  selectTab(id: string) {
++    this.validateTab(id);
++    this.tab = id;
++    this.setupButtons();
++  }
++
++  button(id: string) {
++    const button = this.buttons.find(button => button.id === id && button.enabled);
++    if (!button) fail('この見出し・明細画面では実行できない操作です。');
++    return button;
++  }
++
++  target(id: string) {
++    const button = this.button(id), { fn } = this.ctx;
++    const detail = fn.details.find(detail => detail.id === this.tab)!;
++    const parameters = this.rules.parameterMap();
++    if (button.action === 'HEADER') return headerCallTarget(fn.attributes.HeaderFunction ?? '', parameters, true);
++    if (button.action === 'ADD') return headerCallTarget((detail.attributes.DetailFunction ?? '').split(',')[0]!, parameters, false);
++    if (button.action.startsWith('CALL(')) return headerCallTarget(button.action.slice(5,-1), parameters, true);
++    fail('このボタンには呼出先がありません。');
++  }
++
++  query(query: RuntimeQuery): AppPage {
++    this.validateTab(this.tab);
++    const { document, fn, headerTable, table, detail } = detailContext(this.db, this.ctx.fn.id, this.tab);
++    const scoped = detailFunction(fn, detail);
++    const parameters = this.rules.parameterMap();
++    const filters = Object.fromEntries(detail.filters.filter(field => Object.hasOwn(parameters, field.source)).map(field => {
++      const value = parameters[field.source];
++      if (value !== null && !['string','number','boolean'].includes(typeof value)) fail('明細検索の引数が不正です: ' + field.source);
++      return [field.source, value == null ? null : String(value)];
++    }));
++    this.rules.evaluate(table, scoped, {}, 'BR', '', undefined, { ...this.header.values });
++    const page = listRecords(this.db, this.rules, document, table, scoped, { ...query, parameters: JSON.stringify(filters) }, detailCondition(headerTable, table, detail, this.header.values), this.header.values);
++    this.queries.set(this.tab, { ...query });
++    return page;
++  }
++
++  dialog(message = ''): HeaderDialog {
++    return { kind: 'header', functionId: this.ctx.fn.id, title: this.ctx.fn.name, message, options: [], fields: [], header: this.header, tabs: this.tabs, tab: this.tab, query: this.queries.get(this.tab) ?? {}, buttons: this.buttons };
++  }
++
++  afterChild(action: string, result: ScriptParameters) {
++    const code = String(result.RETURN_CODE ?? '00');
++    const returned = this.rules.returnMap();
++    let close = false;
++    if (action !== 'ADD' && code === '30') { returned.RETURN_CODE = '30'; close = true; }
++    else if ((action === 'HEADER' && code === '20') || (action.startsWith('CALL(') && ['10','20'].includes(code))) {
++      this.read();
++      Object.assign(returned, this.rules.returnMap());
++      returned.RETURN_CODE = code;
++    } else if (action === 'ADD' && code === '10') returned.RETURN_CODE = code;
++    const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
++    if (target === this.ctx.fn.id) delete returned.RETURN_TO;
++    else if (target) { close = true; if (target === 'MENU') returned.RETURN_TO = 'MENU'; }
++    this.rules.replaceReturnMap(returned);
++    return close;
++  }
++
++  result(exitButton = false) {
++    const returned = this.rules.returnMap();
++    if (exitButton) returned.RETURN_TO = '';
++    return { parameters: this.rules.parameterMap(), returnMap: returned };
++  }
++}
+ function detailCondition(
+   headerTable: ModelTable,
+   table: ModelTable,
+diff --git a/apps/web/src/ExecutionHeader.tsx b/apps/web/src/ExecutionHeader.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/ExecutionHeader.tsx
+@@ -0,0 +1,38 @@
++import { fieldChoiceLabel, sourceField, type ModelDocument, type HeaderDialog, type ExecuteQuery, type AppPage } from '@xtea/model';
++import { Modal, Notice } from './components';
++import { DetailTable } from './HeaderDetailRunner';
++
++export function ExecutionHeader({ id, document, dialog, busy, error, loadPage, onTab, onButton, onClose }: {
++  id: string; document: ModelDocument; dialog: HeaderDialog; busy: boolean; error: string;
++  loadPage: (query: ExecuteQuery) => Promise<AppPage>;
++  onTab: (tab: string) => void; onButton: (button: string) => void; onClose: () => void;
++}) {
++  const fn = document.functions.find(fn => fn.id === dialog.functionId)!;
++  const table = document.tables.find(table => table.id === fn.table)!;
++  const detail = fn.details.find(detail => detail.id === dialog.tab);
++  return <Modal title={dialog.title} onClose={onClose} busy={busy}>
++    <div className="execution-header" onKeyDown={event => {
++      if (event.ctrlKey && event.key.toLowerCase() === 't') {
++        event.preventDefault();
++        event.currentTarget.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus();
++      }
++    }}>
++      {error && <Notice>{error}</Notice>}
++      {dialog.message && <p role="status">{dialog.message}</p>}
++      <dl className="record-summary">{fn.fields.filter(field => field.visible).map(field => <div key={field.source}>
++        <dt>{field.caption || sourceField(document, table, field.source)?.field.name || field.source}</dt>
++        <dd>{fieldChoiceLabel(dialog.header.fieldChoices?.[field.source], dialog.header.values[field.source] ?? null) ?? '—'}</dd>
++      </div>)}</dl>
++      <fieldset className="execution-header-content" disabled={busy}>
++        <div className="detail-tabs" role="tablist" aria-label="明細">{dialog.tabs.map(tab => <button type="button" key={tab.id} role="tab" aria-selected={dialog.tab === tab.id} disabled={!tab.enabled} onClick={() => onTab(tab.id)}>{tab.name}</button>)}</div>
++        {detail && dialog.tabs.some(tab => tab.id === detail.id && tab.enabled) ? <div role="tabpanel" aria-label={detail.name || detail.table}>
++          <div className="definition-tools">{dialog.buttons.map(button => <button type="button" key={button.id} className="button secondary small" disabled={!button.enabled} title={button.reason} onClick={() => onButton(button.id)}>{button.caption}</button>)}</div>
++          <p className="muted">明細行からの呼出・行返信は、この呼出経路では未対応です。</p>
++          <DetailTable id={id} document={document} fn={fn} detail={detail} headerKey={dialog.header.key} loadPage={loadPage} initialQuery={dialog.query} />
++        </div> : <Notice>選択できる明細タブがありません。</Notice>}
++      </fieldset>
++      <div className="modal-actions"><button className="button secondary" disabled={busy} onClick={onClose}>閉じて戻る</button></div>
++      <p className="muted">閉じると、それまでに行った変更が確定します。</p>
++    </div>
++  </Modal>;
++}
+diff --git a/packages/model/src/header-controls.ts b/packages/model/src/header-controls.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/model/src/header-controls.ts
+@@ -0,0 +1,58 @@
++import { buttonDefinitions } from './button-definitions';
++import { disabledButtonNumbers } from './record-buttons';
++import type { ModelDocument, ModelFunction } from './application';
++import type { HeaderDialog, ScriptParameters } from './execution';
++
++/** XF300 consumes these arguments after each successful header read. Return maps are separate. */
++export function headerRestrictions(fn: ModelFunction, parameters: ScriptParameters) {
++  const disabled = disabledButtonNumbers(parameters.DISABLED_TAB_LIST);
++  const disabledTabs = new Set<number>();
++  for (const value of disabled) {
++    if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
++      throw new Error('DISABLED_TAB_LISTは0から始まるタブ番号を指定してください。');
++    const index = Number(value);
++    if (index < 0 || index >= fn.details.length)
++      throw new Error('DISABLED_TAB_LISTのタブ番号が範囲外です: ' + value);
++    disabledTabs.add(index);
++  }
++  const disabledButtons = disabledButtonNumbers(parameters.DISABLED_BUTTON_LIST);
++  const remaining = { ...parameters };
++  if (remaining.DISABLED_TAB_LIST != null) delete remaining.DISABLED_TAB_LIST;
++  if (remaining.DISABLED_BUTTON_LIST != null) delete remaining.DISABLED_BUTTON_LIST;
++  return {
++    tabs: fn.details.map((detail, index) => ({ id: detail.id, name: detail.name || detail.table, enabled: !disabledTabs.has(index) })),
++    disabledButtons,
++    parameters: remaining,
++  };
++}
++
++export function headerButtons(document: ModelDocument, fn: ModelFunction, tab: string, disabled: Set<string>): HeaderDialog['buttons'] {
++  const index = fn.details.findIndex(detail => detail.id === tab);
++  if (index < 0) return [];
++  const definitions = buttonDefinitions(document, fn, index);
++  if (document.sourceTree && disabled.size && definitions.some(b => !b.attributes && b.number === undefined && b.position === undefined))
++    throw new Error('元定義から明細ボタン番号を復元できません。Editorで番号を設定してください。');
++  const slots = new Map<number, HeaderDialog['buttons'][number]>();
++  for (const [i, button] of definitions.entries()) {
++    const supported = ['EXIT', 'HEADER', 'ADD'].includes(button.action) || /^CALL\([^()]+\)$/.test(button.action);
++    const blocked = disabled.has(button.number ?? '');
++    slots.set(button.position ?? i, {
++      id: String(i), caption: button.caption || button.action, action: button.action, number: button.number,
++      enabled: supported && !blocked,
++      ...(!supported ? { reason: 'この操作は共通実行で未対応です: ' + button.action } : blocked ? { reason: '呼出元がボタン番号 ' + button.number + ' を無効にしています。' } : {}),
++    });
++  }
++  return [...slots].sort(([a], [b]) => a - b).map(([, button]) => button);
++}
++
++/** Original StringTokenizer ignores empty fields and applies only name:value pairs. */
++export function headerCallTarget(value: string, parameters: ScriptParameters, removeMode: boolean) {
++  const [functionId = '', additional = ''] = value.split(',').filter(Boolean);
++  const values = { ...parameters };
++  if (removeMode) delete values.INSTANCE_MODE;
++  for (const token of additional.split(';').filter(Boolean)) {
++    const parts = token.split(':').filter(Boolean);
++    if (parts.length === 2) values[parts[0]!] = parts[1]!;
++  }
++  return { functionId, parameters: values };
++}

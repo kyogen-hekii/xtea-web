@@ -1,0 +1,380 @@
+{
+  "format": "xtea-handoff-snapshot",
+  "version": 1,
+  "recordedAt": "2026-09-20T16:01:13+09:00",
+  "purpose": "引継ぎ整理。実装ゴールは停止中。製品コードは変更していない。",
+  "repository": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web",
+  "codeBaseCommit": "a3518dfd517af3b5fdc8121e48a8958af98c5380",
+  "goal": {
+    "status": "paused",
+    "objective": "X-TEA Webを全機能再現の50%弱を狙う中間到達点M1まで継続実装する。リポジトリは C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web。docs/milestones/m1-midpoint.md のG00〜G08・36受入条件を実装して検証し、docs/milestones/progress.json に証拠とコミットを記録する。対象は原版差分/イベント確認、TableEvaluator・採番・共通取引、6画面型の呼出と入力/候補、XF110/XF310、Editorの編集/診断/Undo、渡辺式ER/ドメイン/キーとSQLite DDL、XF290単票PDF/Excel、定義・DB・資産のバックアップ復元、統合受入。React/TypeScript/Vite+/Hono/SQLite、日常のJava不要を維持し、アプリ名/ID/スクリプト指紋による本体の固定分岐は禁止。原本・ユーザーの業務データを保存し、比較はコピーと専用定義で行う。通常の実装・検証・修正・ローカルコミット・安全なローカル更新は区切りごとの続行確認なしで進める。まとまりごとにコミットし、原版比較・意味のある失敗系検証・関連台帳を更新する。全36条件とG08の統合受入、既存データ不変、ドキュメント更新が完了した場合のみこのゴールをcompleteにする。計画作成やゴール登録では完了にしない。45%前後は概算目標であり、条件の消化数を製品完成率へ換算せず、終了時に本体の残件から再評価する。M1後の未実装・Mac実機未検証等は全機能台帳に残し、範囲を縮めて達成扱いしない。",
+    "threadId": "01a0b435-61df-7f01-b59c-4fe0693bb5aa"
+  },
+  "wip": {
+    "scope": "XF300 common execution; uncommitted; not built or deployed",
+    "patch": "docs/handoff/xf300-work-in-progress.patch",
+    "patchSha256": "ff14aa50893818edaaf6bdc925991b1e2c3fc4e1d70abcd1c8c19a73c4498385",
+    "patchAppliesToBaseIndex": true,
+    "typecheck": "tsc --noEmit: exit 0 during handoff",
+    "unitTests": "not run against WIP",
+    "browserTests": "not run against WIP",
+    "build": "not run against WIP",
+    "lintFormat": "not checked against WIP",
+    "files": [
+      {
+        "path": "apps/web/src/HeaderDetailRunner.tsx",
+        "state": "modified",
+        "sha256": "228b1c22bc9e44bbf4d17acd9cfe71d270076bdde42070740f9548ab5c491e0f"
+      },
+      {
+        "path": "apps/web/src/ScriptLauncher.tsx",
+        "state": "modified",
+        "sha256": "7d7c9fda051a019f5cdfd119896adf17d882b1a7b2cb4da8b5a9e39ad721f426"
+      },
+      {
+        "path": "apps/web/src/studio.css",
+        "state": "modified",
+        "sha256": "63e49baa77afd25b65c3891f0a445129940885155177ded618b0721113adf477"
+      },
+      {
+        "path": "packages/model/src/execution.ts",
+        "state": "modified",
+        "sha256": "b841dcf33046593eedfe963972bd09ee58e4b2f58db882f03b39ec1614f42c76"
+      },
+      {
+        "path": "packages/model/src/index.ts",
+        "state": "modified",
+        "sha256": "02ee44e13836ea80f843e139ccfa034eb56cf654e3ee8becffc6517b15237c45"
+      },
+      {
+        "path": "packages/storage/src/application-execution.ts",
+        "state": "modified",
+        "sha256": "a32d127e7fe877c717023e254e1ec60b5c8b55b5534383f422fa29ce16254a10"
+      },
+      {
+        "path": "packages/storage/src/application-rule-execution.ts",
+        "state": "modified",
+        "sha256": "637b6e16ff8d8f68337b1ae1d2bca821c29c3c5c4977de5f3ce0cab901ca1f03"
+      },
+      {
+        "path": "packages/storage/src/application-runtime.ts",
+        "state": "modified",
+        "sha256": "7a8ceacdbba98349f4d9b4ab231b40df82ca8e89286bedb388e9421a19753116"
+      },
+      {
+        "path": "apps/web/src/ExecutionHeader.tsx",
+        "state": "untracked",
+        "sha256": "384cb81185017f21e978ec06fdad91ea318b3337a89e61030d22738e37ac26b7"
+      },
+      {
+        "path": "packages/model/src/header-controls.ts",
+        "state": "untracked",
+        "sha256": "4d4d62b203613333d8b527907560fb01aa11f07bd0ee7473c264f6d941ea53bf"
+      }
+    ]
+  },
+  "lastVerified": {
+    "implementationCommit": "b17535d",
+    "recoveryFixCommit": "5aa899c",
+    "documentationCommit": "cfff1f3",
+    "unitFiles": 30,
+    "unitTestsPassed": 214,
+    "edgeCasesPassed": 30,
+    "typecheckLintFormat": "pass",
+    "build": "pass with existing bundle size warning",
+    "source": "docs/milestones/progress.json.latestVerification",
+    "coversCurrentWip": false
+  },
+  "newReference": {
+    "commit": "a3518df",
+    "file": "docs/inventory/driver-header-reference.json",
+    "xf300ControlsCases": 45,
+    "xf300ActionsCases": 24,
+    "controlsEqual": true,
+    "actionsEqual": true,
+    "wholeProbeDifferences": [
+      "fieldControls.field.oldValue",
+      "fieldControls.field.valueList",
+      "fieldControls.cleared.clearListError",
+      "checkLists"
+    ],
+    "notYetAddedToM1Progress": true
+  },
+  "capabilities": {
+    "partial": 81,
+    "none": 61
+  },
+  "m1": {
+    "counts": {
+      "in_progress": 16,
+      "pending": 20
+    },
+    "groups": [
+      {
+        "id": "G00",
+        "title": "原版差分と比較用定義",
+        "criteria": [
+          {
+            "id": "G00.1",
+            "status": "in_progress"
+          },
+          {
+            "id": "G00.2",
+            "status": "in_progress"
+          },
+          {
+            "id": "G00.3",
+            "status": "in_progress"
+          },
+          {
+            "id": "G00.4",
+            "status": "in_progress"
+          }
+        ]
+      },
+      {
+        "id": "G01",
+        "title": "DB API・採番・ルール",
+        "criteria": [
+          {
+            "id": "G01.1",
+            "status": "in_progress"
+          },
+          {
+            "id": "G01.2",
+            "status": "in_progress"
+          },
+          {
+            "id": "G01.3",
+            "status": "in_progress"
+          },
+          {
+            "id": "G01.4",
+            "status": "in_progress"
+          }
+        ]
+      },
+      {
+        "id": "G02",
+        "title": "呼出・入力・一覧と単票",
+        "criteria": [
+          {
+            "id": "G02.1",
+            "status": "in_progress"
+          },
+          {
+            "id": "G02.2",
+            "status": "in_progress"
+          },
+          {
+            "id": "G02.3",
+            "status": "in_progress"
+          },
+          {
+            "id": "G02.4",
+            "status": "in_progress"
+          }
+        ]
+      },
+      {
+        "id": "G03",
+        "title": "一覧一括・見出し明細更新",
+        "criteria": [
+          {
+            "id": "G03.1",
+            "status": "pending"
+          },
+          {
+            "id": "G03.2",
+            "status": "pending"
+          },
+          {
+            "id": "G03.3",
+            "status": "pending"
+          },
+          {
+            "id": "G03.4",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": "G04",
+        "title": "Editorの編集と診断",
+        "criteria": [
+          {
+            "id": "G04.1",
+            "status": "in_progress"
+          },
+          {
+            "id": "G04.2",
+            "status": "in_progress"
+          },
+          {
+            "id": "G04.3",
+            "status": "pending"
+          },
+          {
+            "id": "G04.4",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": "G05",
+        "title": "渡辺式ERとモデル編集",
+        "criteria": [
+          {
+            "id": "G05.1",
+            "status": "pending"
+          },
+          {
+            "id": "G05.2",
+            "status": "pending"
+          },
+          {
+            "id": "G05.3",
+            "status": "pending"
+          },
+          {
+            "id": "G05.4",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": "G06",
+        "title": "単票PDF・Excel・資産",
+        "criteria": [
+          {
+            "id": "G06.1",
+            "status": "pending"
+          },
+          {
+            "id": "G06.2",
+            "status": "pending"
+          },
+          {
+            "id": "G06.3",
+            "status": "pending"
+          },
+          {
+            "id": "G06.4",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": "G07",
+        "title": "バックアップと復元",
+        "criteria": [
+          {
+            "id": "G07.1",
+            "status": "pending"
+          },
+          {
+            "id": "G07.2",
+            "status": "pending"
+          },
+          {
+            "id": "G07.3",
+            "status": "pending"
+          },
+          {
+            "id": "G07.4",
+            "status": "pending"
+          }
+        ]
+      },
+      {
+        "id": "G08",
+        "title": "統合受入と現在地の更新",
+        "criteria": [
+          {
+            "id": "G08.1",
+            "status": "pending"
+          },
+          {
+            "id": "G08.2",
+            "status": "in_progress"
+          },
+          {
+            "id": "G08.3",
+            "status": "in_progress"
+          },
+          {
+            "id": "G08.4",
+            "status": "pending"
+          }
+        ]
+      }
+    ]
+  },
+  "live": {
+    "url": "http://127.0.0.1:4317",
+    "health": "ok verified during handoff",
+    "lastDeployedCodeCommit": "b17535d",
+    "pidObserved": 30392,
+    "pidIsHistoricalDoNotReuseWithoutInspection": true,
+    "executable": "C:\\Users\\me\\AppData\\Local\\mise\\installs\\node\\24.19.0\\node.exe",
+    "entry": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web\\dist\\server\\index.mjs",
+    "dataDirectory": "C:\\Users\\me\\AppData\\Local\\XTeaWeb\\projects",
+    "files": [
+      {
+        "path": "dist/server/index.mjs",
+        "sha256": "61810cf4b51e051634fe64be3121c236ebac69b91bfbffe6aaab79ab68ec6c56"
+      },
+      {
+        "path": "dist/web/index.html",
+        "sha256": "b7304862baf3bc22b5fa07bc2396d16572f26368991b845e32d35699c0116ad0"
+      }
+    ],
+    "projectsIdleAtObservation": 14,
+    "idleCheckMethod": "BEGIN IMMEDIATE then ROLLBACK on each existing DB; no persistent changes"
+  },
+  "originalBusinessData": {
+    "tables": 58,
+    "rows": 744,
+    "sha256": "e7665e05ba7f08ab7657a36d829f8339bbd1672151e7dbebe20f4bea135c5269",
+    "draft": 2,
+    "active": 2,
+    "unchanged": true,
+    "project": "a76db0c8-905d-42b5-8775-b4d54d1b420c",
+    "recheckedDuringHandoff": true,
+    "hashMethod": "sorted physical table names and normalized row JSON; not SQLite file bytes"
+  },
+  "originalFrameAudit": {
+    "report": "docs/record-frame-verification.json",
+    "openedAndCancelled": 46,
+    "blocked": 1,
+    "dataChangingCases": 0,
+    "scope": "First source row EDIT, empty table ADD, then cancellation; no save or original GUI comparison"
+  },
+  "externalAssets": [
+    {
+      "path": ".scratch/legacy-baseline/MfgOrder160627/MfgOrder/MfgOrder.xeaf",
+      "purpose": "原本コピーの監査入力",
+      "managedByGit": false
+    },
+    {
+      "path": ".scratch/all-application-data.json",
+      "purpose": "移行データ監査入力",
+      "managedByGit": false
+    },
+    {
+      "path": ".scratch/inventory-sources/XeadDriver-6c077773b74c6d7dbcc253835cf8d347e4ffb1ef",
+      "purpose": "原版比較の固定ソース",
+      "managedByGit": false
+    },
+    {
+      "path": "%LOCALAPPDATA%/XTeaLab",
+      "purpose": "調査専用Java/JAR/原版環境",
+      "managedByGit": false
+    },
+    {
+      "path": "%LOCALAPPDATA%/XTeaWeb/projects",
+      "purpose": "業務データと専用動作例; do not execute original business functions",
+      "managedByGit": false
+    }
+  ]
+}
