@@ -86,6 +86,81 @@ public final class DriverProbe {
     public String getFunctionID() { return "PROBE_PARENT"; }
     public void returnTo(String id) { returnTarget=id; }
   }
+  static class RoutingSession extends PromptSession {
+    RoutingSession() { super(); }
+    public String getFunctionName(String id) { return id; }
+    public javax.swing.JScrollPane getMessageComponent() { return null; }
+    public void removeMessageComponent(javax.swing.JScrollPane component) { }
+    public void writeLogOfFunctionClosed(int sequence,String status,String operations,String errors) { events.add("close:"+status); }
+  }
+  static class RoutingConsole extends XF000 {
+    RoutingConsole() { super(null,0); }
+    public boolean isVisible() { return false; }
+  }
+  static class ClosingList extends XF100 {
+    ClosingList() { super(null,0); }
+    public void setCursor(java.awt.Cursor cursor) { }
+    public void setVisible(boolean visible) { }
+    void setMessagesOnPanel() { }
+  }
+  static RoutingSession routingSession(Session session,Unsafe unsafe) throws Exception {
+    RoutingSession result=(RoutingSession)unsafe.allocateInstance(RoutingSession.class);
+    for(Field f:Session.class.getDeclaredFields()) if(!Modifier.isStatic(f.getModifiers())) { f.setAccessible(true);f.set(result,f.get(session)); }
+    result.events=new ArrayList<String>();return result;
+  }
+  static void routingFields(Object dialog,Session session,String id,java.util.HashMap<String,Object> returned) throws Exception {
+    org.w3c.dom.Element definition=DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Function");
+    definition.setAttribute("ID",id);
+    set(dialog,"functionElement_",definition);set(dialog,"session_",session);set(dialog,"returnMap_",returned);
+    set(dialog,"parmMap_",new java.util.HashMap<String,Object>());set(dialog,"exceptionLog",new java.io.ByteArrayOutputStream());
+    set(dialog,"exceptionHeader","");set(dialog,"processLog",new StringBuffer());
+  }
+  static List<Object> returnRouting(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String type:Arrays.asList("XF000","XF200")) for(String target:Arrays.asList("","MIDDLE","ROOT","MENU","UNKNOWN")) {
+      manual.rollback();try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_PENDING"); }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();
+      child.answer.put("RETURN_CODE","10");child.answer.put("RETURN_TO",target);child.answer.put("VALUE","selected");
+      XFScriptable middle=type.equals("XF000")?(XFScriptable)unsafe.allocateInstance(RoutingConsole.class):(XFScriptable)unsafe.allocateInstance(PromptDialog.class);
+      routingFields(middle,child,"MIDDLE",new java.util.HashMap<String,Object>());
+      javax.script.ScriptEngine engine=new ScriptEngineManager().getEngineByName("nashorn");engine.put("instance",middle);
+      engine.eval("instance.callFunction('LEAF');instance.getReturnMap().put('AFTER_MIDDLE','ran');");
+      Map<String,Object> middleMap=new LinkedHashMap<String,Object>(middle.getReturnMap());
+      List<String> middleTrace=new ArrayList<String>(child.events);child.events.clear();child.answer=middle.getReturnMap();
+      RoutingConsole root=(RoutingConsole)unsafe.allocateInstance(RoutingConsole.class);
+      routingFields(root,child,"ROOT",new java.util.HashMap<String,Object>());engine.put("instance",root);
+      engine.eval("instance.callFunction('MIDDLE');instance.getReturnMap().put('AFTER_ROOT','ran');");
+      Map<String,Object> result=map("type",type,"target",target,"middle",middleMap,"middleTrace",middleTrace,
+        "root",new LinkedHashMap<String,Object>(root.getReturnMap()),"rootTrace",new ArrayList<String>(child.events));
+      manual.rollback();result.put("afterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));output.add(result);
+    }
+    return output;
+  }
+  static List<Object> nullReturns(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String parmType:Arrays.asList("KEYS","COLUMNS")) for(String code:Arrays.asList("00","10","99")) {
+      manual.rollback();try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_PENDING"); }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      RoutingSession owner=routingSession(session,unsafe);
+      ClosingList dialog=(ClosingList)unsafe.allocateInstance(ClosingList.class);
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE",code);returned.put("RETURN_TO","MENU");returned.put("CONTEXT","keep");
+      routingFields(dialog,owner,"SELECT",returned);set(dialog,"messageList",new ArrayList<String>());
+      ((org.w3c.dom.Element)get(dialog,"functionElement_")).setAttribute("ParmType",parmType);
+      XF100_PrimaryTable table=(XF100_PrimaryTable)unsafe.allocateInstance(XF100_PrimaryTable.class);
+      set(table,"tableID","ROWS");set(table,"keyFieldIDList",new ArrayList<String>(Arrays.asList("ID")));set(dialog,"primaryTable_",table);
+      ArrayList<XF100_Column> columns=new ArrayList<XF100_Column>();
+      String[] names={"ID","LABEL","AMOUNT","DATE","TIME"},types={"INTEGER","VARCHAR","DECIMAL","DATE","TIME"};
+      for(int i=0;i<names.length;i++) {
+        XF100_Column column=(XF100_Column)unsafe.allocateInstance(XF100_Column.class);
+        set(column,"tableID","ROWS");set(column,"tableAlias","ROWS");set(column,"fieldID",names[i]);set(column,"dataType",types[i]);columns.add(column);
+      }
+      set(dialog,"columnList",columns);dialog.doButtonAction("NULL");
+      Map<String,Object> result=map("parmType",parmType,"initialCode",code,"returnMap",returned,"trace",owner.events);
+      manual.rollback();result.put("afterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));output.add(result);
+    }
+    return output;
+  }
   /** Original request/OK/cancel logic, with only native window operations replaced. */
   static class CheckListWindow extends XFCheckListDialog {
     String action; List<String> selected; List<Object> presented;
@@ -577,6 +652,8 @@ public final class DriverProbe {
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
       output.put("xf200RuleCalls",recordRuleCalls(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf100ColumnValues",columnValues((Unsafe)unsafeField.get(null)));
+      output.put("returnRouting",returnRouting(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf100NullReturns",nullReturns(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf100MultiRows",multiRows((Unsafe)unsafeField.get(null)));
       output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
