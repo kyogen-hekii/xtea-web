@@ -8,7 +8,7 @@
     "path": "C:\\Users\\me\\.pi\\agent\\sessions\\--C--Users-me-Documents-obsidian-jobsidilife-09_Captures-hirokaji-workspace-xtea-web--\\2026-09-20T12-12-20-120Z_01a0bebb-4918-748c-afca-688bd173565d.jsonl",
     "note": "レビューは pi -p --no-session で実行されるためレビュー側セッションファイルは存在しない。出力はこの実装セッションのJSONLにtoolResultとして記録される。1回目は report.md へのリダイレクト後の`read`結果、2回目以降はbash toolResultである。ファイルは追記型のため行番号は安定する。"
   },
-  "extractionRule": "toolResult本文に含まれる文字列のうち「## 1. 結論」を含む最長のものを取得し、その「## 1. 結論」以降のみを機械抽出した。直前のbash出力(パッチ件数表示・vp check警告など)は含まない。抽出後の手編集はしていない。保存はUTF-8・LF改行・末尾改行なし。検証は同一手順の再抽出と保存ファイルのバイト一致比較(verification.allMatch)。",
+  "extractionRule": "toolResult本文に含まれる文字列のうち「## 1. 結論」を含む最長のものを取得し、その「## 1. 結論」以降のみを機械抽出した。直前のbash出力(パッチ件数表示・vp check警告など)は含まない。抽出後の手編集はしていない。保存はUTF-8・LF改行・末尾LFあり(原文がLFで終わるためそのまま保存)。検証は同一手順の再抽出と保存ファイルのバイト一致比較(verification.allMatch)。",
   "falsePositives": [
     "JSONL 1024行目(17:07:37)は report-6 の先頭を表示する head コマンドの出力であり、レビュー報告ではない(抽出対象から除外)。"
   ],
