@@ -1588,7 +1588,9 @@
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
         "apps/web/src/RecordForm.tsx",
-        "docs/record-continuation-runtime.md"
+        "docs/record-continuation-runtime.md",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1599,9 +1601,11 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-record-continuation.test.ts",
-          "tests/e2e/record-continuation.spec.ts"
+          "tests/e2e/record-continuation.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -1996,7 +2000,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "通常単票の入口/候補選択を保持する実行へ統合。単票ルールの非同期callFunction/対話・候補画面からの多段呼出・他型の共通スタックと全イベントは残る。",
+      "remaining": "保持する単票ルールからXF000/100/200・入力/選択肢へ接続。他型/同期経路、多段候補、汎用RETURN_TOと全イベントは残る。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -2009,7 +2013,9 @@
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2019,9 +2025,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2041,7 +2049,9 @@
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2050,9 +2060,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2149,7 +2161,9 @@
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
         "apps/web/src/RecordForm.tsx",
-        "docs/record-continuation-runtime.md"
+        "docs/record-continuation-runtime.md",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2161,9 +2175,11 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-record-continuation.test.ts",
-          "tests/e2e/record-continuation.spec.ts"
+          "tests/e2e/record-continuation.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2174,7 +2190,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "通常単票とプロンプト待ちまで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "通常単票・候補選択・ルールからの子呼出/対話をまたいで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2187,7 +2203,9 @@
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
         "apps/web/src/RecordForm.tsx",
-        "docs/record-continuation-runtime.md"
+        "docs/record-continuation-runtime.md",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2199,9 +2217,11 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-record-continuation.test.ts",
-          "tests/e2e/record-continuation.spec.ts"
+          "tests/e2e/record-continuation.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2212,7 +2232,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "通常単票とプロンプト待ちまで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "通常単票・候補選択・ルールからの子呼出/対話をまたいで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2227,7 +2247,9 @@
         "packages/storage/src/application-runtime.ts",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2239,9 +2261,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2252,7 +2276,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
-      "remaining": "通常単票とプロンプト待ちまで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "通常単票・候補選択・ルールからの子呼出/対話をまたいで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
@@ -2264,7 +2288,9 @@
         "packages/storage/src/application-runtime.ts",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2274,9 +2300,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2382,7 +2410,9 @@
         "packages/storage/src/application-runtime.ts",
         "docs/record-prompt-runtime.md",
         "apps/web/src/RecordForm.tsx",
-        "docs/record-continuation-runtime.md"
+        "docs/record-continuation-runtime.md",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2396,9 +2426,11 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-record-continuation.test.ts",
-          "tests/e2e/record-continuation.spec.ts"
+          "tests/e2e/record-continuation.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2689,7 +2721,9 @@
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
         "apps/web/src/ScriptLauncher.tsx",
-        "docs/record-continuation-runtime.md"
+        "docs/record-continuation-runtime.md",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2697,9 +2731,11 @@
           "packages/storage/src/application-execution.test.ts",
           "tests/e2e/execution.spec.ts",
           "packages/storage/src/application-record-continuation.test.ts",
-          "tests/e2e/record-continuation.spec.ts"
+          "tests/e2e/record-continuation.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2718,15 +2754,19 @@
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
-        "apps/web/src/ScriptLauncher.tsx"
+        "apps/web/src/ScriptLauncher.tsx",
+        "docs/record-rule-call-runtime.md",
+        "packages/storage/src/application-rule-steps.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-execution.test.ts",
-          "tests/e2e/execution.spec.ts"
+          "tests/e2e/execution.spec.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/record-rule-call.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
       },
       "compatibility": "unverified"
     },
