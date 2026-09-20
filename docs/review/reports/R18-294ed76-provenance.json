@@ -1,14 +1,22 @@
 {
   "format": "xtea-review-provenance",
-  "version": 1,
+  "version": 2,
   "date": "2026-09-21",
   "issue": "R18",
   "coordinator": "実装担当(piセッション)",
   "sessionLog": {
     "path": "C:\\Users\\me\\.pi\\agent\\sessions\\--C--Users-me-Documents-obsidian-jobsidilife-09_Captures-hirokaji-workspace-xtea-web--\\2026-09-20T12-12-20-120Z_01a0bebb-4918-748c-afca-688bd173565d.jsonl",
-    "sha256AtExtraction": "3a7ae9fbb5e21e044cd23b41fe0b5b76acab7cd4ab97164bdd64242008f939b4",
-    "note": "レビューは pi -p --no-session で実行されるためレビュー側セッションファイルは存在しない。出力はこの実装セッションのJSONLにbash toolResultとして記録されている。"
+    "note": "レビューは pi -p --no-session で実行されるためレビュー側セッションファイルは存在しない。出力はこの実装セッションのJSONLにbash toolResultとして記録される。ファイルは追記型のため行番号は安定する。"
   },
+  "extractionRule": "toolResultの本文から「## 1. 結論」以降を機械抽出した(直前のbash出力: パッチ件数表示・vp check警告などは除外)。抽出後に手編集はしていない。",
+  "falsePositives": [
+    "JSONL 1024行目(17:07:37)は report-6 の先頭を表示する head コマンドの出力であり、レビュー報告ではない(抽出対象から除外)。"
+  ],
+  "annotations": [
+    "report-4の自己表記は「再レビュー3回目」だが、実行順は4回目(依頼時のプロンプト件数と抽出元行で確認)。レポート本文の自己ラベルと実行順のずれは調整担当のプロンプト番号に起因する。",
+    "report-5の自己表記「4回目・再確認」、report-6「再レビュー5回目」も同様に実行順とは1ずつずれる(プロンプトで誤った回数を用いたため)。",
+    "report-2の「確認した範囲」表は原文のまま保持する。"
+  ],
   "rounds": [
     {
       "round": "1",
@@ -30,52 +38,61 @@
     },
     {
       "round": "3",
-      "jsonlLine": 840,
-      "timestamp": "2026-09-20T15:41:10.537Z",
-      "chars": 2428,
-      "sha256": "0205f4b1f04370a73b622e679e6cc2d602b9f733655976c1c60e5e11288049e6",
-      "label": "再レビュー3回目(RV-03/08解消確認・RV-09新規)",
+      "jsonlLine": 824,
+      "timestamp": "2026-09-20T15:26:44.751Z",
+      "chars": 2219,
+      "sha256": "0a134d5219c9a575d0e99e47a4b0a7ba2ee419d33df30f2718c07de822af12c5",
+      "label": "再レビュー3回目(RV-03/08解消確認・RETURN_ROWS文字列化を新規指摘)",
       "file": "docs/review/reports/R18-294ed76-report-3.md"
     },
     {
       "round": "4",
-      "jsonlLine": 848,
-      "timestamp": "2026-09-20T15:49:49.100Z",
-      "chars": 1883,
-      "sha256": "bee17357a374ab0509a0196fd9392b6ae72ea77471f18f3b904616f1d372f84d",
+      "jsonlLine": 840,
+      "timestamp": "2026-09-20T15:41:10.537Z",
+      "chars": 2428,
+      "sha256": "0205f4b1f04370a73b622e679e6cc2d602b9f733655976c1c60e5e11288049e6",
       "label": "再レビュー4回目(RV-09境界未解消・RV-10新規)",
       "file": "docs/review/reports/R18-294ed76-report-4.md"
     },
     {
       "round": "5",
-      "jsonlLine": 866,
-      "timestamp": "2026-09-20T15:57:21.745Z",
-      "chars": 2479,
-      "sha256": "64745846d20ba8b8f14292398671f6b16983d68fde8852848059a4d9bfdf8f22",
-      "label": "再レビュー5回目(RV-11新規・report-4誤りの指摘)",
+      "jsonlLine": 848,
+      "timestamp": "2026-09-20T15:49:49.100Z",
+      "chars": 1883,
+      "sha256": "bee17357a374ab0509a0196fd9392b6ae72ea77471f18f3b904616f1d372f84d",
+      "label": "再レビュー5回目(RV-09/RV-10解消確認・RV-11新規)",
       "file": "docs/review/reports/R18-294ed76-report-5.md"
     },
     {
       "round": "6",
+      "jsonlLine": 866,
+      "timestamp": "2026-09-20T15:57:21.745Z",
+      "chars": 2479,
+      "sha256": "64745846d20ba8b8f14292398671f6b16983d68fde8852848059a4d9bfdf8f22",
+      "label": "再レビュー6回目(RV-08解消・RV-11未解消・部分受入の位置付け要求)",
+      "file": "docs/review/reports/R18-294ed76-report-6.md"
+    },
+    {
+      "round": "7",
       "jsonlLine": 988,
       "timestamp": "2026-09-20T17:01:04.277Z",
       "chars": 2116,
       "sha256": "e69097da6f7a7c455cac616b75fe7d8bef3abe8549a2d48e6593d04cbf614c26",
-      "label": "再レビュー6回目(RV-01〜10解消維持・RV-11未解消・RV-12来歴指摘)",
-      "file": "docs/review/reports/R18-294ed76-report-6.md"
+      "label": "再レビュー7回目・閉じ確認(RV-11部分受入を確認・来歴が閉じられずRV-12)",
+      "file": "docs/review/reports/R18-294ed76-report-7.md"
     },
     {
-      "round": "7(閉じ確認)",
-      "jsonlLine": 1017,
-      "timestamp": "2026-09-20T17:06:16.290Z",
-      "label": "閉じ確認(RV-11部分受入を確認・RV-12来歴確認不足として継続)",
-      "file": "docs/review/reports/R18-294ed76-report-7.md"
+      "round": "8",
+      "jsonlLine": 1034,
+      "timestamp": "2026-09-20T17:11:06.646Z",
+      "chars": 1761,
+      "sha256": "71e2c25af24d886f3e6a1342a0370c6dc6010e9d4c0adda8fc8976692a011440",
+      "label": "再レビュー8回目・RV-12閉じ確認(未解消: 来歴対応の不足を具体的に指摘)",
+      "file": "docs/review/reports/R18-294ed76-report-8.md"
     }
   ],
-  "extractionRule": "各JSONL行のテキストから「## 1. 結論」以降を抜き出した。直前のbash出力(パッチ件数・vp check警告など)は含まない。",
-  "annotations": [
-    "report-4の判定表(RV-09/RV-10を解消扱い)と本文(未解消/新規)の不一致は原文由来であり、原文を保持して注記する。",
-    "report-5とreport-6は近い内容である(5回目で指摘した来歴問題の修正後に6回目を実行したため)。同一ハッシュではない。",
-    "report-1〜4の抽出元行はbash echo接頭辞を含むため、本文は「## 1. 結論」から始める。"
-  ]
+  "verification": {
+    "method": "各報告は、JSONLの該当toolResultに含まれる「## 1. 結論」以降の最長テキストを機械抽出して保存した。検証は同一手順の再抽出と保存ファイルのバイト一致比較。",
+    "allMatch": true
+  }
 }
