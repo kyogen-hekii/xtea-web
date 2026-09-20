@@ -23,3 +23,9 @@
 - Commit in reviewable increments and proceed through authorized work without asking to continue after each commit. Report platform progress separately from sample compatibility.
 
 These rules reflect the user's corrections on 2026-09-19. Detailed redesign: docs/adr/0003-platform-and-application-definitions.md.
+
+## Review handoffs
+
+- Use [docs/review/README.md](docs/review/README.md) and its request templates when handing work to a separate reviewer. The reusable reviewer role is defined in `.codex/agents/xtea_reviewer.toml` and `docs/review/reviewer.md`.
+- Keep implementation self-checks and independent agent review distinct. Do not claim independent review without a separate reviewer's report for the target revision.
+- Reviewers return evidence and findings without editing implementation or delegating recursively. The coordinating agent owns fixes, verification records, and final disposition.
