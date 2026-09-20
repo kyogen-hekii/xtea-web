@@ -29,13 +29,6 @@ export function ExecutionRecord({
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
   const table = document.tables.find((table) => table.id === fn.table)!;
   const draft = values as RecordValues;
-  const captions = {
-    edit: '編集する',
-    copy: '複写する',
-    delete: '削除',
-    check: '入力を確認',
-    save: '保存する',
-  };
   return (
     <Modal title={title ?? dialog.title} onClose={onClose} busy={busy}>
       {dialog.message &&
@@ -48,6 +41,16 @@ export function ExecutionRecord({
         ))}
       {error && <Notice>{error}</Notice>}
       <form
+        onKeyDown={(event) => {
+          if (
+            event.key === 'Enter' &&
+            event.target instanceof HTMLInputElement &&
+            !event.nativeEvent.isComposing
+          ) {
+            event.preventDefault();
+            if (!busy && dialog.actions.includes('check')) onAction('check');
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           if (dialog.actions.includes('save')) onAction('save');
@@ -154,31 +157,37 @@ export function ExecutionRecord({
             })}
         </fieldset>
         <div className="modal-actions">
-          <button className="button secondary" type="button" disabled={busy} onClick={onClose}>
-            {dialog.mode === 'DISPLAY' ? '閉じる' : 'キャンセル'}
-          </button>
-          {dialog.actions.map((action) => (
+          {dialog.buttons.map((button) => (
             <button
-              key={action}
-              type={action === 'save' ? 'submit' : 'button'}
-              disabled={busy}
+              key={button.id}
+              type={button.action === 'save' ? 'submit' : 'button'}
+              disabled={busy || !button.enabled}
+              title={button.reason || (button.number ? 'ボタン番号 ' + button.number : undefined)}
               className={
-                action === 'save'
+                button.action === 'save'
                   ? 'button primary'
-                  : action === 'delete'
+                  : button.action === 'delete'
                     ? 'text-button danger'
                     : 'button secondary'
               }
               onClick={
-                action === 'save'
+                button.action === 'save'
                   ? undefined
                   : () => {
-                      if (action !== 'delete' || window.confirm('このレコードを削除しますか？'))
-                        onAction(action);
+                      if (button.action === 'close') onClose();
+                      else if (
+                        button.action &&
+                        (button.action !== 'delete' ||
+                          window.confirm('このレコードを削除しますか？'))
+                      )
+                        onAction(button.action);
                     }
               }
             >
-              {captions[action]}
+              {button.id === 'standard-close' && dialog.mode !== 'DISPLAY'
+                ? 'キャンセル'
+                : button.caption}
+              {!button.action ? '（未対応）' : ''}
             </button>
           ))}
         </div>

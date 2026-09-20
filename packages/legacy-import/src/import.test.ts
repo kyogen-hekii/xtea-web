@@ -1,3 +1,4 @@
+import { buttonDefinitions } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
 import { importLegacyFiles, applicationFromLegacy } from './index';
@@ -19,7 +20,7 @@ test('projects XF300 tabs and XF310 columns with separate header/detail key scop
       file(`<?xml version="1.0"?><System Name="Keys">
     <Table ID="P" Name="Parent"><Field ID="CODE" Name="Code" Type="CHAR" Size="8"/><Key Type="PK" Fields="CODE"/></Table>
     <Table ID="C" Name="Child"><Field ID="REF" Name="Owner" Type="CHAR" Size="8"/><Field ID="N" Name="Line" Type="INTEGER" Size="6"/><Key Type="PK" Fields="REF;N"/></Table>
-    <Function ID="INQ" Name="Tabs" Type="XF300" HeaderTable="P"><Field DataSource="P.CODE"/><Detail Order="1" Caption="Second" Table="C" HeaderKeyFields="CODE" KeyFields="REF;N"><Column DataSource="C.N"/></Detail><Detail Order="0" Caption="First" Table="C"><Button Caption="Edit" Action="HEADER"/><Column DataSource="C.REF"/><Unknown Preserve="yes"/></Detail></Function>
+    <Function ID="INQ" Name="Tabs" Type="XF300" HeaderTable="P"><Field DataSource="P.CODE"/><Detail Order="1" Caption="Second" Table="C" HeaderKeyFields="CODE" KeyFields="REF;N"><Column DataSource="C.N"/></Detail><Detail Order="0" Caption="First" Table="C"><Button Caption="Edit" Action="HEADER" Number="12" Position="3" Custom="preserved"/><Column DataSource="C.REF"/><Unknown Preserve="yes"/></Detail></Function>
     <Function ID="EDIT" Name="Update" Type="XF310" HeaderTable="P" HeaderKeyFields="CODE" DetailTable="C" DetailKeyFields="REF;N"><Field DataSource="P.CODE"/><Column DataSource="C.N"/></Function>
   </System>`),
     ],
@@ -30,6 +31,16 @@ test('projects XF300 tabs and XF310 columns with separate header/detail key scop
   );
   const [inquiry, edit] = definition.documents[0]!.functions;
   expect(inquiry!.details.map((detail) => detail.name)).toEqual(['First', 'Second']);
+  expect(inquiry!.details[0]!.buttons[0]).toMatchObject({
+    caption: 'Edit',
+    action: 'HEADER',
+    number: '12',
+    position: 3,
+    attributes: { Custom: 'preserved', Number: '12', Position: '3' },
+  });
+  expect(
+    JSON.parse(JSON.stringify(definition)).documents[0].functions[0].details[0].buttons,
+  ).toEqual(inquiry!.details[0]!.buttons);
   expect(inquiry!.details[1]).toMatchObject({
     table: 'C',
     headerFields: ['CODE'],
@@ -178,4 +189,34 @@ test('decodes UTF-16 while preserving its original bytes', () => {
   });
   expect(bundle.documents[0]?.systemName).toBe('日本語');
   expect(sources[0]?.bytes.equals(bytes)).toBe(true);
+});
+
+test('older projections recover unchanged button numbers from preserved XML without changing the stored definition', () => {
+  const { bundle, sources } = importLegacyFiles({
+    name: 'Old buttons',
+    files: [
+      file(
+        `<System><Table ID="P"><Field ID="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Type="XF200" PrimaryTable="P"><Button Caption="Edit" Action="EDIT" Number="2" Position="4" Custom="keep"/></Function></System>`,
+      ),
+    ],
+  });
+  const definition = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  const document = definition.documents[0]!,
+    fn = document.functions[0]!;
+  fn.buttons = fn.buttons.map(({ caption, action }) => ({ caption, action }));
+  const before = JSON.stringify(definition);
+  expect(buttonDefinitions(document, fn)[0]).toMatchObject({
+    number: '2',
+    position: 4,
+    attributes: { Custom: 'keep' },
+  });
+  expect(JSON.stringify(definition)).toBe(before);
+  fn.buttons[0]!.caption = 'Edited';
+  expect(buttonDefinitions(document, fn)[0]!.number).toBeUndefined();
+  fn.buttons[0]!.caption = 'Edit';
+  fn.buttons[0]!.attributes = {};
+  expect(buttonDefinitions(document, fn)[0]!.number).toBeUndefined();
 });

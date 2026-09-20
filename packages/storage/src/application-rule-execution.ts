@@ -307,6 +307,16 @@ export class RuleExecution {
     ).dispose();
   }
 
+  parameterMap(): ScriptParameters {
+    this.deadline = Date.now() + 750;
+    const result = this.eval('JSON.stringify(instance.parmMap)');
+    try {
+      return JSON.parse(this.vm!.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
   returnMap(): ScriptParameters {
     this.deadline = Date.now() + 750;
     const result = this.eval('JSON.stringify(instance.returnMap)');

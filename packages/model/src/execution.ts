@@ -64,6 +64,15 @@ export type CheckListDialog = {
   fields: ScriptDialogField[];
   rows: { key: string; label: string; selected: boolean }[];
 };
+export type RecordAction = 'edit' | 'copy' | 'delete' | 'check' | 'save';
+export type RecordButton = {
+  id: string;
+  caption: string;
+  action?: RecordAction | 'close';
+  number?: string;
+  enabled: boolean;
+  reason?: string;
+};
 export type RecordDialog = {
   kind: 'record';
   functionId: string;
@@ -76,7 +85,8 @@ export type RecordDialog = {
   values: RecordValues;
   controls: Record<string, RecordControl>;
   choices: FieldChoiceMap;
-  actions: ('edit' | 'copy' | 'delete' | 'check' | 'save')[];
+  actions: RecordAction[];
+  buttons: RecordButton[];
 };
 export type ScriptDialog =
   | CheckListDialog

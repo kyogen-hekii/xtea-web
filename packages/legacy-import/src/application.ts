@@ -40,6 +40,11 @@ function buttons(node: XmlNode | undefined) {
   return ordered(child(node, 'Button')).map((button) => ({
     caption: button.attributes.Caption ?? '',
     action: button.attributes.Action ?? '',
+    ...(button.attributes.Number === undefined ? {} : { number: button.attributes.Number }),
+    ...(button.attributes.Position === undefined
+      ? {}
+      : { position: button.attributes.Position.trim() ? Number(button.attributes.Position) : NaN }),
+    attributes: { ...button.attributes },
   }));
 }
 export function applicationFromLegacy(

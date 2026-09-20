@@ -72,6 +72,16 @@ export const screenFieldSchema = z
     visible: z.boolean(),
   })
   .strict();
+export const modelButtonSchema = z
+  .object({
+    caption: z.string().max(240),
+    action: z.string().max(2000),
+    number: z.string().max(80).optional(),
+    position: z.number().int().min(0).max(6).optional(),
+    attributes: attributes.optional(),
+  })
+  .strict();
+export type ModelButton = z.infer<typeof modelButtonSchema>;
 export const modelFunctionSchema = z
   .object({
     id,
@@ -91,9 +101,7 @@ export const modelFunctionSchema = z
             keyFields: z.array(id),
             columns: z.array(screenFieldSchema),
             filters: z.array(screenFieldSchema),
-            buttons: z.array(
-              z.object({ caption: z.string().max(240), action: z.string().max(2000) }).strict(),
-            ),
+            buttons: z.array(modelButtonSchema),
             scripts: z.array(modelScriptSchema),
             attributes,
           })
@@ -105,9 +113,7 @@ export const modelFunctionSchema = z
     columns: z.array(screenFieldSchema),
     fields: z.array(screenFieldSchema),
     filters: z.array(screenFieldSchema),
-    buttons: z.array(
-      z.object({ caption: z.string().max(240), action: z.string().max(2000) }).strict(),
-    ),
+    buttons: z.array(modelButtonSchema),
     scripts: z.array(modelScriptSchema),
     attributes,
   })

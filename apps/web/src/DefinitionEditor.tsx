@@ -1,6 +1,8 @@
+import { ButtonEditor } from './ButtonEditor';
 import { useState } from 'react';
 import {
   newFunction,
+  buttonDefinitions,
   newDetail,
   primaryKey,
   functionFixedWhere,
@@ -318,47 +320,11 @@ export function DefinitionEditor({
                 </select>
               </label>
             )}
-            <h3>操作と呼び出し</h3>
-            {fn.buttons.map((button, index) => (
-              <div className="two-inputs" key={index}>
-                <label>
-                  ボタン名
-                  <input
-                    value={button.caption}
-                    onChange={(event) =>
-                      replace({
-                        ...fn,
-                        buttons: fn.buttons.map((item, i) =>
-                          i === index ? { ...button, caption: event.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  動作
-                  <input
-                    value={button.action}
-                    onChange={(event) =>
-                      replace({
-                        ...fn,
-                        buttons: fn.buttons.map((item, i) =>
-                          i === index ? { ...button, action: event.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-              </div>
-            ))}
-            <button
-              className="button secondary small"
-              onClick={() =>
-                replace({ ...fn, buttons: [...fn.buttons, { caption: '開く', action: 'CALL()' }] })
-              }
-            >
-              ボタンを追加
-            </button>
+            <ButtonEditor
+              title="操作と呼び出し"
+              buttons={buttonDefinitions(document, fn)}
+              onChange={(buttons) => replace({ ...fn, buttons })}
+            />
             <h3>メニューへの登録</h3>
             {document.menus.map((menu) => (
               <label key={menu.id} className="check-label">
@@ -617,6 +583,11 @@ function DetailEditor({
               fields={detail.filters}
               onChange={(filters) => change({ ...detail, filters })}
               search
+            />
+            <ButtonEditor
+              title="明細の操作と呼び出し"
+              buttons={buttonDefinitions(document, fn, index)}
+              onChange={(buttons) => change({ ...detail, buttons })}
             />
             <ScriptEditor
               scripts={detail.scripts}

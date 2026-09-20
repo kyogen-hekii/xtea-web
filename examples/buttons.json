@@ -1,0 +1,204 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "ButtonDemo",
+      "kind": "runtime",
+      "name": "ボタン番号と操作制限の動作例",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "ButtonDemo_Rows",
+          "name": "記録",
+          "code": "ButtonDemo_Rows",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "COUNT",
+              "name": "数量",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NOTE",
+              "name": "説明",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "ButtonDemo_Start",
+          "name": "ボタン指定を試す",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "ButtonDemo_StartScript",
+              "name": "ButtonDemo_StartScript",
+              "event": "execute",
+              "phase": "",
+              "text": "\n    var find=instance.createTableOperator('Select','ButtonDemo_Rows');find.addKeyValue('ID',1);\n    if(!find.next()) { var row=instance.createTableOperator('Insert','ButtonDemo_Rows'); row.setValueOf('ID',1);row.setValueOf('COUNT',2);row.setValueOf('NOTE','ボタン指定の動作例');row.execute();instance.commit(); }\n    instance.parmMap.put('ID',1);\n    if(!instance.parmMap.containsKey('DISABLED_BUTTON_LIST')) instance.parmMap.put('DISABLED_BUTTON_LIST','2,8');\n    instance.callFunction('ButtonDemo_Edit');\n  ",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "ButtonDemo_List",
+          "name": "記録一覧",
+          "type": "XF100",
+          "group": "",
+          "table": "ButtonDemo_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "ButtonDemo_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ButtonDemo_Rows.COUNT",
+              "caption": "数量",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ButtonDemo_Rows.NOTE",
+              "caption": "説明",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        },
+        {
+          "id": "ButtonDemo_Edit",
+          "name": "番号付きボタンの単票",
+          "type": "XF200",
+          "group": "",
+          "table": "ButtonDemo_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "ButtonDemo_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ButtonDemo_Rows.COUNT",
+              "caption": "数量",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "ButtonDemo_Rows.NOTE",
+              "caption": "説明",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [
+            {
+              "caption": "終了する",
+              "action": "EXIT",
+              "number": "10",
+              "position": 6
+            },
+            {
+              "caption": "変更する",
+              "action": "EDIT",
+              "number": "2",
+              "position": 4
+            },
+            {
+              "caption": "複写する",
+              "action": "COPY",
+              "number": "3",
+              "position": 1
+            },
+            {
+              "caption": "削除",
+              "action": "DELETE",
+              "number": "8",
+              "position": 3
+            }
+          ],
+          "scripts": [],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "MAIN",
+          "name": "メイン",
+          "functions": ["ButtonDemo_Start", "ButtonDemo_List", "ButtonDemo_Edit"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

@@ -193,7 +193,7 @@ test('direct record calls support add, inspect, copy and delete with mode guards
   const unsupported = await f.start(f.form.id, {
     ID: 'A',
     INSTANCE_MODE: 'EDIT',
-    DISABLED_BUTTON_LIST: '1',
+    DISABLED_TAB_LIST: '1',
   });
   expect(unsupported.status).toBe('failed');
   expect(unsupported.error).toContain('未対応の予約引数');

@@ -22,6 +22,9 @@ import {
   detailKeyMapping,
   functionFixedWhere,
   functionKeyFields,
+  recordButtons,
+  buttonDefinitions,
+  disabledButtonNumbers,
   type AppRecord,
   type AppPage,
   type ModelDocument,
@@ -396,6 +399,7 @@ export class RecordInvocation {
   private mode: RecordDialog['mode'];
   private supplied = new Set<string>();
   private savedKey: RecordValues = {};
+  private buttonParameters: ScriptParameters = {};
 
   constructor(
     private db: DatabaseSync,
@@ -403,6 +407,10 @@ export class RecordInvocation {
     private parameters: ScriptParameters,
   ) {
     this.ctx = context(db, functionId);
+    this.ctx = {
+      ...this.ctx,
+      fn: { ...this.ctx.fn, buttons: buttonDefinitions(this.ctx.document, this.ctx.fn) },
+    };
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
     this.rules = new RuleExecution(db, document, fn.id, parameters);
@@ -410,7 +418,7 @@ export class RecordInvocation {
       (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
     );
     const requested = parameters.INSTANCE_MODE;
-    for (const option of ['DISABLED_BUTTON_LIST', 'DISABLED_TAB_LIST', 'FOCUS_TAB'])
+    for (const option of ['DISABLED_TAB_LIST', 'FOCUS_TAB'])
       if (parameters[option] != null) fail('この単票呼出で未対応の予約引数です: ' + option);
     if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
       fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
@@ -482,6 +490,16 @@ export class RecordInvocation {
     }
     if (this.mode !== 'DISPLAY') await this.initializeInput();
     this.rules.clearErrors(this.scope);
+    this.buttonParameters = this.rules.parameterMap();
+    if (
+      document.sourceTree &&
+      disabledButtonNumbers(this.buttonParameters.DISABLED_BUTTON_LIST).size &&
+      fn.buttons.some(
+        (button) =>
+          !button.attributes && button.number === undefined && button.position === undefined,
+      )
+    )
+      fail('元定義からボタン番号を復元できません。Editorでボタン番号を設定してください。');
   }
 
   private async initializeInput() {
@@ -554,6 +572,7 @@ export class RecordInvocation {
     const writable =
       !['T', 'true'].includes(table.attributes.NoUpdate ?? '') &&
       this.parameters.INSTANCE_MODE !== 'INQ';
+    const buttons = recordButtons(fn, this.mode, this.buttonParameters, writable);
     return {
       kind: 'record',
       functionId: fn.id,
@@ -566,11 +585,14 @@ export class RecordInvocation {
       values: { ...this.scope },
       controls,
       choices,
-      actions: !writable
-        ? []
-        : this.mode === 'DISPLAY'
-          ? ['edit', 'copy', 'delete']
-          : ['check', 'save'],
+      buttons,
+      actions: [
+        ...new Set(
+          buttons.flatMap((button) =>
+            button.enabled && button.action && button.action !== 'close' ? [button.action] : [],
+          ),
+        ),
+      ],
     };
   }
 
