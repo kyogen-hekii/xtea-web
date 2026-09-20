@@ -37,6 +37,7 @@ import {
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication } from './application-session';
 import { RuleExecution, withRules } from './application-rule-execution';
+import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
@@ -148,7 +149,10 @@ function rawRecord(
   if (!row) throw new StorageError('レコードが見つかりません。', 404);
   return row;
 }
-function references(
+function references(...args: Parameters<typeof referenceSteps>): RecordValues {
+  return runRuleSteps(args[1], referenceSteps(...args));
+}
+function* referenceSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
@@ -163,29 +167,19 @@ function references(
   previousScope?: RecordValues,
   retained = false,
   checkErrors = true,
-): RecordValues {
+): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
     ...Object.fromEntries(
       Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
     ),
   });
-  const run = (phase: string) => {
+  const run = function* (phase: string): RuleSteps<void> {
     if (!fn) return;
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
     );
-    const output = rules.evaluate(
-      table,
-      fn,
-      input,
-      event,
-      phase,
-      previous,
-      result,
-      scopeWrites,
-      false,
-    );
+    const output = yield [table, fn, input, event, phase, previous, result, scopeWrites, false];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
   };
   for (const reference of table.references) {
@@ -198,7 +192,7 @@ function references(
         result[(reference.alias || reference.target) + '.' + field.id] = null;
   }
   if (fn && !retained) rules.initialize(table, values, result, previous, previousScope);
-  run('BR()');
+  yield* run('BR()');
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
@@ -211,7 +205,7 @@ function references(
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
-    run('BR(' + (reference.alias || reference.target) + ')');
+    yield* run('BR(' + (reference.alias || reference.target) + ')');
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
     if (fn?.type === 'XF200')
@@ -241,10 +235,10 @@ function references(
           .filter((field) => !field.virtual)
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
-    if (row) run('AR(' + (reference.alias || reference.target) + ')');
+    if (row) yield* run('AR(' + (reference.alias || reference.target) + ')');
   }
-  run('AR()');
-  run('');
+  yield* run('AR()');
+  yield* run('');
   if (fn && checkErrors) rules.assertValid(result, table);
   return result;
 }
@@ -398,7 +392,7 @@ export class RecordInvocation {
       requested === 'ADD' || !completeKey ? 'ADD' : requested === 'EDIT' ? 'EDIT' : 'DISPLAY';
   }
 
-  open() {
+  async open() {
     const { document, fn, table } = this.ctx;
     const input: RecordValues = {};
     for (const field of table.fields) {
@@ -412,7 +406,15 @@ export class RecordInvocation {
       } else input[field.id] = null;
     }
     if (this.mode !== 'ADD') {
-      const prepared = this.rules.evaluate(table, fn, input, 'BR', '', undefined, this.scope);
+      const prepared = await this.rules.evaluateAsync(
+        table,
+        fn,
+        input,
+        'BR',
+        '',
+        undefined,
+        this.scope,
+      );
       this.before = record(
         this.db,
         document,
@@ -428,15 +430,9 @@ export class RecordInvocation {
       const values = { ...this.before.values };
       for (const field of table.fields.filter((field) => field.virtual))
         values[field.id] = prepared[field.id] ?? null;
-      this.scope = readValues(
-        this.db,
+      this.scope = await runRuleStepsAsync(
         this.rules,
-        document,
-        table,
-        fn,
-        values,
-        undefined,
-        this.scope,
+        readValueSteps(this.db, this.rules, document, table, fn, values, undefined, this.scope),
       );
     } else {
       const choices = screenChoices(this.db, document, table, fn);
@@ -455,27 +451,30 @@ export class RecordInvocation {
       );
       this.rules.initialize(table, input, this.scope);
     }
-    if (this.mode !== 'DISPLAY') this.initializeInput();
+    if (this.mode !== 'DISPLAY') await this.initializeInput();
     this.rules.clearErrors(this.scope);
   }
 
-  private initializeInput() {
+  private async initializeInput() {
     const { document, fn, table } = this.ctx;
-    references(
-      this.db,
+    await runRuleStepsAsync(
       this.rules,
-      document,
-      table,
-      localValues(table, this.scope),
-      fn,
-      {},
-      this.mode === 'EDIT' ? 'BU' : 'BC',
-      this.before?.values,
-      undefined,
-      this.scope,
-      undefined,
-      true,
-      false,
+      referenceSteps(
+        this.db,
+        this.rules,
+        document,
+        table,
+        localValues(table, this.scope),
+        fn,
+        {},
+        this.mode === 'EDIT' ? 'BU' : 'BC',
+        this.before?.values,
+        undefined,
+        this.scope,
+        undefined,
+        true,
+        false,
+      ),
     );
   }
 
@@ -632,7 +631,7 @@ export class RecordInvocation {
     Object.assign(this.scope, mapped);
   }
 
-  transition(action: 'edit' | 'copy') {
+  async transition(action: 'edit' | 'copy') {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
@@ -642,33 +641,36 @@ export class RecordInvocation {
       for (const field of table.fields)
         if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
     }
-    this.initializeInput();
+    await this.initializeInput();
     this.rules.clearErrors(this.scope);
   }
 
-  write(action: 'save' | 'check' | 'delete') {
+  async write(action: 'save' | 'check' | 'delete') {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.rules.clearErrors(this.scope);
     const operation = action === 'delete' ? 'delete' : this.mode === 'EDIT' ? 'update' : 'create';
     // Input protections were checked against the server's offered state. Rule-owned fields
     // remain in the retained scope and need not be forged back as browser edits.
-    const prepared = prepareWrite(
-      this.db,
+    const prepared = await runRuleStepsAsync(
       this.rules,
-      this.ctx,
-      operation,
-      {
-        definitionRevision: this.ctx.revision,
-        values: {},
-        ...(operation !== 'create'
-          ? { key: this.before!.key, revision: this.before!.revision }
-          : {}),
-      },
-      this.scope,
-      {},
-      false,
-      true,
+      prepareWriteSteps(
+        this.db,
+        this.rules,
+        this.ctx,
+        operation,
+        {
+          definitionRevision: this.ctx.revision,
+          values: {},
+          ...(operation !== 'create'
+            ? { key: this.before!.key, revision: this.before!.revision }
+            : {}),
+        },
+        this.scope,
+        {},
+        false,
+        true,
+      ),
     );
     this.scope = prepared.scope;
     const offered = this.dialog();
@@ -685,7 +687,10 @@ export class RecordInvocation {
           fail('候補から選択してください。', table.id + '.' + field.id);
       }
     if (action === 'check') return null;
-    const saved = persistWrite(this.db, this.rules, this.ctx.document, prepared);
+    const saved = await runRuleStepsAsync(
+      this.rules,
+      persistWriteSteps(this.db, this.rules, this.ctx.document, prepared),
+    );
     this.savedKey = saved?.key ?? this.before?.key ?? {};
     return {
       ...this.rules.returnMap(),
@@ -723,7 +728,10 @@ export class RecordInvocation {
     this.rules.close();
   }
 }
-function readValues(
+function readValues(...args: Parameters<typeof readValueSteps>): RecordValues {
+  return runRuleSteps(args[1], readValueSteps(...args));
+}
+function* readValueSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
@@ -732,7 +740,7 @@ function readValues(
   input: RecordValues,
   ambient?: RecordValues,
   scope?: RecordValues,
-) {
+): RuleSteps<RecordValues> {
   const phases = [
     '',
     'BR()',
@@ -749,7 +757,19 @@ function readValues(
       !phases.includes(script.phase)
     )
       fail('読取ルールの実行段階は未対応です: ' + script.phase);
-  return references(db, rules, document, table, input, fn, ambient, 'AR', input, undefined, scope);
+  return yield* referenceSteps(
+    db,
+    rules,
+    document,
+    table,
+    input,
+    fn,
+    ambient,
+    'AR',
+    input,
+    undefined,
+    scope,
+  );
 }
 function loadHeader(
   db: DatabaseSync,
@@ -886,7 +906,10 @@ type PreparedWrite = {
   scope: RecordValues;
   scopeWrites: RecordValues;
 };
-function prepareWrite(
+function prepareWrite(...args: Parameters<typeof prepareWriteSteps>): PreparedWrite {
+  return runRuleSteps(args[1], prepareWriteSteps(...args));
+}
+function* prepareWriteSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   ctx: WriteContext,
@@ -896,7 +919,7 @@ function prepareWrite(
   links: RecordValues = {},
   summary = false,
   retained = false,
-): PreparedWrite {
+): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
   if (['T', 'true'].includes(table.attributes.NoUpdate ?? '')) fail('このテーブルは更新禁止です。');
   if (input.definitionRevision !== definitionRevision)
@@ -966,7 +989,7 @@ function prepareWrite(
     )
       fail('更新後ルールの実行段階は未対応です: ' + script.phase);
   const scopeWrites: RecordValues = {};
-  scope = references(
+  scope = yield* referenceSteps(
     db,
     rules,
     document,
@@ -1015,14 +1038,26 @@ function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
     if (String(boundValue(table, id, values[id] ?? null)) !== String(boundValue(table, id, value)))
       fail('ルールで明細の所属を変更することはできません。');
 }
-function persistWrite(
+function persistWrite(...args: Parameters<typeof persistWriteSteps>): AppRecord | null {
+  return runRuleSteps(args[1], persistWriteSteps(...args));
+}
+function* persistWriteSteps(
   db: DatabaseSync,
   rules: RuleExecution,
   document: ModelDocument,
   prepared: PreparedWrite,
   deferAfter = false,
-): AppRecord | null {
+): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
+  if (
+    before &&
+    record(db, document, table, rawRecord(db, document, table, before.key)).revision !==
+      before.revision
+  )
+    throw new StorageError(
+      '子の処理でレコードが変更されています。最新の内容を開き直してください。',
+      409,
+    );
   let values = prepared.values;
   if (operation === 'create') {
     const generated = automaticNumbers(db, document, table);
@@ -1088,7 +1123,6 @@ function persistWrite(
       fail('キーの重複、必須項目、参照制約を確認してください。');
     throw error;
   }
-  if (!deferAfter) rules.evaluate(table, fn, values, 'A' + event, '', before?.values, scope);
   const keyText = JSON.stringify(
     primaryKey(table).map((id) =>
       table.fields.find((field) => field.id === id)?.type === 'CHAR'
@@ -1112,6 +1146,9 @@ function persistWrite(
     before ? JSON.stringify(before) : null,
     after ? JSON.stringify(after) : null,
   );
+  // After-events can suspend or commit. Publish the write's revision and audit before
+  // entering them so a child's commit cannot leave an unaudited parent write.
+  if (!deferAfter) yield [table, fn, values, 'A' + event, '', before?.values, scope];
   return after;
 }
 function aggregateContext(db: DatabaseSync, functionId: string) {

@@ -34,6 +34,8 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+type Boundary = { name: string; session: RuntimeSession; dirty: boolean; active: boolean };
+
 /** One VM stack per invocation; a dialog suspends it without repeating previous side effects. */
 export class ScriptExecution {
   state: ExecutionState;
@@ -48,6 +50,52 @@ export class ScriptExecution {
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
   private recordFrame?: RecordInvocation;
+  private boundaries: Boundary[] = [];
+  private previewDepth = 0;
+
+  private boundary(): Boundary {
+    const boundary = {
+      name: 'frame_' + randomUUID().replaceAll('-', ''),
+      session: structuredClone(this.session),
+      dirty: this.dirty,
+      active: true,
+    };
+    this.db.exec('SAVEPOINT ' + boundary.name);
+    this.boundaries.push(boundary);
+    return boundary;
+  }
+
+  private endBoundary(boundary: Boundary, rollback = false) {
+    if (!boundary.active) return;
+    if (this.boundaries.at(-1) !== boundary) throw new Error('取引の復帰順序が不正です。');
+    this.db.exec(
+      (rollback ? 'ROLLBACK TO ' + boundary.name + '; ' : '') + 'RELEASE ' + boundary.name,
+    );
+    boundary.active = false;
+    this.boundaries.pop();
+    if (rollback) {
+      recoverNumbering(this.db);
+      Object.assign(this.session, structuredClone(boundary.session));
+      this.dirty = boundary.dirty;
+    }
+  }
+
+  private rebaseBoundaries() {
+    for (const boundary of this.boundaries) {
+      boundary.session = structuredClone(this.session);
+      boundary.dirty = this.dirty;
+      this.db.exec('SAVEPOINT ' + boundary.name);
+    }
+  }
+
+  private rollback() {
+    if (this.previewDepth) throw new Error('入力確認中は共有取引を取り消せません。');
+    endTransaction(this.db, false);
+    this.dirty = false;
+    this.resetSession();
+    this.db.exec('BEGIN IMMEDIATE');
+    this.rebaseBoundaries();
+  }
 
   private rowKey(key: AppRecord['key']) {
     return JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
@@ -254,6 +302,7 @@ export class ScriptExecution {
     Object.assign(this.session, structuredClone(this.checkpoint));
   }
   private commit() {
+    if (this.previewDepth) throw new Error('入力確認中は変更を確定できません。');
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
     endTransaction(this.db, true);
     this.dirty = false;
@@ -261,36 +310,35 @@ export class ScriptExecution {
     this.checkpoint = structuredClone(this.session);
     this.publishSession(structuredClone(this.session));
     this.db.exec('BEGIN IMMEDIATE');
+    this.rebaseBoundaries();
   }
 
   private async record(functionId: string, parameters: ScriptParameters, depth: number) {
     const frame = new RecordInvocation(this.db, functionId, parameters);
-    let checkpoint = structuredClone(this.session);
-    let wasDirty = this.dirty;
-    const boundary = 'record_' + randomUUID().replaceAll('-', '');
-    this.db.exec('SAVEPOINT ' + boundary);
+    let boundary = this.boundary();
     const parentFrame = this.recordFrame;
     this.recordFrame = frame;
     try {
-      frame.open();
+      await frame.rules.enableAsync(
+        (input) => this.control(input, depth),
+        () => {
+          this.dirty = true;
+        },
+      );
+      await frame.open();
       let message = '';
       let checked = false;
       for (;;) {
         const reply = await this.dialog(frame.dialog(message, checked ? 'success' : 'error'));
         this.guard();
         if (reply.cancel) {
-          this.db.exec('ROLLBACK TO ' + boundary + '; RELEASE ' + boundary);
-          recoverNumbering(this.db);
-          Object.assign(this.session, checkpoint);
-          this.dirty = wasDirty;
+          this.endBoundary(boundary, true);
           return { parameters, returnMap: frame.cancelled() };
         }
         const action = reply.action ?? 'save';
-        const attempt = 'record_attempt_' + randomUUID().replaceAll('-', '');
-        const session = structuredClone(this.session);
-        const attemptDirty = this.dirty;
+        const attempt = this.boundary();
         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
-        this.db.exec('SAVEPOINT ' + attempt);
+        if (action === 'check') this.previewDepth++;
         let released = false;
         try {
           if (action === 'prompt' || action === 'reference') {
@@ -304,37 +352,34 @@ export class ScriptExecution {
             });
             this.guard();
             if (selection.cancel) {
-              this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
-              recoverNumbering(this.db);
-              Object.assign(this.session, session);
-              this.dirty = attemptDirty;
+              this.endBoundary(attempt, true);
             } else {
               frame.applySelection(
                 action,
                 source,
                 selection.values as Record<string, string | null>,
               );
-              this.db.exec('RELEASE ' + attempt);
+              this.endBoundary(attempt);
             }
             message = '';
             checked = false;
             continue;
           }
           if (action === 'edit' || action === 'copy') {
-            frame.transition(action);
-            this.db.exec('RELEASE ' + attempt);
+            await frame.transition(action);
+            this.endBoundary(attempt);
             message = '';
             checked = false;
             continue;
           }
-          const result = frame.write(action);
+          const result = await frame.write(action);
           if (action === 'check') {
-            this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
-            Object.assign(this.session, session);
+            this.endBoundary(attempt, true);
             message = '入力内容を確認しました。まだ保存していません。';
             checked = true;
           } else {
-            this.db.exec('RELEASE ' + attempt + '; RELEASE ' + boundary);
+            this.endBoundary(attempt);
+            this.endBoundary(boundary);
             released = true;
             // XF200 completes its own save by committing the shared Session transaction.
             this.commit();
@@ -351,9 +396,7 @@ export class ScriptExecution {
               });
               this.guard();
               if (!choice.cancel && choice.choice === 1) {
-                checkpoint = structuredClone(this.session);
-                wasDirty = this.dirty;
-                this.db.exec('SAVEPOINT ' + boundary);
+                boundary = this.boundary();
                 message = frame.continueAdding();
                 checked = true;
                 continue;
@@ -363,10 +406,7 @@ export class ScriptExecution {
           }
         } catch (error) {
           if (released) throw error;
-          this.db.exec('ROLLBACK TO ' + attempt + '; RELEASE ' + attempt);
-          recoverNumbering(this.db);
-          Object.assign(this.session, session);
-          this.dirty = attemptDirty;
+          this.endBoundary(attempt, true);
           if (
             !(error instanceof StorageError) ||
             error.status !== 422 ||
@@ -376,12 +416,17 @@ export class ScriptExecution {
           message = error.message;
           checked = false;
         } finally {
+          if (action === 'check') this.previewDepth--;
           endPreview?.();
         }
       }
     } finally {
-      this.recordFrame = parentFrame;
-      frame.close();
+      try {
+        this.endBoundary(boundary, true);
+      } finally {
+        this.recordFrame = parentFrame;
+        frame.close();
+      }
     }
   }
 
@@ -398,11 +443,8 @@ export class ScriptExecution {
       if (this.stopped) throw error;
       // Parent insertion is already committed. Discard only the child's pending work;
       // any explicit child commits remain durable. Original XF200 ignores its return map.
-      endTransaction(this.db, false);
-      this.resetSession();
-      this.dirty = false;
+      this.rollback();
       this.failedChild = failedBefore;
-      this.db.exec('BEGIN IMMEDIATE');
       const message =
         '登録は完了しました。登録後の処理で問題が発生しました: ' +
         (error instanceof Error ? error.message : String(error));
@@ -459,6 +501,53 @@ export class ScriptExecution {
       this.finish();
       this.emit();
     }
+  }
+
+  private async control(input: { action: string; args: unknown[] }, depth: number) {
+    this.guard();
+    let result: unknown = null;
+    switch (input.action) {
+      case 'dialog': {
+        const parsed = scriptDialogSchema.safeParse(input.args[0]);
+        if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
+        result = await this.dialog(parsed.data);
+        break;
+      }
+      case 'call': {
+        try {
+          result = await this.invoke(
+            String(input.args[0]),
+            scriptParametersSchema.parse(input.args[1]),
+            depth + 1,
+          );
+        } catch (error) {
+          this.failedChild = true;
+          throw error;
+        }
+        if ((result as { returnMap: ScriptParameters }).returnMap.RETURN_CODE === '99')
+          this.failedChild = true;
+        break;
+      }
+      case 'commit':
+        this.commit();
+        break;
+      case 'rollback':
+        this.rollback();
+        break;
+      case 'cancel':
+        this.failedChild = true;
+        throw new Error(String(input.args[0]));
+      case 'status':
+      case 'log':
+        if (input.action === 'status' && input.args[1]) this.state.logs.pop();
+        this.state.logs.push(String(input.args[0]));
+        if (this.state.logs.length > 200) this.state.logs.shift();
+        break;
+      default:
+        throw new Error('未対応のInstance APIです: ' + input.action);
+    }
+    this.guard();
+    return result;
   }
 
   private async invoke(
@@ -539,50 +628,7 @@ export class ScriptExecution {
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
       if (evaluators.inOperation && ['commit', 'rollback', 'call', 'dialog'].includes(input.action))
         throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。');
-      let result: unknown = null;
-      switch (input.action) {
-        case 'dialog': {
-          const parsed = scriptDialogSchema.safeParse(input.args[0]);
-          if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
-          result = await this.dialog(parsed.data);
-          break;
-        }
-        case 'call': {
-          try {
-            result = await this.invoke(
-              String(input.args[0]),
-              scriptParametersSchema.parse(input.args[1]),
-              depth + 1,
-            );
-          } catch (error) {
-            this.failedChild = true;
-            throw error;
-          }
-          if ((result as { returnMap: ScriptParameters }).returnMap.RETURN_CODE === '99')
-            this.failedChild = true;
-          break;
-        }
-        case 'commit':
-          this.commit();
-          break;
-        case 'rollback':
-          endTransaction(this.db, false);
-          this.db.exec('BEGIN IMMEDIATE');
-          this.dirty = false;
-          this.resetSession();
-          break;
-        case 'cancel':
-          this.failedChild = true;
-          throw new Error(String(input.args[0]));
-        case 'status':
-        case 'log':
-          if (input.action === 'status' && input.args[1]) this.state.logs.pop();
-          this.state.logs.push(String(input.args[0]));
-          if (this.state.logs.length > 200) this.state.logs.shift();
-          break;
-        default:
-          throw new Error('未対応のInstance APIです: ' + input.action);
-      }
+      const result = await this.control(input, depth);
       this.guard();
       // Time spent waiting for human input is not script CPU time.
       deadline = Date.now() + 750;

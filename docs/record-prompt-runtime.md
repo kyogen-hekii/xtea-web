@@ -30,7 +30,7 @@
 
 ## 残件
 
-単票ルール内の非同期callFunction/InputDialog/明示commit・rollback、候補画面自身からの多段プロンプト、InputDialogのプロンプト、XF100以外へのPROMPT_CALL、六型の画面スタック、全予約引数・イベント・初期化、PROMPT_LISTと複数行返却は未完了。通常一覧と一括編集の既存PromptButtonはまだ別経路であり、今回の単票統合を全プロンプト統合とは数えない。G02全条件の合格ではない。
+単票ルールの非同期呼出・対話・明示取引は[対応した](record-rule-call-runtime.md)。候補画面自身からの多段プロンプト、InputDialogのプロンプト、XF100以外へのPROMPT_CALL、六型の画面スタック、全予約引数・イベント・初期化、PROMPT_LISTと複数行返却は未完了。通常一覧と一括編集の既存PromptButtonはまだ別経路であり、今回の単票統合を全プロンプト統合とは数えない。G02全条件の合格ではない。
 
 ## 原本コピーの単票監査
 

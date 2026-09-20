@@ -1,0 +1,324 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "RuleNotes",
+      "kind": "runtime",
+      "name": "ルールから子画面を開く",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "RuleNotes_Notes",
+          "name": "メモ",
+          "code": "RuleNotes_Notes",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "LABEL",
+              "name": "件名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "AMOUNT",
+              "name": "金額",
+              "type": "DECIMAL",
+              "size": 20,
+              "scale": 2,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TRACE",
+              "name": "呼出の状態",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": true,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "RuleNotes_Log",
+          "name": "処理記録",
+          "code": "RuleNotes_Log",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {
+                "TypeOptions": "AUTO_NUMBER(CALL)"
+              }
+            },
+            {
+              "id": "TEXT",
+              "name": "内容",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        },
+        {
+          "id": "RuleNotes_Control",
+          "name": "採番制御",
+          "code": "RuleNotes_Control",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "IDNUMBER",
+              "name": "採番ID",
+              "type": "CHAR",
+              "size": 16,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NRCURRENT",
+              "name": "NRCURRENT",
+              "type": "INTEGER",
+              "size": 10,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NRNUMDIGIT",
+              "name": "NRNUMDIGIT",
+              "type": "INTEGER",
+              "size": 10,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "TXPREFIX",
+              "name": "接頭辞",
+              "type": "VARCHAR",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "FGWITHCD",
+              "name": "チェック文字",
+              "type": "CHAR",
+              "size": 1,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["IDNUMBER"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "RuleNotes_Prepare",
+          "name": "動作例を準備",
+          "type": "XF000",
+          "group": "",
+          "table": "RuleNotes_Notes",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "execute",
+              "name": "execute",
+              "event": "execute",
+              "phase": "",
+              "text": "\nvar control=instance.createTableOperator('Select','RuleNotes_Control');control.addKeyValue('IDNUMBER','CALL');\nif(!control.next()) { var put=instance.createTableOperator('Insert','RuleNotes_Control');put.addValue('IDNUMBER','CALL');put.addValue('NRCURRENT',1);put.addValue('NRNUMDIGIT',5);put.addValue('TXPREFIX','C');put.addValue('FGWITHCD','F');put.execute(); }\nvar row=instance.createTableOperator('Select','RuleNotes_Notes');row.addKeyValue('ID','A');\nif(!row.next()) { var put=instance.createTableOperator('Insert','RuleNotes_Notes');put.addValue('ID','A');put.addValue('LABEL','元のメモ');put.addValue('AMOUNT','999999999999999999.99');put.execute(); }\ninstance.commit();instance.returnMap.put('RETURN_MESSAGE','準備できました。「親のメモ」で編集すると、入力ダイアログと子画面を開きます。');\n",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "RuleNotes_Edit",
+          "name": "親のメモ",
+          "type": "XF200",
+          "group": "",
+          "table": "RuleNotes_Notes",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "RuleNotes_Notes.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "RuleNotes_Notes.LABEL",
+              "caption": "件名",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "RuleNotes_Notes.AMOUNT",
+              "caption": "金額",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "RuleNotes_Notes.TRACE",
+              "caption": "呼出の状態",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "BUBR()",
+              "name": "BU",
+              "event": "BU",
+              "phase": "BR()",
+              "text": "\nvar runs=(instance.getVariant('runs')||0)+1;instance.setVariant('runs',runs);\nif(runs===1) {\n var ticket=session.getNextNumber('CALL');instance.setVariant('ticket',ticket);\n var before=instance.createTableOperator('Insert','RuleNotes_Log');before.addValue('ID',ticket+'-BEFORE');before.addValue('TEXT','子を開く前の変更');before.execute();\n var dialog=session.getInputDialog();var answer=dialog.addField('確認用の名前','KANJI');answer.setValue('自分');\n var selected=dialog.request('親ルールからの入力');instance.setVariant('answer',selected===-1?'取消':answer.getValue());\n instance.parmMap.clear();instance.parmMap.put('INSTANCE_MODE','ADD');instance.callFunction('RuleNotes_Child');\n instance.setVariant('childCode',instance.returnMap.get('RETURN_CODE'));\n var after=instance.createTableOperator('Insert','RuleNotes_Log');after.addValue('ID',ticket+'-AFTER');after.addValue('TEXT','子から復帰した後の変更');after.execute();\n}\nRuleNotes_Notes_TRACE.value=instance.getVariant('answer')+' / '+instance.getVariant('childCode')+' / '+runs;\n",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "RuleNotes_Child",
+          "name": "子の処理記録",
+          "type": "XF200",
+          "group": "",
+          "table": "RuleNotes_Log",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [
+            {
+              "source": "RuleNotes_Log.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "RuleNotes_Log.TEXT",
+              "caption": "内容",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "main",
+          "name": "メニュー",
+          "functions": ["RuleNotes_Prepare", "RuleNotes_Edit", "RuleNotes_Child"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {
+        "NumberingTable": "RuleNotes_Control"
+      }
+    }
+  ],
+  "mappings": []
+}

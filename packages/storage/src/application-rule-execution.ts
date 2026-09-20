@@ -1,4 +1,10 @@
-import { getQuickJS, type QuickJSContext } from 'quickjs-emscripten';
+import {
+  getQuickJS,
+  newAsyncContext,
+  type QuickJSContext,
+  type QuickJSAsyncContext,
+  type QuickJSHandle,
+} from 'quickjs-emscripten';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
@@ -14,6 +20,9 @@ import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { scriptHostEnvironment } from './application-script-environment';
 import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
+import { scriptDialogEnvironment } from './application-script-dialogs';
+
+export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
 
 const quickJS = await getQuickJS();
 type FieldState = {
@@ -38,6 +47,9 @@ export class RuleExecution {
   private nextId = 0;
   private sharedLoaded = false;
   private closed = false;
+  private asyncVm?: QuickJSAsyncContext;
+  private control?: RuleControl;
+  private onWrite?: () => void;
 
   constructor(
     private db: DatabaseSync,
@@ -46,16 +58,23 @@ export class RuleExecution {
     private parameters: ScriptParameters = {},
   ) {}
 
+  async enableAsync(control: RuleControl, onWrite?: () => void) {
+    if (this.vm || this.closed) throw new Error('ルール開始前に対話実行を設定してください。');
+    this.asyncVm = await newAsyncContext();
+    this.control = control;
+    this.onWrite = onWrite;
+  }
+
   private context() {
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
     if (this.vm) return this.vm;
-    const vm = quickJS.newContext();
+    const vm = this.asyncVm ?? quickJS.newContext();
     this.vm = vm;
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
     vm.runtime.setInterruptHandler(() => Date.now() > this.deadline);
     const methods = sessionApi(this.db, this.document);
-    const evaluators = new TableEvaluators(this.db, this.document, this.functionId);
+    const evaluators = new TableEvaluators(this.db, this.document, this.functionId, this.onWrite);
     this.evaluators = evaluators;
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
       const handle = vm.newFunction(name, (request) => {
@@ -72,17 +91,42 @@ export class RuleExecution {
         throw new Error('未対応のSession APIです: ' + input.name);
       return methods[input.name]!(...input.args);
     });
-    bridge('__table', (input: OperatorRequest) =>
-      executeTableOperator(this.db, this.document, input, this.functionId),
-    );
-    bridge('__control', (input: { action: string; args: unknown[] }) => {
-      if (input.action === 'cancel') throw new Error(String(input.args[0]));
-      throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
+    bridge('__table', (input: OperatorRequest) => {
+      const result = executeTableOperator(this.db, this.document, input, this.functionId);
+      if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
+        evaluators.noteWrite();
+      return result;
     });
+    if (this.asyncVm && this.control) {
+      const handle = this.asyncVm.newAsyncifiedFunction('__control', async (request) => {
+        if (++this.operations > 1000)
+          throw new Error('一連のルールのAPI呼出回数が上限を超えました。');
+        const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+        if (
+          evaluators.inOperation &&
+          ['commit', 'rollback', 'call', 'dialog'].includes(input.action)
+        )
+          throw new Error(
+            'TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。',
+          );
+        try {
+          return vm.newString(JSON.stringify(await this.control!(input)));
+        } finally {
+          this.deadline = Date.now() + 750;
+        }
+      });
+      vm.setProp(vm.global, '__control', handle);
+      handle.dispose();
+    } else
+      bridge('__control', (input: { action: string; args: unknown[] }) => {
+        if (input.action === 'cancel') throw new Error(String(input.args[0]));
+        throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
+      });
     this.eval(`
       let __cells=Object.create(null);
       const __scopes=Object.create(null);
       ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters)}
+      ${scriptDialogEnvironment}
       function __activate(id,entries) {
         for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
         __cells=__scopes[id] ??= Object.create(null);
@@ -103,6 +147,10 @@ export class RuleExecution {
 
   private eval(text: string, label = '') {
     const result = this.context().evalCode(text);
+    return this.unwrap(result, label);
+  }
+
+  private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
     if (result.error) {
       const error = this.vm!.dump(result.error) as { message?: string };
       result.error.dispose();
@@ -113,7 +161,7 @@ export class RuleExecution {
         422,
       );
     }
-    return result.value;
+    return result.value!;
   }
 
   private id(scope: RecordValues) {
@@ -265,7 +313,36 @@ export class RuleExecution {
     scopeWrites?: RecordValues,
     checkErrors = true,
   ): RecordValues {
-    const scripts = [...table.scripts, ...fn.scripts].filter(
+    const scripts = this.scripts(table, fn, event, phase);
+    this.deadline = Date.now() + 750;
+    this.bind(table, values, scope, previous);
+    this.run(scripts, event + '/' + phase);
+    return this.collect(table, values, scope, scopeWrites, checkErrors);
+  }
+
+  async evaluateAsync(
+    table: ModelTable,
+    fn: ModelFunction,
+    values: RecordValues,
+    event: string,
+    phase: string,
+    previous?: RecordValues,
+    scope: RecordValues = {},
+    scopeWrites?: RecordValues,
+    checkErrors = true,
+  ): Promise<RecordValues> {
+    if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
+    this.deadline = Date.now() + 750;
+    this.bind(table, values, scope, previous);
+    for (const source of this.sources(this.scripts(table, fn, event, phase), event + '/' + phase)) {
+      this.deadline = Date.now() + 750;
+      this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
+    }
+    return this.collect(table, values, scope, scopeWrites, checkErrors);
+  }
+
+  private scripts(table: ModelTable, fn: ModelFunction, event: string, phase: string) {
+    return [...table.scripts, ...fn.scripts].filter(
       (script) =>
         script.attributes.Hold !== 'T' &&
         script.event
@@ -274,9 +351,15 @@ export class RuleExecution {
           .includes(event) &&
         (script.phase || '') === phase,
     );
-    this.deadline = Date.now() + 750;
-    this.bind(table, values, scope, previous);
-    this.run(scripts, event + '/' + phase);
+  }
+
+  private collect(
+    table: ModelTable,
+    values: RecordValues,
+    scope: RecordValues,
+    scopeWrites: RecordValues | undefined,
+    checkErrors: boolean,
+  ) {
     const final = this.states(scope);
     const changed = { ...values };
     for (const [source] of Object.entries(scope)) {
@@ -297,21 +380,26 @@ export class RuleExecution {
   run(scripts: ModelScript[], label: string) {
     this.deadline = Date.now() + 750;
     this.context();
+    for (const source of this.sources(scripts, label))
+      this.eval(source.text, source.label).dispose();
+  }
+
+  private *sources(scripts: ModelScript[], label: string) {
     if (!this.sharedLoaded) {
       this.sharedLoaded = true;
       for (const shared of this.document.scripts.filter(
         (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
       ))
-        this.eval(
-          '(0,eval)(' + JSON.stringify(shared.text) + ')',
-          shared.name || shared.id,
-        ).dispose();
+        yield {
+          text: '(0,eval)(' + JSON.stringify(shared.text) + ')',
+          label: shared.name || shared.id,
+        };
     }
     for (const script of scripts)
-      this.eval(
-        '(0,eval)(' + JSON.stringify(script.text) + ')',
-        (script.name || script.id) + ' [' + label + ']',
-      ).dispose();
+      yield {
+        text: '(0,eval)(' + JSON.stringify(script.text) + ')',
+        label: (script.name || script.id) + ' [' + label + ']',
+      };
   }
 
   close() {
@@ -320,7 +408,7 @@ export class RuleExecution {
     try {
       this.evaluators?.close();
     } finally {
-      this.vm?.dispose();
+      (this.vm ?? this.asyncVm)?.dispose();
     }
   }
 }
