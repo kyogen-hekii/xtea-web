@@ -86,6 +86,57 @@ public final class DriverProbe {
     public String getFunctionID() { return "PROBE_PARENT"; }
     public void returnTo(String id) { returnTarget=id; }
   }
+  /** Original request/OK/cancel logic, with only native window operations replaced. */
+  static class CheckListWindow extends XFCheckListDialog {
+    String action; List<String> selected; List<Object> presented;
+    CheckListWindow() { super(null); }
+    public void setTitle(String title) { }
+    public void setLocation(int x,int y) { }
+    public void setPreferredSize(java.awt.Dimension size) { }
+    public void pack() { }
+    public void setVisible(boolean visible) {
+      if(!visible) return;
+      try {
+        javax.swing.DefaultListModel<javax.swing.JCheckBox> model=(javax.swing.DefaultListModel<javax.swing.JCheckBox>)get(this,"listModel");
+        java.util.HashMap<String,String> keys=(java.util.HashMap<String,String>)get(this,"textKeyMap");
+        presented=new ArrayList<Object>();
+        for(int i=0;i<model.size();i++) {
+          javax.swing.JCheckBox box=model.get(i);
+          String key=keys.get(box.getText());
+          presented.add(map("key",key,"label",box.getText(),"selected",box.isSelected()));
+          if(selected!=null) box.setSelected(selected.contains(key));
+        }
+        if(action.equals("cancel")) jButtonCancel_actionPerformed(null);
+        else jButtonOK_actionPerformed(null);
+      } catch(Exception error) { throw new IllegalStateException(error); }
+    }
+  }
+  static List<Object> checkLists(Session session,Unsafe unsafe) throws Exception {
+    CheckListWindow dialog=(CheckListWindow)unsafe.allocateInstance(CheckListWindow.class);
+    javax.swing.DefaultListModel<javax.swing.JCheckBox> model=new javax.swing.DefaultListModel<javax.swing.JCheckBox>();
+    set(dialog,"listModel",model);set(dialog,"jList",new javax.swing.JList<javax.swing.JCheckBox>(model));
+    set(dialog,"session_",session);set(dialog,"scrSize",new java.awt.Dimension(1024,768));set(dialog,"width_",300);
+    set(dialog,"textKeyMap",new java.util.HashMap<String,String>());set(dialog,"initialSelectKeyList",new ArrayList<String>());
+    set(dialog,"checkedKeyList","");
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("initial-ascending","explicit-descending","reused","empty","cancel","duplicate","empty-key")) {
+      dialog.clear();dialog.action=scenario.equals("cancel")?"cancel":"ok";dialog.selected=null;
+      dialog.addRow(" B ","Beta",true);dialog.addRow("A","Alpha");dialog.addRow("C","Gamma",true);
+      if(!scenario.equals("reused")) dialog.sortList(!scenario.equals("explicit-descending"));
+      if(scenario.equals("explicit-descending")) { dialog.setListSelected(";A;;unknown;C;");dialog.selected=Arrays.asList("C","B"); }
+      if(scenario.equals("empty")) dialog.selected=new ArrayList<String>();
+      if(scenario.equals("duplicate")) {
+        dialog.addRow("B","ignored",false);dialog.addRow("D","Beta",true);dialog.addRow(" E ","  spaced  ",true);
+      }
+      if(scenario.equals("empty-key")) { dialog.clear();dialog.addRow("", "Empty", true); }
+      int before=dialog.getRowCount(), reply=dialog.request(scenario);
+      String selected=dialog.getListSelected();boolean hasB=dialog.isSelected("B");
+      dialog.clear();
+      output.add(map("case",scenario,"rowsBefore",before,"presented",dialog.presented,"reply",reply,
+        "selected",selected,"hasB",hasB,"rowsAfter",dialog.getRowCount(),"selectedAfterClear",dialog.getListSelected()));
+    }
+    return output;
+  }
   static XF200_Field promptField(Unsafe unsafe,XF200 dialog,String id,String value) throws Exception {
     XF200_Field field=(XF200_Field)unsafe.allocateInstance(XF200_Field.class);
     set(field,"component",new XFTextField("STRING",60,0,"","","Dialog"));
@@ -466,6 +517,7 @@ public final class DriverProbe {
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
       output.put("xf200RuleCalls",recordRuleCalls(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }
