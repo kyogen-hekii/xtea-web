@@ -47,7 +47,11 @@
             "docs/inventory/driver-field-reference.md",
             "docs/inventory/driver-field-reference.json",
             "docs/inventory/driver-record-reference.md",
-            "docs/inventory/driver-record-reference.json"
+            "docs/inventory/driver-record-reference.json",
+            "docs/check-list-runtime.md",
+            "docs/inventory/driver-checklist-reference.json",
+            "packages/storage/src/application-check-list.test.ts",
+            "tests/e2e/check-list.spec.ts"
           ],
           "commits": [
             "34a4921",
@@ -57,7 +61,9 @@
             "8a7704a",
             "5b06dce",
             "3e81214",
-            "54c358d"
+            "54c358d",
+            "0b4249f",
+            "e76ee99"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -67,7 +73,8 @@
             "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
             "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。",
             "配布版/固定ソースの元の登録ボタンを6ケースで実行比較。登録/検査/拒否/AC終了/後続成功/後続99で、共有確定・キー引数・後続優先・親10が一致。GUI/検査/イベント/子は注入。連続追加の選択と後続例外表示はソース確認に留まる。",
-            "原版XF200.callFunctionをNashornから実行し、成功/取消/子確定/99を配布版と固定ソースで比較。戻り値Map置換、項目/旧値/variant保持、親の先行変更を含む共有確定が一致。子処理/項目は注入で入力ダイアログGUIは未比較。"
+            "原版XF200.callFunctionをNashornから実行し、成功/取消/子確定/99を配布版と固定ソースで比較。戻り値Map置換、項目/旧値/variant保持、親の先行変更を含む共有確定が一致。子処理/項目は注入で入力ダイアログGUIは未比較。",
+            "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。"
           ]
         },
         {
@@ -416,19 +423,26 @@
             "apps/web/src/RecordForm.tsx",
             "docs/record-rule-call-runtime.md",
             "packages/storage/src/application-record-rule-call.test.ts",
-            "tests/e2e/record-rule-call.spec.ts"
+            "tests/e2e/record-rule-call.spec.ts",
+            "docs/check-list-runtime.md",
+            "docs/inventory/driver-checklist-reference.json",
+            "packages/storage/src/application-check-list.test.ts",
+            "tests/e2e/check-list.spec.ts"
           ],
           "commits": [
             "97ba68a",
             "42a5077",
             "e294799",
             "45e050b",
-            "84dcdbd"
+            "84dcdbd",
+            "0b4249f",
+            "e76ee99"
           ],
           "notes": [
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
             "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
-            "単票ルールから入力/選択肢ダイアログの待機/取消/再開に対応。InputDialog内プロンプト、多段候補、CheckListDialog、PROMPT_LISTは引き続き未完了。"
+            "単票ルールから入力/選択肢ダイアログの待機/取消/再開に対応。InputDialog内プロンプト、多段候補、CheckListDialog、PROMPT_LISTは引き続き未完了。",
+            "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。"
           ]
         },
         {
@@ -792,7 +806,11 @@
             "tests/e2e/record-continuation.spec.ts",
             "docs/record-rule-call-runtime.md",
             "packages/storage/src/application-record-rule-call.test.ts",
-            "tests/e2e/record-rule-call.spec.ts"
+            "tests/e2e/record-rule-call.spec.ts",
+            "docs/check-list-runtime.md",
+            "docs/inventory/driver-checklist-reference.json",
+            "packages/storage/src/application-check-list.test.ts",
+            "tests/e2e/check-list.spec.ts"
           ],
           "commits": [
             "97ba68a",
@@ -800,13 +818,16 @@
             "e294799",
             "02b12f8",
             "45e050b",
-            "84dcdbd"
+            "84dcdbd",
+            "0b4249f",
+            "e76ee99"
           ],
           "notes": [
             "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
             "最終Vitest全132件成功、Edge全19件に成功し参照表示プロンプト対応後も関連3件成功。型/lint/format/ビルドと8プロジェクトの待機なしを確認して反映。起動中の既存候補/単票呼出/新しい単票候補の動作例を検証し、元の58表744件と版/ハッシュ不変。",
             "全23ファイル137件のVitest成功。Edge全体実行では既存19件成功、追加2件のEditorラベル/外部API適用による古い画面状態を修正し、UIで保存/適用する2件が成功（計21件）。型/lint/format/ビルド成功。390px画面と後続画面を目視確認。",
-            "全24ファイル147件のVitest成功。Edge全22件と内部変数名修正後の関連6件成功。型/lint/format/ビルド/台帳検査成功。待機を含む4ケースは個別テストへ分け、5秒制限を延ばさず解決。実環境で入力/子/再読込/親復帰/保存/再起動後の取消、390pxとブラウザーエラー0を確認。"
+            "全24ファイル147件のVitest成功。Edge全22件と内部変数名修正後の関連6件成功。型/lint/format/ビルド/台帳検査成功。待機を含む4ケースは個別テストへ分け、5秒制限を延ばさず解決。実環境で入力/子/再読込/親復帰/保存/再起動後の取消、390pxとブラウザーエラー0を確認。",
+            "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。"
           ]
         },
         {
@@ -829,11 +850,11 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-20",
-    "implementationCommit": "45e050b",
-    "originalReferenceCommit": "54c358d",
+    "implementationCommit": "e76ee99",
+    "originalReferenceCommit": "0b4249f",
     "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 147,
-    "browserRegressionCasesPassed": 22,
+    "vitestPassed": 153,
+    "browserRegressionCasesPassed": 23,
     "typecheckLintFormat": "pass",
     "build": "pass (existing bundle-size warning)",
     "inventoryConsistency": "pass",
@@ -857,11 +878,11 @@
       "reloadAndCancel": "新サーバーへ反映後も成功、ブラウザーエラー0",
       "pageErrors": 0
     },
-    "scope": "単票ルールから子機能/入力/選択肢へ中断・再開し、明示取引と親子の取消境界を共通管理。履歴の確定順・同じ行の子更新を検査。原版callFunction4ケースを比較。InputDialog内プロンプト/複数選択/他型/全引数/原版GUI等は未完了。M1全体の完了証拠ではない。",
-    "liveServerCommit": "84dcdbd",
+    "scope": "CheckListDialogの複数/初期/整列/取消/共有状態と原版7ケース比較。RETURN_ROWS、InputDialogプロンプト、予約引数、他型の共通フレーム等は未完了。M1全体の完了証拠ではない。",
+    "liveServerCommit": "e76ee99",
     "liveServerPort": 4317,
     "recordMobile390pxVerified": true,
-    "unitFollowup": "最終コードで全24ファイル147件を一括実行し成功。",
+    "unitFollowup": "全25ファイル153件成功。",
     "liveRecordDemo": {
       "project": "f392b8d0-c6a6-4e77-b854-a079733e2d5e",
       "url": "http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run",
@@ -872,7 +893,7 @@
       "name": "単票呼出と入力保持の動作例",
       "example": "examples/record-call.json"
     },
-    "browserFollowup": "単票ルール対応後の全22件成功。内部のcontrol名修正後にXF000/単票ルール/連続登録/後続機能の6件を再実行し成功。",
+    "browserFollowup": "全23件成功。",
     "recordFrameAudit": {
       "report": "docs/record-frame-verification.json",
       "openedAndCancelled": 46,
@@ -898,9 +919,8 @@
       "checks": "numbering/continue choice/reload/preserved fields/cancel/after-insert child/return to list",
       "example": "examples/record-continuation.json"
     },
-    "liveProjectsIdle": 10,
-    "sourceReferenceLimitations": "元callFunctionをNashornから実行。子処理と親項目は注入、確定は元Sessionと一時Derby。InputDialogと全画面スタックの原版GUI比較は未完了。",
-    "followupFixCommit": "84dcdbd",
+    "liveProjectsIdle": 11,
+    "sourceReferenceLimitations": "実CheckListDialog request/確定/取消を呼び、窓操作・選択操作を注入。GUIの実入力や全画面終了イベントは未比較。getRowCountに版差あり。",
     "liveRecordRuleCallDemo": {
       "project": "a090616b-6cee-4283-885c-53bef77f5945",
       "url": "http://127.0.0.1:4317/#/projects/a090616b-6cee-4283-885c-53bef77f5945/run",
@@ -910,6 +930,23 @@
       "savedAmount": "999999999999999999.99"
     },
     "recordRuleCallMobile390pxVerified": true,
-    "nextWork": "G02の複数選択・予約引数/戻り先・候補からの多段呼出、その後XF110/310等の型別状態を共通呼出へ接続。"
+    "nextWork": "G02のXF100 RETURN_ROWS・予約引数/戻り先・候補からの多段呼出、その後XF110/310等の型別状態を共通呼出へ接続。",
+    "checkListMobile390pxVerified": true,
+    "previousFollowupFixCommit": "84dcdbd",
+    "liveCheckListDemo": {
+      "project": "d0306586-2a92-4b64-b9ea-e8ffd723eb33",
+      "url": "http://127.0.0.1:4317/#/projects/d0306586-2a92-4b64-b9ea-e8ffd723eb33/run",
+      "example": "examples/check-list.json",
+      "pageErrors": [],
+      "checks": "multiple initial choices/reload/filter/hidden checks/save/cancel/mobile",
+      "rowsAdded": 2
+    },
+    "goalControl": {
+      "observedStatus": "blocked",
+      "restartAttempt": "create_goal rejected because unfinished goal exists",
+      "requiredUserCommand": "/goal resume",
+      "scopeUnchanged": true,
+      "note": "ツールはresume不可。未達のM1をcompleteにはせず、ユーザーの継続指示で通常実装を進めている。"
+    }
   }
 }

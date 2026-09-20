@@ -2774,18 +2774,29 @@
       "id": "S24",
       "area": "スクリプト・共通API",
       "title": "チェックリストダイアログ",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P05",
       "acceptance": "複数選択・整列・初期選択と取消を扱う",
-      "remaining": "CheckListDialog全体",
+      "remaining": "同期一覧/一括ルールなど未接続の全画面場面、原版GUI操作・終了イベントとの比較、200件上限と未ソート順の差の受入",
       "sources": [
         "driver/help/Session.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-check-list.ts",
+        "packages/storage/src/application-execution.ts",
+        "apps/web/src/ExecutionCheckList.tsx",
+        "docs/check-list-runtime.md",
+        "docs/inventory/driver-checklist-reference.md",
+        "docs/inventory/driver-checklist-reference.json"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-check-list.test.ts",
+          "packages/storage/src/application-record-rule-call.test.ts",
+          "tests/e2e/check-list.spec.ts"
+        ],
+        "note": "XF000/保持するXF200で初期・昇降順・複数・空・取消・再読込・親子と次回実行共有・改ざん拒否を確認。原版7ケースを比較しgetRowCountの版差は配布1.3.36へ合わせた。全画面/GUI全比較ではない。"
       },
       "compatibility": "unverified"
     },
