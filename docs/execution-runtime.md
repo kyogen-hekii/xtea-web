@@ -28,7 +28,7 @@ parmMap / returnMapはget・put・putAll・remove・clear・containsKey・size�
 
 検索条件と一致する引数は初期値へ渡し、それ以外の引数も親子間で保持する。検索の変更不可条件はサーバーでも保護する。返信はサーバーが直近に表示した行のキー・版を照合して組み立て、クライアントから渡された列値は使わない。非表示列を含むCOLUMNSまたはKEYSを返信し、取消はRETURN_CODE=01で親の続きを実行する。交換する整数・小数は既存プロンプトと同じ文字列形式であり、原版Java数値オブジェクトとの全互換は未完了。
 
-XF100内のプロンプトをさらに呼ぶ操作、詳細機能、NULL返信、汎用RETURN_TO、全イベントからの対話呼出は残る。この経路では未対応の操作をエラーまたは無効ボタンで示す。
+子XF100のNULL返信とXF000/保持するXF200のRETURN_TO伝播は[共通実行へ接続した](return-routing-runtime.md)。XF100内のプロンプトをさらに呼ぶ操作、詳細機能、他型/全経路のRETURN_TO、全イベントからの対話呼出は残る。この経路では未対応の操作をエラーまたは無効ボタンで示す。
 
 OptionDialogの選択番号/取消、InputDialogのALPHA・KANJI・TEXTAREA・ZEROFILL・NUMERIC・DATE・LISTBOX・CHECKBOX、初期値・非表示・編集不可・桁/小数・リスト値・説明を扱う。入力値はサーバーでも検査する。数値入力の整数は32bit、小数は原版のFloatに合わせて取得する。レイアウトの幅・高さ指定はWebの可変幅レイアウトへ置換している。
 

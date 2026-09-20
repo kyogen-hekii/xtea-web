@@ -1440,16 +1440,22 @@
         "packages/storage/src/application-runtime.ts",
         "docs/multi-row-runtime.md",
         "docs/inventory/driver-multi-row-reference.json",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/return-routing-runtime.md",
+        "docs/inventory/driver-return-routing-reference.json",
+        "apps/web/src/ExecutionReturnContext.ts",
+        "packages/model/src/prompt.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-multi-row.test.ts",
-          "tests/e2e/multi-row.spec.ts"
+          "tests/e2e/multi-row.spec.ts",
+          "packages/storage/src/application-return-routing.test.ts",
+          "tests/e2e/return-routing.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。汎用RETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。"
       },
       "compatibility": "unverified"
     },
@@ -1484,7 +1490,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "RETURN_ROWSとNULLの返却規則を処理する",
-      "remaining": "祖先/MENU復帰、単独一覧への統合、詳細付き一覧、単票PROMPT_CALLの複数行返却、全型のNULL/Java数値文字列化。小数精度保持と旧Double丸めの差が残る。",
+      "remaining": "他型/多段プロンプトのRETURN_TO、単独一覧への統合、詳細付き一覧、単票PROMPT_CALLの複数行返却、全型のNULL/Java数値文字列化。小数精度保持と旧Double丸めの差が残る。",
       "sources": [
         "driver/help/Function100.HTML"
       ],
@@ -1496,16 +1502,21 @@
         "docs/multi-row-runtime.md",
         "docs/inventory/driver-multi-row-reference.json",
         "packages/model/src/prompt.ts",
-        "packages/storage/src/application-execution.ts"
+        "packages/storage/src/application-execution.ts",
+        "docs/return-routing-runtime.md",
+        "docs/inventory/driver-return-routing-reference.json",
+        "apps/web/src/ExecutionReturnContext.ts"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-column-values.test.ts",
           "packages/storage/src/application-multi-row.test.ts",
-          "tests/e2e/multi-row.spec.ts"
+          "tests/e2e/multi-row.spec.ts",
+          "packages/storage/src/application-return-routing.test.ts",
+          "tests/e2e/return-routing.spec.ts"
         ],
-        "note": "RETURN_ROWS6ケースと列の型/NULL63ケースを原版2版で比較。Webは対応する8物理型のNULL/空文字/初期化/代入、欠損参照、元データ不変と画面の複数返信を検証。DOUBLE物理型/数値のJava型と文字列の完全一致・全GUIは未確認。142項目全体やM1の完了証拠ではない。"
+        "note": "RETURN_ROWS6ケースと列の型/NULL63ケースを原版2版で比較。Webは対応する8物理型のNULL/空文字/初期化/代入、欠損参照、元データ不変と画面の複数返信を検証。DOUBLE物理型/数値のJava型と文字列の完全一致・全GUIは未確認。142項目全体やM1の完了証拠ではない。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。"
       },
       "compatibility": "unverified"
     },
@@ -2018,7 +2029,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "保持する単票ルールからXF000/100/200・入力/選択肢/チェックリストへ接続し、XF100複数行返信と直前の呼出元への復帰を追加。他型/同期経路、多段候補、汎用RETURN_TOと全イベントは残る。",
+      "remaining": "保持する単票ルールからXF000/100/200・入力/選択肢/チェックリストへ接続し、XF100複数返信/NULLと3段呼出のRETURN_TO・MENU復帰を追加。他型/同期経路、ボタンCALL、多段候補、全イベントは残る。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -2035,7 +2046,11 @@
         "docs/record-rule-call-runtime.md",
         "packages/storage/src/application-rule-steps.ts",
         "docs/multi-row-runtime.md",
-        "docs/inventory/driver-multi-row-reference.json"
+        "docs/inventory/driver-multi-row-reference.json",
+        "docs/return-routing-runtime.md",
+        "docs/inventory/driver-return-routing-reference.json",
+        "apps/web/src/ExecutionReturnContext.ts",
+        "packages/model/src/prompt.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2049,9 +2064,11 @@
           "packages/storage/src/application-record-rule-call.test.ts",
           "tests/e2e/record-rule-call.spec.ts",
           "packages/storage/src/application-multi-row.test.ts",
-          "tests/e2e/multi-row.spec.ts"
+          "tests/e2e/multi-row.spec.ts",
+          "packages/storage/src/application-return-routing.test.ts",
+          "tests/e2e/return-routing.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。汎用RETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。"
       },
       "compatibility": "unverified"
     },
@@ -2079,7 +2096,11 @@
         "docs/inventory/driver-column-value-reference.md",
         "docs/inventory/driver-column-value-reference.json",
         "packages/storage/src/application-field-environment.ts",
-        "packages/storage/src/application-rule-execution.ts"
+        "packages/storage/src/application-rule-execution.ts",
+        "docs/return-routing-runtime.md",
+        "docs/inventory/driver-return-routing-reference.json",
+        "apps/web/src/ExecutionReturnContext.ts",
+        "packages/model/src/prompt.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2092,9 +2113,11 @@
           "packages/storage/src/application-record-rule-call.test.ts",
           "tests/e2e/record-rule-call.spec.ts",
           "packages/storage/src/application-multi-row.test.ts",
-          "tests/e2e/multi-row.spec.ts"
+          "tests/e2e/multi-row.spec.ts",
+          "packages/storage/src/application-return-routing.test.ts",
+          "tests/e2e/return-routing.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。汎用RETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。"
       },
       "compatibility": "unverified"
     },
@@ -2444,7 +2467,11 @@
         "docs/record-rule-call-runtime.md",
         "packages/storage/src/application-rule-steps.ts",
         "docs/multi-row-runtime.md",
-        "docs/inventory/driver-multi-row-reference.json"
+        "docs/inventory/driver-multi-row-reference.json",
+        "docs/return-routing-runtime.md",
+        "docs/inventory/driver-return-routing-reference.json",
+        "apps/web/src/ExecutionReturnContext.ts",
+        "packages/model/src/prompt.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2462,9 +2489,11 @@
           "packages/storage/src/application-record-rule-call.test.ts",
           "tests/e2e/record-rule-call.spec.ts",
           "packages/storage/src/application-multi-row.test.ts",
-          "tests/e2e/multi-row.spec.ts"
+          "tests/e2e/multi-row.spec.ts",
+          "packages/storage/src/application-return-routing.test.ts",
+          "tests/e2e/return-routing.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。汎用RETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。"
       },
       "compatibility": "unverified"
     },

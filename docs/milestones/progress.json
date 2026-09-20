@@ -58,7 +58,14 @@
             "tests/e2e/multi-row.spec.ts",
             "docs/inventory/driver-column-value-reference.md",
             "docs/inventory/driver-column-value-reference.json",
-            "packages/storage/src/application-column-values.test.ts"
+            "packages/storage/src/application-column-values.test.ts",
+            "docs/return-routing-runtime.md",
+            "docs/inventory/driver-return-routing-reference.json",
+            "apps/web/src/ExecutionReturnContext.ts",
+            "packages/model/src/prompt.ts",
+            "packages/storage/src/application-return-routing.test.ts",
+            "tests/e2e/return-routing.spec.ts",
+            "examples/return-routing.json"
           ],
           "commits": [
             "34a4921",
@@ -74,7 +81,10 @@
             "b9e4402",
             "2532707",
             "b365789",
-            "2398456"
+            "2398456",
+            "c35d5b0",
+            "d76dcca",
+            "e1cad4a"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -87,7 +97,8 @@
             "原版XF200.callFunctionをNashornから実行し、成功/取消/子確定/99を配布版と固定ソースで比較。戻り値Map置換、項目/旧値/variant保持、親の先行変更を含む共有確定が一致。子処理/項目は注入で入力ダイアログGUIは未比較。",
             "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。",
             "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
-            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。"
+            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。",
+            "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。"
           ]
         },
         {
@@ -125,7 +136,14 @@
             "tools/verify-driver-reference.ts",
             "tools/reference-probe/DriverProbe.java",
             "docs/inventory/driver-record-reference.md",
-            "docs/inventory/driver-record-reference.json"
+            "docs/inventory/driver-record-reference.json",
+            "docs/return-routing-runtime.md",
+            "docs/inventory/driver-return-routing-reference.json",
+            "apps/web/src/ExecutionReturnContext.ts",
+            "packages/model/src/prompt.ts",
+            "packages/storage/src/application-return-routing.test.ts",
+            "tests/e2e/return-routing.spec.ts",
+            "examples/return-routing.json"
           ],
           "commits": [
             "34a4921",
@@ -133,7 +151,10 @@
             "8a7704a",
             "5b06dce",
             "3e81214",
-            "54c358d"
+            "54c358d",
+            "c35d5b0",
+            "d76dcca",
+            "e1cad4a"
           ],
           "notes": [
             "Driver 1.3.36と固定ソース1.3.34の採番・参照なしEvaluator・Hold・更新カウンタ3形式を実行比較。一致。6画面/参照/出力/関係判定等は未確認。",
@@ -141,7 +162,8 @@
             "XF200更新ボタンの元メソッドを配布版/固定ソースと一時Derbyで実行。保存/検査/拒否/AU終了の呼出順と、親の先行変更を含む共有確定を確認。項目検査/イベント/GUI/確定アダプターは注入で、全画面・全取消の比較ではない。",
             "原版XF200_PromptCallFieldのボタンを実行し、成功/取消/NULL/RETURN_TOの項目反映・旧値を配布版と固定ソースで比較。両版一致。子呼出は注入で、全GUI/取引/階層復帰の証拠ではない。コンストラクター4/5引数の版差は比較器で吸収。",
             "登録後の呼出元rollbackで親の先行書込と登録がともに残ること、後続99でも親10であることを原版比較で確認。後続例外/未確定書込の全契約は引き続き未検証。",
-            "元Session.commitと一時Derbyで子確定後に親rollbackしても両者の書込が残ることを確認。原版は99でもcallFunctionの次の文へ進む。Webの99後の確定拒否という最終終了契約は、この比較で互換を証明したものではない。"
+            "元Session.commitと一時Derbyで子確定後に親rollbackしても両者の書込が残ることを確認。原版は99でもcallFunctionの次の文へ進む。Webの99後の確定拒否という最終終了契約は、この比較で互換を証明したものではない。",
+            "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。"
           ]
         },
         {
@@ -380,7 +402,14 @@
             "docs/multi-row-runtime.md",
             "docs/inventory/driver-multi-row-reference.json",
             "packages/storage/src/application-multi-row.test.ts",
-            "tests/e2e/multi-row.spec.ts"
+            "tests/e2e/multi-row.spec.ts",
+            "docs/return-routing-runtime.md",
+            "docs/inventory/driver-return-routing-reference.json",
+            "apps/web/src/ExecutionReturnContext.ts",
+            "packages/model/src/prompt.ts",
+            "packages/storage/src/application-return-routing.test.ts",
+            "tests/e2e/return-routing.spec.ts",
+            "examples/return-routing.json"
           ],
           "commits": [
             "45a6dfc",
@@ -391,7 +420,10 @@
             "45e050b",
             "84dcdbd",
             "b9e4402",
-            "2532707"
+            "2532707",
+            "c35d5b0",
+            "d76dcca",
+            "e1cad4a"
           ],
           "notes": [
             "共通フレームへ接続する前段として一回の要求のRuleExecutionを分離。6型の入力待ちをまたぐフレームと親子呼出は未実装。次はこの状態をサーバー側で画面寿命まで保持し、読込ルールの再実行による副作用を防ぐ接続を進める。",
@@ -401,7 +433,8 @@
             "次は単票ルールのcallFunction/対話API、連続追加/登録後機能を共通の呼出へ接続する。通常一覧・一括編集のプロンプトや六型の親スタック全体は未完了。",
             "XF200の登録後機能を同じ共通呼出へ接続。親保存後のXF000/100/200と親への復帰、後続失敗時の確定済み値保持を実装。次は単票ルール内の非同期callFunction/InputDialogと他画面型へ接続する。",
             "単票ルールからXF000/100/200・InputDialog・OptionDialogへ接続。通常フォーム→入力→子単票→再読込→子保存→親の検査/保存を実行。検査のみの共有確定/取消とEvaluator更新内の対話は明示拒否。他画面型の共通スタック、機能ボタンと全引数は残る。",
-            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。"
+            "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
+            "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。"
           ]
         },
         {
@@ -423,7 +456,14 @@
             "tests/e2e/multi-row.spec.ts",
             "docs/inventory/driver-column-value-reference.md",
             "docs/inventory/driver-column-value-reference.json",
-            "packages/storage/src/application-column-values.test.ts"
+            "packages/storage/src/application-column-values.test.ts",
+            "docs/return-routing-runtime.md",
+            "docs/inventory/driver-return-routing-reference.json",
+            "apps/web/src/ExecutionReturnContext.ts",
+            "packages/model/src/prompt.ts",
+            "packages/storage/src/application-return-routing.test.ts",
+            "tests/e2e/return-routing.spec.ts",
+            "examples/return-routing.json"
           ],
           "commits": [
             "97ba68a",
@@ -432,13 +472,17 @@
             "b9e4402",
             "2532707",
             "b365789",
-            "2398456"
+            "2398456",
+            "c35d5b0",
+            "d76dcca",
+            "e1cad4a"
           ],
           "notes": [
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
             "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
             "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
-            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。"
+            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。",
+            "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。"
           ]
         },
         {
@@ -460,7 +504,14 @@
             "docs/check-list-runtime.md",
             "docs/inventory/driver-checklist-reference.json",
             "packages/storage/src/application-check-list.test.ts",
-            "tests/e2e/check-list.spec.ts"
+            "tests/e2e/check-list.spec.ts",
+            "docs/return-routing-runtime.md",
+            "docs/inventory/driver-return-routing-reference.json",
+            "apps/web/src/ExecutionReturnContext.ts",
+            "packages/model/src/prompt.ts",
+            "packages/storage/src/application-return-routing.test.ts",
+            "tests/e2e/return-routing.spec.ts",
+            "examples/return-routing.json"
           ],
           "commits": [
             "97ba68a",
@@ -469,13 +520,17 @@
             "45e050b",
             "84dcdbd",
             "0b4249f",
-            "e76ee99"
+            "e76ee99",
+            "c35d5b0",
+            "d76dcca",
+            "e1cad4a"
           ],
           "notes": [
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
             "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
             "単票ルールから入力/選択肢ダイアログの待機/取消/再開に対応。InputDialog内プロンプト、多段候補、CheckListDialog、PROMPT_LISTは引き続き未完了。",
-            "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。"
+            "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。",
+            "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。"
           ]
         },
         {
@@ -850,7 +905,14 @@
             "tests/e2e/multi-row.spec.ts",
             "docs/inventory/driver-column-value-reference.md",
             "docs/inventory/driver-column-value-reference.json",
-            "packages/storage/src/application-column-values.test.ts"
+            "packages/storage/src/application-column-values.test.ts",
+            "docs/return-routing-runtime.md",
+            "docs/inventory/driver-return-routing-reference.json",
+            "apps/web/src/ExecutionReturnContext.ts",
+            "packages/model/src/prompt.ts",
+            "packages/storage/src/application-return-routing.test.ts",
+            "tests/e2e/return-routing.spec.ts",
+            "examples/return-routing.json"
           ],
           "commits": [
             "97ba68a",
@@ -864,7 +926,10 @@
             "b9e4402",
             "2532707",
             "b365789",
-            "2398456"
+            "2398456",
+            "c35d5b0",
+            "d76dcca",
+            "e1cad4a"
           ],
           "notes": [
             "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
@@ -873,7 +938,8 @@
             "全24ファイル147件のVitest成功。Edge全22件と内部変数名修正後の関連6件成功。型/lint/format/ビルド/台帳検査成功。待機を含む4ケースは個別テストへ分け、5秒制限を延ばさず解決。実環境で入力/子/再読込/親復帰/保存/再起動後の取消、390pxとブラウザーエラー0を確認。",
             "CheckListDialogをXF000/保持するXF200に接続。原版7ケース比較、配布getRowCountに一致。全153単体/23Edge成功。複数行返信/入れ子プロンプト/他型などは残る。",
             "XF100 RETURN_ROWSを共通呼出へ接続。原版6ケースの列連結/コード10/画面保持/自己宛・親宛を比較。全165単体成功、Edge全体の24件と通知指定修正後の追加2件成功（25ケース）。NULL列/祖先・MENU復帰/全型等は残る。",
-            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。"
+            "XF100列の初期化/DB値読取/ルール代入63ケースを原版2版で比較し、対応8物理型のNULL/空文字の返信値と欠損参照の保持を実装。DB/表示用のNULLは保存し、文字列への明示的NULL代入は返信を拒否。全175単体・26Edge成功。Java Doubleの精度落ち/指数表記・未対応物理型・全型返信等は未完了。",
+            "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。"
           ]
         },
         {
@@ -896,11 +962,11 @@
   "completionRule": "全36条件をverifiedにし、G08の統合受入・台帳更新・既存データ不変を確認したときだけゴールをcompleteにする。計画作成では完了にしない。",
   "latestVerification": {
     "date": "2026-09-20",
-    "implementationCommit": "2398456",
-    "originalReferenceCommit": "b365789",
+    "implementationCommit": "d76dcca",
+    "originalReferenceCommit": "c35d5b0",
     "environment": "Windows x64 / Node 24.19.0 / Edge",
-    "vitestPassed": 175,
-    "browserRegressionCasesPassed": 26,
+    "vitestPassed": 196,
+    "browserRegressionCasesPassed": 29,
     "typecheckLintFormat": "pass",
     "build": "pass (existing bundle-size warning)",
     "inventoryConsistency": "pass",
@@ -924,11 +990,11 @@
       "reloadAndCancel": "新サーバーへ反映後も成功、ブラウザーエラー0",
       "pageErrors": 0
     },
-    "scope": "XF100 RETURN_ROWSでDB読取のNULLとルール代入/初期化を区別し、元DB値を変更せず原版の返信規則を適用。参照欠損時の事前代入を保持。Java Double精度落ち・全型のNULL・祖先/MENU復帰・InputDialogプロンプト等は未完了。M1全体の完了証拠ではない。",
-    "liveServerCommit": "2398456",
+    "scope": "XF000/保持するXF200/子XF100のRETURN_TO伝播とMENU復帰、NULLボタンの型付き空値/既存コード保持/共有確定を実装。3段呼出と親の入力/子の確定保持を検証。他型/ボタンCALL/多段プロンプト/全予約引数等は未完了。M1全体の完了証拠ではない。",
+    "liveServerCommit": "d76dcca",
     "liveServerPort": 4317,
     "recordMobile390pxVerified": true,
-    "unitFollowup": "全27ファイル175件成功。",
+    "unitFollowup": "全28ファイル196件成功。",
     "liveRecordDemo": {
       "project": "f392b8d0-c6a6-4e77-b854-a079733e2d5e",
       "url": "http://127.0.0.1:4317/#/projects/f392b8d0-c6a6-4e77-b854-a079733e2d5e/run",
@@ -939,7 +1005,7 @@
       "name": "単票呼出と入力保持の動作例",
       "example": "examples/record-call.json"
     },
-    "browserFollowup": "全26件を一度の全体実行で成功。NULL列の表示/複数返信/再実行を追加。",
+    "browserFollowup": "全体28件成功後、通常単票のMENU復帰を追加して復帰3件成功。狭い画面のはみ出し修正後、一覧/プロンプト関連7件成功。計29ケースを検証（最終版29件を一度の全体実行とはしていない）。",
     "recordFrameAudit": {
       "report": "docs/record-frame-verification.json",
       "openedAndCancelled": 46,
@@ -965,8 +1031,8 @@
       "checks": "numbering/continue choice/reload/preserved fields/cancel/after-insert child/return to list",
       "example": "examples/record-continuation.json"
     },
-    "liveProjectsIdle": 12,
-    "sourceReferenceLimitations": "実XF100_Columnの初期化/読取/setter/getterを9型63ケースで両版比較。DB演算子の戻り値を注入し、実SQL/ドライバー変換と全GUIは含まない。Webは対応8物理型を試験し、小数の精度保持と原版Double丸めの差を残す。欠損参照の保持は原版ソースを根拠とする。",
+    "liveProjectsIdle": 13,
+    "sourceReferenceLimitations": "実XF000/200.callFunctionとXF000.returnTo/closeFunctionをNashornから順に実行し、子Mapは注入。NULLは元XF100.doButtonAction/closeFunction/Session.commitを一時Derbyで実行。Swing生成/画面描画・終了ログの一部を置換し、原版全GUI/同時フレーム寿命/他のボタン経路は対象外。",
     "liveRecordRuleCallDemo": {
       "project": "a090616b-6cee-4283-885c-53bef77f5945",
       "url": "http://127.0.0.1:4317/#/projects/a090616b-6cee-4283-885c-53bef77f5945/run",
@@ -976,7 +1042,7 @@
       "savedAmount": "999999999999999999.99"
     },
     "recordRuleCallMobile390pxVerified": true,
-    "nextWork": "G02の祖先/MENUを含む予約引数/戻り先、InputDialog内・候補からの多段呼出、その後XF110/310等の型別状態を共通呼出へ接続。数値のJava型/文字列とWeb精度保持の差は別途互換契約を整理。",
+    "nextWork": "通常の単一選択・EXIT/窓取消の原版取引差とボタン無効指定、InputDialog内・候補からの多段呼出を揃え、その後XF110/310等の型別状態を共通呼出へ接続。全型/ボタン経路のRETURN_TOと数値互換は残件。",
     "checkListMobile390pxVerified": true,
     "previousFollowupFixCommit": "84dcdbd",
     "liveCheckListDemo": {
@@ -1001,6 +1067,17 @@
       "checks": "reload/multiple pages/implicit keys/return to caller/close without selection/mobile",
       "rows": 65,
       "followup": "2398456反映後も再読込/ページ間選択/返信/未返信終了成功。ブラウザーエラー0。NULL画面の追加ケースは隔離したE2Eプロジェクトで検証。"
+    },
+    "followupFixCommit": "e1cad4a",
+    "liveWebCommit": "e1cad4a",
+    "returnRoutingMobile390pxVerified": true,
+    "liveReturnRoutingDemo": {
+      "project": "f8189a55-8ff3-48c0-9945-861949d14708",
+      "url": "http://127.0.0.1:4317/#/projects/f8189a55-8ff3-48c0-9945-861949d14708/run",
+      "example": "examples/return-routing.json",
+      "pageErrors": [],
+      "checks": "three levels/reload/RETURN_ROWS/MENU/NULL typed zero/re-entry/mobile/data unchanged",
+      "rows": 3
     }
   }
 }
