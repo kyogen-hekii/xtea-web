@@ -6,7 +6,7 @@
     "architecture": "x64",
     "java": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"\n"
   },
-  "probeSha256": "373ad62d6b58b3a802b6bbd2dd9bedc0e93af60f10b6b0a35f05eb380ec82f7a",
+  "probeSha256": "af7be36fe4778ac73de4c8a3b1a687221df13d0e19546b3e1971e7efb7c8938a",
   "jarHashes": {
     "activation.jar": "31c68a8743f42ac43b439a382e9b4c9116ba392dbb2d30bdebfb3529c23c753a",
     "commons-codec-1.4.jar": "6aa4234c74f3a1035751a25822545867c8c3727125a642b6e049665d1863631b",
@@ -1028,6 +1028,176 @@
         "parentRowsAfterRollback": []
       }
     ],
+    "xf200InsertActions": [
+      {
+        "case": "save",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "commit",
+          "close"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "10",
+          "ID": "INSERTED"
+        },
+        "child": null,
+        "inside": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "afterCallerRollback": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "parentRowsAfterRollback": [
+          {
+            "ID": 7
+          }
+        ]
+      },
+      {
+        "case": "check",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "11"
+        },
+        "child": null,
+        "inside": [],
+        "afterCallerRollback": [],
+        "parentRowsAfterRollback": []
+      },
+      {
+        "case": "invalid",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "11"
+        },
+        "child": null,
+        "inside": [],
+        "afterCallerRollback": [],
+        "parentRowsAfterRollback": []
+      },
+      {
+        "case": "closing",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "rollback"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "11",
+          "ID": "INSERTED"
+        },
+        "child": null,
+        "inside": [],
+        "afterCallerRollback": [],
+        "parentRowsAfterRollback": []
+      },
+      {
+        "case": "after-insert",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "commit",
+          "child:PROBE_AFTER",
+          "close"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "10",
+          "ID": "INSERTED"
+        },
+        "child": {
+          "function": "PROBE_AFTER",
+          "parameters": {
+            "ID": "INSERTED"
+          }
+        },
+        "inside": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "afterCallerRollback": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "parentRowsAfterRollback": [
+          {
+            "ID": 7
+          }
+        ]
+      },
+      {
+        "case": "after-failure-code",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "commit",
+          "child:PROBE_AFTER",
+          "close"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "10",
+          "ID": "INSERTED"
+        },
+        "child": {
+          "function": "PROBE_AFTER",
+          "parameters": {
+            "ID": "INSERTED"
+          }
+        },
+        "inside": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "afterCallerRollback": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "parentRowsAfterRollback": [
+          {
+            "ID": 7
+          }
+        ]
+      }
+    ],
     "xf200Prompts": [
       {
         "case": "selected",
@@ -1997,6 +2167,176 @@
           }
         ],
         "parentRowsAfterRollback": []
+      }
+    ],
+    "xf200InsertActions": [
+      {
+        "case": "save",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "commit",
+          "close"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "10",
+          "ID": "INSERTED"
+        },
+        "child": null,
+        "inside": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "afterCallerRollback": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "parentRowsAfterRollback": [
+          {
+            "ID": 7
+          }
+        ]
+      },
+      {
+        "case": "check",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "11"
+        },
+        "child": null,
+        "inside": [],
+        "afterCallerRollback": [],
+        "parentRowsAfterRollback": []
+      },
+      {
+        "case": "invalid",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "11"
+        },
+        "child": null,
+        "inside": [],
+        "afterCallerRollback": [],
+        "parentRowsAfterRollback": []
+      },
+      {
+        "case": "closing",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "rollback"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "11",
+          "ID": "INSERTED"
+        },
+        "child": null,
+        "inside": [],
+        "afterCallerRollback": [],
+        "parentRowsAfterRollback": []
+      },
+      {
+        "case": "after-insert",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "commit",
+          "child:PROBE_AFTER",
+          "close"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "10",
+          "ID": "INSERTED"
+        },
+        "child": {
+          "function": "PROBE_AFTER",
+          "parameters": {
+            "ID": "INSERTED"
+          }
+        },
+        "inside": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "afterCallerRollback": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "parentRowsAfterRollback": [
+          {
+            "ID": 7
+          }
+        ]
+      },
+      {
+        "case": "after-failure-code",
+        "scope": "original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace": [
+          "reset",
+          "BC",
+          "key:INSERT",
+          "write",
+          "AC",
+          "commit",
+          "child:PROBE_AFTER",
+          "close"
+        ],
+        "returnMap": {
+          "RETURN_CODE": "10",
+          "ID": "INSERTED"
+        },
+        "child": {
+          "function": "PROBE_AFTER",
+          "parameters": {
+            "ID": "INSERTED"
+          }
+        },
+        "inside": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "afterCallerRollback": [
+          {
+            "ID": "INSERTED",
+            "LABEL": "saved"
+          }
+        ],
+        "parentRowsAfterRollback": [
+          {
+            "ID": 7
+          }
+        ]
       }
     ],
     "xf200Prompts": [

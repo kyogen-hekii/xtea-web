@@ -63,6 +63,7 @@ public final class DriverProbe {
     ActionDialog owner; boolean closing;
     ActionTable() { super(null,null); }
     String getSQLToUpdate() { return "UPDATE PROBE_ROWS SET LABEL='saved' WHERE ID='A'"; }
+    String getSQLToInsert() { return "INSERT INTO PROBE_ROWS (ID,LABEL) VALUES ('INSERTED','saved')"; }
     public int runScript(String event,String phase) throws javax.script.ScriptException {
       owner.events.add(event);
       if(closing) try { set(owner,"isClosing",true); } catch(Exception e) { throw new IllegalStateException(e); }
@@ -70,10 +71,11 @@ public final class DriverProbe {
     }
   }
   static class PromptSession extends Session {
-    java.util.HashMap<String,Object> answer; Map<String,Object> received;
+    java.util.HashMap<String,Object> answer; Map<String,Object> received; List<String> events;
     PromptSession() { super((String[])null,null); }
     public java.util.HashMap<String,Object> executeFunction(String id,java.util.HashMap<String,Object> parameters) {
       received=map("function",id,"parameters",new LinkedHashMap<String,Object>(parameters));
+      if(events!=null) events.add("child:"+id);
       return answer;
     }
   }
@@ -143,6 +145,40 @@ public final class DriverProbe {
       item.put("parentRowsAfterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));
       result.add(item);
     }
+    return result;
+  }
+  static List<Object> insertActions(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> result=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("save","check","invalid","closing","after-insert","after-failure-code")) {
+      manual.rollback();
+      try(Statement statement=auto.createStatement()) {
+        statement.execute("DELETE FROM PROBE_PENDING");statement.execute("DELETE FROM PROBE_ROWS WHERE ID='INSERTED'");
+      }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      ActionDialog dialog=(ActionDialog)unsafe.allocateInstance(ActionDialog.class);
+      dialog.probeSession=session;dialog.connection=manual;dialog.events=new ArrayList<String>();dialog.reject=scenario.equals("invalid");
+      ActionTable table=(ActionTable)unsafe.allocateInstance(ActionTable.class);table.owner=dialog;table.closing=scenario.equals("closing");
+      set(dialog,"primaryTable_",table);set(dialog,"messageList",new ArrayList<String>());
+      org.w3c.dom.Element definition=DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("Function");
+      definition.setAttribute("ContinueAdd",scenario.startsWith("after-")?"T":"F");
+      set(dialog,"functionElement_",definition);set(dialog,"functionAfterInsert",scenario.startsWith("after-")?"PROBE_AFTER":"");
+      ArrayList<XF200_Field> fields=new ArrayList<XF200_Field>();
+      XF200_Field key=promptField(unsafe,dialog,"ID","INSERTED");
+      set(key,"fieldID_","ID");set(key,"isKey",true);set(key,"autoNumberKey","");fields.add(key);
+      set(dialog,"fieldList",fields);
+      PromptSession child=(PromptSession)unsafe.allocateInstance(PromptSession.class);
+      child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE",scenario.equals("after-failure-code")?"99":"00");
+      child.answer.put("ID","ignored child key");child.events=dialog.events;set(dialog,"session_",child);
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE","11");set(dialog,"returnMap_",returned);
+      set(dialog,"isCheckOnly",scenario.equals("check"));
+      dialog.doButtonActionInsert();
+      Map<String,Object> item=map("case",scenario,"scope","original doButtonActionInsert; authored SQL, injected validators/events/GUI/commit and child execution; continuation choice not executed",
+        "trace",dialog.events,"returnMap",returned,"child",child.received,"inside",rows(manual,"SELECT ID,LABEL FROM PROBE_ROWS WHERE ID='INSERTED'"));
+      manual.rollback();
+      item.put("afterCallerRollback",rows(auto,"SELECT ID,LABEL FROM PROBE_ROWS WHERE ID='INSERTED'"));
+      item.put("parentRowsAfterRollback",rows(auto,"SELECT * FROM PROBE_PENDING"));result.add(item);
+    }
+    try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_ROWS WHERE ID='INSERTED'"); }
     return result;
   }
   static Map<String,Object> fieldControls(Session session, Unsafe unsafe) throws Exception {
@@ -399,6 +435,7 @@ public final class DriverProbe {
       field.setError(false); field.setValueList(null);
       output.put("evaluatorFieldControls",map("field",evaluatorField,"cleared",map("error",field.getError(),"warning",field.getWarning(),"valueList",Arrays.asList(field.getValueList()))));
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
