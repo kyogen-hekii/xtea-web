@@ -1,0 +1,144 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "CheckListDemo",
+      "kind": "runtime",
+      "name": "複数の対象を選んで保存",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "CheckListDemo_Rows",
+          "name": "記録",
+          "code": "CheckListDemo_Rows",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "COUNT",
+              "name": "数量",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "NOTE",
+              "name": "説明",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "CheckListDemo_Start",
+          "name": "複数の対象を選んで保存",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "CheckListDemo_StartScript",
+              "name": "CheckListDemo_StartScript",
+              "event": "execute",
+              "phase": "",
+              "text": "\n    var list=session.getCheckListDialog();list.clear();\n    list.addRow('C','製造',true);list.addRow('A','営業',true);list.addRow('B','設計');list.sortList();\n    var reply=list.request('対象をまとめて選択');\n    if(reply!==0) {\n      instance.returnMap.put('RETURN_MESSAGE','選択を取り消しました。');\n    } else {\n      var keys=list.getListSelected().split(';');\n      for(var i=0;i<keys.length;i++) {\n        var op=instance.createTableOperator('Insert','CheckListDemo_Rows');\n        // Each invocation appends to this example; IDs do not select platform behavior.\n        var query=instance.createTableOperator('Select','CheckListDemo_Rows');query.setOrderBy('ID(D)');\n        var next=query.next()?Number(query.getValueOf('ID'))+1:1;\n        op.setValueOf('ID',next);op.setValueOf('COUNT',1);op.setValueOf('NOTE',keys[i]);op.execute();\n      }\n      instance.commit();instance.returnMap.put('RETURN_MESSAGE',keys.length+'件を保存しました。');\n    }\n  ",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "CheckListDemo_List",
+          "name": "記録一覧",
+          "type": "XF100",
+          "group": "",
+          "table": "CheckListDemo_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "CheckListDemo_Rows.ID",
+              "caption": "番号",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "CheckListDemo_Rows.COUNT",
+              "caption": "数量",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "CheckListDemo_Rows.NOTE",
+              "caption": "説明",
+              "options": "",
+              "visible": true
+            }
+          ],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [],
+          "attributes": {}
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "MAIN",
+          "name": "メイン",
+          "functions": ["CheckListDemo_Start", "CheckListDemo_List"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

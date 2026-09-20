@@ -104,7 +104,7 @@ export class RuleExecution {
         const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
         if (
           evaluators.inOperation &&
-          ['commit', 'rollback', 'call', 'dialog'].includes(input.action)
+          ['commit', 'rollback', 'call', 'dialog', 'checklist'].includes(input.action)
         )
           throw new Error(
             'TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。',

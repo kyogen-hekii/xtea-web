@@ -63,6 +63,7 @@ import {
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { ScriptExecution } from './application-execution';
+import { CheckList } from './application-check-list';
 
 export { backupDatabase } from './sqlite';
 
@@ -70,6 +71,7 @@ export { StorageError } from './errors';
 
 export class ProjectStore {
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly checkLists = new Map<string, { sessionId: string; dialog: CheckList }>();
   private readonly localClient = randomUUID();
   private readonly runningProjects = new Set<string>();
   private readonly executions = new Map<
@@ -395,6 +397,7 @@ export class ProjectStore {
     if (this.runningProjects.has(id))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
     this.sessions.delete((client ?? this.localClient) + ':' + id);
+    this.checkLists.delete((client ?? this.localClient) + ':' + id);
   }
   startExecution(
     id: string,
@@ -436,6 +439,8 @@ export class ProjectStore {
       throw new StorageError('この経路で起動できる機能がありません。', 422);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
+    if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
+      this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     this.runningProjects.add(id);
     const execution = new ScriptExecution(
@@ -450,6 +455,7 @@ export class ProjectStore {
         const entry = this.executions.get(execution.state.id);
         if (entry) entry.finishedAt = Date.now();
       },
+      this.checkLists.get(sessionKey)!.dialog,
     );
     const first = execution.start();
     this.executions.set(execution.state.id, {

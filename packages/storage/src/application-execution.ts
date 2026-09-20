@@ -23,6 +23,7 @@ import { StorageError } from './errors';
 import { applicationList, referenceOptions, RecordInvocation } from './application-runtime';
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
+import { CheckList } from './application-check-list';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -151,6 +152,7 @@ export class ScriptExecution {
     private parameters: ScriptParameters,
     private publishSession: (session: RuntimeSession) => void,
     private finish: () => void,
+    private checkList = new CheckList(),
   ) {
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
     this.checkpoint = structuredClone(session);
@@ -184,6 +186,14 @@ export class ScriptExecution {
     const dialog = pending.dialog;
     const values: ScriptParameters = {};
     if (!input.cancel) {
+      if (dialog.kind === 'checklist') {
+        if (
+          !input.checked ||
+          new Set(input.checked).size !== input.checked.length ||
+          input.checked.some((key) => !dialog.rows.some((row) => row.key === key))
+        )
+          throw new StorageError('表示されたチェック項目を選び直してください。', 422);
+      }
       if (dialog.kind === 'record') {
         if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
@@ -507,6 +517,20 @@ export class ScriptExecution {
     this.guard();
     let result: unknown = null;
     switch (input.action) {
+      case 'checklist': {
+        const method = String(input.args[0]);
+        const args = input.args.slice(1);
+        if (method === 'request') {
+          const dialog = this.checkList.request(args[0]);
+          try {
+            const reply = await this.dialog(dialog);
+            result = this.checkList.accept(dialog, reply.checked ?? [], reply.cancel);
+          } finally {
+            this.checkList.clear();
+          }
+        } else result = this.checkList.operation(method, args);
+        break;
+      }
       case 'dialog': {
         const parsed = scriptDialogSchema.safeParse(input.args[0]);
         if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
@@ -626,7 +650,10 @@ export class ScriptExecution {
     const controlBridge = vm.newAsyncifiedFunction('__control', async (request) => {
       this.guard();
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
-      if (evaluators.inOperation && ['commit', 'rollback', 'call', 'dialog'].includes(input.action))
+      if (
+        evaluators.inOperation &&
+        ['commit', 'rollback', 'call', 'dialog', 'checklist'].includes(input.action)
+      )
         throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。');
       const result = await this.control(input, depth);
       this.guard();

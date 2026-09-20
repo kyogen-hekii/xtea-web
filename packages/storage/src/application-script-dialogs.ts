@@ -55,6 +55,18 @@ class InputDialog {
 }
 session.getOptionDialog=()=>new OptionDialog();
 session.getInputDialog=()=>new InputDialog();
+const __xteaCheckList = Object.freeze({
+  clear:()=>__xteaControl('checklist','clear'),
+  addRow:(key,text,selected=false)=>__xteaControl('checklist','addRow',String(key),String(text),!!selected),
+  sortList:(ascending=true)=>__xteaControl('checklist','sortList',!!ascending),
+  setWidth:(width)=>__xteaControl('checklist','setWidth',Number(width)),
+  request:(title)=>__xteaControl('checklist','request',String(title)),
+  getRowCount:()=>__xteaControl('checklist','getRowCount'),
+  setListSelected:(keys)=>__xteaControl('checklist','setListSelected',String(keys)),
+  getListSelected:()=>__xteaControl('checklist','getListSelected'),
+  isSelected:(key)=>__xteaControl('checklist','isSelected',String(key)),
+});
+session.getCheckListDialog=()=>__xteaCheckList;
 session.commit=()=>instance.commit();
 session.rollback=()=>instance.rollback();
 `;

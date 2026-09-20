@@ -14,6 +14,7 @@ import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
 import { ReferencePicker } from './ReferencePicker';
+import { ExecutionCheckList } from './ExecutionCheckList';
 
 export function ScriptLauncher({
   id,
@@ -300,7 +301,23 @@ export function ScriptLauncher({
           }}
         />
       )}
-      {pending && !selection && !record && (
+      {pending?.dialog.kind === 'checklist' && (
+        <ExecutionCheckList
+          key={pending.stepId}
+          dialog={pending.dialog}
+          busy={busy}
+          error={error}
+          onReply={(cancel, checked) =>
+            void act('/runs/' + state!.id + '/reply', 'POST', {
+              stepId: pending.stepId,
+              cancel,
+              checked,
+              values: {},
+            })
+          }
+        />
+      )}
+      {pending && !selection && !record && pending.dialog.kind !== 'checklist' && (
         <Modal
           title={pending.dialog.title}
           onClose={() => {

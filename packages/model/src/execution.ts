@@ -56,6 +56,14 @@ export type RecordControl = {
   error: string;
   color: string;
 };
+export type CheckListDialog = {
+  kind: 'checklist';
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  rows: { key: string; label: string; selected: boolean }[];
+};
 export type RecordDialog = {
   kind: 'record';
   functionId: string;
@@ -71,6 +79,7 @@ export type RecordDialog = {
   actions: ('edit' | 'copy' | 'delete' | 'check' | 'save')[];
 };
 export type ScriptDialog =
+  | CheckListDialog
   | RecordDialog
   | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
   | {
@@ -96,6 +105,7 @@ export const executionReplySchema = z
     action: z.enum(['save', 'check', 'edit', 'copy', 'delete', 'prompt', 'reference']).optional(),
     source: z.string().max(256).optional(),
     choice: z.number().int().min(0).max(199).optional(),
+    checked: z.array(z.string().max(128)).max(200).optional(),
     selection: z
       .object({ key: recordValuesSchema, revision: z.string().max(256) })
       .strict()

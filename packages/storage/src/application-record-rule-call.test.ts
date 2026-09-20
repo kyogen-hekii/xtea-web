@@ -300,3 +300,34 @@ test('check-only refuses a nested commit and cancellation while a rule is waitin
     expect(f.snapshot().history).toEqual([]);
   }
 });
+
+test('a checklist in an XF200 rule retains field objects and initial selections through reload and preview', async () => {
+  const f = setup('Checks', (m) => {
+    m.form.scripts = [
+      m.script(
+        'BU',
+        'BR()',
+        `
+      if(!instance.getVariant('chosen')) {
+        var held=${m.table.id}_LABEL;
+        var list=session.getCheckListDialog();list.clear();list.addRow('B','Beta',true);list.addRow('A','Alpha');list.sortList();
+        var answer=list.request('Record choices');
+        if(held!==${m.table.id}_LABEL || held.oldValue!=='保存前') throw new Error('field lost');
+        instance.setVariant('chosen',answer===0?list.getListSelected():'cancel');
+      }
+      ${m.table.id}_TRACE.value=instance.getVariant('chosen');
+    `,
+      ),
+    ];
+  });
+  const before = f.snapshot();
+  let state = await f.start();
+  expect(state.pending?.dialog.kind).toBe('checklist');
+  expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+  state = await f.reply(state, { checked: ['A', 'B'] });
+  expect(record(state).values[f.source + 'TRACE']).toBe('A;B');
+  state = await f.reply(state, { action: 'check' });
+  expect(record(state).values[f.source + 'TRACE']).toBe('A;B');
+  await f.reply(state, { cancel: true });
+  expect(f.snapshot()).toEqual(before);
+});
