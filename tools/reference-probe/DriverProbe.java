@@ -71,11 +71,12 @@ public final class DriverProbe {
     }
   }
   static class PromptSession extends Session {
-    java.util.HashMap<String,Object> answer; Map<String,Object> received; List<String> events;
+    java.util.HashMap<String,Object> answer; Map<String,Object> received; List<String> events; Runnable effect;
     PromptSession() { super((String[])null,null); }
     public java.util.HashMap<String,Object> executeFunction(String id,java.util.HashMap<String,Object> parameters) {
       received=map("function",id,"parameters",new LinkedHashMap<String,Object>(parameters));
       if(events!=null) events.add("child:"+id);
+      if(effect!=null) effect.run();
       return answer;
     }
   }
@@ -120,6 +121,33 @@ public final class DriverProbe {
       ((javax.swing.JButton)get(prompt,"jButton")).doClick();
       output.add(map("case",scenario,"scope","original prompt component action; injected child call/return and parent fields, no complete GUI/session execution",
         "call",selected.received,"value",fields.get(1).getValue(),"oldValue",fields.get(1).getOldValue(),"returnTo",dialog.returnTarget));
+    }
+    return output;
+  }
+  static List<Object> recordRuleCalls(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("success","cancel","commit","failure-code")) {
+      manual.rollback();try(Statement statement=auto.createStatement()) { statement.execute("DELETE FROM PROBE_PENDING"); }
+      try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 7"); }
+      final PromptSession child=(PromptSession)unsafe.allocateInstance(PromptSession.class);
+      for(Field f:Session.class.getDeclaredFields()) if(!Modifier.isStatic(f.getModifiers())) { f.setAccessible(true);f.set(child,f.get(session)); }
+      child.answer=new java.util.HashMap<String,Object>();
+      child.answer.put("RETURN_CODE",scenario.equals("cancel")?"01":scenario.equals("failure-code")?"99":scenario.equals("commit")?"10":"00");
+      child.answer.put("VALUE","child value");
+      if(scenario.equals("commit")) child.effect=()->{
+        try(Statement statement=manual.createStatement()) { statement.execute("INSERT INTO PROBE_PENDING VALUES 8");child.commit(); }
+        catch(Exception error) { throw new IllegalStateException(error); }
+      };
+      PromptDialog dialog=(PromptDialog)unsafe.allocateInstance(PromptDialog.class);
+      set(dialog,"session_",child);set(dialog,"parmMap_",new java.util.HashMap<String,Object>());set(dialog,"variantMap",new java.util.HashMap<String,Object>());
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("PARENT_ONLY","old");set(dialog,"returnMap_",returned);
+      XF200_Field field=promptField(unsafe,dialog,"LABEL","before");
+      javax.script.ScriptEngine engine=new ScriptEngineManager().getEngineByName("nashorn");
+      engine.put("instance",dialog);engine.put("field",field);
+      engine.eval("instance.getParmMap().put('ID','source');instance.setVariant('held',field);field.setValue('draft');instance.callFunction('CHILD');var retained=instance.getVariant('held')===field;var resumed='after child';");
+      Map<String,Object> result=map("case",scenario,"scope","original XF200.callFunction from Nashorn; injected child execution and fields, real Session commit and temporary Derby; no input dialog/full GUI",
+        "call",child.received,"returnMap",dialog.getReturnMap(),"value",field.getValue(),"oldValue",field.getOldValue(),"sameField",engine.get("retained"),"resumed",engine.get("resumed"));
+      manual.rollback();result.put("afterParentRollback",rows(auto,"SELECT * FROM PROBE_PENDING ORDER BY ID"));output.add(result);
     }
     return output;
   }
@@ -437,6 +465,7 @@ public final class DriverProbe {
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
+      output.put("xf200RuleCalls",recordRuleCalls(session,manual,auto,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
     }
