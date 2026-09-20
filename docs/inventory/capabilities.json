@@ -992,14 +992,17 @@
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/DefinitionEditor.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -1584,7 +1587,8 @@
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1593,9 +1597,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -1606,7 +1612,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "COPY・連続作成・作成後機能を引数付きで実行する",
-      "remaining": "照会からの基本複写を保持する単票にも接続。キー付きADD、連続追加、登録後機能、全モードの引数比較は未対応。",
+      "remaining": "基本複写・連続追加・登録後機能を保持する実行に接続。キー付きADD、明細内連番、全型/全引数と原版GUIの比較は残る。",
       "sources": [
         "driver/help/Function200.HTML"
       ],
@@ -1615,7 +1621,8 @@
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1624,9 +1631,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -1647,7 +1656,8 @@
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1656,9 +1666,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -2136,7 +2148,8 @@
         "packages/storage/src/application-runtime.ts",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2146,9 +2159,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -2171,7 +2186,8 @@
         "packages/storage/src/application-runtime.ts",
         "packages/storage/src/application-execution.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2181,9 +2197,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -2363,7 +2381,8 @@
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-runtime.ts",
         "docs/record-prompt-runtime.md",
-        "apps/web/src/RecordForm.tsx"
+        "apps/web/src/RecordForm.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2375,9 +2394,11 @@
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/record-prompt.spec.ts"
+          "tests/e2e/record-prompt.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。"
+        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -2667,15 +2688,18 @@
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
-        "apps/web/src/ScriptLauncher.tsx"
+        "apps/web/src/ScriptLauncher.tsx",
+        "docs/record-continuation-runtime.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-execution.test.ts",
-          "tests/e2e/execution.spec.ts"
+          "tests/e2e/execution.spec.ts",
+          "packages/storage/src/application-record-continuation.test.ts",
+          "tests/e2e/record-continuation.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。"
       },
       "compatibility": "unverified"
     },
