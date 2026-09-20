@@ -252,6 +252,12 @@ export class ScriptExecution {
         else if (input.action === 'headerButton') this.headerFrame!.button(input.source ?? '');
         else if (input.action === 'headerQuery' && input.query)
           this.headerFrame!.validateTab(dialog.tab);
+        else if (input.action === 'headerRow' && input.selection)
+          this.headerFrame!.validateRow(input.selection);
+        else if (input.action === 'headerRows' && input.selections?.length)
+          this.headerFrame!.validateRows(input.selections);
+        else if (input.action === 'headerCheck' && input.selection)
+          this.headerFrame!.validateCheck(input.selection);
         else throw new StorageError('この見出し・明細画面では実行できない操作です。', 422);
       }
       if (dialog.kind === 'selection' && dialog.multiple && input.action !== 'returnNull') {
@@ -441,7 +447,10 @@ export class ScriptExecution {
           action === 'returnNull' ||
           action === 'headerTab' ||
           action === 'headerButton' ||
-          action === 'headerQuery'
+          action === 'headerQuery' ||
+          action === 'headerRow' ||
+          action === 'headerRows' ||
+          action === 'headerCheck'
         )
           throw new Error('単票では行返信を実行できません。');
         const attempt = this.boundary();
@@ -609,6 +618,58 @@ export class ScriptExecution {
         if (reply.action === 'headerQuery') {
           await frame.query(reply.query!);
           message = '';
+          continue;
+        }
+        if (reply.action === 'headerCheck' && reply.selection) {
+          frame.toggleCheck(reply.selection);
+          message = '';
+          continue;
+        }
+        if (reply.action === 'headerRow' && reply.selection) {
+          const action = frame.rowAction(reply.selection);
+          if (!action.call) {
+            const result = frame.result();
+            this.endBoundary(boundary);
+            if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+            return result;
+          }
+          const attempt = this.boundary();
+          const failedBefore = this.failedChild;
+          let result;
+          try {
+            result = await this.invoke(action.call.functionId, action.call.parameters, depth + 1);
+            this.guard();
+            if (this.failedChild !== failedBefore || String(result.returnMap.RETURN_CODE) === '99')
+              throw new Error(
+                String(result.returnMap.RETURN_MESSAGE ?? '子の処理が正常に終了しませんでした。'),
+              );
+            this.endBoundary(attempt);
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            if (this.stopped) throw error;
+            this.failedChild = failedBefore;
+            message =
+              '子の処理を終了しました: ' + (error instanceof Error ? error.message : String(error));
+            this.state.logs.push(message);
+            continue;
+          }
+          if (await frame.afterRowChild(result.returnMap)) {
+            const returned = frame.result();
+            this.endBoundary(boundary);
+            if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+            return returned;
+          }
+          message = String(result.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
+          continue;
+        }
+        if (reply.action === 'headerRows' && reply.selections) {
+          if (frame.rowsReturn(reply.selections)) {
+            const result = frame.result();
+            this.endBoundary(boundary);
+            if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+            return result;
+          }
+          message = '選択行を返信しました。';
           continue;
         }
         const button = frame.button(reply.source!);

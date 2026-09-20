@@ -28,6 +28,13 @@ import {
   headerRestrictions,
   headerButtons,
   headerCallTarget,
+  headerRowCheckbox,
+  headerRowCall,
+  headerRowColumns,
+  headerRowMode,
+  headerRowReturn,
+  headerRowsReturn,
+  headerRowSources,
   type AppRecord,
   type AppPage,
   type ModelDocument,
@@ -905,6 +912,8 @@ export class HeaderInvocation {
   private disabled = new Set<string>();
   private queries = new Map<string, ExecuteQuery>();
   private pages = new Map<string, AppPage>();
+  /** Checkbox marks per tab, like the original per-tab row models. */
+  private checked = new Map<string, Set<string>>();
   private key: RecordValues;
 
   constructor(
@@ -975,6 +984,152 @@ export class HeaderInvocation {
       fail('この明細タブは選択できません。');
   }
 
+  private detailCtx() {
+    return detailContext(this.db, this.ctx.fn.id, this.tab);
+  }
+
+  private offeredRow(tab: string, selection: { key: RecordValues; revision: string }) {
+    const wanted = JSON.stringify(
+      Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
+    );
+    const row = this.pages
+      .get(tab)
+      ?.records.find(
+        (record) =>
+          JSON.stringify(Object.entries(record.key).sort(([a], [b]) => a.localeCompare(b))) ===
+            wanted && record.revision === selection.revision,
+      );
+    if (!row) throw new StorageError('表示された明細行を選び直してください。', 409);
+    return row;
+  }
+
+  /** Row replies only concern the server's current tab; forged rows fail against the offered page. */
+  validateRow(selection: { key: RecordValues; revision: string }) {
+    this.validateTab(this.tab);
+    const detail = this.ctx.fn.details.find((item) => item.id === this.tab)!;
+    // A checkbox tab only returns through its RETURN_ROWS button, like the original processRow.
+    if (headerRowCheckbox(detail)) fail('この明細の行はチェックボックスで選んで返信してください。');
+    if (headerRowMode(detail) === 'none') fail('この明細は行を選択できません。');
+    return this.offeredRow(this.tab, selection);
+  }
+
+  validateRows(selections: { key: RecordValues; revision: string }[]) {
+    this.validateTab(this.tab);
+    const detail = this.ctx.fn.details.find((item) => item.id === this.tab)!;
+    if (!headerRowCheckbox(detail)) fail('この明細タブには選択行を返すボタンがありません。');
+    const blocked = [...this.disabled].filter((number) =>
+      this.buttons.some((button) => button.action === 'RETURN_ROWS' && button.number === number),
+    );
+    if (blocked.length) fail('呼出元がボタン番号 ' + blocked[0] + ' を無効にしています。');
+    const page = this.pages.get(this.tab);
+    const order = new Map(
+      (page?.records ?? []).map((record, index) => [JSON.stringify(record.key), index]),
+    );
+    const marks = this.checked.get(this.tab) ?? new Set<string>();
+    const rows = selections.map((selection) => {
+      const row = this.offeredRow(this.tab, selection);
+      if (!marks.has(JSON.stringify(row.key)))
+        fail('チェックボックスで選んでいない行は返信できません。');
+      return row;
+    });
+    if (new Set(rows.map((row) => JSON.stringify(row.key))).size !== rows.length)
+      fail('同じ行を重複して返信できません。');
+    // The original concatenates in table-model order regardless of check order.
+    return rows.sort(
+      (a, b) => (order.get(JSON.stringify(a.key)) ?? 0) - (order.get(JSON.stringify(b.key)) ?? 0),
+    );
+  }
+
+  /** Checkbox toggling keeps its marks inside the invocation; a re-listed tab drops them. */
+  validateCheck(selection: { key: RecordValues; revision: string }) {
+    this.validateTab(this.tab);
+    const detail = this.ctx.fn.details.find((item) => item.id === this.tab)!;
+    if (!headerRowCheckbox(detail)) fail('この明細タブには選択行を返すボタンがありません。');
+    return this.offeredRow(this.tab, selection);
+  }
+
+  toggleCheck(selection: { key: RecordValues; revision: string }) {
+    const row = this.validateCheck(selection);
+    const marks = this.checked.get(this.tab) ?? new Set<string>();
+    const mark = JSON.stringify(row.key);
+    if (marks.has(mark)) marks.delete(mark);
+    else marks.add(mark);
+    this.checked.set(this.tab, marks);
+  }
+
+  /** processRow: without a DetailFunction the row returns to the caller; otherwise it opens the child. */
+  rowAction(selection: { key: RecordValues; revision: string }): {
+    call?: { functionId: string; parameters: ScriptParameters };
+  } {
+    const row = this.validateRow(selection);
+    const { document, fn, table, detail } = this.detailCtx();
+    if (headerRowMode(detail) !== 'call') {
+      const columns = headerRowColumns(
+        document,
+        table,
+        headerRowSources(detail, table),
+        row.values,
+      );
+      this.rules.replaceReturnMap({
+        ...this.rules.returnMap(),
+        ...headerRowReturn(fn, table.id, this.header.values, columns),
+      });
+      return {};
+    }
+    return {
+      call: headerRowCall(
+        detail,
+        document,
+        table,
+        row,
+        fn,
+        this.rules.parameterMap(),
+        this.header.values,
+      ),
+    };
+  }
+
+  /** RETURN_ROWS button: merge selected rows into the return map; close only when RETURN_TO was set. */
+  rowsReturn(selections: { key: RecordValues; revision: string }[]) {
+    const rows = this.validateRows(selections);
+    const { document, fn, table, detail } = this.detailCtx();
+    const sources = headerRowSources(detail, table);
+    const returned = headerRowsReturn(
+      document,
+      table,
+      fn,
+      table.id,
+      this.header.values,
+      sources,
+      rows.map((row) => row.values),
+    );
+    const merged = { ...this.rules.returnMap(), ...returned };
+    const target = merged.RETURN_TO == null ? '' : String(merged.RETURN_TO);
+    if (target === this.ctx.fn.id) delete merged.RETURN_TO;
+    this.rules.replaceReturnMap(merged);
+    return Boolean(target) && target !== this.ctx.fn.id;
+  }
+
+  /** Row child codes 10/20/30 re-read the header and the current tab only, unlike numbered buttons.
+   * Any non-null child RETURN_TO (including '') merges the child map before returnTo routing. */
+  async afterRowChild(result: ScriptParameters) {
+    const code = String(result.RETURN_CODE ?? '00');
+    if (['10', '20', '30'].includes(code)) {
+      await this.read();
+      await this.loadTab(true);
+    }
+    const returned = this.rules.returnMap();
+    if (result.RETURN_TO != null) {
+      Object.assign(returned, result);
+      const target = String(result.RETURN_TO);
+      if (target === this.ctx.fn.id) delete returned.RETURN_TO;
+      else if (target === 'MENU') returned.RETURN_TO = 'MENU';
+    }
+    this.rules.replaceReturnMap(returned);
+    const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
+    return Boolean(target) && target !== this.ctx.fn.id;
+  }
+
   async selectTab(id: string) {
     this.validateTab(id);
     this.tab = id;
@@ -1008,11 +1163,7 @@ export class HeaderInvocation {
 
   async query(query: ExecuteQuery): Promise<AppPage> {
     this.validateTab(this.tab);
-    const { document, fn, headerTable, table, detail } = detailContext(
-      this.db,
-      this.ctx.fn.id,
-      this.tab,
-    );
+    const { document, fn, headerTable, table, detail } = this.detailCtx();
     const scoped = detailFunction(fn, detail);
     const parameters = this.rules.parameterMap();
     const filters = Object.fromEntries(
@@ -1043,10 +1194,12 @@ export class HeaderInvocation {
     );
     this.queries.set(this.tab, { ...query });
     this.pages.set(this.tab, page);
+    this.checked.set(this.tab, new Set());
     return page;
   }
 
   dialog(message = ''): HeaderDialog {
+    const detail = this.ctx.fn.details.find((item) => item.id === this.tab);
     return {
       kind: 'header',
       functionId: this.ctx.fn.id,
@@ -1057,6 +1210,8 @@ export class HeaderInvocation {
       header: this.header,
       tabs: this.tabs,
       tab: this.tab,
+      rowMode: detail ? headerRowMode(detail) : 'none',
+      checkedKeys: [...(this.checked.get(this.tab) ?? [])],
       query: this.queries.get(this.tab) ?? {},
       page: this.pages.get(this.tab),
       buttons: this.buttons,

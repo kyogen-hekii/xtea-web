@@ -1803,7 +1803,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "親子キーと列値を正しく渡し復帰時に再表示する",
-      "remaining": "共通呼出のHEADER/ADD/CALL/EXITを追加。明細行呼出/返信、全ボタン・引数と通常起動統合は残る。",
+      "remaining": "共通呼出のHEADER/ADD/CALL/EXIT、明細行呼出(明細選択時KEYS/COLUMNS+ParmAdditional)・行返信(RETURN_CODE 00)・RETURN_ROWS(複数行連結+コード10)・headerCheckトグルを実装。残件: リンク列呼出(callLinkedFunction)、全20タブの組合せ、通常起動経路との統合、Java 8のDouble.toString桁選択差(U16)。",
       "sources": [
         "driver/help/Function300.HTML"
       ],
@@ -1821,7 +1821,7 @@
           "packages/storage/src/application-header-execution.test.ts",
           "tests/e2e/header-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 2026-09-20: HEADER/ADD/CALL/EXITを共通実行へ接続。子00/10/20/30/99、異なるIDの複合キー、子保存後の復帰を検証。明細行呼出/返信、全ボタンは次の残件。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 2026-09-20: HEADER/ADD/CALL/EXITを共通実行へ接続。子00/10/20/30/99、異なるIDの複合キー、子保存後の復帰を検証。明細行呼出/返信、全ボタンは次の残件。 2026-09-21: 明細行呼出・行返信・RETURN_ROWSを実装。原版probe20ケース(processRow/RETURN_ROWS、実DetailColumn経由の型比較を含む)が配布1.3.36/固定1.3.34で一致。独立レビュー5回(RV-01〜10修正、RV-11はJava 8桁選択差としてU16へ記録)。"
       },
       "compatibility": "unverified"
     },

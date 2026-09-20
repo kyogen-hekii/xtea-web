@@ -406,12 +406,16 @@
                   "action": "EXIT",
                   "number": "10",
                   "position": 6
+                },
+                {
+                  "caption": "選択行を返す",
+                  "action": "RETURN_ROWS",
+                  "number": "5",
+                  "position": 2
                 }
               ],
               "scripts": [],
-              "attributes": {
-                "DetailFunction": "HeaderDemo_CHILD"
-              }
+              "attributes": {}
             }
           ],
           "description": "",

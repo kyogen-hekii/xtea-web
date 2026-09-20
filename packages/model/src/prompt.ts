@@ -138,7 +138,7 @@ export function nullSelectionReturn(
   );
 }
 
-export function functionKeyFields(fn: ModelFunction, table: ModelTable) {
+export function functionKeyFields(fn: Pick<ModelFunction, 'attributes'>, table: ModelTable) {
   return fn.attributes.KeyFields
     ? fn.attributes.KeyFields.split(';')
         .map((field) => field.trim())

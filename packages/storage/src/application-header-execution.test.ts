@@ -7,10 +7,13 @@ import {
   headerRestrictions,
   headerButtons,
   headerCallTarget,
+  headerRowCall,
+  javaDoubleString,
   executeQuerySchema,
   type ExecuteQuery,
   type ExecutionState,
   type ExecutionReply,
+  type ModelDetail,
 } from '@xtea/model';
 import { headerExecutionFixture, headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
@@ -423,6 +426,437 @@ test.each(['self', 'MENU', 'ancestor'])(
   },
 );
 
+test.each(['00', '10', '20', '30', '99'])(
+  'a detail row calls its function like the original processRow (%s)',
+  async (code) => {
+    const f = setup((m) => {
+      m.child.scripts = [
+        headerRule(
+          `\n      instance.returnMap.put('RECEIVED', JSON.stringify(instance.parmMap));\n      instance.returnMap.put('RETURN_TO', instance.parmMap.get('RETURN_TARGET') || '');\n      instance.returnMap.put('RETURN_CODE', instance.parmMap.get('CHILD_CODE') || '00');\n    `,
+          'execute',
+        ),
+      ];
+      m.header.scripts.push(
+        headerRule(
+          "instance.setVariant('reads',(instance.getVariant('reads')||0)+1); instance.returnMap.put('READS', instance.getVariant('reads'));",
+        ),
+      );
+      m.header.details[0]!.scripts.push(
+        headerRule(
+          "instance.setVariant('taskReads',(instance.getVariant('taskReads')||0)+1);",
+          'BR',
+        ),
+      );
+      m.header.details[1]!.scripts.push(
+        headerRule(
+          "instance.setVariant('noteReads',(instance.getVariant('noteReads')||0)+1);",
+          'BR',
+        ),
+      );
+    });
+    f.store.writeApplicationRecord(f.id, f.document.id + '_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'task' },
+    });
+    f.store.writeApplicationRecord(f.id, f.document.id + '_NOTE_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { DAY: '2026-09-20', REF: 'A', TEXT: 'memo' },
+    });
+    let state = await f.start({
+      INSTANCE_MODE: 'INQ',
+      RETURN_TARGET: f.header.id,
+      CHILD_CODE: code,
+    });
+    const row = dialog(state).page!.records[0]!;
+    expect(row.values[f.rows.id + '.LABEL']).toBe('task');
+    state = await f.reply(state, { action: 'headerTab', source: 'notes' });
+    state = await f.reply(state, { action: 'headerTab', source: 'tasks' });
+    state = await f.reply(state, {
+      action: 'headerRow',
+      selection: { key: row.key, revision: row.revision },
+    });
+    const reread = ['10', '20', '30'].includes(code);
+    expect(state.pending?.dialog.kind).toBe('header');
+    state = await f.reply(state, { cancel: true });
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.READS).toBe(reread ? 2 : 1);
+    // A failed child (99) discards its return map instead of merging it into the parent.
+    const received = JSON.parse(String(state.result?.RECEIVED ?? '{}'));
+    const original = JSON.parse(
+      readFileSync(
+        new URL('../../../docs/inventory/driver-header-execution-reference.json', import.meta.url),
+        'utf8',
+      ),
+    ) as {
+      binary: { xf300RowActions: Array<Record<string, unknown>> };
+      pinned: { xf300RowActions: Array<Record<string, unknown>> };
+    };
+    expect(original.binary.xf300RowActions).toEqual(original.pinned.xf300RowActions);
+    const observed = original.binary.xf300RowActions.find(
+      (row) => row.action === 'processRow' && row.parmType === 'KEYS' && row.childCode === code,
+    ) as { child: { parameters: Record<string, unknown> } } | undefined;
+    // Same child-call shape as the original: INSTANCE_MODE stays in a row call's parameters.
+    if (observed && code !== '99') {
+      expect(received.INSTANCE_MODE).toBe(observed.child.parameters.INSTANCE_MODE);
+    }
+    if (code !== '99') {
+      // INTEGER columns reach the child as numbers, like the original boxed Long values.
+      expect(received.YEAR).toBe(2026);
+      expect(received.SEQ).toBe(1);
+      expect(received.INSTANCE_MODE).toBe('INQ');
+      expect(received.RETURN_TARGET).toBe(f.header.id);
+    }
+  },
+);
+
+test('a COLUMNS detail row passes row columns plus underscore header keys, like the original', async () => {
+  const f = setup((m) => {
+    m.header.details[0]!.attributes.ParmType = 'COLUMNS';
+    m.header.details[0]!.attributes.ParmAdditional = 'ADDED:yes;EMPTY:;BAD:a:b';
+
+    m.child.scripts = [
+      headerRule(
+        `\n      instance.returnMap.put('RECEIVED', JSON.stringify(instance.parmMap));\n      instance.returnMap.put('RETURN_TO', '${m.header.id}');\n      instance.returnMap.put('RETURN_CODE', '00');\n    `,
+        'execute',
+      ),
+    ];
+  });
+  f.store.writeApplicationRecord(f.id, f.document.id + '_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'task' },
+  });
+  let state = await f.start();
+  const row = dialog(state).page!.records[0]!;
+  state = await f.reply(state, {
+    action: 'headerRow',
+    selection: { key: row.key, revision: row.revision },
+  });
+  state = await f.reply(state, { cancel: true });
+  expect(state.status, state.error).toBe('completed');
+  const received = JSON.parse(String(state.result?.RECEIVED));
+  expect(received[f.rows.id + '.LABEL']).toBe('task');
+  expect(received[f.rows.id + '.SEQ']).toBe(1);
+  // NULL DECIMAL reaches the child as the string "0.0", like the original boxed-column contract.
+  expect(received[f.rows.id + '.COST']).toBe('0.0');
+  expect(received[f.table.id + '_TENANT']).toBe('2026');
+  expect(received[f.table.id + '_TITLE']).toBe('before');
+  expect(received.ADDED).toBe('yes');
+  expect(received).not.toHaveProperty('EMPTY');
+  expect(received).not.toHaveProperty('BAD');
+  expect(received[f.table.id + '.TENANT']).toBeUndefined();
+});
+
+test('a row without a detail function returns the row to the caller and closes the frame', async () => {
+  const f = setup((m) => {
+    delete m.header.details[1]!.attributes.DetailFunction;
+  });
+  f.store.writeApplicationRecord(f.id, f.document.id + '_NOTE_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { DAY: '2026-09-20', REF: 'A', TEXT: 'memo' },
+  });
+  const note = f.document.tables[2]!.id;
+  let state = await f.start();
+  state = await f.reply(state, { action: 'headerTab', source: 'notes' });
+  const row = dialog(state).page!.records[0]!;
+  const done = await f.reply(state, {
+    action: 'headerRow',
+    selection: { key: row.key, revision: row.revision },
+  });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('00');
+  expect(done.result?.[note + '.TEXT']).toBe('memo');
+  expect(done.result?.[f.table.id + '.TITLE']).toBe('before');
+  expect(done.commits).toBe(1);
+});
+
+test('NONE disables row selection explicitly and RETURN_ROWS returns checked rows with code 10', async () => {
+  const f = setup((m) => {
+    delete m.header.details[1]!.attributes.DetailFunction;
+    m.header.details[1]!.buttons = [
+      { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+    ];
+  });
+  for (const [day, text] of [
+    ['2026-09-20', 'memo1'],
+    ['2026-09-21', 'memo2'],
+  ] as const) {
+    f.store.writeApplicationRecord(f.id, f.document.id + '_NOTE_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { DAY: day, REF: 'A', TEXT: text },
+    });
+  }
+  const note = f.document.tables[2]!.id;
+  let state = await f.start();
+  state = await f.reply(state, { action: 'headerTab', source: 'notes' });
+  const records = dialog(state).page!.records;
+  const selection = records.map((row) => ({ key: row.key, revision: row.revision }));
+  // Checkbox marks are toggled inside the invocation, like the original row models.
+  for (const item of selection)
+    state = await f.reply(state, { action: 'headerCheck', selection: item });
+  expect(dialog(state).checkedKeys).toEqual(selection.map((row) => JSON.stringify(row.key)));
+  state = await f.reply(state, { action: 'headerRows', selections: selection });
+  expect(dialog(state).message).toContain('返信しました');
+  expect(state.commits).toBe(0);
+  const done = await f.reply(state, { cancel: true });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('10');
+  expect(done.result?.[note + '.TEXT']).toBe('memo1<ListSeparator>memo2');
+  expect(done.result?.[note + '.DAY']).toBe('2026-09-20<ListSeparator>2026-09-21');
+  expect(done.result?.[f.table.id + '.CODE']).toBe('A');
+  let forged = await f.start();
+  forged = await f.reply(forged, { action: 'headerTab', source: 'notes' });
+  expect(() =>
+    f.reply(forged, {
+      action: 'headerRows',
+      selections: [{ key: records[0]!.key, revision: 'forged' }],
+    }),
+  ).toThrow('選び直し');
+  expect(() =>
+    f.reply(forged, { action: 'headerRows', selections: [selection[0]!, selection[1]!] }),
+  ).toThrow('チェックボックスで選んでいない');
+  state = await f.reply(forged, { action: 'headerCheck', selection: selection[0]! });
+  expect(() =>
+    f.reply(state, { action: 'headerCheck', selection: { key: { DAY: 'nope' }, revision: 'x' } }),
+  ).toThrow('選び直し');
+  expect(() =>
+    f.reply(state, { action: 'headerRows', selections: [selection[0]!, selection[0]!] }),
+  ).toThrow('重複');
+  state = await f.reply(state, { action: 'headerCheck', selection: selection[0]! });
+  expect(dialog(state).checkedKeys).toEqual([]);
+  expect(() => f.reply(state, { action: 'headerRows', selections: selection })).toThrow(
+    'チェックボックスで選んでいない',
+  );
+  await f.reply(state, { cancel: true });
+});
+
+test('row replies reject NONE rows and rows from a page that never existed', async () => {
+  const f = setup((m) => {
+    m.header.details[0]!.attributes.DetailFunction = 'NONE';
+  });
+  f.store.writeApplicationRecord(f.id, f.document.id + '_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'task' },
+  });
+  let state = await f.start();
+  const row = dialog(state).page!.records[0]!;
+  expect(() =>
+    f.reply(state, { action: 'headerRow', selection: { key: row.key, revision: row.revision } }),
+  ).toThrow('行を選択できません');
+  expect(() =>
+    f.reply(state, {
+      action: 'headerRow',
+      selection: { key: { DAY: '2026-09-20' }, revision: 'x' },
+    }),
+  ).toThrow();
+  await f.reply(state, { cancel: true });
+});
+
+test.each(['MENU', 'self'])(
+  'RETURN_ROWS closes only when RETURN_TO was set (%s)',
+  async (target) => {
+    const f = setup((m) => {
+      delete m.header.details[1]!.attributes.DetailFunction;
+      m.header.details[1]!.buttons = [
+        { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+      ];
+    });
+    f.store.writeApplicationRecord(f.id, f.document.id + '_NOTE_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { DAY: '2026-09-20', REF: 'A', TEXT: 'memo' },
+    });
+    const note = f.document.tables[2]!.id;
+    let state = await f.start({ RETURN_TO: target === 'MENU' ? 'MENU' : f.header.id });
+    state = await f.reply(state, { action: 'headerTab', source: 'notes' });
+    const row = dialog(state).page!.records[0]!;
+    state = await f.reply(state, {
+      action: 'headerCheck',
+      selection: { key: row.key, revision: row.revision },
+    });
+    state = await f.reply(state, {
+      action: 'headerRows',
+      selections: [{ key: row.key, revision: row.revision }],
+    });
+    if (target === 'MENU') {
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_TO).toBe('MENU');
+      expect(state.result?.RETURN_CODE).toBe('10');
+    } else {
+      const done = await f.reply(state, { cancel: true });
+      expect(done.result?.RETURN_TO).toBeUndefined();
+      expect(done.result?.RETURN_CODE).toBe('10');
+      expect(done.result?.[note + '.TEXT']).toBe('memo');
+    }
+  },
+);
+
+test('explicit INSTANCE_MODE in button extra parms reaches the child after the copy is cleaned', () => {
+  const extra = headerCallTarget(
+    'CHILD,INSTANCE_MODE:EDIT;OTHER:x',
+    { INSTANCE_MODE: 'INQ', KEEP: 'y' },
+    true,
+  );
+  // The original removes INSTANCE_MODE from the copied frame map, then applies extra parms.
+  expect(extra.parameters).toEqual({ INSTANCE_MODE: 'EDIT', KEEP: 'y', OTHER: 'x' });
+  expect(headerCallTarget('CHILD', { INSTANCE_MODE: 'INQ' }, true).parameters).toEqual({});
+  expect(
+    headerCallTarget('ADD_TARGET', { INSTANCE_MODE: 'INQ' }, false).parameters.INSTANCE_MODE,
+  ).toBe('INQ');
+});
+
+test('a child that returns an empty RETURN_TO still merges its map and keeps the frame open', async () => {
+  const f = setup((m) => {
+    m.child.scripts = [
+      headerRule(
+        `
+      instance.returnMap.put('RECEIVED', JSON.stringify(instance.parmMap));
+      instance.returnMap.put('RETURN_TO', '');
+      instance.returnMap.put('RETURN_CODE', instance.parmMap.get('CHILD_CODE') || '00');
+    `,
+        'execute',
+      ),
+    ];
+  });
+  f.store.writeApplicationRecord(f.id, f.document.id + '_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'task' },
+  });
+  let state = await f.start({ RETURN_TARGET: '' });
+  const row = dialog(state).page!.records[0]!;
+  state = await f.reply(state, {
+    action: 'headerRow',
+    selection: { key: row.key, revision: row.revision },
+  });
+  expect(state.pending?.dialog.kind).toBe('header');
+  state = await f.reply(state, { cancel: true });
+  expect(state.status, state.error).toBe('completed');
+  const received = JSON.parse(String(state.result?.RECEIVED));
+  expect(received.RETURN_TARGET).toBe('');
+  // An empty RETURN_TO survives the merge: the original only removes it when routing to itself.
+  expect(state.result?.RETURN_TO).toBe('');
+});
+
+test('checkbox tabs reject single-row replies instead of closing through the API', async () => {
+  const f = setup((m) => {
+    delete m.header.details[1]!.attributes.DetailFunction;
+    m.header.details[1]!.buttons = [
+      { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+    ];
+  });
+  f.store.writeApplicationRecord(f.id, f.document.id + '_NOTE_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { DAY: '2026-09-20', REF: 'A', TEXT: 'memo' },
+  });
+  let state = await f.start();
+  state = await f.reply(state, { action: 'headerTab', source: 'notes' });
+  const row = dialog(state).page!.records[0]!;
+  expect(() =>
+    f.reply(state, { action: 'headerRow', selection: { key: row.key, revision: row.revision } }),
+  ).toThrow('チェックボックスで選んで返信');
+  const disabled = setup((m) => {
+    delete m.header.details[1]!.attributes.DetailFunction;
+    m.header.details[1]!.buttons = [
+      { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+    ];
+    // The caller disables the RETURN_ROWS button number; restrictions are consumed at the read.
+    m.header.scripts.push(headerRule("instance.parmMap.put('DISABLED_BUTTON_LIST','5');"));
+  });
+  disabled.store.writeApplicationRecord(
+    disabled.id,
+    disabled.document.id + '_NOTE_EDIT',
+    'create',
+    {
+      definitionRevision: 1,
+      values: { DAY: '2026-09-20', REF: 'A', TEXT: 'memo' },
+    },
+  );
+  let limited = await disabled.start();
+  limited = await disabled.reply(limited, { action: 'headerTab', source: 'notes' });
+  const limitedRow = dialog(limited).page!.records[0]!;
+  expect(() =>
+    disabled.reply(limited, {
+      action: 'headerRows',
+      selections: [{ key: limitedRow.key, revision: limitedRow.revision }],
+    }),
+  ).toThrow('無効にしています');
+  await disabled.reply(limited, { cancel: true });
+});
+
+test('COLUMNS keeps underscore header entries even when a row column shares the header source', () => {
+  const f = setup();
+  const detail: ModelDetail = {
+    ...structuredClone(f.header.details[0]!),
+    attributes: { ParmType: 'COLUMNS', DetailFunction: f.child.id },
+    columns: [{ source: f.table.id + '.TENANT', caption: '', options: '', visible: true }],
+  };
+  const detailTable = f.document.tables[1]!;
+  const result = headerRowCall(
+    detail,
+    f.document,
+    detailTable,
+    { key: { SEQ: '1' }, values: { [f.table.id + '.TENANT']: '2026' } },
+    f.header,
+    {},
+    { [f.table.id + '.TENANT']: '2026', [f.table.id + '.TITLE']: 'before' },
+  );
+  // The original checks containsKey on the underscore data source ID, not on the row's dotted key.
+  expect(result.parameters[f.table.id + '.TENANT']).toBe('2026');
+  expect(result.parameters[f.table.id + '_TENANT']).toBe('2026');
+  expect(result.parameters[f.table.id + '_TITLE']).toBe('before');
+});
+
+test('RETURN_ROWS stringifies floating point values like Java Double.toString', async () => {
+  // Java Double.toString keeps a fraction digit and switches to E-notation outside 1e-3..1e7.
+  expect(javaDoubleString(1)).toBe('1.0');
+  expect(javaDoubleString(0)).toBe('0.0');
+  expect(javaDoubleString(-0)).toBe('-0.0');
+  expect(javaDoubleString(15.5)).toBe('15.5');
+  expect(javaDoubleString(1e21)).toBe('1.0E21');
+  expect(javaDoubleString(1.5e-7)).toBe('1.5E-7');
+  // Boundaries where JavaScript itself stays in plain decimal but Java does not.
+  expect(javaDoubleString(1e7)).toBe('1.0E7');
+  expect(javaDoubleString(1e-4)).toBe('1.0E-4');
+  expect(javaDoubleString(1e-6)).toBe('1.0E-6');
+  expect(javaDoubleString(-1e7)).toBe('-1.0E7');
+  expect(javaDoubleString(0.001)).toBe('0.001');
+  // Documented deviation (open-questions U16): Java 8 picks 16 digits for the double nearest
+  // 1e23 ("9.999999999999999E22"); the Web keeps the shortest digits ("1.0E23"). Same value.
+  expect(javaDoubleString(1e23)).toBe('1.0E23');
+  const f = setup((m) => {
+    delete m.header.details[0]!.attributes.DetailFunction;
+    m.header.details[0]!.buttons = [
+      { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+    ];
+  });
+  for (const [seq, cost] of [
+    ['1', '1.0'],
+    ['3', '35.5'],
+  ] as const) {
+    f.store.writeApplicationRecord(f.id, f.document.id + '_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'task' + seq, COST: cost },
+    });
+  }
+  let state = await f.start();
+  const records = dialog(state).page!.records;
+  for (const item of records)
+    state = await f.reply(state, {
+      action: 'headerCheck',
+      selection: { key: item.key, revision: item.revision },
+    });
+  state = await f.reply(state, {
+    action: 'headerRows',
+    selections: records.map((row) => ({ key: row.key, revision: row.revision })),
+  });
+  const done = await f.reply(state, { cancel: true });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RETURN_CODE).toBe('10');
+  // The original concatenates Double.toString(): 1.0 stays "1.0" instead of JS "1",
+  // while integer columns stay plain ("7", not "7.0").
+  expect(done.result?.[f.rows.id + '.COST']).toBe('1.0<ListSeparator>35.5');
+  expect(done.result?.[f.rows.id + '.SEQ']).toBe('1<ListSeparator>3');
+  expect(done.result?.[f.rows.id + '.YEAR']).toBe('2026<ListSeparator>2026');
+});
+
 test('ADD shares insertion/removal in parmMap while HEADER and CALL isolate them, as observed in the original', async () => {
   const original = JSON.parse(
     readFileSync(
@@ -458,4 +892,33 @@ test('ADD shares insertion/removal in parmMap while HEADER and CALL isolate them
     expect(parameters.REMOVE_ME).toBe(row.state.parameters.REMOVE_ME);
     expect(state.result?.REMOVE_ME).toBe(row.state.returned.REMOVE_ME);
   }
+});
+
+test('RETURN_ROWS joins rows in listing order even when the reply checks them out of order', async () => {
+  const f = setup((m) => {
+    delete m.header.details[1]!.attributes.DetailFunction;
+    m.header.details[1]!.buttons = [
+      { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+    ];
+  });
+  for (const [day, text] of [
+    ['2026-09-20', 'memo1'],
+    ['2026-09-21', 'memo2'],
+  ] as const) {
+    f.store.writeApplicationRecord(f.id, f.document.id + '_NOTE_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { DAY: day, REF: 'A', TEXT: text },
+    });
+  }
+  let state = await f.start();
+  state = await f.reply(state, { action: 'headerTab', source: 'notes' });
+  const records = dialog(state).page!.records;
+  const reversed = [...records].reverse().map((row) => ({ key: row.key, revision: row.revision }));
+  for (const item of reversed)
+    state = await f.reply(state, { action: 'headerCheck', selection: item });
+  state = await f.reply(state, { action: 'headerRows', selections: reversed });
+  const done = await f.reply(state, { cancel: true });
+  expect(done.status, done.error).toBe('completed');
+  const note = f.document.tables[2]!.id;
+  expect(done.result?.[note + '.TEXT']).toBe('memo1<ListSeparator>memo2');
 });

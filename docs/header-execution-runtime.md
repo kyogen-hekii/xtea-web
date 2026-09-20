@@ -48,7 +48,7 @@
 | 残件 | 次に直す箇所と判定 |
 | --- | --- |
 | キー不足時の入力・再試行 | HeaderInvocationのconstructorからキー取得を分離し、キー入力ダイアログ→存在しない行の再試行→取消を共通実行で試験する。今は不足を明示エラーにする |
-| 明細行呼出・行返信 | [R18](handoff/issues/R18.md)。KEYS/COLUMNS、RETURN_ROWS、型・順序・選択集合を原版比較し、ExecutionHeaderの行操作へ接続する |
+| 明細行呼出・行返信 | 実装済み(2026-09-20、レビュー待ち)。原版20ケース(processRow/RETURN_ROWS)を両版で比較し、KEYS/COLUMNS+ParmAdditional、行返信00+close、RETURN_ROWSの連結とRETURN_TO、NONE拒否を実装。残件: リンク列呼出(callLinkedFunction)、原版メッセージ文面、全タブのRETURN_ROWS組合せ |
 | InitialReadCount・全20タブ・全再読取タイミング | [R17](handoff/issues/R17.md)。InitialReadCountは黙って無視せず明示拒否。初期抑制後の再読込や非選択タブのルール実行時点は追加比較が必要 |
 | フィルター内プロンプト | [G02.3](handoff/issues/G02.3.md)。同じ実行スタックへ接続するまで、この画面内の候補ボタンは無効化し理由を表示。直接入力は可能 |
 | 通常起動の統合 | ApplicationRunnerのHeaderDetailRunner経路は既存機能を維持して残した。行編集・キー選択・XF310等を落とさず共通化してから一本化する |

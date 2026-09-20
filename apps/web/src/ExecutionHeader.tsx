@@ -2,6 +2,7 @@ import {
   fieldChoiceLabel,
   sourceField,
   type ModelDocument,
+  type AppRecord,
   type HeaderDialog,
   type ExecuteQuery,
 } from '@xtea/model';
@@ -18,6 +19,9 @@ export function ExecutionHeader({
   onQuery,
   onTab,
   onButton,
+  onRow,
+  onRows,
+  onCheck,
   onClose,
 }: {
   id: string;
@@ -28,6 +32,9 @@ export function ExecutionHeader({
   onQuery: (query: ExecuteQuery) => void;
   onTab: (tab: string) => void;
   onButton: (button: string) => void;
+  onRow: (row: AppRecord) => void;
+  onRows: (rows: AppRecord[]) => void;
+  onCheck: (row: AppRecord) => void;
   onClose: () => void;
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
@@ -35,6 +42,11 @@ export function ExecutionHeader({
   const detail = fn.details.find((detail) => detail.id === dialog.tab);
   const container = useRef<HTMLDivElement>(null);
   const queryFocus = useRef<HTMLElement | null>(null);
+  const selectable =
+    dialog.rowMode === 'return' && dialog.buttons.some((b) => b.action === 'RETURN_ROWS');
+  // Checkbox marks are owned by the invocation (like the original per-tab row models) and come
+  // back inside the dialog; switching tabs or re-listing updates them without browser state.
+  const checked = new Set(dialog.checkedKeys);
   const search = useCallback(
     (query: ExecuteQuery) => {
       const active = window.document.activeElement;
@@ -50,6 +62,7 @@ export function ExecutionHeader({
       queryFocus.current = null;
     }
   }, [busy]);
+  const toggle = (record: AppRecord) => onCheck(record);
   return (
     <Modal title={dialog.title} onClose={onClose} busy={busy}>
       <div
@@ -108,15 +121,25 @@ export function ExecutionHeader({
                     type="button"
                     key={button.id}
                     className="button secondary small"
-                    disabled={!button.enabled}
+                    disabled={
+                      !button.enabled || (button.action === 'RETURN_ROWS' && checked.size === 0)
+                    }
                     title={button.reason}
-                    onClick={() => onButton(button.id)}
+                    onClick={() => {
+                      if (button.action === 'RETURN_ROWS') {
+                        const rows = (dialog.page?.records ?? []).filter((record) =>
+                          checked.has(JSON.stringify(record.key)),
+                        );
+                        if (rows.length) onRows(rows);
+                        return;
+                      }
+                      onButton(button.id);
+                    }}
                   >
                     {button.caption}
                   </button>
                 ))}
               </div>
-              <p className="muted">明細行からの呼出・行返信は、この呼出経路では未対応です。</p>
               <DetailTable
                 id={id}
                 document={document}
@@ -126,6 +149,14 @@ export function ExecutionHeader({
                 executionPage={dialog.page}
                 onQuery={search}
                 initialQuery={dialog.query}
+                openWhen={dialog.rowMode !== 'none' && !selectable}
+                openLabel={dialog.rowMode === 'call' ? '行の処理を開く' : 'この行で閉じて戻る'}
+                onOpen={(record) => {
+                  if (dialog.rowMode !== 'none') onRow(record);
+                }}
+                selectable={selectable}
+                checked={checked}
+                onToggle={toggle}
               />
             </div>
           ) : (

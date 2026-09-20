@@ -333,6 +333,11 @@ export function DetailTable({
   detail,
   headerKey,
   onOpen,
+  openWhen,
+  openLabel = '詳細を開く',
+  selectable,
+  checked,
+  onToggle,
   executionPage,
   onQuery,
   initialQuery = emptyDetailQuery,
@@ -343,6 +348,12 @@ export function DetailTable({
   detail: ModelDetail;
   headerKey: RecordValues;
   onOpen?: (record: AppRecord) => void;
+  /** Row activation override for the shared execution path; defaults to the definition's DetailFunction. */
+  openWhen?: boolean;
+  openLabel?: string;
+  selectable?: boolean;
+  checked?: Set<string>;
+  onToggle?: (record: AppRecord) => void;
   executionPage?: AppPage;
   onQuery?: (query: ExecuteQuery) => void;
   initialQuery?: ExecuteQuery;
@@ -419,8 +430,11 @@ export function DetailTable({
   const columns = detail.columns.filter((column) => column.visible);
   const canOpen =
     !!onOpen &&
-    !!detail.attributes.DetailFunction &&
-    document.functions.some((item) => item.id === detail.attributes.DetailFunction);
+    (openWhen != null
+      ? openWhen
+      : !!detail.attributes.DetailFunction &&
+        document.functions.some((item) => item.id === detail.attributes.DetailFunction));
+  const rowMark = (record: AppRecord) => JSON.stringify(record.key);
   return (
     <>
       <MetadataFilters
@@ -499,6 +513,7 @@ export function DetailTable({
                     </th>
                   ))}
                   {canOpen && <th>操作</th>}
+                  {selectable && <th>選択</th>}
                 </tr>
               </thead>
               <tbody>
@@ -506,7 +521,7 @@ export function DetailTable({
                   <tr
                     key={JSON.stringify(record.key)}
                     onDoubleClick={() => {
-                      if (canOpen) onOpen?.(record);
+                      if (canOpen && !selectable) onOpen?.(record);
                     }}
                   >
                     {columns.map((column, index) => (
@@ -520,8 +535,21 @@ export function DetailTable({
                     {canOpen && (
                       <td>
                         <button className="text-button" onClick={() => onOpen?.(record)}>
-                          詳細を開く
+                          {openLabel}
                         </button>
+                      </td>
+                    )}
+                    {selectable && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={
+                            '行を選択: ' +
+                            columns.map((column) => record.values[column.source] ?? '').join(' ')
+                          }
+                          checked={checked?.has(rowMark(record)) ?? false}
+                          onChange={() => onToggle?.(record)}
+                        />
                       </td>
                     )}
                   </tr>

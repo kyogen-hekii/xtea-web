@@ -105,6 +105,10 @@ export type HeaderDialog = {
   header: AppRecord;
   tabs: { id: string; name: string; enabled: boolean }[];
   tab: string;
+  /** Row double-click behavior of the current tab: return the row, call its function, or no selection. */
+  rowMode: 'none' | 'return' | 'call';
+  /** Checkbox marks of the current tab, owned by the invocation like the original row models. */
+  checkedKeys: string[];
   query: ExecuteQuery;
   page?: AppPage;
   buttons: {
@@ -158,6 +162,9 @@ export const executionReplySchema = z
         'headerTab',
         'headerButton',
         'headerQuery',
+        'headerRow',
+        'headerRows',
+        'headerCheck',
       ])
       .optional(),
     source: z.string().max(256).optional(),

@@ -1,6 +1,14 @@
 import { buttonDefinitions } from './button-definitions';
 import { disabledButtonNumbers } from './record-buttons';
-import type { ModelDocument, ModelFunction } from './application';
+import { functionKeyFields } from './prompt';
+import {
+  sourceField,
+  type ModelDetail,
+  type ModelDocument,
+  type ModelFunction,
+  type ModelTable,
+  type RecordValues,
+} from './application';
 import type { HeaderDialog, ScriptParameters } from './execution';
 
 /** XF300 consumes these arguments after each successful header read. Return maps are separate. */
@@ -48,7 +56,8 @@ export function headerButtons(
   const slots = new Map<number, HeaderDialog['buttons'][number]>();
   for (const [i, button] of definitions.entries()) {
     const supported =
-      ['EXIT', 'HEADER', 'ADD'].includes(button.action) || /^CALL\([^()]+\)$/.test(button.action);
+      ['EXIT', 'HEADER', 'ADD', 'RETURN_ROWS'].includes(button.action) ||
+      /^CALL\([^()]+\)$/.test(button.action);
     const blocked = disabled.has(button.number ?? '');
     slots.set(button.position ?? i, {
       id: String(i),
@@ -67,13 +76,200 @@ export function headerButtons(
 }
 
 /** Original StringTokenizer ignores empty fields and applies only name:value pairs. */
-export function headerCallTarget(value: string, parameters: ScriptParameters, removeMode: boolean) {
-  const [functionId = '', additional = ''] = value.split(',').filter(Boolean);
-  const values = { ...parameters };
-  if (removeMode) delete values.INSTANCE_MODE;
-  for (const token of additional.split(';').filter(Boolean)) {
+export function tokenParameters(value: string): ScriptParameters {
+  const values: ScriptParameters = {};
+  for (const token of value.split(';').filter(Boolean)) {
     const parts = token.split(':').filter(Boolean);
     if (parts.length === 2) values[parts[0]!] = parts[1]!;
   }
-  return { functionId, parameters: values };
+  return values;
+}
+
+/** Original StringTokenizer ignores empty fields and applies only name:value pairs. */
+export function headerCallTarget(value: string, parameters: ScriptParameters, removeMode: boolean) {
+  const [functionId = '', additional = ''] = value.split(',').filter(Boolean);
+  // Original removes INSTANCE_MODE from the copied frame map BEFORE applying extra parms,
+  // so CALL(CHILD,INSTANCE_MODE:EDIT) reaches the child with the explicit mode.
+  const values = { ...parameters };
+  if (removeMode) delete values.INSTANCE_MODE;
+  return { functionId, parameters: { ...values, ...tokenParameters(additional) } };
+}
+
+/** XF300 detail row behavior: DetailFunction gives a child call, NONE disables selection, empty returns the row. */
+export function headerRowMode(detail: ModelDetail): 'none' | 'return' | 'call' {
+  const target = String(detail.attributes.DetailFunction ?? '');
+  if (target === 'NONE') return 'none';
+  return target ? 'call' : 'return';
+}
+
+/** A RETURN_ROWS button turns the tab into checkbox selection; checkbox needs no DetailFunction. */
+export function headerRowCheckbox(detail: ModelDetail): boolean {
+  return (
+    headerRowMode(detail) === 'return' &&
+    detail.buttons.some((button) => button.action === 'RETURN_ROWS')
+  );
+}
+
+/** The original adds missing detail key fields as hidden columns, so they belong to every row map. */
+export function headerRowSources(detail: ModelDetail, table: ModelTable): string[] {
+  const sources = new Set(detail.columns.map((column) => column.source));
+  for (const field of functionKeyFields({ attributes: detail.attributes }, table))
+    sources.add(table.id + '.' + field);
+  return [...sources];
+}
+
+/** Java Double.toString: plain decimal with at least one fraction digit between 1e-3 and 1e7,
+ * computerized scientific notation otherwise, so boxed row values stringify like the original. */
+export function javaDoubleString(value: number): string {
+  if (!Number.isFinite(value))
+    return Number.isNaN(value) ? 'NaN' : value > 0 ? 'Infinity' : '-Infinity';
+  if (value === 0) return 1 / value < 0 ? '-0.0' : '0.0';
+  const magnitude = Math.abs(value);
+  if (magnitude >= 1e-3 && magnitude < 1e7) {
+    const text = String(value);
+    return text.includes('.') ? text : text + '.0';
+  }
+  // JavaScript only uses E-notation from 1e21 on, so normalize through toExponential().
+  const [mantissa = '', exponent = ''] = value.toExponential().split('e');
+  const power = Number(exponent);
+  return (mantissa.includes('.') ? mantissa : mantissa + '.0') + 'E' + power;
+}
+
+/** Original detail columns hold boxed Long/Double for numeric fields and trimmed strings otherwise.
+ * NULL numerics become the strings "0"/"0.0". Floating point values are boxed through
+ * Double.parseDouble on both sides, so JS Number() reproduces the exact original value. */
+export function headerRowColumnValue(fieldType: string, value: string | null): string | number {
+  if (fieldType === 'INTEGER' || fieldType === 'SMALLINT' || fieldType === 'BIGINT') {
+    if (value == null || value === '') return '0';
+    const number = Number(value);
+    return /^[+-]?\d+$/.test(value) && Number.isSafeInteger(number) ? number : value;
+  }
+  if (['DOUBLE', 'DECIMAL', 'FLOAT', 'NUMERIC', 'REAL'].includes(fieldType)) {
+    if (value == null || value === '') return '0.0';
+    const number = Number(value);
+    return Number.isFinite(number) ? number : value;
+  }
+  if (['CHAR', 'TEXT', 'VARCHAR'].includes(fieldType))
+    return value == null ? '' : String(value).trim();
+  return value == null ? '' : String(value);
+}
+
+/** jTextField text: a NULL column is returned as an empty string for STRING fields. */
+export function headerRowColumns(
+  document: ModelDocument,
+  table: ModelTable,
+  sources: string[],
+  values: RecordValues,
+): ScriptParameters {
+  return Object.fromEntries(
+    sources.map((source) => [
+      source,
+      headerRowColumnValue(
+        sourceField(document, table, source)?.field.type ?? '',
+        values[source] ?? null,
+      ),
+    ]),
+  );
+}
+
+/** Qualified header field values; the original returns only non-empty ones for row returns. */
+export function headerFieldEntries(
+  fn: ModelFunction,
+  values: RecordValues,
+): [source: string, value: string][] {
+  return fn.fields.map((field) => [
+    field.source,
+    values[field.source] == null ? '' : String(values[field.source]),
+  ]);
+}
+
+/** processRow without DetailFunction: header fields, then the whole row map, with code 00. */
+export function headerRowReturn(
+  fn: ModelFunction,
+  detailTableId: string,
+  headerValues: RecordValues,
+  columns: ScriptParameters,
+): ScriptParameters {
+  const returned: ScriptParameters = {};
+  if (detailTableId !== fn.table)
+    for (const [source, value] of headerFieldEntries(fn, headerValues))
+      if (value !== '') returned[source] = value;
+  return { ...returned, ...columns, RETURN_CODE: '00' };
+}
+
+/** RETURN_ROWS: every column starts empty, selected rows join with <ListSeparator>, code 10.
+ * Rows are raw record values; numeric columns stringify like the boxed original values. */
+export function headerRowsReturn(
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  detailTableId: string,
+  headerValues: RecordValues,
+  sources: string[],
+  rows: RecordValues[],
+): ScriptParameters {
+  const returned: ScriptParameters = {};
+  if (detailTableId !== fn.table)
+    for (const [source, value] of headerFieldEntries(fn, headerValues))
+      if (value !== '') returned[source] = value;
+  for (const source of sources) returned[source] = '';
+  for (const row of rows)
+    for (const source of sources) {
+      const type = sourceField(document, table, source)?.field.type ?? '';
+      const value = headerRowColumnValue(type, row[source] ?? null);
+      // Long columns stringify plainly; Double columns keep the E-notation fraction rules.
+      const float = ['DOUBLE', 'DECIMAL', 'FLOAT', 'NUMERIC', 'REAL'].includes(type);
+      const text =
+        typeof value === 'number'
+          ? float
+            ? javaDoubleString(value)
+            : String(value)
+          : String(value);
+      const current = String(returned[source] ?? '');
+      returned[source] = current ? current + '<ListSeparator>' + text : text;
+    }
+  return { ...returned, RETURN_CODE: '10' };
+}
+
+/** 明細選択時: KEYS passes row keys over a copy of the frame parameters; COLUMNS passes row columns
+ * plus header fields (row values win). Both add the ParmAdditional name:value pairs afterwards. */
+export function headerRowCall(
+  detail: ModelDetail,
+  document: ModelDocument,
+  table: ModelTable,
+  row: { key: RecordValues; values: RecordValues },
+  fn: ModelFunction,
+  frameParameters: ScriptParameters,
+  headerValues: RecordValues,
+): { functionId: string; parameters: ScriptParameters } {
+  const functionId = String(detail.attributes.DetailFunction ?? '').split(',')[0]!;
+  let parameters: ScriptParameters;
+  if (String(detail.attributes.ParmType ?? '') === 'COLUMNS') {
+    parameters = headerRowColumns(document, table, headerRowSources(detail, table), row.values);
+    if (table.id !== fn.table)
+      // Original checks and adds with getDataSourceID(): table alias and field joined by an underscore.
+      for (const [source, value] of headerFieldEntries(fn, headerValues)) {
+        const key = source.replace('.', '_');
+        if (!Object.hasOwn(parameters, key)) parameters[key] = value;
+      }
+  } else {
+    const keys = functionKeyFields({ attributes: detail.attributes }, table);
+    parameters = {
+      ...frameParameters,
+      ...Object.fromEntries(
+        keys.map((key) => {
+          const value = row.values[table.id + '.' + key] ?? row.key[key] ?? '';
+          const type = table.fields.find((field) => field.id === key)?.type ?? '';
+          return [key, headerRowColumnValue(type, value)];
+        }),
+      ),
+    };
+  }
+  return {
+    functionId,
+    parameters: {
+      ...parameters,
+      ...tokenParameters(String(detail.attributes.ParmAdditional ?? '')),
+    },
+  };
 }

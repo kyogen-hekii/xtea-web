@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   AppPage,
+  AppRecord,
   ExecuteQuery,
   ExecutionState,
   ModelDocument,
@@ -350,6 +351,33 @@ export function ScriptLauncher({
           onQuery={queryHeader}
           onTab={(tab) => reply(false, undefined, 'headerTab', tab)}
           onButton={(button) => reply(false, undefined, 'headerButton', button)}
+          onRow={(row) =>
+            void act('/runs/' + state!.id + '/reply', 'POST', {
+              stepId: pending!.stepId,
+              cancel: false,
+              action: 'headerRow',
+              selection: { key: row.key, revision: row.revision },
+              values,
+            })
+          }
+          onRows={(rows) =>
+            void act('/runs/' + state!.id + '/reply', 'POST', {
+              stepId: pending!.stepId,
+              cancel: false,
+              action: 'headerRows',
+              selections: rows.map((row) => ({ key: row.key, revision: row.revision })),
+              values,
+            })
+          }
+          onCheck={(row) =>
+            void act('/runs/' + state!.id + '/reply', 'POST', {
+              stepId: pending!.stepId,
+              cancel: false,
+              action: 'headerCheck',
+              selection: { key: row.key, revision: row.revision },
+              values,
+            })
+          }
           onClose={() => {
             if (!busy) reply(true);
           }}

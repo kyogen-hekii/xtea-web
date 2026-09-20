@@ -163,3 +163,69 @@ test('detail read input resumes the pending search instead of using a separate q
   await header.getByRole('button', { name: '終了する', exact: true }).click();
   await expect(header).toHaveCount(0);
 });
+
+test('detail rows call their function and checked rows return to the caller', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const m = headerExecutionFixture('HeaderRows');
+  delete m.header.details[1]!.attributes.DetailFunction;
+  m.header.details[1]!.buttons = [
+    { caption: '選択行を返す', action: 'RETURN_ROWS', number: '5', position: 2 },
+  ];
+  // instance.callFunction replaces instance.returnMap; it does not return the child's map.
+  m.root.scripts[0]!.text =
+    "instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');\n" +
+    "    instance.callFunction('" +
+    m.header.id +
+    "');\n" +
+    "    instance.setProcessLog('返信: ' + String(instance.returnMap.get('HeaderRows_NOTE.TEXT') ?? ''));";
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '明細行の呼出と返信' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  await page.request.put(base + '/application', {
+    data: { revision: 0, definition: m.definition },
+  });
+  await page.request.post(base + '/application/apply', {
+    data: { revision: 1, documentId: m.document.id },
+  });
+  await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+    data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '行の親' } },
+  });
+  await page.request.post(base + '/execute/HeaderRows_TASK_EDIT/records', {
+    data: {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'row task' },
+    },
+  });
+  for (const [day, text] of [
+    ['2026-09-20', 'memo1'],
+    ['2026-09-21', 'memo2'],
+  ] as const) {
+    await page.request.post(base + '/execute/HeaderRows_NOTE_EDIT/records', {
+      data: { definitionRevision: 1, values: { DAY: day, REF: 'A', TEXT: text } },
+    });
+  }
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const header = page.getByRole('dialog', { name: m.header.name, exact: true });
+  await expect(header.getByText('row task', { exact: true })).toBeVisible();
+  await header.getByRole('button', { name: '行の処理を開く', exact: true }).first().click();
+  await expect(header.getByRole('status')).toHaveText('子画面から戻りました。');
+  await header.getByRole('tab').nth(1).click();
+  const boxes = header.getByRole('checkbox');
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  // Switching tabs must not drop a pending selection; the original keeps per-tab row models.
+  await header.getByRole('tab').nth(0).click();
+  await header.getByRole('tab').nth(1).click();
+  await expect(boxes.nth(0)).toBeChecked();
+  await expect(boxes.nth(1)).toBeChecked();
+  await header.getByRole('button', { name: '選択行を返す', exact: true }).click();
+  await expect(header.getByRole('status')).toHaveText('選択行を返信しました。');
+  await expect(boxes.nth(0)).toBeChecked();
+  await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(header).toHaveCount(0);
+  await expect(page.getByRole('log')).toContainText('返信: memo1<ListSeparator>memo2');
+  expect(errors).toEqual([]);
+});

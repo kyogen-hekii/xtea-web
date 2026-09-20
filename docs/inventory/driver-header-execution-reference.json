@@ -6,7 +6,7 @@
     "architecture": "x64",
     "java": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"\n"
   },
-  "probeSha256": "6226a1e022e6b185f16bf3293af9c36610da2e20b782f5ea27c81340f958d412",
+  "probeSha256": "e737d6945ea8be8bb770a45b6e837c45cee902a9a9ccdf6b822032d3b30f4f36",
   "jarHashes": {
     "activation.jar": "31c68a8743f42ac43b439a382e9b4c9116ba392dbb2d30bdebfb3529c23c753a",
     "commons-codec-1.4.jar": "6aa4234c74f3a1035751a25822545867c8c3727125a642b6e049665d1863631b",
@@ -11937,6 +11937,635 @@
           "close:99"
         ],
         "afterRollback": []
+      }
+    ],
+    "xf300RowActions": [
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "00",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "10",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "20",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "30",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "99",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "00",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "10",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "20",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "30",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "99",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "scenario": "return",
+        "child": null,
+        "returned": {
+          "RETURN_CODE": "00",
+          "PROBE_ROWS.QUANTITY": 4,
+          "PROBE_CHILD.QUANTITY": 7,
+          "PROBE_CHILD.LABEL": "row1",
+          "PROBE_CHILD.AMOUNT": 1,
+          "PROBE_CHILD.ID": "R1",
+          "PROBE_ROWS.AMOUNT": "0.0",
+          "PROBE_CHILD.WEIGHT": 5e-324,
+          "PROBE_ROWS.ID": "A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0"
+        },
+        "messages": [],
+        "events": [
+          "close:00"
+        ],
+        "firstRowSelected": true,
+        "returnButtonEnabled": null
+      },
+      {
+        "action": "processRow",
+        "scenario": "return-same-table",
+        "child": null,
+        "returned": {
+          "PROBE_CHILD.LABEL": "row1",
+          "PROBE_CHILD.AMOUNT": 1,
+          "PROBE_CHILD.ID": "R1",
+          "RETURN_CODE": "00",
+          "PROBE_ROWS.AMOUNT": "0.0",
+          "PROBE_CHILD.WEIGHT": 5e-324,
+          "PROBE_ROWS.ID": "A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial",
+          "PROBE_ROWS.QUANTITY": 4,
+          "PROBE_ROWS.WEIGHT": "0.0",
+          "PROBE_CHILD.QUANTITY": 7
+        },
+        "messages": [],
+        "events": [
+          "close:00"
+        ],
+        "firstRowSelected": true,
+        "returnButtonEnabled": null
+      },
+      {
+        "action": "processRow",
+        "scenario": "toggle",
+        "child": null,
+        "returned": {
+          "RETURN_CODE": "00",
+          "ID": "A"
+        },
+        "messages": [],
+        "events": [],
+        "firstRowSelected": false,
+        "returnButtonEnabled": false
+      },
+      {
+        "action": "processRow",
+        "scenario": "toggle-none",
+        "child": {
+          "function": "NONE",
+          "parameters": {
+            "QUANTITY": 7,
+            "ID": "R1"
+          }
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "ID": "A"
+        },
+        "messages": [
+          "＊要求された機能は実行されませんでした。 NONE"
+        ],
+        "events": [
+          "child:NONE"
+        ],
+        "firstRowSelected": true,
+        "returnButtonEnabled": true
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-empty",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-return-to",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "RETURN_TO": "MENU",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "RETURN_TO": "MENU",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": [
+          "close:10"
+        ]
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-return-to-self",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-repeat",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4",
+          "PROBE_CHILD.QUANTITY": "14",
+          "PROBE_CHILD.LABEL": "",
+          "PROBE_CHILD.AMOUNT": "2.5",
+          "PROBE_CHILD.ID": "R2",
+          "PROBE_ROWS.AMOUNT": "0.0",
+          "PROBE_CHILD.WEIGHT": "2.5",
+          "PROBE_ROWS.ID": "A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-none-selected",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "",
+          "PROBE_CHILD.QUANTITY": "",
+          "PROBE_CHILD.LABEL": "",
+          "PROBE_CHILD.AMOUNT": "",
+          "PROBE_CHILD.ID": "",
+          "PROBE_ROWS.AMOUNT": "",
+          "PROBE_CHILD.WEIGHT": "",
+          "PROBE_ROWS.ID": "",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": ""
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "",
+          "PROBE_CHILD.QUANTITY": "",
+          "PROBE_CHILD.LABEL": "",
+          "PROBE_CHILD.AMOUNT": "",
+          "PROBE_CHILD.ID": "",
+          "PROBE_ROWS.AMOUNT": "",
+          "PROBE_CHILD.WEIGHT": "",
+          "PROBE_ROWS.ID": "",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": ""
+        },
+        "messages": [],
+        "events": []
       }
     ],
     "xf200Actions": [
@@ -25593,6 +26222,635 @@
           "close:99"
         ],
         "afterRollback": []
+      }
+    ],
+    "xf300RowActions": [
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "00",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "10",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "20",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "30",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "KEYS",
+        "childCode": "99",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "ID": "R1",
+            "INSTANCE_MODE": "INQ",
+            "ADDED": "yes",
+            "FRAME": "kept",
+            "QUANTITY": 7
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "00",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "10",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "20",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "30",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "parmType": "COLUMNS",
+        "childCode": "99",
+        "child": {
+          "function": "CHILD",
+          "parameters": {
+            "PROBE_ROWS_UPDCOUNTER": "1",
+            "PROBE_ROWS_ID": "A",
+            "PROBE_ROWS.QUANTITY": 4,
+            "PROBE_ROWS_LABEL": "initial",
+            "PROBE_CHILD.QUANTITY": 7,
+            "PROBE_CHILD.LABEL": "row1",
+            "PROBE_CHILD.AMOUNT": 1,
+            "PROBE_CHILD.ID": "R1",
+            "ADDED": "yes",
+            "PROBE_ROWS_QUANTITY": "4",
+            "PROBE_ROWS.AMOUNT": "0.0",
+            "PROBE_CHILD.WEIGHT": 5e-324,
+            "PROBE_ROWS.ID": "A",
+            "PROBE_ROWS.LABEL": "initial",
+            "PROBE_ROWS.WEIGHT": "0.0"
+          }
+        },
+        "returned": {
+          "ID": "A",
+          "INSTANCE_MODE": "INQ",
+          "RETURN_CODE": "00",
+          "FRAME": "kept"
+        },
+        "messages": [
+          "child result"
+        ],
+        "events": [
+          "child:CHILD"
+        ]
+      },
+      {
+        "action": "processRow",
+        "scenario": "return",
+        "child": null,
+        "returned": {
+          "RETURN_CODE": "00",
+          "PROBE_ROWS.QUANTITY": 4,
+          "PROBE_CHILD.QUANTITY": 7,
+          "PROBE_CHILD.LABEL": "row1",
+          "PROBE_CHILD.AMOUNT": 1,
+          "PROBE_CHILD.ID": "R1",
+          "PROBE_ROWS.AMOUNT": "0.0",
+          "PROBE_CHILD.WEIGHT": 5e-324,
+          "PROBE_ROWS.ID": "A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0"
+        },
+        "messages": [],
+        "events": [
+          "close:00"
+        ],
+        "firstRowSelected": true,
+        "returnButtonEnabled": null
+      },
+      {
+        "action": "processRow",
+        "scenario": "return-same-table",
+        "child": null,
+        "returned": {
+          "PROBE_CHILD.LABEL": "row1",
+          "PROBE_CHILD.AMOUNT": 1,
+          "PROBE_CHILD.ID": "R1",
+          "RETURN_CODE": "00",
+          "PROBE_ROWS.AMOUNT": "0.0",
+          "PROBE_CHILD.WEIGHT": 5e-324,
+          "PROBE_ROWS.ID": "A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial",
+          "PROBE_ROWS.QUANTITY": 4,
+          "PROBE_ROWS.WEIGHT": "0.0",
+          "PROBE_CHILD.QUANTITY": 7
+        },
+        "messages": [],
+        "events": [
+          "close:00"
+        ],
+        "firstRowSelected": true,
+        "returnButtonEnabled": null
+      },
+      {
+        "action": "processRow",
+        "scenario": "toggle",
+        "child": null,
+        "returned": {
+          "RETURN_CODE": "00",
+          "ID": "A"
+        },
+        "messages": [],
+        "events": [],
+        "firstRowSelected": false,
+        "returnButtonEnabled": false
+      },
+      {
+        "action": "processRow",
+        "scenario": "toggle-none",
+        "child": {
+          "function": "NONE",
+          "parameters": {
+            "QUANTITY": 7,
+            "ID": "R1"
+          }
+        },
+        "returned": {
+          "RETURN_CODE": "00",
+          "ID": "A"
+        },
+        "messages": [
+          "＊要求された機能は実行されませんでした。 NONE"
+        ],
+        "events": [
+          "child:NONE"
+        ],
+        "firstRowSelected": true,
+        "returnButtonEnabled": true
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-empty",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-return-to",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "RETURN_TO": "MENU",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "RETURN_TO": "MENU",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": [
+          "close:10"
+        ]
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-return-to-self",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-repeat",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4<ListSeparator>4",
+          "PROBE_CHILD.QUANTITY": "7<ListSeparator>21",
+          "PROBE_CHILD.LABEL": "row1<ListSeparator>row3",
+          "PROBE_CHILD.AMOUNT": "1.0<ListSeparator>9.999999999999999E22",
+          "PROBE_CHILD.ID": "R1<ListSeparator>R3",
+          "PROBE_ROWS.AMOUNT": "0.0<ListSeparator>0.0",
+          "PROBE_CHILD.WEIGHT": "4.9E-324<ListSeparator>1.0E7",
+          "PROBE_ROWS.ID": "A<ListSeparator>A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial<ListSeparator>initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0<ListSeparator>0.0"
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "4",
+          "PROBE_CHILD.QUANTITY": "14",
+          "PROBE_CHILD.LABEL": "",
+          "PROBE_CHILD.AMOUNT": "2.5",
+          "PROBE_CHILD.ID": "R2",
+          "PROBE_ROWS.AMOUNT": "0.0",
+          "PROBE_CHILD.WEIGHT": "2.5",
+          "PROBE_ROWS.ID": "A",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "initial",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": "0.0"
+        },
+        "messages": [],
+        "events": []
+      },
+      {
+        "action": "returnRows",
+        "scenario": "rows-none-selected",
+        "first": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "",
+          "PROBE_CHILD.QUANTITY": "",
+          "PROBE_CHILD.LABEL": "",
+          "PROBE_CHILD.AMOUNT": "",
+          "PROBE_CHILD.ID": "",
+          "PROBE_ROWS.AMOUNT": "",
+          "PROBE_CHILD.WEIGHT": "",
+          "PROBE_ROWS.ID": "",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": ""
+        },
+        "returned": {
+          "RETURN_CODE": "10",
+          "PROBE_ROWS.QUANTITY": "",
+          "PROBE_CHILD.QUANTITY": "",
+          "PROBE_CHILD.LABEL": "",
+          "PROBE_CHILD.AMOUNT": "",
+          "PROBE_CHILD.ID": "",
+          "PROBE_ROWS.AMOUNT": "",
+          "PROBE_CHILD.WEIGHT": "",
+          "PROBE_ROWS.ID": "",
+          "ID": "A",
+          "PROBE_ROWS.LABEL": "",
+          "PROBE_ROWS.UPDCOUNTER": "1",
+          "PROBE_ROWS.WEIGHT": ""
+        },
+        "messages": [],
+        "events": []
       }
     ],
     "xf200Actions": [

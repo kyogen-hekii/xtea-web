@@ -147,6 +147,164 @@ public final class DriverProbe {
     public void cancelWithException(Exception error) { throw new IllegalStateException(error); }
     public void cancelWithScriptException(javax.script.ScriptException error,String name) { throw new IllegalStateException(error); }
   }
+  static class RowOperator extends XFTableOperator {
+    java.util.HashMap<String,Object> values;
+    RowOperator() throws Exception { super(null,null,"Select","PROBE_ROWS"); }
+    public Object getValueOf(String field) { return values.get(field); }
+  }
+  static RowOperator rowOperator(java.util.HashMap<String,Object> values,Unsafe unsafe) throws Exception {
+    RowOperator operator=(RowOperator)unsafe.allocateInstance(RowOperator.class);
+    operator.values=values;return operator;
+  }
+  /** XF300 detail-row scenarios: processRow and the RETURN_ROWS button, with real row models and
+   * detail columns populated through setValueOfResultSet, so boxed numeric types are compared. */
+  static HeaderProbe headerRowProbe(Session session,Unsafe unsafe,java.util.HashMap<String,Object> parameters,
+      String functionId,String parmType,String additional,boolean checkbox,boolean sameTable,
+      boolean selectedFirst,boolean selectedThird) throws Exception {
+    HeaderProbe dialog=headerProbe(session,unsafe,parameters);
+    set(dialog,"detailFunctionIDArray",new String[]{functionId,"CHILD","CHILD"});
+    set(dialog,"detailParmTypeArray",new String[]{parmType,"",""});
+    set(dialog,"detailParmAdditionalArray",new String[]{additional,"",""});
+    XF300_DetailTable[] tables=(XF300_DetailTable[])get(dialog,"detailTableArray");
+    set(tables[0],"tableID",sameTable?"PROBE_ROWS":"PROBE_CHILD");
+    org.w3c.dom.Element element=(org.w3c.dom.Element)get(tables[0],"detailTableElement_");
+    element.setAttribute("Table",sameTable?"PROBE_ROWS":"PROBE_CHILD");
+    if(checkbox) {
+      // A real checkbox tab always carries the RETURN_ROWS button; setup binds it to the slot.
+      org.w3c.dom.Element rows=element.getOwnerDocument().createElement("Button");
+      rows.setAttribute("Position","2");rows.setAttribute("Number","5");rows.setAttribute("Caption","Rows");rows.setAttribute("Action","RETURN_ROWS");
+      element.appendChild(rows);
+    }
+    // Rows carry real XF300_DetailColumn values read through setValueOfResultSet/getInternalValue:
+    // INTEGER becomes a Long, DECIMAL/DOUBLE a Double, NULL numerics the strings "0"/"0.0",
+    // VARCHAR a trimmed string and a missing VARCHAR an empty string. Nothing is overwritten after.
+    String[][] fields=new String[][]{{"ID","CHAR"},{"LABEL","VARCHAR"},{"QUANTITY","INTEGER"},{"AMOUNT","DECIMAL"},{"WEIGHT","DOUBLE"}};
+    java.util.ArrayList[] columnArray=new java.util.ArrayList[3];
+    TableModelReadOnly[] models=new TableModelReadOnly[3];javax.swing.JTable[] grid=new javax.swing.JTable[3];
+    List<Object> rows=new ArrayList<Object>();
+    for(int i=0;i<3;i++) {
+      models[i]=new TableModelReadOnly();models[i].addColumn("");grid[i]=new javax.swing.JTable(models[i]);
+      if(i==0) {
+        for(int r=0;r<3;r++) {
+          java.util.ArrayList<Object> columnList=new java.util.ArrayList<Object>();
+          java.util.HashMap<String,Object> values=new java.util.HashMap<String,Object>();
+          java.util.HashMap<String,Object> keys=new java.util.HashMap<String,Object>();
+          keys.put("ID","R"+(r+1));keys.put("QUANTITY",Integer.valueOf(7*(r+1)));
+          for(String table:Arrays.asList("PROBE_ROWS","PROBE_CHILD")) {
+            java.util.HashMap<String,Object> byField=new java.util.HashMap<String,Object>();
+            boolean child=table.equals("PROBE_CHILD");
+            byField.put("ID",child?"R"+(r+1):"A");
+            byField.put("LABEL",child?(r==1&&checkbox?null:"row"+(r+1)):"initial");
+            byField.put("QUANTITY",Integer.valueOf(child?7*(r+1):4));
+            byField.put("AMOUNT",child?new java.math.BigDecimal(new String[][]{{"1.0"},{"2.50"},{"1e23"}}[r][0]):null);
+            byField.put("WEIGHT",child?Double.valueOf(new double[][]{{4.9E-324},{2.5},{1.0E7}}[r][0]):null);
+            for(String[] fieldAndType:fields) {
+              XF300_DetailColumn column=(XF300_DetailColumn)unsafe.allocateInstance(XF300_DetailColumn.class);
+              set(column,"tableAlias_",table);set(column,"fieldID_",fieldAndType[0]);set(column,"dataType",fieldAndType[1]);
+              column.setValueOfResultSet(rowOperator(byField,unsafe));
+              String dataSource=table+"."+fieldAndType[0];
+              columnList.add(column);
+              values.put(dataSource,column.getInternalValue());
+            }
+          }
+          XF300_DetailRowNumber row=new XF300_DetailRowNumber(r+1,keys,values,new ArrayList<TableCellReadOnly>());
+          row.setSelected(r==0?selectedFirst:r==2&&selectedThird);
+          rows.add(row);models[i].addRow(new Object[]{row});
+          if(r==0)columnArray[0]=columnList;
+        }
+        if(selectedFirst)grid[0].setRowSelectionInterval(0,0);
+      }
+    }
+    set(dialog,"detailColumnListArray",columnArray);
+    set(dialog,"tableModelMainArray",models);set(dialog,"jTableMainArray",grid);
+    Class<?> rendererClass=Class.forName("xeadDriver.XF300$TableHeadersRenderer");
+    Object renderers=java.lang.reflect.Array.newInstance(rendererClass,3);
+    Object renderer=unsafe.allocateInstance(rendererClass);set(renderer,"isWithCheckBox_",checkbox);
+    java.lang.reflect.Array.set(renderers,0,renderer);
+    set(dialog,"headersRenderer",renderers);
+    javax.swing.JButton[] returnButtons=(javax.swing.JButton[])get(dialog,"buttonReturnRows");
+    for(int i=0;i<returnButtons.length;i++) {
+      returnButtons[i]=new javax.swing.JButton("Rows");
+      returnButtons[i].setEnabled(false);
+    }
+    return dialog;
+  }
+  static XF300_HeaderField headerField(Unsafe unsafe,String alias,String id,String dataType,String value) throws Exception {
+    XF300_HeaderField field=(XF300_HeaderField)unsafe.allocateInstance(XF300_HeaderField.class);
+    set(field,"tableAlias_",alias);set(field,"fieldID_",id);set(field,"dataType",dataType);set(field,"dataTypeOptions","");
+    set(field,"component",new XFTextField(dataType.equals("INTEGER")?"INTEGER":"STRING",60,0,"","","Dialog"));
+    field.setValue(value);
+    return field;
+  }
+  static List<Object> headerRowActions(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    // The evaluations section has already inserted and committed PROBE_ROWS row ID='A'
+    // (QUANTITY=3, LABEL='initial'); fetchHeaderRecord reads it in every case below.
+    // processRow with a detail function: KEYS copies the frame map and overlays row keys;
+    // COLUMNS passes row columns plus header fields keyed by getDataSourceID().
+    for(String parmType:Arrays.asList("KEYS","COLUMNS")) for(String code:Arrays.asList("00","10","20","30","99")) {
+      manual.rollback();try(Statement statement=auto.createStatement()){statement.execute("DELETE FROM PROBE_PENDING");}
+      try(Statement statement=manual.createStatement()){statement.execute("INSERT INTO PROBE_PENDING VALUES 7");}
+      RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();
+      child.answer.put("RETURN_CODE",code);child.answer.put("RETURN_MESSAGE","child result");
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();
+      parameters.put("ID","A");parameters.put("FRAME","kept");parameters.put("INSTANCE_MODE","INQ");
+      HeaderProbe dialog=headerRowProbe(child,unsafe,parameters,"CHILD",parmType,"ADDED:yes;EMPTY:;BAD:a:b",false,false,true,false);
+      set(dialog,"headerFieldList",new ArrayList<XF300_HeaderField>(Arrays.asList(headerField(unsafe,"PROBE_ROWS","ID","CHAR",""),headerField(unsafe,"PROBE_ROWS","LABEL","VARCHAR",""),headerField(unsafe,"PROBE_ROWS","QUANTITY","INTEGER","0"),headerField(unsafe,"PROBE_ROWS","UPDCOUNTER","INTEGER","0"))));
+      dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);
+      dialog.processRow(false);
+      output.add(map("action","processRow","parmType",parmType,"childCode",code,"child",child.received,
+        "returned",new LinkedHashMap<String,Object>(dialog.getReturnMap()),"messages",new ArrayList<Object>((List<?>)get(dialog,"messageList")),
+        "events",new ArrayList<String>(child.events)));
+    }
+    // processRow row-return and checkbox toggling, with header fields populated by the fetch.
+    for(String scenario:Arrays.asList("return","return-same-table","toggle","toggle-none")) {
+      manual.rollback();try(Statement statement=auto.createStatement()){statement.execute("DELETE FROM PROBE_PENDING");}
+      try(Statement statement=manual.createStatement()){statement.execute("INSERT INTO PROBE_PENDING VALUES 7");}
+      RoutingSession child=routingSession(session,unsafe);child.answer=null;
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");
+      boolean checkbox=scenario.startsWith("toggle");
+      boolean none=scenario.equals("toggle-none");
+      HeaderProbe dialog=headerRowProbe(child,unsafe,parameters,none?"NONE":"","","",checkbox,scenario.equals("return-same-table"),true,false);
+      set(dialog,"headerFieldList",new ArrayList<XF300_HeaderField>(Arrays.asList(headerField(unsafe,"PROBE_ROWS","ID","CHAR",""),headerField(unsafe,"PROBE_ROWS","LABEL","VARCHAR",""),headerField(unsafe,"PROBE_ROWS","QUANTITY","INTEGER","0"),headerField(unsafe,"PROBE_ROWS","UPDCOUNTER","INTEGER","0"))));
+      dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);
+      dialog.processRow(false);
+      javax.swing.JButton[] returnButtons=(javax.swing.JButton[])get(dialog,"buttonReturnRows");
+      XF300_DetailRowNumber first=(XF300_DetailRowNumber)((TableModelReadOnly)((Object[])get(dialog,"tableModelMainArray"))[0]).getValueAt(0,0);
+      Map<String,Object> item=map("action","processRow","scenario",scenario,"child",child.received,
+        "returned",new LinkedHashMap<String,Object>(dialog.getReturnMap()),
+        "messages",new ArrayList<Object>((List<?>)get(dialog,"messageList")));
+      item.put("events",child.events==null?new ArrayList<String>():new ArrayList<String>(child.events));
+      item.put("firstRowSelected",first==null?null:Boolean.valueOf(first.isSelected()));
+      item.put("returnButtonEnabled",returnButtons[0]==null?null:Boolean.valueOf(returnButtons[0].isEnabled()));
+      output.add(item);
+    }
+    // RETURN_ROWS: selected rows join with <ListSeparator>; close only when RETURN_TO was present.
+    for(String scenario:Arrays.asList("rows","rows-empty","rows-return-to","rows-return-to-self","rows-repeat","rows-none-selected")) {
+      manual.rollback();try(Statement statement=auto.createStatement()){statement.execute("DELETE FROM PROBE_PENDING");}
+      try(Statement statement=manual.createStatement()){statement.execute("INSERT INTO PROBE_PENDING VALUES 7");}
+      RoutingSession child=routingSession(session,unsafe);child.answer=null;
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");
+      if(scenario.equals("rows-return-to"))parameters.put("RETURN_TO","MENU");
+      if(scenario.equals("rows-return-to-self"))parameters.put("RETURN_TO","HEADER_VIEW");
+      HeaderProbe dialog=headerRowProbe(child,unsafe,parameters,"","","",true,false,
+        !scenario.equals("rows-none-selected"),!scenario.equals("rows-none-selected"));
+      set(dialog,"headerFieldList",new ArrayList<XF300_HeaderField>(Arrays.asList(headerField(unsafe,"PROBE_ROWS","ID","CHAR",""),headerField(unsafe,"PROBE_ROWS","LABEL","VARCHAR",""),headerField(unsafe,"PROBE_ROWS","QUANTITY","INTEGER","0"),headerField(unsafe,"PROBE_ROWS","UPDCOUNTER","INTEGER","0"))));
+      dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);
+      dialog.doButtonAction("RETURN_ROWS");
+      Map<String,Object> first=new LinkedHashMap<String,Object>(dialog.getReturnMap());
+      if(scenario.equals("rows-repeat")) {
+        TableModelReadOnly model=(TableModelReadOnly)((Object[])get(dialog,"tableModelMainArray"))[0];
+        for(int r=0;r<model.getRowCount();r++)((XF300_DetailRowNumber)model.getValueAt(r,0)).setSelected(false);
+        ((XF300_DetailRowNumber)model.getValueAt(1,0)).setSelected(true);
+        dialog.doButtonAction("RETURN_ROWS");
+      }
+      output.add(map("action","returnRows","scenario",scenario,"first",first,
+        "returned",new LinkedHashMap<String,Object>(dialog.getReturnMap()),"messages",new ArrayList<Object>((List<?>)get(dialog,"messageList")),
+        "events",new ArrayList<String>(child.events)));
+    }
+    return output;
+  }
   static class HeaderProbeTable extends XF300_HeaderTable {
     HeaderProbeTable() { super(null,null); }
     public String getTableID() { return "PROBE_ROWS"; }
@@ -832,6 +990,7 @@ public final class DriverProbe {
       output.put("xf200Buttons",recordButtons(session,(Unsafe)unsafeField.get(null)));
       output.put("xf300Controls",headerControls(session,(Unsafe)unsafeField.get(null)));
       output.put("xf300Actions",headerActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf300RowActions",headerRowActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
