@@ -16,6 +16,7 @@ import {
   type ModelTable,
   type PromptCall,
   type RecordValues,
+  type ExecutionReply,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
@@ -119,6 +120,9 @@ export function FunctionPrompt({
   onReturn,
   loadPage,
   onSelect,
+  onSelectRows,
+  selected = [],
+  message,
   busy = false,
   externalError,
 }: {
@@ -131,6 +135,9 @@ export function FunctionPrompt({
   onReturn: (returned: RecordValues) => void;
   loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
   onSelect?: (record: AppRecord) => Promise<void>;
+  onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
+  selected?: NonNullable<ExecutionReply['selections']>;
+  message?: string;
   busy?: boolean;
   externalError?: string;
 }) {
@@ -141,6 +148,9 @@ export function FunctionPrompt({
   const [sort, setSort] = useState('');
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [error, setError] = useState('');
+  const [selectedRows, setSelectedRows] = useState(selected);
+  const rowKey = (key: RecordValues) =>
+    JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
   useEffect(() => {
     let live = true;
     setPage(undefined);
@@ -180,7 +190,12 @@ export function FunctionPrompt({
   return (
     <Modal title={fn.name} onClose={onClose}>
       <div className="function-prompt" data-runtime-prompt>
-        <p className="muted">行を選ぶと、呼び出し元の処理に戻ります。</p>
+        <p className="muted">
+          {onSelectRows
+            ? '返信する行にチェックを付けてください。検索条件や並び順を変えると選択を解除します。'
+            : '行を選ぶと、呼び出し元の処理に戻ります。'}
+        </p>
+        {message && <p role="status">{message}</p>}
         <label>
           候補を検索
           <input
@@ -189,6 +204,7 @@ export function FunctionPrompt({
             onChange={(event) => {
               setSearch(event.target.value);
               setOffset(0);
+              setSelectedRows([]);
             }}
           />
         </label>
@@ -203,6 +219,7 @@ export function FunctionPrompt({
           onChange={(values) => {
             setFilters(values);
             setOffset(0);
+            setSelectedRows([]);
           }}
         />
         {error && <Notice>{error}</Notice>}
@@ -225,6 +242,7 @@ export function FunctionPrompt({
                               sort === column.source && direction === 'asc' ? 'desc' : 'asc',
                             );
                             setOffset(0);
+                            setSelectedRows([]);
                           }}
                         >
                           {column.caption ||
@@ -249,22 +267,47 @@ export function FunctionPrompt({
                         </td>
                       ))}
                       <td className="prompt-selection">
-                        <button
-                          type="button"
-                          aria-label="この行を選択"
-                          className="button secondary small"
-                          disabled={busy}
-                          onClick={async () => {
-                            try {
-                              if (onSelect) await onSelect(record);
-                              else onReturn(selectionReturn(fn, table, record, parameters));
-                            } catch (error) {
-                              setError(errorMessage(error));
+                        {onSelectRows ? (
+                          <input
+                            type="checkbox"
+                            aria-label={'行を選択 ' + Object.values(record.key).join(' / ')}
+                            disabled={busy}
+                            checked={selectedRows.some(
+                              (row) => rowKey(row.key) === rowKey(record.key),
+                            )}
+                            onChange={(event) =>
+                              setSelectedRows((previous) =>
+                                event.target.checked
+                                  ? [
+                                      ...previous.filter(
+                                        (row) => rowKey(row.key) !== rowKey(record.key),
+                                      ),
+                                      { key: record.key, revision: record.revision },
+                                    ]
+                                  : previous.filter(
+                                      (row) => rowKey(row.key) !== rowKey(record.key),
+                                    ),
+                              )
                             }
-                          }}
-                        >
-                          選択
-                        </button>
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label="この行を選択"
+                            className="button secondary small"
+                            disabled={busy}
+                            onClick={async () => {
+                              try {
+                                if (onSelect) await onSelect(record);
+                                else onReturn(selectionReturn(fn, table, record, parameters));
+                              } catch (error) {
+                                setError(errorMessage(error));
+                              }
+                            }}
+                          >
+                            選択
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -297,8 +340,25 @@ export function FunctionPrompt({
           </>
         )}
         <div className="modal-actions">
+          {onSelectRows && (
+            <>
+              <span className="muted">{selectedRows.length}件を選択</span>
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy || !page || !selectedRows.length || selectedRows.length > 200}
+                onClick={() => void onSelectRows(selectedRows)}
+              >
+                {fn.buttons.find((button) => button.action === 'RETURN_ROWS')?.caption ||
+                  '選択した行を返信'}
+              </button>
+            </>
+          )}
           {fn.buttons
-            .filter((button) => button.action !== 'EXIT')
+            .filter(
+              (button) =>
+                button.action !== 'EXIT' && !(onSelectRows && button.action === 'RETURN_ROWS'),
+            )
             .map((button, index) => (
               <button
                 key={index}
@@ -310,8 +370,8 @@ export function FunctionPrompt({
                 {button.caption}（未対応）
               </button>
             ))}
-          <button type="button" className="button secondary" onClick={onClose}>
-            キャンセル
+          <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
+            {onSelectRows ? '閉じて戻る' : 'キャンセル'}
           </button>
         </div>
       </div>

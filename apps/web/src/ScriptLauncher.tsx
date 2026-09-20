@@ -278,6 +278,21 @@ export function ScriptLauncher({
           }}
           onReturn={() => undefined}
           onSelect={select}
+          selected={selection.selected}
+          message={selection.message}
+          onSelectRows={
+            selection.multiple
+              ? async (selections) => {
+                  await act('/runs/' + state!.id + '/reply', 'POST', {
+                    stepId: pending.stepId,
+                    action: 'returnRows',
+                    selections,
+                    cancel: false,
+                    values: {},
+                  });
+                }
+              : undefined
+          }
         />
       )}
       {pending && record && (

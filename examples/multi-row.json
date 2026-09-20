@@ -1,0 +1,145 @@
+{
+  "formatVersion": 2,
+  "documents": [
+    {
+      "id": "MultiRowDemo",
+      "kind": "runtime",
+      "name": "一覧の複数行返信",
+      "diagrams": [],
+      "sourceTree": "",
+      "sourceHash": "",
+      "tables": [
+        {
+          "id": "MultiRowDemo_Rows",
+          "name": "記録",
+          "code": "MultiRowDemo_Rows",
+          "group": "",
+          "description": "",
+          "fields": [
+            {
+              "id": "ID",
+              "name": "番号",
+              "type": "INTEGER",
+              "size": 8,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "LABEL",
+              "name": "対象名",
+              "type": "VARCHAR",
+              "size": 100,
+              "scale": 0,
+              "nullable": false,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            },
+            {
+              "id": "AMOUNT",
+              "name": "金額",
+              "type": "DECIMAL",
+              "size": 20,
+              "scale": 2,
+              "nullable": true,
+              "virtual": false,
+              "description": "",
+              "attributes": {}
+            }
+          ],
+          "keys": [
+            {
+              "type": "PK",
+              "fields": ["ID"]
+            }
+          ],
+          "references": [],
+          "scripts": [],
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "attributes": {}
+        }
+      ],
+      "functions": [
+        {
+          "id": "MultiRowDemo_Start",
+          "name": "一覧からまとめて選ぶ",
+          "type": "XF000",
+          "group": "",
+          "table": "",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [],
+          "fields": [],
+          "filters": [],
+          "buttons": [],
+          "scripts": [
+            {
+              "id": "MultiRowDemo_StartScript",
+              "name": "MultiRowDemo_StartScript",
+              "event": "execute",
+              "phase": "",
+              "text": "\n    for(var id=1;id<=65;id++) {\n      var find=instance.createTableOperator('Select','MultiRowDemo_Rows');find.addKeyValue('ID',id);\n      if(!find.next()) {\n        var op=instance.createTableOperator('Insert','MultiRowDemo_Rows');op.setValueOf('ID',id);\n        op.setValueOf('LABEL',instance.parmMap.get('EMPTY')?(id===1?'':'third'):'row'+id);\n        op.setValueOf('AMOUNT',id===1?'999999999999999999.99':'0');op.execute();\n      }\n    }\n    instance.parmMap.put('CONTEXT','keep');\n    instance.parmMap.put('RETURN_TO',instance.getFunctionID());\n    instance.callFunction('MultiRowDemo_Select');\n    instance.returnMap.put('RETURN_MESSAGE',instance.returnMap.get('RETURN_CODE')==='10'?'選択した行: '+String(instance.returnMap.get('MultiRowDemo_Rows.ID')).split('<ListSeparator>').join('、'):'行を返信せずに戻りました。');\n  ",
+              "attributes": {}
+            }
+          ],
+          "attributes": {}
+        },
+        {
+          "id": "MultiRowDemo_Select",
+          "name": "複数の行を選択",
+          "type": "XF100",
+          "group": "",
+          "table": "MultiRowDemo_Rows",
+          "headerKeys": [],
+          "details": [],
+          "description": "",
+          "columns": [
+            {
+              "source": "MultiRowDemo_Rows.LABEL",
+              "caption": "対象名",
+              "options": "",
+              "visible": true
+            },
+            {
+              "source": "MultiRowDemo_Rows.AMOUNT",
+              "caption": "金額",
+              "options": "",
+              "visible": false
+            }
+          ],
+          "fields": [],
+          "filters": [],
+          "buttons": [
+            {
+              "action": "RETURN_ROWS",
+              "caption": "選択した行を返信"
+            }
+          ],
+          "scripts": [],
+          "attributes": {
+            "ParmType": "KEYS"
+          }
+        }
+      ],
+      "relationships": [],
+      "menus": [
+        {
+          "id": "MAIN",
+          "name": "メイン",
+          "functions": ["MultiRowDemo_Start", "MultiRowDemo_Select"]
+        }
+      ],
+      "groups": [],
+      "scripts": [],
+      "attributes": {}
+    }
+  ],
+  "mappings": []
+}

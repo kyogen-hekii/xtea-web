@@ -8,6 +8,7 @@ import {
   scriptParametersSchema,
   promptTarget,
   selectionReturn,
+  multipleSelectionReturn,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
@@ -50,6 +51,8 @@ export class ScriptExecution {
   private checkpoint: RuntimeSession;
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
+  private offeredOrder = new Map<string, number>();
+  private selectionQuery = '';
   private recordFrame?: RecordInvocation;
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
@@ -111,7 +114,18 @@ export class ScriptExecution {
     const changes = () =>
       Number(this.db.prepare('SELECT total_changes() AS n').get()!.n) - numberingChanges(this.db);
     const before = changes();
-    this.offered.clear();
+    const multiple = pending.dialog.multiple === true;
+    const queryKey = JSON.stringify([
+      query.search ?? '',
+      query.filters ?? '',
+      query.sort ?? '',
+      query.direction ?? 'asc',
+    ]);
+    if (!multiple || this.selectionQuery !== queryKey) {
+      this.offered.clear();
+      this.offeredOrder.clear();
+    }
+    this.selectionQuery = queryKey;
     this.db.exec('SAVEPOINT xtea_selection');
     try {
       const page = pending.dialog.referenceId
@@ -129,12 +143,24 @@ export class ScriptExecution {
             ...query,
             parameters: JSON.stringify(pending.dialog.parameters),
           });
+      // A read rule may modify a row cached on an earlier page. Discard older offers in that case.
+      if (changes() !== before) {
+        this.offered.clear();
+        this.offeredOrder.clear();
+      }
+      if (
+        this.offered.size +
+          page.records.filter((row) => !this.offered.has(this.rowKey(row.key))).length >
+        1000
+      )
+        throw new StorageError('候補が1000件を超えています。検索条件を絞り込んでください。', 422);
+      for (const [index, row] of page.records.entries()) {
+        const key = this.rowKey(row.key);
+        this.offered.set(key, structuredClone(row));
+        this.offeredOrder.set(key, page.offset + index);
+      }
       this.db.exec('RELEASE xtea_selection');
       if (changes() !== before) this.dirty = true;
-      // Return only a server-observed row from the latest page, never client-supplied values.
-      this.offered = new Map(
-        page.records.map((row) => [this.rowKey(row.key), structuredClone(row)]),
-      );
       return page;
     } catch (error) {
       this.db.exec('ROLLBACK TO xtea_selection; RELEASE xtea_selection');
@@ -197,12 +223,46 @@ export class ScriptExecution {
       if (dialog.kind === 'record') {
         if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
-        else if (!dialog.actions.includes(input.action ?? 'save'))
+        else if (input.action === 'returnRows' || !dialog.actions.includes(input.action ?? 'save'))
           throw new StorageError('この単票では実行できない操作です。', 422);
         this.recordFrame!.accept(input.values);
         Object.assign(values, input.values);
       }
-      if (dialog.kind === 'selection') {
+      if (dialog.kind === 'selection' && dialog.multiple) {
+        if (
+          input.action !== 'returnRows' ||
+          !input.selections?.length ||
+          input.selections.length > 200
+        )
+          throw new StorageError('返信する行を1〜200件選んでください。', 422);
+        const selected = input.selections.map((item) => {
+          const key = this.rowKey(item.key),
+            row = this.offered.get(key);
+          if (!row || row.revision !== item.revision)
+            throw new StorageError('候補を再検索して行を選び直してください。', 409);
+          return row;
+        });
+        if (new Set(selected.map((row) => this.rowKey(row.key))).size !== selected.length)
+          throw new StorageError('同じ行を重複して返信できません。', 422);
+        selected.sort(
+          (a, b) =>
+            this.offeredOrder.get(this.rowKey(a.key))! - this.offeredOrder.get(this.rowKey(b.key))!,
+        );
+        const { fn, table } = promptTarget(
+          this.document,
+          { functionId: dialog.functionId, put: [], get: [] },
+          true,
+        );
+        try {
+          Object.assign(values, multipleSelectionReturn(fn, table, selected));
+        } catch (error) {
+          throw new StorageError(
+            error instanceof Error ? error.message : '複数行を返信できません。',
+            422,
+          );
+        }
+      }
+      if (dialog.kind === 'selection' && !dialog.multiple) {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
           throw new StorageError('候補を再検索して行を選び直してください。', 409);
@@ -274,8 +334,12 @@ export class ScriptExecution {
     return result;
   }
 
-  private async dialog(dialog: ScriptDialog) {
-    this.offered.clear();
+  private async dialog(dialog: ScriptDialog, preserveSelection = false) {
+    if (!preserveSelection) {
+      this.offered.clear();
+      this.offeredOrder.clear();
+      this.selectionQuery = '';
+    }
     this.pending = deferred<ExecutionReply>();
     this.state = {
       ...this.state,
@@ -330,7 +394,7 @@ export class ScriptExecution {
     this.recordFrame = frame;
     try {
       await frame.rules.enableAsync(
-        (input) => this.control(input, depth),
+        (input) => this.control(input, depth, functionId),
         () => {
           this.dirty = true;
         },
@@ -346,6 +410,7 @@ export class ScriptExecution {
           return { parameters, returnMap: frame.cancelled() };
         }
         const action = reply.action ?? 'save';
+        if (action === 'returnRows') throw new Error('単票では複数行返信を実行できません。');
         const attempt = this.boundary();
         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
         if (action === 'check') this.previewDepth++;
@@ -513,7 +578,11 @@ export class ScriptExecution {
     }
   }
 
-  private async control(input: { action: string; args: unknown[] }, depth: number) {
+  private async control(
+    input: { action: string; args: unknown[] },
+    depth: number,
+    callerId: string,
+  ) {
     this.guard();
     let result: unknown = null;
     switch (input.action) {
@@ -543,11 +612,18 @@ export class ScriptExecution {
             String(input.args[0]),
             scriptParametersSchema.parse(input.args[1]),
             depth + 1,
+            callerId,
           );
         } catch (error) {
           this.failedChild = true;
           throw error;
         }
+        const returned = (result as { returnMap: ScriptParameters }).returnMap;
+        if (
+          this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000' &&
+          returned.RETURN_TO === callerId
+        )
+          delete returned.RETURN_TO;
         if ((result as { returnMap: ScriptParameters }).returnMap.RETURN_CODE === '99')
           this.failedChild = true;
         break;
@@ -578,6 +654,7 @@ export class ScriptExecution {
     functionId: string,
     parameters: ScriptParameters,
     depth: number,
+    callerId?: string,
   ): Promise<{ parameters: ScriptParameters; returnMap: ScriptParameters }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
@@ -585,7 +662,20 @@ export class ScriptExecution {
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (fn.type === 'XF200') return this.record(functionId, parameters, depth);
     if (fn.type === 'XF100') {
-      promptTarget(this.document, { functionId, put: [], get: [] });
+      promptTarget(this.document, { functionId, put: [], get: [] }, true);
+      const multiple = fn.buttons.some((button) => button.action === 'RETURN_ROWS');
+      if (
+        multiple &&
+        parameters.RETURN_TO != null &&
+        parameters.RETURN_TO !== '' &&
+        parameters.RETURN_TO !== functionId &&
+        parameters.RETURN_TO !== callerId
+      )
+        throw new Error(
+          '複数行返信の戻り先は自画面または直前の呼出元を指定してください。祖先・メニューへの復帰は未対応です。',
+        );
+      if (multiple && parameters.DISABLED_BUTTON_LIST != null)
+        throw new Error('複数行返信のボタン無効指定は未対応です。');
       const filters = Object.fromEntries(
         fn.filters
           .filter((field) => Object.hasOwn(parameters, field.source))
@@ -598,6 +688,42 @@ export class ScriptExecution {
             return [field.source, value === null ? null : String(value)];
           }),
       );
+      if (multiple) {
+        let returned: ScriptParameters = { ...parameters, RETURN_CODE: '00' };
+        let selected: NonNullable<ExecutionReply['selections']> = [];
+        let message = '';
+        let repeated = false;
+        for (;;) {
+          const reply = await this.dialog(
+            {
+              kind: 'selection',
+              multiple: true,
+              selected,
+              functionId,
+              parameters: filters,
+              title: fn.name,
+              message,
+              options: [],
+              fields: [],
+            },
+            repeated,
+          );
+          if (reply.cancel) {
+            this.commit();
+            return { parameters, returnMap: returned };
+          }
+          returned = { ...returned, ...reply.values };
+          selected = reply.selections!;
+          const target = returned.RETURN_TO;
+          if (target === functionId) delete returned.RETURN_TO;
+          else if (target) {
+            this.commit();
+            return { parameters, returnMap: returned };
+          }
+          message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
+          repeated = true;
+        }
+      }
       const reply = await this.dialog({
         kind: 'selection',
         functionId,
@@ -655,7 +781,7 @@ export class ScriptExecution {
         ['commit', 'rollback', 'call', 'dialog', 'checklist'].includes(input.action)
       )
         throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。');
-      const result = await this.control(input, depth);
+      const result = await this.control(input, depth, functionId);
       this.guard();
       // Time spent waiting for human input is not script CPU time.
       deadline = Date.now() + 750;

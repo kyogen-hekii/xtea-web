@@ -46,11 +46,14 @@ export function promptCall(options: string): PromptCall | undefined {
   return { functionId, put: mapping('PUT'), get: mapping('GET') };
 }
 
-export function promptTarget(document: ModelDocument, call: PromptCall) {
+export function promptTarget(document: ModelDocument, call: PromptCall, allowMultiple = false) {
   const fn = document.functions.find((item) => item.id === call.functionId);
   if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
   if (fn.type !== 'XF100') throw new Error('このプロンプトの機能タイプは未対応です: ' + fn.type);
-  if (fn.attributes.DetailFunction || fn.buttons.some((button) => button.action === 'RETURN_ROWS'))
+  if (
+    fn.attributes.DetailFunction ||
+    (!allowMultiple && fn.buttons.some((button) => button.action === 'RETURN_ROWS'))
+  )
     throw new Error('詳細呼び出し・複数行返信を含むプロンプトは未対応です。');
   const table = document.tables.find((item) => item.id === fn.table);
   if (!table) throw new Error('プロンプトの使用テーブルがありません。');
@@ -65,6 +68,38 @@ export function promptTarget(document: ModelDocument, call: PromptCall) {
     if (!fn.filters.some((filter) => filter.source === pair.to))
       throw new Error('検索条件以外への引数の受け渡しは未対応です: ' + pair.to);
   return { fn, table };
+}
+
+/** RETURN_ROWS always returns qualified columns, including implicit key/order columns. */
+export function multipleSelectionReturn(
+  fn: ModelFunction,
+  table: ModelTable,
+  records: AppRecord[],
+): RecordValues {
+  const sources = new Set([
+    ...fn.columns.map((column) => column.source),
+    ...functionKeyFields(fn, table).map((key) => table.id + '.' + key),
+    ...(fn.attributes.OrderBy ?? '')
+      .split(';')
+      .filter(Boolean)
+      .map((entry) => {
+        const source = entry.trim().replace(/(?:\([AD]\)|\s+(?:ASC|DESC))$/, '');
+        return source.includes('.') ? source : table.id + '.' + source;
+      }),
+  ]);
+  const returned: RecordValues = {};
+  for (const source of sources) {
+    let value = '';
+    for (const record of records) {
+      if (!Object.hasOwn(record.values, source))
+        throw new Error('返信する列がありません: ' + source);
+      if (record.values[source] === null)
+        throw new Error('NULL列の複数行返信は未対応です: ' + source);
+      value += (value ? '<ListSeparator>' : '') + record.values[source];
+    }
+    returned[source] = value;
+  }
+  return { ...returned, RETURN_CODE: '10' };
 }
 
 export function functionKeyFields(fn: ModelFunction, table: ModelTable) {

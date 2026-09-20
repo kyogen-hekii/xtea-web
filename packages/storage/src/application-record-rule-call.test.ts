@@ -331,3 +331,37 @@ test('a checklist in an XF200 rule retains field objects and initial selections 
   await f.reply(state, { cancel: true });
   expect(f.snapshot()).toEqual(before);
 });
+
+test('RETURN_ROWS closes into a suspended record rule and commits the shared work before parent cancellation', async () => {
+  const f = setup('Many', (m) => {
+    m.child.type = 'XF100';
+    m.child.buttons = [{ caption: '返信', action: 'RETURN_ROWS' }];
+    m.form.scripts = [
+      m.script(
+        'BU',
+        'BR()',
+        `
+      var field=${m.table.id}_LABEL;
+      var op=instance.createTableOperator('Insert','${m.log.id}');op.addValue('ID','BEFORE');op.addValue('TEXT','kept');op.execute();
+      instance.parmMap.clear();instance.parmMap.put('RETURN_TO',instance.getFunctionID());
+      instance.callFunction('${m.child.id}');
+      if(field!==${m.table.id}_LABEL || field.oldValue!=='保存前') throw new Error('parent lost');
+      ${m.table.id}_TRACE.value=instance.returnMap.get('${m.log.id}.ID')+' / '+instance.returnMap.get('RETURN_CODE');
+    `,
+      ),
+    ];
+  });
+  let state = await f.start();
+  expect(state.pending?.dialog.kind).toBe('selection');
+  const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+  state = await f.reply(state, {
+    action: 'returnRows',
+    selections: page.records.map(({ key, revision }) => ({ key, revision })),
+  });
+  expect(state.commits).toBe(1);
+  expect(record(state).values[f.source + 'TRACE']).toBe('BEFORE / 10');
+  await f.reply(state, { cancel: true });
+  expect(f.snapshot().log).toHaveLength(1);
+  expect(f.snapshot().log[0]!.ID).toBe('BEFORE');
+  expect(f.snapshot().rows[0]!.LABEL).toBe('保存前');
+});
