@@ -137,6 +137,42 @@ public final class DriverProbe {
     }
     return output;
   }
+  static class MultiRowWindow extends XF100 {
+    List<String> events;
+    MultiRowWindow() { super(null,0); }
+    public void setCursor(java.awt.Cursor cursor) { }
+    void setMessagesOnPanel() { }
+    void closeFunction() { events.add("close"); }
+  }
+  static List<Object> multiRows(Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    for(String scenario:Arrays.asList("two","empty-values","self","parent","none","repeat")) {
+      MultiRowWindow dialog=(MultiRowWindow)unsafe.allocateInstance(MultiRowWindow.class);dialog.events=new ArrayList<String>();
+      set(dialog,"messageList",new ArrayList<String>());
+      java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>();returned.put("RETURN_CODE","00");returned.put("CONTEXT","keep");
+      if(scenario.equals("self")||scenario.equals("parent")) returned.put("RETURN_TO",scenario.equals("self")?"SELECT":"PARENT");
+      set(dialog,"returnMap_",returned);set(dialog,"functionElement_",DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream("<Function ID='SELECT'/>".getBytes(StandardCharsets.UTF_8))).getDocumentElement());
+      ArrayList<XF100_Column> columns=new ArrayList<XF100_Column>();
+      for(String id:Arrays.asList("ID","LABEL","AMOUNT")) {
+        XF100_Column column=(XF100_Column)unsafe.allocateInstance(XF100_Column.class);set(column,"tableAlias","ROWS");set(column,"fieldID",id);columns.add(column);
+      }
+      set(dialog,"columnList",columns);
+      TableModelReadOnly model=new TableModelReadOnly();model.addColumn("");set(dialog,"tableModelMain",model);
+      ArrayList<XF100_RowNumber> rows=new ArrayList<XF100_RowNumber>();
+      for(int i=0;i<3;i++) {
+        java.util.HashMap<String,Object> values=new java.util.HashMap<String,Object>();values.put("ROWS.ID",String.valueOf(i+1));
+        values.put("ROWS.LABEL",scenario.equals("empty-values")?(i==0?"":"third"):"row"+(i+1));values.put("ROWS.AMOUNT",i==0?"999999999999999999.99":"0.00");
+        XF100_RowNumber row=new XF100_RowNumber(i+1,new java.util.HashMap<String,Object>(),values,new ArrayList<TableCellReadOnly>());row.setSelected(i!=1&&!scenario.equals("none"));rows.add(row);model.addRow(new Object[]{row});
+      }
+      dialog.doButtonAction("RETURN_ROWS");
+      Map<String,Object> first=new LinkedHashMap<String,Object>(returned);
+      if(scenario.equals("repeat")) { for(XF100_RowNumber row:rows) row.setSelected(false);rows.get(1).setSelected(true);dialog.doButtonAction("RETURN_ROWS"); }
+      Map<String,Object> beforeExit=new LinkedHashMap<String,Object>(returned);List<String> eventsBeforeExit=new ArrayList<String>(dialog.events);
+      dialog.doButtonAction("EXIT");
+      output.add(map("case",scenario,"first",first,"beforeExit",beforeExit,"afterExit",new LinkedHashMap<String,Object>(returned),"eventsBeforeExit",eventsBeforeExit,"events",dialog.events));
+    }
+    return output;
+  }
   static XF200_Field promptField(Unsafe unsafe,XF200 dialog,String id,String value) throws Exception {
     XF200_Field field=(XF200_Field)unsafe.allocateInstance(XF200_Field.class);
     set(field,"component",new XFTextField("STRING",60,0,"","","Dialog"));
@@ -517,6 +553,7 @@ public final class DriverProbe {
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));
       output.put("xf200RuleCalls",recordRuleCalls(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf100MultiRows",multiRows((Unsafe)unsafeField.get(null)));
       output.put("checkLists",checkLists(session,(Unsafe)unsafeField.get(null)));
       manual.rollback();
       Files.write(Paths.get(args[0]), (json(output) + "\n").getBytes(StandardCharsets.UTF_8));
