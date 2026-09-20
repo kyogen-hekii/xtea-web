@@ -5,9 +5,29 @@ export const fieldEnvironment = `
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind;
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
       this.editable=true; this.enabled=true; this.color='black'; this.valueList=null;
+      this.columnOrigin='initialize';
     }
-    get value() { return this.raw === null ? this.getNullValue() : this.raw; }
-    set value(value) { this.raw=value === undefined ? null : value; }
+    get value() { return this.kind==='column' ? this.columnValue() : this.raw === null ? this.getNullValue() : this.raw; }
+    set value(value) { this.raw=value === undefined ? null : value; this.columnOrigin='set'; }
+    columnValue() {
+      const type=this.definition.type;
+      const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
+      const float=['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type);
+      if(integer || float) {
+        if(this.raw!==null && this.raw!=='') return this.raw;
+        if(this.columnOrigin==='read') return integer?'0':'0.0';
+        return this.columnOrigin==='initialize'?0:'';
+      }
+      if(this.raw===null) {
+        if(this.columnOrigin==='set' && type!=='DATE') return null;
+        return '';
+      }
+      // Java trims control/ASCII whitespace; preserve Unicode spaces and exact numbers.
+      const value=String(this.raw);let start=0,end=value.length;
+      while(start<end && value.charCodeAt(start)<=32)start++;
+      while(end>start && value.charCodeAt(end-1)<=32)end--;
+      return value.slice(start,end);
+    }
     get oldValue() { return this.previous === null ? this.getNullValue() : this.previous; }
     set oldValue(value) { this.previous=value === undefined ? null : value; }
     get valueChanged() { return this.value !== this.oldValue; }
@@ -58,6 +78,7 @@ export const fieldEnvironment = `
     }
     toJSON() {
       return {value:this.raw,oldValue:this.previous,error:this.message,invalid:this.invalid,
+        ...(this.kind==='column'?{replyValue:this.columnValue()}:{}),
         warning:this.warning,editable:this.editable,enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};
     }

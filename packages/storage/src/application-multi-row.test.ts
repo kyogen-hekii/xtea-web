@@ -190,18 +190,47 @@ test('read-rule writes on a later page invalidate earlier cached selections', as
   expect(f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').total).toBe(0);
 });
 
-test('an unsupported null column is rejected without consuming the pending selection', async () => {
+test('DB NULL decimals return the original read sentinel without changing the stored NULL', async () => {
   const f = setup('Nulls', 3, 'caller', (m) => {
     m.root.scripts[0]!.text = m.root.scripts[0]!.text.replace(
       "id===1?'999999999999999999.99':'0'",
       'null',
     );
   });
-  const state = await f.start();
-  const page = f.query(state);
+  const state = await f.start(),
+    page = f.query(state);
+  expect(page.records[0]!.values[f.f.table.id + '.AMOUNT']).toBeNull();
+  const done = await f.reply(state, {
+    action: 'returnRows',
+    selections: select([page.records[0]!, page.records[1]!]),
+  });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.[f.f.table.id + '.AMOUNT']).toBe('0.0<ListSeparator>0.0');
+  expect(
+    f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').records[0]!.values[
+      f.f.table.id + '.AMOUNT'
+    ],
+  ).toBeNull();
+});
+
+test('explicit script NULL on a text column fails without consuming the pending selection', async () => {
+  const f = setup('ScriptNull', 3, 'caller', (m) => {
+    m.selection.scripts = [
+      {
+        id: 'null',
+        name: 'null',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: `${m.table.id}_LABEL.value=null;`,
+      },
+    ];
+  });
+  const state = await f.start(),
+    page = f.query(state);
   expect(() =>
     f.reply(state, { action: 'returnRows', selections: select([page.records[0]!]) }),
-  ).toThrow('NULL列');
+  ).toThrow('ルールがNULL');
   expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
   await f.store.cancelExecution(f.id, state.id, 'owner');
 });

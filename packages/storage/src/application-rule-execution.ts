@@ -26,6 +26,7 @@ export type RuleControl = (input: { action: string; args: unknown[] }) => Promis
 
 const quickJS = await getQuickJS();
 type FieldState = {
+  replyValue?: string | number | boolean | null;
   value: string | number | boolean | null;
   oldValue: string | number | boolean | null;
   error: string;
@@ -134,7 +135,7 @@ export class RuleExecution {
           const key=spec.alias+'_'+spec.definition.id;
           let cell=__cells[key];
           if (!cell) {
-            cell=__cells[key]=new ScriptField(spec.definition,spec.table,spec.alias);
+            cell=__cells[key]=new ScriptField(spec.definition,spec.table,spec.alias,spec.kind);
             cell.oldValue=spec.previous;
           }
           cell.load(spec.value);
@@ -228,6 +229,10 @@ export class RuleExecution {
               definition,
               table: target.id,
               alias,
+              kind:
+                this.document.functions.find((fn) => fn.id === this.functionId)?.type === 'XF100'
+                  ? 'column'
+                  : 'screen',
               value,
               previous: alias === table.id && previous ? (previous[fieldId] ?? null) : value,
             },
@@ -243,6 +248,27 @@ export class RuleExecution {
     this.setOld(
       scope,
       Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])),
+    );
+  }
+
+  /** Mark physical loads separately from rule assignments, without changing raw DB NULLs. */
+  markColumnRead(scope: RecordValues, sources: string[]) {
+    if (!this.vm) return;
+    this.deadline = Date.now() + 750;
+    this.eval(`for (const source of ${JSON.stringify(sources)}) {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if(cell?.kind==='column') cell.columnOrigin='read';
+    }`).dispose();
+  }
+
+  columnReplyValues(scope: RecordValues): RecordValues {
+    const fields = this.states(scope);
+    return Object.fromEntries(
+      Object.entries(scope).map(([source, raw]) => {
+        const field = fields[source.replace('.', '_')];
+        const value = field && Object.hasOwn(field, 'replyValue') ? field.replyValue : raw;
+        return [source, value == null ? null : String(value)];
+      }),
     );
   }
 

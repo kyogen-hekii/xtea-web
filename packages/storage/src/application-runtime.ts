@@ -192,6 +192,11 @@ function* referenceSteps(
         result[(reference.alias || reference.target) + '.' + field.id] = null;
   }
   if (fn && !retained) rules.initialize(table, values, result, previous, previousScope);
+  if (fn?.type === 'XF100' && event === 'AR')
+    rules.markColumnRead(
+      result,
+      table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id),
+    );
   yield* run('BR()');
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
@@ -224,12 +229,22 @@ function* referenceSteps(
     );
     statement.setReadBigInts(true);
     const row = statement.get(...params);
-    for (const field of target.fields.filter((field) => !field.virtual))
-      result[(reference.alias || reference.target) + '.' + field.id] = row
-        ? wire(row[field.id], field.type === 'CHAR')
-        : null;
+    // XF100 only loads reference columns when a row exists. A missing reference
+    // keeps initialized values and assignments from BR(alias).
+    if (row || fn?.type !== 'XF100')
+      for (const field of target.fields.filter((field) => !field.virtual))
+        result[(reference.alias || reference.target) + '.' + field.id] = row
+          ? wire(row[field.id], field.type === 'CHAR')
+          : null;
     if (fn && event === 'AR' && !retained)
       rules.captureOld(
+        result,
+        target.fields
+          .filter((field) => !field.virtual)
+          .map((field) => (reference.alias || reference.target) + '.' + field.id),
+      );
+    if (fn?.type === 'XF100' && event === 'AR' && row)
+      rules.markColumnRead(
         result,
         target.fields
           .filter((field) => !field.virtual)
@@ -304,11 +319,15 @@ function listRecords(
       if (evaluated && Date.now() > deadline)
         fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
       const item = record(db, document, table, row);
+      const values = preview
+        ? references(db, rules, document, table, item.values)
+        : readValues(db, rules, document, table, fn, item.values, ambient);
       return {
         ...item,
-        values: preview
-          ? references(db, rules, document, table, item.values)
-          : readValues(db, rules, document, table, fn, item.values, ambient),
+        values,
+        ...(!preview && fn.type === 'XF100'
+          ? { replyValues: rules.columnReplyValues(values) }
+          : {}),
       };
     });
   const choices = screenChoices(db, document, table, fn);

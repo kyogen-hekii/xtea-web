@@ -91,11 +91,11 @@ export function multipleSelectionReturn(
   for (const source of sources) {
     let value = '';
     for (const record of records) {
-      if (!Object.hasOwn(record.values, source))
-        throw new Error('返信する列がありません: ' + source);
-      if (record.values[source] === null)
-        throw new Error('NULL列の複数行返信は未対応です: ' + source);
-      value += (value ? '<ListSeparator>' : '') + record.values[source];
+      const values = record.replyValues ?? record.values;
+      if (!Object.hasOwn(values, source)) throw new Error('返信する列がありません: ' + source);
+      if (values[source] === null)
+        throw new Error('ルールがNULLを設定した列は原版でも複数行返信できません: ' + source);
+      value += (value ? '<ListSeparator>' : '') + values[source];
     }
     returned[source] = value;
   }
