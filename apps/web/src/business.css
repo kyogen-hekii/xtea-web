@@ -721,7 +721,27 @@
 }
 .function-prompt {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
+}
+.function-prompt .modal-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.function-prompt .modal-actions > .muted {
+  order: -1;
+  margin-right: auto;
+  white-space: nowrap;
+}
+.function-prompt .modal-actions .button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .function-prompt .modal-actions > .muted {
+    flex-basis: 100%;
+  }
 }
 .modal:has(.function-prompt) {
   width: min(960px, calc(100vw - 32px));

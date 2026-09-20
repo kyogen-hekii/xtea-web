@@ -34,6 +34,14 @@ for (const target of ['menu', 'root'] as const) {
       await page.reload();
       dialog = page.getByRole('dialog', { name: '複数の行を選択' });
       await dialog.getByRole('checkbox', { name: '行を選択 2', exact: true }).check();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect
+        .poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth))
+        .toBe(true);
+      await page.screenshot({
+        path: '.scratch/return-routing-' + target + '-mobile.png',
+        fullPage: true,
+      });
       await dialog.getByRole('button', { name: '選択した行を返信', exact: true }).click();
       await expect(page.getByRole('status')).toContainText('選択した行: 2');
       if (target === 'menu') {
