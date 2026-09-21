@@ -1,0 +1,40 @@
+{
+  "time": "2026-09-22T01:00:13.913724+09:00",
+  "supervisorPid": 5256,
+  "worktree": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-e11-detail-call",
+  "base": "494a0866a40f28c5666ff310d81eed9defafe116",
+  "head": "71a45b0191870ded85414654f18f670f666efff5",
+  "model": "openai-codex/gpt-6-astra",
+  "thinking": "xhigh",
+  "tools": [
+    "read",
+    "grep",
+    "find",
+    "ls"
+  ],
+  "sessionPath": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web\\.scratch\\orchestrator-20260921\\reviews\\e11-71a45b0-round1\\reviewer.jsonl",
+  "requestSha256": "9c0f6a8b69a57e059be757ae1bfa1dded815fbb53d1b5b30dedaa42e689e89e5",
+  "diffSha256": "00843b88db88a2717dbeb5ba317305b047bdaf7d68038e90f4195ddd7c0fafae",
+  "round": 1,
+  "type": "independent-implementation-review",
+  "sessionId": "01a0c4b2-509a-7686-bb5e-200201ef4bd1",
+  "actualModel": "gpt-6-astra",
+  "actualProvider": "openai-codex",
+  "sourceSessionPath": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web\\.scratch\\orchestrator-20260921\\reviews\\e11-71a45b0-round1\\reviewer.jsonl",
+  "sourceSessionSha256": "92fa0e01bc9a3731c162633636cfb02b9ae2e7df8c223d52a9b2fa15c9718104",
+  "sourceFinalLine": 90,
+  "sourceFinalEntryId": "d4f48c22",
+  "sourceFinalTimestamp": "2026-09-21T16:04:46.193Z",
+  "stdoutSha256": "a2514d1d3371fda31cf7b690978805afa79937bd1e8feceb018e1f1daa0d804b",
+  "rawReportPath": "docs/review/reports/E11-71a45b0-report-1.md",
+  "start": "2026-09-22T01:00:14+09:00",
+  "end": "2026-09-22T01:04:46+09:00",
+  "exitCode": 0,
+  "verdict": "needs-fixes",
+  "findings": [
+    "RV-01 P2",
+    "RV-02 P3"
+  ],
+  "stderrBytes": 0,
+  "exactStdoutEqualsSessionFinalPlusNewline": true
+}

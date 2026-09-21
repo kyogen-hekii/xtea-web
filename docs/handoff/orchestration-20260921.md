@@ -16,13 +16,13 @@
 | --- | --- | --- | --- | --- | --- |
 | 統括 / RV-11・記録整合 | 完了 | 23:43 | `494a086`。11回の原文/呼出/返信の照合、台帳142項目・36条件・97issue/3456リンク検査成功 | worker監視・検証・レビュー準備 | なし |
 | worker A / R17-keys | 初回修正・原版比較 | 23:52:01 | `97a8af6`で00:52終了0・clean、全単体260件/型/check成功。統括build成功、専用Edge E2E2件は見出し値の複数locatorで失敗。00:54同session再開 | locator/取消回帰を修正し、既存Java 8で原版のキー型・NULL・0・取引契約を比較 | JVM不在という申告は統括が否定。原版実測とE2Eが未通過 |
-| worker B / E11-detail-call | 固定・レビュー待ち | 23:52:10 | 初回修正`71a45b0`で00:53終了0・clean。全単体260件/型/check、統括buildと専用Edge E2E5件成功 | 独立レビュー結果へ対応、合格後に統合 | 同一ID importの局所編集状態などはレビューへ未確認を明記 |
-| reviewer / E11-71a45b0 第1回 | 独立実装レビュー | 01:00:14 | Astra xhigh、新session、read/grep/find/lsのみ。BASE/HEAD・全diff・原典・成功/失敗証拠を提出 | 結論・指摘・未確認を受領 | なし |
+| worker B / E11-detail-call | レビュー指摘修正 | 23:52:10 | `71a45b0`の全単体260件/型/check、統括build/専用Edge5件成功。独立レビューは要修正。01:07同session再開 | RV-01のimport境界とRV-02の実効ID診断を修正、回帰追加 | RV-01 P2が受入を妨げるためmain未統合 |
+| reviewer / E11-71a45b0 第1回 | 完了・要修正 | 01:00:14 | 01:04:46終了。実1回、4分32秒。P2×1/P3×1。stdoutをsession最終応答とbyte一致確認して保存 | 修正SHA/新証拠の再レビュー | [報告](../review/reports/E11-71a45b0.md) |
 
 ## 依存と変更所有権
 
 - R17-keys（R17/R18、G02.1/G02.2/G02.4）: `packages/storage/src/application-runtime.ts`、`application-execution.ts`、必要なら`packages/model/src/execution.ts`、`apps/web/src/ScriptLauncher.tsx`および専用入力UI。専用単体/E2E・原版比較・task文書。キー入力契約以外の既存行呼出を再実装しない。
-- E11-detail-call（E11、G04.1/G04.2）: `apps/web/src/DefinitionEditor.tsx`、専用Editorコンポーネント、モデルの編集補助と専用試験、専用E2E・task文書。既存`DetailFunction`/`ParmType`/`ParmAdditional`の契約を使い、実行基盤・共通実行型を変更しない。`studio.css`の専用クラス追加は担当の申告を確認し所有範囲に含めた（Aの変更と重ならない）。
+- E11-detail-call（E11、G04.1/G04.2）: `apps/web/src/DefinitionEditor.tsx`、専用Editorコンポーネント、モデルの編集補助と専用試験、専用E2E・task文書。既存`DetailFunction`/`ParmType`/`ParmAdditional`の契約を使い、実行基盤・共通実行型を変更しない。`studio.css`の専用クラス追加は担当の申告を確認し所有範囲に含めた（Aの変更と重ならない）。01:07、RV-01の外部import/load境界の伝達に限って`ApplicationStudio.tsx`もBへ割当て（Aとの重複なし）。
 - どちらも`progress.json`、`capabilities.json`、全体引継ぎ、レビュー報告、mainへ書かない。追加ファイルの必要性で所有権が重なる場合は止めて統括へ返す。
 - 通常担当が根拠ある修正/検証を同原因で2回失敗、または原典解釈で停止したら、旧担当終了とcheckpointを確認して同じ枠をSol xhighへ移管する。
 
@@ -39,7 +39,7 @@
 
 E11初回は00:32終了。`83df5e1`＋`1a156b837dd5d64a8d39f42a44858073610c74de`（BASE `494a086`）。実装/自己検証約40分。統括のbuild・専用E2Eは約1分、3件ともdatalist付き入力のrole不一致で失敗。原ログ/画面/traceは同worktreeの`.scratch/coordinator-verification/e2e.log`および`e2e-failure-1/`に保存。加えて一時編集中の空IDを直ちにNONE保存値へ正規化するため、NONE/行返信から呼出への遷移が戻される疑いを固定コードから特定し、実UIの回帰を依頼。合格扱いにせず、独立レビューは未呼出。初回担当の実終了を確認後、同session/同worktreeを再開（supervisor PID 26236）。続きの依頼/起動/出力は`e11-detail-call/fix-1/`、session原本は既存`worker.jsonl`への追記。根拠ある修正の第1回であり、同原因の失敗2回とはまだ数えない。
 
-E11初回修正は`71a45b0191870ded85414654f18f670f666efff5`、00:53終了（修正/自己検証約15分、全単体260件）。統括が同じSHAでbuildと専用Edge E2E5件（16秒）を確認。`e2e-2.log`へ第2回の結果を分離保存し、初回失敗は保持した。独立レビュー第1回は01:00:14開始、session `01a0c4b2-509a-7686-bb5e-200201ef4bd1`、supervisor PID 5256、`reviews/e11-71a45b0-round1/`に依頼・diff・原典変換/hash・起動記録・stdout/stderr・専用sessionを保存。まだ結論は出ていない。
+E11初回修正は`71a45b0191870ded85414654f18f670f666efff5`、00:53終了（修正/自己検証約15分、全単体260件）。統括が同じSHAでbuildと専用Edge E2E5件（16秒）を確認。`e2e-2.log`へ第2回の結果を分離保存し、初回失敗は保持した。独立レビュー第1回は01:00:14開始、session `01a0c4b2-509a-7686-bb5e-200201ef4bd1`、supervisor PID 5256、`reviews/e11-71a45b0-round1/`に依頼・diff・原典変換/hash・起動記録・stdout/stderr・専用sessionを保存。01:04:46に要修正で終了。原文と出典は`docs/review/reports/E11-71a45b0-report-1.md`/`E11-71a45b0-provenance.json`、処置は[集約](../review/reports/E11-71a45b0.md)。実装担当を01:07に再開（supervisor PID 37656、`e11-detail-call/fix-2/`）。
 
 R17初回は`97a8af6697985fe4e140fda0f461d273347b5be9`、00:52終了（調査/実装/自己検証約60分、全単体260件）。統括buildは成功、専用Edge E2E2件は訂正/復元の操作後、複数のddに対する単一要素assertionで失敗。`.scratch/coordinator-verification/e2e.log`/`e2e-failure-1/`へ保存。workerの「JVM不在」はPATH確認に基づく誤認で、統括はXTeaLab/runtime/binのJava・javac 1.8.0_504を実行確認した。原版比較の不足をその理由で閉じず、同sessionで00:54再開（supervisor PID 6264）。依頼/起動/出力は`r17-keys/fix-1/`。既存probe/verifierの所有権はAのみ。キーnull/0/文字列0の型別の意味を実測し、推測だけの互換宣言を避ける。
 
