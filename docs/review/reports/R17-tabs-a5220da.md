@@ -5,17 +5,18 @@ BASE `01daaa82fece1803ec7e7d94d25237c9b84b4163`。20タブと共通呼出のタ�
 | 回 | HEAD | 実開始–終了 (JST) | 結論 | 原文 / 来歴 |
 | --- | --- | --- | --- | --- |
 | 1 | `a5220dad3d7589f8b69203d63588276122cdf68b` | 2026-09-22 06:31:25–06:38:20 | 要修正 | [原文](R17-tabs-a5220da-report-1.md) / [provenance](R17-tabs-a5220da-provenance.json) |
+| 2 | `377d6760f55e2856ea08083ecd350c8c5ca9d88f` | 2026-09-22 07:21:50–07:25:00 | 対象内指摘なし・RV-01/02解消 | [原文](R17-tabs-a5220da-report-2.md) / [provenance](R17-tabs-a5220da-provenance-2.json) |
 
-reviewerは独立Astra xhigh、session `01a0c5e1-84f0-711f-a760-67b19806d262`、read/grep/find/lsのみ。通常実装session `01a0c530-514b-74da-ba73-fc45ded8a0eb`とSol `01a0c58f-3175-75ad-8b58-1a723126e73b`とは別。stdout全文=source final text+改行のbyte一致、session/hash/実時刻/モデル/対象版/exit0を統括確認。exit0は承認ではなく要修正。reviewerはコード・原典・提出ログを読み、試験を実行していない。
+reviewerは独立Astra xhigh、session `01a0c5e1-84f0-711f-a760-67b19806d262`、read/grep/find/lsのみ。通常実装session `01a0c530-514b-74da-ba73-fc45ded8a0eb`とSol `01a0c58f-3175-75ad-8b58-1a723126e73b`とは別。stdout全文=source final text+改行のbyte一致、session/hash/実時刻/モデル/対象版/exit0を統括確認。各exit0は実行の正常終了であり、本文で第1回は要修正、第2回は対象内指摘なしと区別する。第2回は第1回session850731 bytesを同一prefixとしてコピー継続、元のhash不変。両回のreviewerはコード・原典・提出ログを読み、試験を実行していない。
 
 ## 指摘と処置
 
 | ID | 優先度 | 問題 | 状態 |
 | --- | --- | --- | --- |
-| R17T-RV-01 | P2 | 行子10/20/30からの再読取が選択タブを無効化すると、内部の無条件再一覧が外部queryのvalidateTabを通り親全体を例外終了させる | Sol是正依頼。内部一覧とAPI操作許可を分離し、外部拒否/親継続/他タブ/取引を回帰 |
-| R17T-RV-02 | P2 | 読取前returnMap snapshotへのObject.assignが、内側callFunction置換やremove/clearで消したキーを復活させる | Sol是正依頼。最新VM mapを基準とし、消失と戻りcode/経路を回帰 |
+| R17T-RV-01 | P2 | 行子10/20/30からの再読取が選択タブを無効化すると、内部の無条件再一覧が外部queryのvalidateTabを通り親全体を例外終了させる | 377d676で内部一覧とAPI操作許可を分離。外部拒否/親継続/他タブ/取引を回帰、第2回で解消 |
+| R17T-RV-02 | P2 | 読取前returnMap snapshotへのObject.assignが、内側callFunction置換やremove/clearで消したキーを復活させる | 377d676で最新VM mapを基準とし、消失と戻りcode/経路を回帰、第2回で解消 |
 
-別の未確認リスク: タブ0無効、最初の有効nonzero InitialListingが0行の起動では、原版listenerと明示stateChangedの双方による呼出回数が未計測。確定指摘2件とは区別し、限定調査を依頼した。06:44:32に終了0/cleanなSol前sessionをbyte-identicalに`sol-followup-2/`へコピーし同identityで再開。旧session/原文は不変。M09はModeler/schema/importer/store領域を所有し、R17はruntime/driver領域だけを扱う。
+別の起動時リスクも377d676で限定調査・是正した。タブ0無効、最初の有効nonzero InitialListingが0行のとき、実Swing adapterの選択変更→原版stateChangedで1回、明示呼出後は累計2回を両版で測定。Webは同じasync経路で2通知目も行数/InitialListingを判定し、非空なら再一覧しない。新startupSelection 1件を加え55件。execute/初期ループ自体や注入一覧本体は未実行のままで、測定を拡張解釈しない。第2回はこの限定条件の懸念も解消と判定。06:44:32に終了0/cleanなSol前sessionをbyte-identicalに`sol-followup-2/`へコピーし同identityで再開。旧session/原文は不変。M09はModeler/schema/importer/store領域を所有し、R17はruntime/driver領域だけを扱う。
 
 ## レビュー前の統括証拠（レビュー回数ではない）
 
@@ -27,6 +28,12 @@ reviewerは独立Astra xhigh、session `01a0c5e1-84f0-711f-a760-67b19806d262`、
 
 完全ログ/exit/start/endと失敗保存先はR17-tabs worktree `.scratch/coordinator-verification/`。最新の全体確認は`e2e-full-4`、元の通信失敗は`e2e-full-3`と`e2e-full-failure-3`。maskされた通常担当の探索用pipe終了値は受入証拠に使わない。
 
+## 承認377d676の新規統括検証
+
+Solの修正前21件中7 failureと修正後21/21、関連125/8の完全ログは`.scratch/sol-review-fixes/`。統括はexact377でnative-4（55件一致）、旧54件/歴史24セクション両側全値deep equality、型/check・新規全287単体/34file・fresh builds・全Edge45/45を実行し成功した（`.scratch/coordinator-verification/{native-4,native-value-comparison-377d676,tsc-4,check-4,unit-full-4,build-web-4,build-server-4,e2e-full-5}.*`）。完了07:19:50。過去a522のreset原因は依然未確定で、377の成功で修正済みとはしない。
+
+第2回は製品全差分と指摘周辺を再確認し新規要修正なし。最新main/M08とのreviewed-equivalent統合・組合せゲートはこれから。配信許可ではない。
+
 ## 原版と残件の境界
 
-54件はoriginal caller→注入select/clear入口の順序/引数の比較で、元のSQL/行消去/GUI本体の同一性ではない。cancel入口からoverrideがthrowするので実rollback/99/closeを連続観測していない。execute初期ループは固定1.3.34 source由来。symbolic javapの3一致/8不一致から意味同一やcompiler原因を断定しない。Mac、native GUI、原本監査は未実施。142項目・36条件と広い状態を維持する。
+旧54件と追加の起動入口1件はoriginal caller→注入select/clear入口の順序/引数の比較で、元のSQL/行消去/GUI本体の同一性ではない。cancel入口からoverrideがthrowするので実rollback/99/closeを連続観測していない。execute初期ループは固定1.3.34 source由来。symbolic javapの3一致/8不一致から意味同一やcompiler原因を断定しない。Mac、native GUI、原本監査は未実施。142項目・36条件と広い状態を維持する。

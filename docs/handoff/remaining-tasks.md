@@ -1,6 +1,6 @@
 # 残りタスクと進める順序
 
-**2026-09-22 M08:** 項目並替の独立レビュー実2回でRV-01/02解消。454b2a5のreviewed12 blobs一致・統合側全282単体/35file・全Edge47件と記録整合を確認し、通常commit `d5692ff`でmainへff-only取り込み済み。[証拠](../inventory/m08-field-order-verification.json)。G05.3全体はpending、M08はpartialを維持。R17-tabsはa5220daの全279単体/34file・全Edge45/45後、初回独立レビューのP2二件をSol是正中（別のECONNRESET失敗と原因未確定も保持）。M09のキーID/構成metadata区切りを通常担当が別worktreeで開始した。キー入力/U17保留と混同しない。配信なし。
+**2026-09-22 M08:** 項目並替の独立レビュー実2回でRV-01/02解消。454b2a5のreviewed12 blobs一致・統合側全282単体/35file・全Edge47件と記録整合を確認し、通常commit `d5692ff`でmainへff-only取り込み済み。[証拠](../inventory/m08-field-order-verification.json)。G05.3全体はpending、M08はpartialを維持。R17-tabsは377d676の全287単体/34file・原版55件・全Edge45/45後、第2回独立レビューで指摘なしとし統合準備（a522のECONNRESET失敗と原因未確定も保持）。M09は10f4ed4の全299単体/38file・全Edge49/51を受け、既知参照ガードとfixtureを通常担当が是正中。キー入力/U17保留と混同しない。配信なし。
 
 **2026-09-22:** [E11のEditor区切り](issues/E11.md)は独立レビュー実4回と再統合の全Edge42件まで成功し、`3152c0e`でmainへff-only取り込み済み。G04.1/G04.2には部分証拠を追加しただけで完了にしない。R17はSolの`21ab4a8`で空の数値入力と証拠境界を是正したが、到達可能なNashorn `0.0`のDouble型由来がWebで失われる実装前提を未解決として保持。S09/XF000/RuleExecutionの共通boxingが必要で、RV-11の承認へ混ぜない。R17独立レビューは未実行。以下の142項目/36条件と他の独立した作業を維持する。
 

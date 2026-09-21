@@ -22,15 +22,15 @@
 | 統括 / E11統合 | 完了 | 03:01:02（ff） | 最新main上へ再squash、11 reviewed blobs一致、型/check/build/統合Edge42成功。単体261は製品/単体/config同一性を証明して再利用。通常commit3152c0eへmainをff-only | E11/G04はpartial/in_progressのまま。4317は変更しない | なし |
 | reviewer / E11 第1〜4回 | 完了・対象範囲で指摘なし | 01:00:14 | 実4回。第3回でRV-01〜03解消、第4回はTEST-ONLY差分と解消判断維持を確認。各原文をsession最終応答とbyte一致確認 | 合格は配信/全体完了承認ではない | [報告](../review/reports/E11-71a45b0.md) |
 
-## 後続の区切りと現在の枠（06:44更新）
+## 後続の区切りと現在の枠（07:39更新）
 
 E11統合後の最新main `01daaa82fece1803ec7e7d94d25237c9b84b4163`から新規branch/worktreeを作成した。通常モデルは前回と同じ **zai/glm-5.3-flash / max** を明示し、session内のmodel_change/thinking_level_changeでも一致を確認。両方の独立npm ciはexit0、Node24.19.0と`@xtea/model`の実体が各worktree自身へ解決することを確認した。
 
 | task | 段階 | branch / worktree | session | supervisor PID / ログ |
 | --- | --- | --- | --- | --- |
 | M08-field-order | 終了・mainへd5692ffで統合済み。独立レビュー2回目で指摘なし | `task/m08-field-order` / `../xtea-web-m08-field-order` | `01a0c530-4168-73af-92b0-a966a2422a44` | 終了9596 / `m08-field-order/fix-5/` |
-| R17-tabs | 初回独立レビュー要修正（R17T-RV-01/02 P2）、同Solで製品是正中 | `task/r17-tabs` / `../xtea-web-r17-tabs` | `01a0c58f-3175-75ad-8b58-1a723126e73b` | 33820 / `r17-tabs/sol-followup-2/` |
-| M09-key-metadata | 原典調査・限定実装開始、未検証/レビュー0回 | `task/m09-key-metadata` / `../xtea-web-m09-key-metadata` | `01a0c5e7-6ee1-7555-8eb4-7b237ffe5ba8` | 37972 / `m09-key-metadata/` |
+| R17-tabs | 377d676を第2回独立レビューで対象内指摘なし、統合準備 | `task/r17-tabs` / `../xtea-web-r17-tabs` | 実装終了`01a0c58f-3175-75ad-8b58-1a723126e73b` | reviewer終了26392 / `reviews/r17-tabs-377d676-round2/` |
+| M09-key-metadata | 10f4ed4の全299単体/38file・全Edge49/51。既知参照キーの迂回編集とfixture2件を是正中、レビュー0回 | `task/m09-key-metadata` / `../xtea-web-m09-key-metadata` | `01a0c5e7-6ee1-7555-8eb4-7b237ffe5ba8` | 8332 / `m09-key-metadata/fix-1/` |
 
 M08初回checkpointは`1a572b1dacf6793c043974bc52eaff92ad9bc6f5`、通常担当36関連単体。統括は同SHAで型/check・全275単体/35ファイル・scratch builds成功、専用Edge2/3成功を記録した（新規モデルの初期PKは`ID`なのに試験が`FIELD_1`を探した）。別に1000項目で4/5桁Orderが混在して辞書順を壊す問題、実際の`.xeaf`取込で未知SortKeyを上書きし本来のOrderを放置する問題を専用再現スクリプトで確認。いずれも統括triageで、独立レビューではない。失敗DOM/trace/screenshot/logを`e2e-failure-1`へ保存。初回writerの終了0/clean後、原sessionをbyte-identicalに`m08-field-order/fix-1/worker.jsonl`へコピーし、04:02:42・supervisor9360で同じ通常モデル/identityへ是正依頼した。旧session/outputは不変。
 
@@ -46,9 +46,13 @@ R17 Solのtrace解析ではHEADER20のreply自体に行が含まれ、後続head
 
 a522の統括再検証は型/check・新規全279単体/34file・fresh builds成功。原版は0c5のnative-3を、probe/verifier不変と歴史24セクションの両側全値deep equalityを別に確認して再利用（a522のnative実行とはしない）。全Edge44/45では新規3件が成功した一方、既存promptの最終API GETがECONNRESET。原因を確定せず失敗を保存し、コード/試験を変えない単独診断1/1後、1回だけの全体確認で45/45成功。APIretry/force/sleep/timeout緩和は追加せず、未確定の原因も依頼に明記。初回独立Astraは実06:31:25–06:38:20、session `01a0c5e1-84f0-711f-a760-67b19806d262`、要修正で終了。行子復帰で選択タブが無効になると内部一覧が外部許可検査で例外終了するP2、最新returnMapから消えたキーを古いsnapshotが復活させるP2を指摘。[原文・来歴・処置](../review/reports/R17-tabs-a5220da.md)。起動時のlistener+明示stateChanged回数は別の未確認リスクとして保持。06:44:32に終了済みSol sessionをbyte-identicalにコピーして同identityへ製品是正を依頼し、原版追加比較も根拠ある範囲で許可。旧原本は保持する。
 
-M09の新BASEは最新main `65113ad01c9d151530b638b2847fd43772b1362a`。独立npm ci/Node24.19.0/local workspace実体を確認後、06:37:51に明示zai/glm-5.3-flash maxで開始。キー自身のID・構成順/昇降順・未知metadataのimport/UI/save/reloadと既存参照の安全な保護を限定対象にし、全M09/G05.2/M10/DDLを一度に完了とはしない。所有はModeler/studio.css、ModelKeyの最小後方互換schemaと専用helper、legacy key投影、必要最小限store/専用試験/文書。R17はこのModeler schema領域を解放し、runtime/header/execution/probeファイルはM09へ渡さない。M08の既存assertionは新しい正当なmetadataの期待形だけ整合し、保持検査を削らない。
+M09の新BASEは最新main `65113ad01c9d151530b638b2847fd43772b1362a`。独立npm ci/Node24.19.0/local workspace実体を確認後、06:37:51に明示zai/glm-5.3-flash maxで開始。キー自身のID・構成順/昇降順・未知metadataのimport/UI/save/reloadと既存参照の安全な保護を限定対象にし、全M09/G05.2/M10/DDLを一度に完了とはしない。所有はModeler/studio.css、ModelKeyの最小後方互換schemaと専用helper、legacy key投影、必要最小限store/専用試験/文書。R17はこのModeler schema領域を解放し、runtime/header/execution/probeファイルはM09へ渡さない。M08の既存assertionは新しい正当なmetadataの期待形だけ整合し、保持検査を削らない。07:00以降の読取intakeで、source projectionに必要な`packages/model/src/legacy.ts`の最小optional key/component origin schemaを追加割当。storeはmetadataだけで既存索引identityを変えず、原典XKのAscDesc=Dを反映する狭いkey-index境界までを明示許可した。一般DDL/移行/関係生成への拡大ではなく、旧キー/SK・PK/全値・監査・版/失敗rollback/成分整合の証拠を要求する。所有明細は`m09-key-metadata/allocation-2.md`、元のrequest/launch hashは不変。
 
-現在の実装writerはM09通常担当とR17 Solの2名。R17 reviewer1、E11担当/reviewer4・M08担当/reviewer2・R17キー入力Solは終了確認済み。キー入力の[U17保留](r17-key-boxing-blocker.md)は実装前提不足として残し、旧sessionを再開しない。新タブ担当はキー候補をコピーせず、InitialReadCountの明示拒否も維持する。実装/検証/レビュー時間は各taskのstart/end/exitで分離。M08は実2回（第2回で対象内指摘なし）、R17-tabsは実1回（要修正）、M09は0回。M08のみd5692ffで統合済み、R17-tabsは未統合。どちらも未配信。
+R17 Solは終了0/cleanな`377d6760f55e2856ea08083ecd350c8c5ca9d88f`を提出。内部一覧の許可検査分離・最新returnMap採用に加え、実Swing adapter+明示stateChangedによる限定起動2回一覧を両版で測定し反映。execute/初期ループ自体と一覧本体は未計測。追加1件で55一致、旧54と歴史24セクションの両側全値不変を統括も別に確認。新規全287単体/34file・型/check/build・全Edge45/45成功、07:19:50終了。第2回独立Astraは実07:21:50–07:25:00、前session850731bytesを同一prefixとして継続、指摘なし/RV-01/02と限定起動懸念解消。ECONNRESETの原因不明は残す。未統合・未配信。
+
+M09の10f4ed4は16ファイルの限定実装。統括の型/check・全299単体/38file・fresh builds成功、全Edge49/51は新fixtureのテーブル名locatorと項目ID/表示名混同で失敗（既存47件成功）。別のpureモデル反例で、known relation-used PKが新KeyEditorでは制限されるのに旧PK checkbox→新setPrimaryKeyFields経路で構成変更でき、同じkey ID/関係のままvalidateが空と確認。field-delete経路も制限を迂回するが、その例は空PKのため成功保存とは主張しない。完全失敗log/DOM/traceとreproを保持し、07:39:34に同normal sessionをbyte-identicalにコピー継続して是正依頼。初回workerのtail pipe/完全ログ欠如は探索証拠に限定し、過去worker報告の合格数を実exit確定済みとは扱わず、新候補は完全log/即時exitを要求した。独立レビューではない。
+
+現在の実装writerはM09通常担当の1名。R17 Sol/reviewer2、E11担当/reviewer4・M08担当/reviewer2・R17キー入力Solは終了確認済み。キー入力の[U17保留](r17-key-boxing-blocker.md)は実装前提不足として残し、旧sessionを再開しない。新タブ担当はキー候補をコピーせず、InitialReadCountの明示拒否も維持する。実装/検証/レビュー時間は各taskのstart/end/exitで分離。M08は実2回（第2回で対象内指摘なし）、R17-tabsは実2回（第2回で対象内指摘なし）、M09は0回。M08のみd5692ffで統合済み、R17-tabsは未統合。どちらも未配信。
 
 - M08はModeler、専用modeler-field-order helper/単体、model/index.ts、studio.css、必要最小限のlegacy modeler Order投影とstore保存/適用・専用試験、task/reference文書を所有。05:01、RV-01に必要なbusy/save伝達だけ`ApplicationStudio.tsx`を追加割当て。E11の外部置換/通常編集契約は保持し、無関係な非同期状態の再設計はしない。キー構成順や参照ID、未知/原本情報を保持する。
 - R17-tabsはHeaderInvocation/common execution、header-controlsとexecution型、必要なXF300 tab-limit検査、ExecutionHeader/ScriptLauncher・共有表示の必要最小限、専用単体/E2E、DriverProbe/verifierを所有。05:01のintakeで`tools/verify-driver-tabs.ts`と専用検査器試験、`tests/fixtures/header-execution.ts`のnotesへのInitialListing=Tだけを明示追加割当て（他writerなし）。既存header-execution.spec.tsのassertionは保護する。20タブ/非選択タブの初期/選択/子復帰時点、既存取引/待機/再送を守る。studio.css、model/index.ts、importer/store、ApplicationStudioは変更しない。
