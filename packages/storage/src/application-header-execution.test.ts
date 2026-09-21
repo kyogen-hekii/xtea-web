@@ -339,8 +339,9 @@ test('qualified composite keys, initial message, all tabs disabled and initial l
   expect(() => f.reply(state, { action: 'headerQuery', query: {} })).toThrow('選択できません');
   state = await f.reply(state, { cancel: true });
   expect(state.status).toBe('completed');
-  // Missing keys now wait for input instead of failing the frame (original key input dialog).
-  const missing = await f.start({ CODE: null });
+  // Missing keys now wait for input instead of failing the frame (original key input dialog);
+  // an explicit null would cancel the frame like the original NPE path (see the key-input tests).
+  const missing = await f.start({ CODE: undefined });
   expect(missing.status).toBe('waiting');
   expect(missing.pending?.dialog).toMatchObject({ kind: 'input', message: KEY_INPUT_GUIDE });
   const cancelled = await f.reply(missing, { cancel: true });

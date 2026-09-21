@@ -7,9 +7,12 @@ export const KEY_NOT_FOUND = '＊指定されたキー値を持つデータが�
 export const KEY_NULL_REJECTED = '正しい値を指定してください。';
 /** Shown when every key was supplied by the caller and the record is still missing (FunctionError38). */
 export const KEY_RECORD_UNPROCESSABLE = '選択されたデータは現時点で処理できません。';
+/** FunctionError5: an explicit Java null in the key map dereferences in the original null check
+ * and cancels the frame through cancelWithException (rollback + RETURN_CODE 99). */
+export const KEY_CANCELLED = 'エラーが発生しました。処理はキャンセルされます。';
 
-/** Numeric columns treat zero as their null value, strings and dates the empty text (XFUtility). */
-const NUMERIC_KEY_TYPES = [
+/** Numeric basic types (getBasicTypeOf); their null value is the integer 0. */
+export const NUMERIC_KEY_TYPES = [
   'SMALLINT',
   'INTEGER',
   'BIGINT',
@@ -29,14 +32,14 @@ export function headerKeyFields(fn: ModelFunction, table: ModelTable): ModelFiel
   });
 }
 
-/** Original nullValue comparison: 0 for numerics, empty text otherwise; unset values count too. */
+/** The original check is `parmMap value.equals(field.getNullValue())` on Java types: only the
+ * integer 0 equals the numeric null value and only "" equals the text one. A JSON number is the
+ * closest correspondent of the boxed Integer, so "0" (string) and 0.0 are supplied values. */
 export function isNullKeyValue(field: ModelField, value: unknown): boolean {
-  if (value == null) return true;
-  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
-    return false;
-  const text = String(value);
-  if (NUMERIC_KEY_TYPES.includes(field.type)) return text === '' || Number(text) === 0;
-  return text === '';
+  if (value == null) return false;
+  if (typeof value === 'number') return NUMERIC_KEY_TYPES.includes(field.type) && value === 0;
+  if (typeof value === 'string') return !NUMERIC_KEY_TYPES.includes(field.type) && value === '';
+  return false;
 }
 
 function keyDialogType(field: ModelField): ScriptDialogField['type'] {
@@ -69,41 +72,23 @@ export function keyDialogFields(
   });
 }
 
-/** Rejects null-valued keys the way the original OK handler does; returns the entered key map
- * with the original internal value types (numbers for numeric columns, text otherwise).
+/** The original OK handler: a field whose internal value equals the text null value "" rejects
+ * the attempt (FunctionError23, dialog stays open) — an untouched numeric field reads back "0",
+ * so it is accepted and simply searches for zero. Entered keys travel as the dialog's strings.
  * Missing entries fall back to the offered defaults, mirroring the reusable dialog fields. */
 export function acceptKeyValues(
   fields: ModelField[],
   values: Record<string, unknown>,
   fallback: Record<string, unknown> = {},
-): Record<string, string | number | boolean> {
-  const entered: Record<string, string | number | boolean> = {};
+): Record<string, string> {
+  const entered: Record<string, string> = {};
   for (const field of fields) {
     const value = Object.hasOwn(values, field.id) ? values[field.id] : fallback[field.id];
-    if (isNullKeyValue(field, value)) throw new Error(KEY_NULL_REJECTED);
-    if (
-      value !== '' &&
-      typeof value !== 'string' &&
-      typeof value !== 'number' &&
-      typeof value !== 'boolean'
-    )
-      throw new Error(KEY_NULL_REJECTED);
-    const text = String(value);
-    if (!NUMERIC_KEY_TYPES.includes(field.type)) {
-      entered[field.id] = text;
-      continue;
-    }
-    if (['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type)) {
-      // Beyond double precision a JSON number would no longer identify the row; keep the text.
-      if (
-        /^-?\d+$/.test(text) &&
-        (BigInt(text) > 9007199254740991n || BigInt(text) < -9007199254740991n)
-      ) {
-        entered[field.id] = text;
-        continue;
-      }
-    }
-    entered[field.id] = Number(text);
+    if (value != null && typeof value === 'object') throw new Error(KEY_NULL_REJECTED);
+    const text = value == null ? '' : String(value);
+    const internal = NUMERIC_KEY_TYPES.includes(field.type) && text === '' ? '0' : text;
+    if (internal === '') throw new Error(KEY_NULL_REJECTED);
+    entered[field.id] = internal;
   }
   return entered;
 }

@@ -57,6 +57,7 @@ import {
   headerKeyFields,
   isNullKeyValue,
   keyDialogFields,
+  KEY_CANCELLED,
   KEY_INPUT_GUIDE,
 } from './application-header-key-input';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -941,8 +942,9 @@ export class HeaderInvocation {
     if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
     if (fn.details.some((detail) => detail.attributes.InitialReadCount))
       fail('共通呼出でのInitialReadCountは未対応です。通常のページ検索を使用してください。');
-    // Original fetchHeaderRecord: a key that is missing or holds its null value (0/'') makes the
-    // frame wait for key input instead of failing; the qualified name wins over the plain one.
+    // Original fetchHeaderRecord: the qualified name wins over the plain one and is copied onto
+    // the field id; a value that equals the Java null value (Integer 0 / "") re-opens the key
+    // dialog, a missing one waits for input, and an explicit null cancels the frame with 99.
     this.keyFields = headerKeyFields(fn, table);
     const seed: ScriptParameters = { ...parameters };
     const key: RecordValues = {};
@@ -950,15 +952,19 @@ export class HeaderInvocation {
     for (const field of this.keyFields) {
       const qualified = table.id + '.' + field.id;
       let value: unknown;
-      if (Object.hasOwn(parameters, qualified)) {
+      let source = '';
+      if (Object.hasOwn(parameters, qualified) && parameters[qualified] !== undefined) {
+        source = qualified;
         value = parameters[qualified];
         seed[field.id] = value;
-      } else if (Object.hasOwn(parameters, field.id)) {
+      } else if (Object.hasOwn(parameters, field.id) && parameters[field.id] !== undefined) {
+        source = field.id;
         value = parameters[field.id];
       } else {
         required = true;
         continue;
       }
+      if (value == null || typeof value === 'object') fail(KEY_CANCELLED + ': ' + source);
       if (isNullKeyValue(field, value)) required = true;
       else key[field.id] = String(value);
     }
@@ -982,18 +988,21 @@ export class HeaderInvocation {
   }
 
   /** Applies entered keys and mirrors them into parmMap/returnMap like the original dialog;
-   * returns the dialog message for a rejected attempt or '' when accepted. */
+   * returns the dialog message for a rejected attempt or '' when accepted. The typed texts stay
+   * in the dialog fields even when OK is rejected, like the original keeps its dialog open. */
   acceptKeys(values: ScriptParameters): string {
-    let entered: Record<string, string | number | boolean>;
+    const attempted: Record<string, unknown> = { ...this.lastKeyValues };
+    for (const field of this.keyFields)
+      if (Object.hasOwn(values, field.id)) attempted[field.id] = values[field.id];
+    let entered: Record<string, string>;
     try {
-      entered = acceptKeyValues(this.keyFields, values, this.lastKeyValues);
+      entered = acceptKeyValues(this.keyFields, attempted);
     } catch (error) {
+      this.lastKeyValues = attempted;
       return error instanceof Error && error.message ? error.message : 'キー値を確認してください。';
     }
-    this.key = Object.fromEntries(
-      Object.entries(entered).map(([key, value]) => [key, String(value)]),
-    );
-    this.lastKeyValues = { ...this.lastKeyValues, ...entered };
+    this.key = entered;
+    this.lastKeyValues = attempted;
     // The original replaces parmMap with the entered keys and copies them into the return map;
     // arguments other than the keys do not survive the dialog.
     this.rules.replaceParameters({ ...entered });

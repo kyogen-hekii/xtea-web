@@ -1,78 +1,78 @@
 # R17-keys — 共通実行XF300の見出しキー入力
 
-2026-09-22。実装担当Aの区切り。branch `task/r17-keys`、BASE `494a086`。対象は R17/R18・G02.1/G02.2/G02.4 のうち「**キー不足時の入力待ち・存在しない行の訂正再試行・取消**」。R17の全20タブ・InitialReadCount・通常起動統合など広い受入は**この区切りでは完了していない**。
+2026-09-22。実装担当A。branch `task/r17-keys`、BASE `494a086`。対象は R17/R18・G02.1/G02.2/G02.4 のうち「**キー不足時の入力待ち・存在しない行の訂正再試行・取消**」。R17の全20タブ・InitialReadCount・通常起動統合など広い受入は**この区切りでは完了していない**。
 
-## 原典確認
+## 原典確認と実比較
 
-[driver-header-key-reference.md](../inventory/driver-header-key-reference.md) に全記録。要約:
+[driver-header-key-reference.md](../inventory/driver-header-key-reference.md) に全記録。統括triage 1でJVM不在という前回記述が誤りと判明し（XTeaLab同梱のTemurin 1.8.0_504、verify-driver-reference.tsはこのパスを直接呼ぶ）、`tools/reference-probe/DriverProbe.java` に `xf300KeyInputs` 10ケースを追加して**配布1.3.36バイナリと固定1.3.34ソースの両方で実比較した**:
 
-- `Function300.HTML`（配布1.3.36、ハッシュ台帳一致）: キー値マップが不足していればキー値入力ダイアログを表示するアルゴリズムが明記。
-- `XF300.java`（固定1.3.34）`fetchHeaderRecord`: 不足判定（修飾名優先、nullValue=0/''）→ ダイアログ（CancelでRETURN_CODE=01・99以外はcommit）→ OKでparmMapを入力キーで置換しreturnMapへもコピー → BR→SELECT。未存在なら FunctionError37 で再入力（前回値を訂正できる）、全キー指定の未存在は FunctionError38 で01閉じ。BRは試行ごとに再実行、失敗試行の副作用は取り消されない。
-- メッセージ原文は Res_ja で確認（FunctionMessage29 / FunctionError23 / 37 / 38）。
+- **10ケース完全一致（binary==pinned）**。既存23配列は前回出力から不変（preserved）。`comparedBehaviorEqual:false` の4パスは本件以前から既知の fieldControls/checkLists 差分。
+- 確定した契約の要点（ソースだけの記述から修正された点を含む）:
+  - required判定はJavaの `value.equals(getNullValue())`: **Integer 0のみ**数値null値と等しい。文字列 `"0"` や `Double 0.0` は**供給扱い**（ダイアログ無しで検索→未存在なら FunctionError38 → 01閉じ＋commit）。
+  - 明示 `null` はnullチェックでNPE → `cancelWithException` = FunctionError5＋**rollback**＋`RETURN_CODE=99`（commit無し）。
+  - ダイアログOKの内部値は常に文字列: **数値キーの未入力/0は受理**されてTENANT=0で検索→未存在なら FunctionError37 で再入力（値保持、BRは試行ごとに再実行）。文字キーの空のみ FunctionError23 で拒否（ダイアログは開いたまま、打った値は保持）。
+  - Cancel → keyMap空 → `RETURN_CODE=01` ＋ closeFunction の**共有commit**（親の先行書込が確定する）。
+  - ダイアログ応答後、parmMapは入力キー（文字列）で**置換**され、キー以外の呼出引数はparmMapから消える。returnMapは開始コピー＋入力キー＋`RETURN_CODE=00`。
+  - 修飾名 `表.項目` が項目IDに優先し、項目IDへコピーされる。
+- 注入と実処理の範囲は同文書に明記（ウィンドウ操作・画面矩形・BRスクリプト評価・cancel例外の表面化が注入、判定/ループ/ハンドラ/SELECT/commitが実処理。メッセージダイアログの表示自体はヘッドレスで未計測）。
 
-## 実装
+## 実装（probeの結果に整合）
 
 | ファイル | 内容 |
 | --- | --- |
-| `packages/storage/src/application-header-key-input.ts`（新規） | キー項目列・null値判定（数値は0もnull）・ダイアログfields（NUMERIC/DATE/ALPHA対応付け・前回試行のプレフィル）・受理変換（数値キーはNumber）。原版メッセージ4種の定数 |
-| `packages/storage/src/application-runtime.ts` | `HeaderInvocation`: キー不足をfailせず `keysRequired` として保持。`keyDialog` / `acceptKeys`（parmMap置換＋returnMapコピー）/ `closeWithCancelCode`（01）/ `initialReadMiss`（初回読取のみ再ダイアログ・01閉じを許可）。`read()` と `begin()` を分離 |
-| `packages/storage/src/application-execution.ts` | `header()` 冒頭に原版 `fetchHeaderRecord` のループを実装。既存のパネルループ（タブ・検索・行呼出・RETURN_ROWS・ボタン・取引）は変更せず |
-| `apps/web/src/*` | 専用UIは追加せず既存の入力ダイアログ契約（`kind:'input'` の汎用モーダル）を再利用。ScriptLauncher/ExecutionHeaderは無変更 |
+| `packages/storage/src/application-header-key-input.ts`（新規） | キー項目列・`isNullKeyValue`（Java equals対応: 数値0のみnull、文字列"0"は供給）・ダイアログfields（型対応・前回試行のプレフィル）・`acceptKeyValues`（数値0/空は'0'で受理、文字キーの空のみFunctionError23、キーは文字列）・原典メッセージ定数 |
+| `packages/storage/src/application-runtime.ts` | `HeaderInvocation`: キー不足を `keysRequired` として保持。明示null（と非プリミティブ）は `KEY_CANCELLED` でfail＝99相当の取消。`keyDialog` / `acceptKeys`（拒否時も打鍵値を保持）/ `closeWithCancelCode`（01）/ `initialReadMiss`。`read()`/`begin()` 分離 |
+| `packages/storage/src/application-execution.ts` | `header()` 冒頭に原版fetchループ。既存のパネルループは無変更 |
+| `apps/web/src/*` | 無変更。既存の入力ダイアログ契約（`kind:'input'`）を再利用 |
 
-意図的な既存仕様の変更（回帰更新1件）:
+意図的な既存仕様の変更（回帰更新）:
 
-- キー不足の `startExecution` は従来 `見出しキーを呼出引数に指定してください` の422で失敗していた。原版はダイアログ待ちなので、application-header-execution.test.ts の当該assertionを「待機＋取消で01」へ更新した。
-- キー値 `0` は従来受理されていた。原版の nullValue（INTEGER/FLOATは0）に従い不足扱いとする。
+- キー不足のstart: 422失敗 → **入力待ち**（原版どおり）。application-header-execution.test.ts の該当assertionを更新。
+- キー値 `0`（JSON数値）: 旧実装は受理 → **required（ダイアログ）**へ（Integer 0対応）。
+- キー値の明示 `null`: 旧実装はfail → 維持（ただし文言をFunctionError5相当へ）。`undefined` は欠落扱い。
 
 ## 試験と証拠
 
 | 試験 | 結果 |
 | --- | --- |
-| `packages/storage/src/application-header-key-input.test.ts`（新規10件） | 複合キー不足→ダイアログ（案内メッセージ・既定値0/''）、取消で01＋commit、未存在→FunctionError37＋前回値保持→訂正で復帰、null/0/空はFunctionError23で再提示、型・桁違反は既存422契約、入力キーによるparmMap置換（親引数はparmMapから消えreturnMapには残る）＋returnMapへのキー copying、全キー指定の未存在→01＋FunctionError38ログ、同じ返信の再送べき等（読取は1回）、親先行書込がキー入力取消でcommitされる、2^53超の整数キーは精度維持のため文字列のまま |
-| `packages/storage/src/application-header-execution.test.ts` | 36件全パス（回帰更新はキー不足1箇所のみ） |
-| 全単体 | 260件 / 32ファイルパス（最終: `.scratch/worker-logs/unit-full-final2.log`、2026-09-22 00:49） |
-| `tsc --noEmit` / `vp check` | 通過。checkはBASE段階から存在する `apps/web/src/ScriptLauncher.tsx` の未使用import警告1件のみ（今回の変更外、触っていない） |
-| `inventory-xtea-features.py --check` / `check-handoff-issues.py` | 両方OK。handoff checkerの「Evidence changed」警告はapplication-runtime/execution等のハッシュが記録位置から動いたためで、issue側の記録欄・manifestは今回更新していない（統括の判断範囲） |
-
-コマンドは worktree ルートで:
-
-```powershell
-.\node_modules\.bin\vp.cmd test run packages/storage/src/application-header-key-input.test.ts --maxWorkers=1 --testTimeout=30000
-.\node_modules\.bin\vp.cmd test run --maxWorkers=1 --testTimeout=30000
-.\node_modules\.bin\tsc.cmd --noEmit
-.\node_modules\.bin\vp.cmd check
-```
+| `application-header-key-input.test.ts`（新規12件） | 複合キー不足→ダイアログ（案内文・既定値0/''）、取消01＋共有commit、明示null→99相当の失敗＋親先行書込のrollback、文字列"0"は供給扱いで01閉じ、未存在→FunctionError37＋値保持→訂正復帰、文字キーの空→FunctionError23、数値0は受理して0検索→37、型/桁422、入力キーによるparmMap置換＋returnMap、再送べき等、キーは文字列（大きな整数も精度維持）、equals対応表 |
+| `application-header-execution.test.ts` | 36件全パス（回帰更新1箇所） |
+| 全単体 | 261件 / 32ファイル パス（`.scratch/worker-logs/unit-full-final3.log`） |
+| `tsc --noEmit` / `vp check` | 通過（checkの警告1件はBASE由来のScriptLauncher未使用import、変更外） |
+| probe実比較 | `xf300KeyInputs` 10ケース binary==pinned、既存配列不変（`.scratch/key-probe/driver-key-reference.json`、`.scratch/worker-logs/probe-key-verify-02.log`） |
 
 ## E2E（作成のみ・実行は統括）
 
-`tests/e2e/header-key-input.spec.ts`（2件）+ `tests/fixtures/header-key-input.ts`。既存の `issues-playwright.config.ts`（ポート4318）での実行を想定:
+`tests/e2e/header-key-input.spec.ts`（3件）+ `tests/fixtures/header-key-input.ts`。
+
+1. キー不足→案内→未存在でFunctionError37＋値保持→訂正→パネル（`definition` roleは `filter({hasText})` で特定。統括指摘のstrict違反を修正）→閉じて戻る。
+2. 文字キーの空→FunctionError23、`abc`→422で入力保持、未存在→再読込でサーバー待機画面から値ごと復元→訂正→パネル。
+3. **キー入力ダイアログ自体のキャンセル**（パネルの閉じではなく）: 親が先行書込→キャンセル→完了→records APIで親書込が確定していること（01共有commit）を確認。
+
+実行:
 
 ```powershell
 $env:XTEA_BROWSER_CHANNEL = 'msedge'
 .\node_modules\.bin\playwright.cmd test --config .scratch/issues-playwright.config.ts tests/e2e/header-key-input.spec.ts
 ```
 
-1件目: キー不足→案内ダイアログ→未存在で訂正再試行（FunctionError37文・値保持）→パネル表示→閉じて戻る。2件目: null拒否の再提示・型違反の422で入力保持・未存在再試行ダイアログの**ブラウザー再読込後の復元**（サーバー待機画面から値ごと復帰）・パネルへ復帰。
-
-## 注入と実処理の範囲（probe計画・未実行）
-
-この環境にJVMが無いためprobe比較は未検証。実施時の範囲は [driver-header-key-reference.md](../inventory/driver-header-key-reference.md) の「検証の範囲と未検証」に記載（注入: ダイアログのprefillとOK/Cancelハンドラ呼出。実処理: fetchHeaderRecordループ・BR/SELECT・returnMap・closeFunctionのcommit・親復帰）。
+統括の初回実行（`.scratch/coordinator-verification/e2e.log`）では2件とも最終のdefinition assertionのみ失敗し、パネル到達・訂正再試行・再読込復元は成功していた。
 
 ## 残した差・未検証
 
 | 項目 | 状態 |
 | --- | --- |
-| probe原版比較 | 未検証（JVM不在）。上の注入計画のみ |
-| 配布1.3.36の実GUI動作照合 | 未検証（ヘルプ記述とは一致） |
-| 再読取（子コード10/20/30後）でレコードが消えた場合 | 原版はメッセージ無しで01閉じ。Webは既存のフレーム失敗契約を維持（今回の変更外。回帰を壊さないため残す） |
-| BIGINT 2^53超・BOOLEAN・TIME/TIMESTAMP主キー | 原版実比較なし。2^53超の整数キーはWeb側で精度維持のため文字列のまま受け渡す防御を実装（原版はlongのまま。実比較未実施） |
-| BIGINT数値キーの戻りMap精度 | JSON数値の限界内。検索は文字列キーで行うため検索精度は影響なし |
-| FunctionError38の表示方法 | 原版はモーダル表示後に閉じる。Webは `state.logs` に記録して閉じる（表示文言は同じ） |
-| R17の広い受入（全20タブ・InitialReadCount・通常起動統合・XF310等） | 従来残件のまま。この区切りでは扱わない |
+| JSON数値型の対応 | `Integer 0`（required）と `Double 0.0`（供給）の違いはJSONで表現不可。Webは「数値0＝required／文字列"0"＝供給」。**名指し済みの未解決差**（probe `caller-double-zero` が根拠） |
+| メッセージダイアログの表示自体 | ヘッドレスのため未計測（38/5の文言と分岐点はリソース・bytecode・例外位置で確認） |
+| 再読取でレコード消滅 | 原版01閉じ vs Web既存のフレーム失敗契約。変更外として維持 |
+| BOOLEAN/TIME主キー | 原版実比較なし |
+| 数値キー未入力時のエラー経路 | 原版は受理して0検索。Webは共有NUMERIC検証が空文字を422で拒むため既定値0が送られる（検索結果は同じ） |
+| R17の広い受入 | 従来残件のまま |
 
 ## コミット
 
 - `30d7944` feat(runtime): XF300 key input dialog for missing header keys in the common execution
 - `166d525` style: format the new key input helper and test
-
-docs（本書・原典参照）は次のコミットに含める。
+- `6490c38` docs: record the XF300 key input reference and task evidence
+- `97a8af6` fix(runtime): keep exact text for integer header keys beyond double precision（**その後のprobeで数値→Number変換自体が原版不一致と判明し、文字列受け渡しへ再修正**）
+- 以降: E2E修正、probe拡張、equals整合、文書更新を別コミットで。

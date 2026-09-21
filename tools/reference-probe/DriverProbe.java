@@ -147,6 +147,203 @@ public final class DriverProbe {
     public void cancelWithException(Exception error) { throw new IllegalStateException(error); }
     public void cancelWithScriptException(javax.script.ScriptException error,String name) { throw new IllegalStateException(error); }
   }
+  /** Real XF300_HeaderTable for the key-input cases; script evaluation is replaced by recording
+   * which event ran with which parmMap, exactly like HeaderProbeTable in the comparisons above. */
+  static class KeyProbeTable extends XF300_HeaderTable {
+    KeyProbeTable(org.w3c.dom.Element functionElement,XF300 dialog) { super(functionElement,dialog); }
+    public void runScript(String event1,String event2) {
+      try { trace.add(event1+"/"+event2+" parmMap="+json(new LinkedHashMap<String,Object>(((XF300)get(this,"dialog_")).getParmMap()))); }
+      catch(Exception error) { throw new IllegalStateException(error); }
+    }
+  }
+  /** The real XF300_KeyInputDialog. Only window operations (pack/visibility/location/title) and
+   * the screen rectangle are injected: the fields, messages, OK and Cancel button handlers and
+   * the reused-dialog behavior are the original ones. A rejected OK leaves the dialog open, so
+   * each request runs through its scripted attempts until OK succeeds or Cancel is clicked. */
+  static class KeyDialogWindow extends XF300_KeyInputDialog {
+    java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> script=new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>();
+    int requestIndex=-1,attemptIndex=0;
+    List<Object> observations=new ArrayList<Object>();
+    boolean closed;
+    KeyDialogWindow() { super(null); }
+    public void pack() { }
+    public void setTitle(String title) { }
+    public void setLocation(int x,int y) { }
+    public void dispose() { closed=true; }
+    public java.util.HashMap<String,Object> requestKeyValues(String message) {
+      observations.add(map("requestKeyValuesCalled",String.valueOf(message),"requestIndexBefore",Integer.valueOf(requestIndex),"isVisibleBefore",Boolean.valueOf(super.isVisible())));
+      java.util.HashMap<String,Object> returned=super.requestKeyValues(message);
+      observations.add(map("requestKeyValuesReturned","yes","isVisibleAfter",Boolean.valueOf(super.isVisible()),"keyMapSize",Integer.valueOf(returned.size())));
+      return returned;
+    }
+    public void setVisible(boolean visible) {
+      if(!visible) { closed=true; return; }
+      closed=false;
+      requestIndex++;attemptIndex=0;
+      if(requestIndex>=script.size()) throw new IllegalStateException("Unexpected key dialog request "+(requestIndex+1));
+      try { runAttempts(); } catch(Exception error) { throw new IllegalStateException(error); }
+    }
+    void runAttempts() throws Exception {
+      for(;;) {
+        if(closed) return;
+        java.util.HashMap<String,Object> answers=script.get(requestIndex).get(attemptIndex);
+        java.util.ArrayList<?> fields=(java.util.ArrayList<?>)get(this,"fieldList");
+        // The user sees the fields exactly as the dialog kept them before this answer is typed in.
+        List<Object> presented=new ArrayList<Object>();
+        for(int i=0;i<fields.size();i++) {
+          XF300_HeaderField field=(XF300_HeaderField)fields.get(i);
+          presented.add(map("field",field.getFieldID(),"internalText",String.valueOf(field.getInternalValue())));
+        }
+        javax.swing.JTextArea messages=(javax.swing.JTextArea)get(this,"jTextAreaMessages");
+        String messageShown=messages.getText();
+        if(answers.containsKey("CANCEL")) ((javax.swing.JButton)get(this,"jButtonCancel")).doClick();
+        else {
+          for(int i=0;i<fields.size();i++) {
+            XF300_HeaderField field=(XF300_HeaderField)fields.get(i);
+            if(answers.containsKey(field.getFieldID())) field.setValue(answers.get(field.getFieldID()));
+          }
+          ((javax.swing.JButton)get(this,"jButtonOK")).doClick();
+        }
+        observations.add(map("request",requestIndex+1,"attempt",attemptIndex+1,"presented",presented,
+          "messageShown",messageShown,"messageAfterClick",messages.getText(),
+          "keyMapAfterClick",new LinkedHashMap<String,Object>((java.util.HashMap<String,Object>)get(this,"keyMap_")),
+          "closed",Boolean.valueOf(closed)));
+        if(closed) return;
+        attemptIndex++;
+        if(attemptIndex>=script.get(requestIndex).size()) throw new IllegalStateException("Key dialog still open after the scripted attempts");
+      }
+    }
+  }
+  static KeySession keySession(Session session,Unsafe unsafe) throws Exception {
+    KeySession result=(KeySession)unsafe.allocateInstance(KeySession.class);
+    for(Field f:Session.class.getDeclaredFields()) if(!Modifier.isStatic(f.getModifiers())) { f.setAccessible(true);f.set(result,f.get(session)); }
+    result.events=new ArrayList<String>();return result;
+  }
+  static class KeySession extends RoutingSession {
+    KeySession() { super(); }
+    java.awt.Rectangle getMenuRectangle() { return new java.awt.Rectangle(0,0,1024,768); }
+  }
+  static org.w3c.dom.Element keyFieldElement(String dataSource) throws Exception {
+    return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream(
+      ("<Field DataSource='"+dataSource+"'/>").getBytes(StandardCharsets.UTF_8))).getDocumentElement();
+  }
+  static KeyDialogWindow keyDialogWindow(XF300 dialog,Unsafe unsafe) throws Exception {
+    KeyDialogWindow window=(KeyDialogWindow)unsafe.allocateInstance(KeyDialogWindow.class);
+    set(window,"dialog_",dialog);set(window,"rootPane",new javax.swing.JRootPane());
+    // Unsafe allocation skips the Component constructor, whose objectLock is a final field;
+    // layout-free property changes on this never-shown window still need it.
+    set(window,"objectLock",new Object());
+    set(window,"jPanelMain",new javax.swing.JPanel());set(window,"jPanelTop",new javax.swing.JPanel());
+    set(window,"jPanelKeyFields",new javax.swing.JPanel());set(window,"jPanelBottom",new javax.swing.JPanel());
+    set(window,"jPanelButtons",new javax.swing.JPanel());set(window,"jPanelInfo",new javax.swing.JPanel());
+    set(window,"gridLayoutInfo",new java.awt.GridLayout());set(window,"jLabelFunctionID",new javax.swing.JLabel());
+    set(window,"jLabelSessionID",new javax.swing.JLabel());set(window,"jTextAreaMessages",new javax.swing.JTextArea());
+    set(window,"jScrollPaneMessages",new javax.swing.JScrollPane());set(window,"jButtonCancel",new javax.swing.JButton());
+    set(window,"jButtonOK",new javax.swing.JButton());set(window,"fieldList",new ArrayList<XF300_HeaderField>());
+    set(window,"keyMap_",new java.util.HashMap<String,Object>());
+    set(window,"observations",new ArrayList<Object>());set(window,"requestIndex",Integer.valueOf(-1));
+    // The unsafe allocation skips the JDialog constructor that would normally run this;
+    // window methods inside are neutralized by the overrides above.
+    window.initComponentsAndVariants();
+    return window;
+  }
+  static HeaderProbe keyHeaderProbe(Session session,Unsafe unsafe,java.util.HashMap<String,Object> parameters) throws Exception {
+    HeaderProbe dialog=headerProbe(session,unsafe,parameters);
+    org.w3c.dom.Element functionElement=DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream(
+      "<Function ID='HEADER_KEYS' HeaderTable='PROBE_KEYS'/>".getBytes(StandardCharsets.UTF_8))).getDocumentElement();
+    set(dialog,"functionElement_",functionElement);
+    set(dialog,"headerReferElementList",DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument().createElement("None").getChildNodes());
+    set(dialog,"jLabelFunctionID",new javax.swing.JLabel());
+    KeyProbeTable table=new KeyProbeTable(functionElement,dialog);
+    set(dialog,"headerTable_",table);
+    set(dialog,"headerFieldList",new ArrayList<XF300_HeaderField>(java.util.Arrays.asList(
+      new XF300_HeaderField(keyFieldElement("PROBE_KEYS.TENANT"),dialog),
+      new XF300_HeaderField(keyFieldElement("PROBE_KEYS.CODE"),dialog),
+      new XF300_HeaderField(keyFieldElement("PROBE_KEYS.LABEL"),dialog))));
+    KeyDialogWindow window=keyDialogWindow(dialog,unsafe);
+    set(dialog,"keyInputDialog",window);
+    return dialog;
+  }
+  static java.util.HashMap<String,Object> keys(Object... pairs) {
+    java.util.HashMap<String,Object> map=new java.util.HashMap<String,Object>();
+    for(int i=0;i<pairs.length;i+=2) map.put(String.valueOf(pairs[i]),pairs[i+1]);
+    return map;
+  }
+  static Map<String,Object> runKeyCase(String name,Session session,Connection manual,Connection auto,Unsafe unsafe,
+      java.util.HashMap<String,Object> parameters,java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> script) throws Exception {
+    manual.rollback();
+    try(Statement statement=auto.createStatement()){statement.execute("DELETE FROM PROBE_PENDING");}
+    try(Statement statement=manual.createStatement()){statement.execute("INSERT INTO PROBE_PENDING VALUES 7");}
+    KeySession child=keySession(session,unsafe);
+    HeaderProbe dialog=keyHeaderProbe(child,unsafe,parameters);
+    KeyDialogWindow window=(KeyDialogWindow)get(dialog,"keyInputDialog");
+    window.script=script;
+    Map<String,Object> result=map("case",name,
+      "scope","original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; window ops, screen rectangle, script evaluation and cancel dialogs injected");
+    int traceStart=trace.size();
+    try {
+      dialog.fetchHeaderRecord(false);
+      result.put("outcome","returned");
+    } catch(IllegalStateException error) {
+      result.put("outcome","exception");
+      result.put("exception",error.getCause()==null?"IllegalStateException":error.getCause().getClass().getSimpleName());
+    }
+    result.put("dialogRequests",window.observations);
+    result.put("parmMapAfter",new LinkedHashMap<String,Object>(dialog.getParmMap()));
+    result.put("returned",new LinkedHashMap<String,Object>(dialog.getReturnMap()));
+    result.put("isClosing",Boolean.valueOf(((Boolean)get(dialog,"isClosing")).booleanValue()));
+    result.put("readEvents",new ArrayList<String>(trace.subList(traceStart,trace.size())));
+    result.put("closeEvents",new ArrayList<String>(child.events));
+    // A committed close leaves row 7 visible after the manual rollback; a rolled-back or still
+    // open failure leaves it absent. Reading only after the rollback avoids Derby write locks.
+    manual.rollback();
+    result.put("pendingRowsOnAuto",rows(auto,"SELECT * FROM PROBE_PENDING"));
+    return result;
+  }
+  static List<Object> headerKeyInputs(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    // Empty map: the dialog opens with the guidance message, fields start empty; Cancel closes 01+commit.
+    java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> cancelScript=new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>();
+    cancelScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("CANCEL","yes"))));
+    output.add(runKeyCase("empty-map-cancel",session,manual,auto,unsafe,new java.util.HashMap<String,Object>(),cancelScript));
+    // Compound key with only TENANT supplied: the dialog still opens, the dialog answers replace
+    // the whole map (strings, EXTRA gone from parmMap) and the record is found.
+    java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> partialScript=new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>();
+    partialScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("TENANT","2026","CODE","A"))));
+    java.util.HashMap<String,Object> partial=new java.util.HashMap<String,Object>();partial.put("TENANT",Integer.valueOf(2026));partial.put("EXTRA","kept");
+    output.add(runKeyCase("partial-compound-keys",session,manual,auto,unsafe,partial,partialScript));
+    // Caller Integer 0 equals the Integer nullValue: the dialog opens despite CODE being present.
+    java.util.HashMap<String,Object> integerZero=new java.util.HashMap<String,Object>();integerZero.put("TENANT",Integer.valueOf(0));integerZero.put("CODE","A");
+    output.add(runKeyCase("caller-integer-zero",session,manual,auto,unsafe,integerZero,partialScript));
+    // Caller String "0" is a different type: no dialog, the search for 0 runs into the caller-key miss.
+    java.util.HashMap<String,Object> stringZero=new java.util.HashMap<String,Object>();stringZero.put("TENANT","0");stringZero.put("CODE","A");
+    output.add(runKeyCase("caller-string-zero",session,manual,auto,unsafe,stringZero,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
+    // Caller Double 0.0 also differs from the Integer nullValue: no dialog either.
+    java.util.HashMap<String,Object> doubleZero=new java.util.HashMap<String,Object>();doubleZero.put("TENANT",Double.valueOf(0.0));doubleZero.put("CODE","A");
+    output.add(runKeyCase("caller-double-zero",session,manual,auto,unsafe,doubleZero,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
+    // Explicit Java null: the original null check dereferences it, surfacing through cancelWithException.
+    java.util.HashMap<String,Object> explicitNull=new java.util.HashMap<String,Object>();explicitNull.put("TENANT",null);explicitNull.put("CODE","A");
+    output.add(runKeyCase("caller-explicit-null",session,manual,auto,unsafe,explicitNull,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
+    // Qualified name wins over the plain name and is copied onto the field id before the check.
+    java.util.HashMap<String,Object> qualified=new java.util.HashMap<String,Object>();qualified.put("PROBE_KEYS.TENANT",Integer.valueOf(0));qualified.put("TENANT",Integer.valueOf(2026));qualified.put("CODE","A");
+    output.add(runKeyCase("qualified-name-wins",session,manual,auto,unsafe,qualified,partialScript));
+    // An empty STRING key is rejected by the original OK handler (message stays, dialog open);
+    // the corrected second attempt closes the same dialog instance.
+    java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> emptyCodeScript=new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>();
+    emptyCodeScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("TENANT","2026"),keys("TENANT","2026","CODE","A"))));
+    output.add(runKeyCase("dialog-empty-code-rejected",session,manual,auto,unsafe,new java.util.HashMap<String,Object>(),emptyCodeScript));
+    // An untouched numeric key reads back as "0", which is NOT equal to the Integer nullValue:
+    // OK accepts it, the search finds nothing and the dialog re-opens with the not-found message;
+    // the BR script ran once per attempt.
+    java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> retryScript=new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>();
+    retryScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("CODE","A"))));
+    retryScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("TENANT","2026","CODE","A"))));
+    output.add(runKeyCase("dialog-empty-numeric-searches-zero",session,manual,auto,unsafe,new java.util.HashMap<String,Object>(),retryScript));
+    // Full caller keys with no record: no dialog, the frame runs into the caller-key miss.
+    java.util.HashMap<String,Object> nonexistent=new java.util.HashMap<String,Object>();nonexistent.put("TENANT",Integer.valueOf(2026));nonexistent.put("CODE","ZZZ");
+    output.add(runKeyCase("caller-nonexistent",session,manual,auto,unsafe,nonexistent,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
+    return output;
+  }
   static class RowOperator extends XFTableOperator {
     java.util.HashMap<String,Object> values;
     RowOperator() throws Exception { super(null,null,"Select","PROBE_ROWS"); }
@@ -865,11 +1062,22 @@ public final class DriverProbe {
         statement.execute("CREATE TABLE PROBE_CHOICES (IDUSERKUBUN CHAR(16), KBUSERKUBUN CHAR(8), TXUSERKUBUN VARCHAR(40), SQLIST INT, PRIMARY KEY(IDUSERKUBUN,KBUSERKUBUN))");
         statement.execute("INSERT INTO PROBE_CHOICES VALUES ('STATUS','Z',' 最後 ',20),('STATUS','A',' 受付 ',10),('OTHER','A','別区分',1)");
         statement.execute("CREATE TABLE PROBE_AUTO (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60), UPDCOUNTER INT DEFAULT 0)");
+        statement.execute("CREATE TABLE PROBE_KEYS (TENANT INT NOT NULL, CODE CHAR(8) NOT NULL, LABEL VARCHAR(60), PRIMARY KEY(TENANT, CODE))");
+        try(java.sql.PreparedStatement insert=auto.prepareStatement("INSERT INTO PROBE_KEYS VALUES (?,?,?)")) {
+          insert.setInt(1,2026);insert.setString(2,"A");insert.setString(3,"first");insert.executeUpdate();
+          insert.setInt(1,2027);insert.setString(2,"B");insert.setString(3,"second");insert.executeUpdate();
+        }
         for (String name : Arrays.asList("PROBE_ROWS", "PROBE_EXPLICIT", "PROBE_NONE"))
           statement.execute("CREATE TABLE " + name + " (ID CHAR(8) PRIMARY KEY, QUANTITY INT, LABEL VARCHAR(60)" +
             (name.equals("PROBE_NONE") ? "" : "," + (name.equals("PROBE_ROWS") ? "UPDCOUNTER" : "VERSION") + " INT DEFAULT 0") + ")");
       }
-      String xml = "<System><Table ID='PROBE_NUMBERS'/><Table ID='PROBE_CHOICES'/>" + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE")
+      String xml = "<System><Table ID='PROBE_NUMBERS'/><Table ID='PROBE_CHOICES'/>"
+        + "<Table ID='PROBE_KEYS' Name='PROBE_KEYS'>"
+        + "<Field ID='TENANT' Name='TENANT' Type='INTEGER' Size='8' Decimal='0' Nullable='F' Order='0'/>"
+        + "<Field ID='CODE' Name='CODE' Type='CHAR' Size='8' Decimal='0' Nullable='F' Order='1'/>"
+        + "<Field ID='LABEL' Name='LABEL' Type='VARCHAR' Size='60' Decimal='0' Nullable='T' Order='2'/>"
+        + "<Key Type='PK' Fields='TENANT;CODE'/></Table>"
+        + table("PROBE_ROWS", "") + table("PROBE_EXPLICIT", "VERSION") + table("PROBE_NONE", "*NONE")
         + table("PROBE_AUTO", "").replace("ID='ID' Name='ID'", "ID='ID' Name='ID' TypeOptions='AUTO_NUMBER(PLAIN)'") + "</System>";
       DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
       factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
@@ -991,6 +1199,7 @@ public final class DriverProbe {
       output.put("xf300Controls",headerControls(session,(Unsafe)unsafeField.get(null)));
       output.put("xf300Actions",headerActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf300RowActions",headerRowActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf300KeyInputs",headerKeyInputs(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));

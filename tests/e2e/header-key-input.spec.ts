@@ -132,6 +132,8 @@ test('cancelling the key input dialog itself closes with 01 and commits the shar
   await keyDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('処理が完了しました');
   const list = await (await page.request.get(base + '/execute/KeyCancel_LIST/records')).json();
-  const parent = list.records.find((row) => row.key.CODE === 'A');
-  expect(parent.values['KeyCancel_PROJECT.TITLE']).toBe('parent pending');
+  const parent = (
+    list.records as { key: Record<string, string>; values: Record<string, string> }[]
+  ).find((row) => row.key.CODE === 'A');
+  expect(parent?.values['KeyCancel_PROJECT.TITLE']).toBe('parent pending');
 });

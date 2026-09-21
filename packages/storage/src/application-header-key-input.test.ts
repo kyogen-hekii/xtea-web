@@ -17,6 +17,7 @@ import {
   headerKeyFields,
   isNullKeyValue,
   keyDialogFields,
+  KEY_CANCELLED,
   KEY_INPUT_GUIDE,
   KEY_NOT_FOUND,
   KEY_NULL_REJECTED,
@@ -88,9 +89,9 @@ function panelDialog(state: ExecutionState): HeaderDialog {
   return state.pending!.dialog as HeaderDialog;
 }
 
-test('missing and null-valued composite keys wait for input, cancel closes with code 01', async () => {
+test('missing and empty-text composite keys wait for input, cancel closes with code 01', async () => {
   const f = setup();
-  const state = await f.start({ TENANT: null, [f.table.id + '.CODE']: '' });
+  const state = await f.start({ [f.table.id + '.CODE']: '' });
   const dialog = keyDialog(state);
   expect(dialog.message).toBe(KEY_INPUT_GUIDE);
   expect(dialog.title).toBe(f.header.name);
@@ -110,6 +111,29 @@ test('missing and null-valued composite keys wait for input, cancel closes with 
   ]);
 });
 
+test('an explicit null key argument cancels the frame like the original NPE path', async () => {
+  const f = setup((m) => {
+    m.root.scripts[0]!.text =
+      `var op=instance.createTableOperator('UPDATE','${m.table.id}');` +
+      `op.addValue('TITLE','parent pending');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.execute();` +
+      m.root.scripts[0]!.text;
+  });
+  const state = await f.start({ TENANT: null }, f.root.id);
+  // cancelWithException: the shared transaction is rolled back and the frame ends 99-like.
+  expect(state.status).toBe('failed');
+  expect(state.error).toContain(KEY_CANCELLED);
+  const records = f.store.applicationList(f.id, 'KeyTest_LIST', {}, 'owner').records;
+  expect(records.find((row) => row.key.CODE === 'A')?.values[f.table.id + '.TITLE']).toBe('first');
+});
+
+test('a string zero is a supplied key: no dialog, the search runs into the caller-key miss', async () => {
+  const f = setup();
+  const state = await f.start({ TENANT: '0', CODE: 'A' });
+  expect(state.status).toBe('completed');
+  expect(state.result?.RETURN_CODE).toBe('01');
+  expect(state.logs).toContain(KEY_RECORD_UNPROCESSABLE);
+});
+
 test('a missing row re-opens the dialog for correction with the previous attempt kept', async () => {
   const f = setup();
   let state = await f.start();
@@ -124,14 +148,20 @@ test('a missing row re-opens the dialog for correction with the previous attempt
   expect(done.result?.RETURN_CODE).toBe('00');
 });
 
-test('null-valued keys are rejected with the original message and keep the dialog', async () => {
+test('an empty text key is rejected, an untouched numeric one searches for zero', async () => {
   const f = setup();
   let state = await f.start();
+  // The numeric field reads back "0" and passes OK; the empty text key rejects the attempt.
   state = await f.reply(state, { values: { TENANT: 0, CODE: '' } });
   expect(keyDialog(state).message).toBe(KEY_NULL_REJECTED);
+  expect(keyDialog(state).fields.map((field) => field.value)).toEqual([0, '']);
+  // An untouched numeric field therefore searches for zero and comes back with the not-found text.
+  state = await f.reply(state, { values: { CODE: 'A' } });
+  expect(keyDialog(state).message).toBe(KEY_NOT_FOUND);
+  expect(keyDialog(state).fields.map((field) => field.value)).toEqual([0, 'A']);
   // Missing entries fall back to the offered defaults, so an empty submit stays rejected.
-  state = await f.reply(state, { values: {} });
-  expect(keyDialog(state).message).toBe(KEY_NULL_REJECTED);
+  state = await f.reply(state, { values: { TENANT: 2026 } });
+  expect(panelDialog(state).header.key).toEqual({ TENANT: '2026', CODE: 'A' });
   await f.reply(state, { cancel: true });
 });
 
@@ -173,7 +203,7 @@ test('entered keys replace caller keys and flow into parmMap, returnMap and the 
     RETURN_CODE: '00',
     BR_RUNS: 1,
     BR_CODE: 'B',
-    TENANT: 2027,
+    TENANT: '2027',
     CODE: 'B',
     // The dialog replaces parmMap with the entered keys; non-key arguments do not survive.
     PARENT_PARAM: 'gone',
@@ -230,7 +260,7 @@ test('a parent write commits when the key input is cancelled, like the original 
   );
 });
 
-test('key dialog fields follow the key order and numeric null values are zero', () => {
+test('key dialog fields follow the key order and the Java equals null-value semantics', () => {
   const f = setup();
   const fields = headerKeyFields(f.header, f.table);
   expect(fields.map((field) => field.id)).toEqual(['TENANT', 'CODE']);
@@ -239,15 +269,20 @@ test('key dialog fields follow the key order and numeric null values are zero', 
     'X',
   ]);
   expect(keyDialogFields(fields).map((field) => field.value)).toEqual([0, '']);
+  // value.equals(getNullValue()): only the boxed Integer 0 equals the numeric null value;
+  // "0", 0.0 and explicit null are different Java types and reach the search as supplied.
   expect(isNullKeyValue(fields[0]!, 0)).toBe(true);
-  expect(isNullKeyValue(fields[0]!, '0.0')).toBe(true);
+  expect(isNullKeyValue(fields[0]!, '0')).toBe(false);
+  expect(isNullKeyValue(fields[0]!, '0.0')).toBe(false);
+  expect(isNullKeyValue(fields[0]!, 0.5)).toBe(false);
   expect(isNullKeyValue(fields[1]!, '')).toBe(true);
-  expect(isNullKeyValue(fields[1]!, null)).toBe(true);
   expect(isNullKeyValue(fields[1]!, 'A')).toBe(false);
+  expect(isNullKeyValue(fields[1]!, 0)).toBe(false);
   expect(isNullKeyValue(fields[0]!, 2026)).toBe(false);
+  expect(isNullKeyValue(fields[0]!, null)).toBe(false);
 });
 
-test('integer keys beyond double precision keep their exact text', () => {
+test('accepted keys travel as dialog strings, including large integer keys', () => {
   const big = {
     id: 'ID',
     name: 'ID',
@@ -260,5 +295,7 @@ test('integer keys beyond double precision keep their exact text', () => {
     attributes: {},
   } as ModelField;
   expect(acceptKeyValues([big], { ID: '9007199254740993' })).toEqual({ ID: '9007199254740993' });
-  expect(acceptKeyValues([big], { ID: '1000' })).toEqual({ ID: 1000 });
+  expect(acceptKeyValues([big], { ID: 1000 })).toEqual({ ID: '1000' });
+  expect(acceptKeyValues([big], {})).toEqual({ ID: '0' });
+  expect(acceptKeyValues([big], { ID: null })).toEqual({ ID: '0' });
 });
