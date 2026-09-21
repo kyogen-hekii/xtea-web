@@ -28,8 +28,12 @@ E11統合後の最新main `01daaa82fece1803ec7e7d94d25237c9b84b4163`から新規
 
 | task | 段階 | branch / worktree | session | supervisor PID / ログ |
 | --- | --- | --- | --- | --- |
-| M08-field-order | 原典調査・実装、未受入 | `task/m08-field-order` / `../xtea-web-m08-field-order` | `01a0c530-4168-73af-92b0-a966a2422a44` | 1876 / `m08-field-order/` |
+| M08-field-order | 1a572b1を統括検証、2製品不整合/1ブラウザ失敗を同担当で是正中、独立レビュー0回 | `task/m08-field-order` / `../xtea-web-m08-field-order` | `01a0c530-4168-73af-92b0-a966a2422a44` | 1876 / `m08-field-order/` |
 | R17-tabs | 原典調査・実装、未受入 | `task/r17-tabs` / `../xtea-web-r17-tabs` | `01a0c530-514b-74da-ba73-fc45ded8a0eb` | 16520 / `r17-tabs/` |
+
+M08初回checkpointは`1a572b1dacf6793c043974bc52eaff92ad9bc6f5`、通常担当36関連単体。統括は同SHAで型/check・全275単体/35ファイル・scratch builds成功、専用Edge2/3成功を記録した（新規モデルの初期PKは`ID`なのに試験が`FIELD_1`を探した）。別に1000項目で4/5桁Orderが混在して辞書順を壊す問題、実際の`.xeaf`取込で未知SortKeyを上書きし本来のOrderを放置する問題を専用再現スクリプトで確認。いずれも統括triageで、独立レビューではない。失敗DOM/trace/screenshot/logを`e2e-failure-1`へ保存。初回writerの終了0/clean後、原sessionをbyte-identicalに`m08-field-order/fix-1/worker.jsonl`へコピーし、04:02:42・supervisor9360で同じ通常モデル/identityへ是正依頼した。旧session/outputは不変。全単体/ブラウザは新候補で取り直す。
+
+R17-tabsは`da6fce0`に原版tab timing probeをcheckpointし、runtime/testを継続中。探索用javac/verifier/tsc等の`| head/tail; echo $?`は実終了コードを隠すため、受入証拠に使わず完全ログ＋実exitでの再確認を要求する（`r17-tabs/intake-notes.md`）。
 
 現在の実装writerはこの2名だけ。E11担当・reviewer4とR17キー入力Solの終了0/cleanを確認済み。キー入力の[U17保留](r17-key-boxing-blocker.md)は実装前提不足として残し、旧sessionを再開しない。新タブ担当はキー候補をコピーせず、InitialReadCountの明示拒否も維持する。実装/検証/レビュー時間は各taskのstart/end/exitで分離し、新タスクの試験/独立レビューはまだ未実行。
 
