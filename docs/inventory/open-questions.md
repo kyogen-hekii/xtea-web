@@ -20,6 +20,6 @@
 | U14 | 採番は業務rollbackと独立して確定する | [実行比較](driver-db-reference.md)、P04 | 採番/再設定/AUTO_NUMBERと境界を配布版で比較。独立SQLite記録・業務rollback・プロセス強制終了復旧・3プロセス同時要求はWebで実装/試験済み。負数チェック文字の異常系の差、完全な移送/復元・Mac実機は残る。周期/明示再設定による再使用は通常競合とは区別 |
 | U15 | 配布版と固定ソースで動的候補APIが異なる | [項目の実行比較](driver-field-reference.md)、P01/P03 | 配布版1.3.36ではsetValueListで旧値が空になりgetValueListはnull、null解除は例外。1.3.34は旧値/候補を保持し解除可。通常画面の機能寿命と統合する際に差を明示し、静的候補の一致で全API一致としない |
 
-| U16 | Java 8の`Double.toString`桁選択が最短桁でない場合がある | [XF300行の実行比較](driver-header-execution-reference.md)、P04/P06 | `1e23`→`9.999999999999999E22`、`Double.MIN_VALUE`→`4.9E-324`など、Java 8固有の桁選択をJavaScriptで完全再現するか、差として明示し続けるかを確定。Webの`javaDoubleString`は最短桁+E記法正規化で、大多数の業務値は一致する。極端な桁のRETURN_ROWS文字列のみ差が残る |
+| U16 | **承認済みの仕様差**: 同じ浮動小数点値に対するJava 8固有の桁選択・文字列表現 | [ADR 0006](../adr/0006-java8-floating-point-text.md)、[XF300行の実行比較](driver-header-execution-reference.md)、P04/P06 | 2026-09-21ユーザー承認。例: Java 8の`9.999999999999999E22`とWebの`1.0E23`。文字列の完全一致に依存する定義への影響を明記し、この差だけを実装の停止理由にしない。値・計算結果・業務上の丸め・保存精度の不一致は許容せず、数値比較の一律近似化や他の互換要件の緩和は行わない。R18は他の残件によりpartialを維持 |
 
 誤記の修正やJava/Swing/Tomcatの置換は、利用者にとっての意味が同じかを判断して記録する。独自に機能を削って互換達成扱いにはしない。

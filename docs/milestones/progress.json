@@ -1171,7 +1171,7 @@
             "再読込時の復元GET完了前に入力すると遅延応答で消える競合を修正。復元中は操作不可にし、StrictModeの復元要求を共有。応答を保留する試験は修正前に失敗し、修正後の全30ブラウザー試験で成功。",
             "2026-09-20 XF300仕上げ: 今回の対象版で全単体・型/lint/format・隔離ビルド・Edgeを実行し、最終結果をM1台帳に記録する。M1全条件が対象版で完成したという合格にはしない。",
             "53d37be: 全233単体/31ファイル成功。Edge全体31成功+旧import応答待ち1失敗、該当2件を変更せず再実行して成功（32ケースすべて確認）。型/lint/format/隔離build/台帳検査成功。4317へ同じbuildを反映、専用例の子保存・復元・390pxと15プロジェクトidleを確認。",
-            "e839366: 全250単体/31ファイル成功。Edge E2E全体33件成功(旧importフレーク再発なし)。型/lint/format/隔離build/台帳検査成功。独立レビュー5回でRV-01〜10修正、RV-11はU16へ部分受入として記録。"
+            "e839366: 全250単体/31ファイル成功。Edge E2E全体33件成功(旧importフレーク再発なし)。型/lint/format/隔離build/台帳検査成功。独立レビュー計11回でRV-01〜10/RV-12解消、RV-13表記訂正済み。RV-11は2026-09-21ユーザー承認によりADR 0006/U16の承認済み仕様差。"
           ]
         },
         {
@@ -1221,7 +1221,7 @@
       "binaryVersion": "1.3.36",
       "sourceVersion": "1.3.34",
       "arraysEqual": true,
-      "limit": "Typed column values via real XF300_DetailColumn; injected GUI/messages and selectDetailRecords; not a full GUI or all-event comparison. Java 8 Double.toString digit selection is a documented deviation (open-questions U16)."
+      "limit": "Typed column values via real XF300_DetailColumn; injected GUI/messages and selectDetailRecords; not a full GUI or all-event comparison. Java 8-specific text differences for the same floating-point value are user-approved by ADR 0006 / U16; values, calculation, business rounding and storage precision differences are not approved."
     },
     "originalBusinessData": {
       "tables": 58,
@@ -1241,10 +1241,11 @@
       "limit": "XF200 copy open/cancel; not all XF300 source functions."
     },
     "independentReview": {
-      "reports": "docs/review/reports/R18-294ed76.md + report-1..8 + provenance.json",
+      "reports": "docs/review/reports/R18-294ed76.md + R18-294ed76-report-1..8.md + R18-294ed76-report-9-11.md + R18-294ed76-provenance.json",
+      "recordAlignment": "docs/review/reports/R18-294ed76-alignment.json",
       "reviewer": "独立エージェント(pi -p / openai-codex gpt-6-astra / 読取専用ツール)",
-      "rounds": 9,
-      "outcome": "RV-01..10 fixed and confirmed (RV-08 confirmed resolved in round 6). RV-11 (Java 8 Double.toString digit selection) remains an unresolved compatibility difference, recorded as partial acceptance in open-questions U16; R18 stays partial. Round 7 flagged report provenance (RV-12); rounds 8-9 reviewed the provenance evidence — round 9 confirmed the report bodies match the session log and flagged aggregate-record mismatches, which were corrected after round 9; round 10 (final closure confirmation) follows.",
+      "rounds": 11,
+      "outcome": "RV-01..10 resolved (RV-08 confirmed in round 6); RV-12 resolved in round 11; RV-13 wording corrected. RV-11 is now a user-approved specification difference (ADR 0006 / U16), limited to Java 8-specific text for the same floating-point value. Values, calculation, business rounding and storage precision differences remain unacceptable. R18 stays partial for other remaining work. Historical raw reports are unchanged; record alignment is a coordinator consistency check, not a twelfth review.",
       "provenance": "docs/review/reports/R18-294ed76-provenance.json (JSONL行番号・タイムスタンプ・抽出文SHA256・message ID・検証スクリプト)"
     },
     "liveWebCommit": "e839366",
