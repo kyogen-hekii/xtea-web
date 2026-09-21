@@ -51,7 +51,7 @@ test('missing keys wait for input, allow correcting a missing row and cancel', a
   await keyDialog.getByLabel('コード', { exact: true }).fill('A');
   await keyDialog.getByRole('button', { name: '確定', exact: true }).click();
   const panel = page.getByRole('dialog', { name: m.header.name, exact: true });
-  await expect(panel.getByRole('definition')).toContainText('最初の事業所');
+  await expect(panel.getByRole('definition').filter({ hasText: '最初の事業所' })).toBeVisible();
   await panel.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('処理が完了しました');
   expect(errors).toEqual([]);
@@ -97,8 +97,41 @@ test('null keys are rejected, invalid input stays and a reload restores the serv
   await keyDialog.getByLabel('コード', { exact: true }).fill('A');
   await keyDialog.getByRole('button', { name: '確定', exact: true }).click();
   const panel = page.getByRole('dialog', { name: m.header.name, exact: true });
-  await expect(panel.getByRole('definition')).toContainText('再読込の行');
+  await expect(panel.getByRole('definition').filter({ hasText: '再読込の行' })).toBeVisible();
   // Cancel from the open panel ends the frame like the original close button.
   await panel.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('処理が完了しました');
+});
+
+test('cancelling the key input dialog itself closes with 01 and commits the shared transaction', async ({
+  page,
+}) => {
+  const m = headerKeyInputFixture('KeyCancel');
+  // A parent pending write before the call: the 01 close shares the commit like closeFunction.
+  m.root.scripts[0]!.text =
+    `var op=instance.createTableOperator('UPDATE','${m.table.id}');` +
+    `op.addValue('TITLE','parent pending');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.execute();` +
+    m.root.scripts[0]!.text;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'キー入力の取消' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  await page.request.put(base + '/application', {
+    data: { revision: 0, definition: m.definition },
+  });
+  await page.request.post(base + '/application/apply', {
+    data: { revision: 1, documentId: m.document.id },
+  });
+  await page.request.post(base + '/execute/KeyCancel_PROJECT_EDIT/records', {
+    data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const keyDialog = page.getByRole('dialog', { name: m.header.name, exact: true });
+  await expect(keyDialog.getByText('＊キー値を入力して「OK」を押してください。')).toBeVisible();
+  await keyDialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('処理が完了しました');
+  const list = await (await page.request.get(base + '/execute/KeyCancel_LIST/records')).json();
+  const parent = list.records.find((row) => row.key.CODE === 'A');
+  expect(parent.values['KeyCancel_PROJECT.TITLE']).toBe('parent pending');
 });
