@@ -6,7 +6,10 @@
   "base": "01daaa82fece1803ec7e7d94d25237c9b84b4163",
   "reviewedWorkerHead": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
   "integration": {
-    "state": "gates-passed-awaiting-ledger-commit",
+    "state": "integrated-ff-only-not-deployed",
+    "commit": "27eb63137f065764276f1e9016b115be361ef996",
+    "finalStagedTree": "b6731f051ce043500b893e02c3779ddb84820cfc",
+    "mainFastForwardObservedBy": "2026-09-22T08:04:49+09:00",
     "base": "e103d80b103342794a5062bdd6d17bb9e955be14",
     "testedProductTree": "5427ca9e98c15aaae1fc439bf090ae2734c3830b",
     "reviewedBlobEquality": {

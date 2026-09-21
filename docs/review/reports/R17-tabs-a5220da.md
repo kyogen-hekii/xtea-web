@@ -1,6 +1,6 @@
 # R17-tabs — 独立レビューと統括処置
 
-BASE `01daaa82fece1803ec7e7d94d25237c9b84b4163`。20タブと共通呼出のタブ別読取時点だけの区切り。R17/R18全体、通常起動、InitialReadCount、キー入力/U17等は未完了。main未統合・未配信。
+BASE `01daaa82fece1803ec7e7d94d25237c9b84b4163`。20タブと共通呼出のタブ別読取時点だけの区切り。R17/R18全体、通常起動、InitialReadCount、キー入力/U17等は未完了。`27eb631`でmainへ統合済み・未配信。
 
 | 回 | HEAD | 実開始–終了 (JST) | 結論 | 原文 / 来歴 |
 | --- | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ reviewerは独立Astra xhigh、session `01a0c5e1-84f0-711f-a760-67b19806d262`、
 
 Solの修正前21件中7 failureと修正後21/21、関連125/8の完全ログは`.scratch/sol-review-fixes/`。統括はexact377でnative-4（55件一致）、旧54件/歴史24セクション両側全値deep equality、型/check・新規全287単体/34file・fresh builds・全Edge45/45を実行し成功した（`.scratch/coordinator-verification/{native-4,native-value-comparison-377d676,tsc-4,check-4,unit-full-4,build-web-4,build-server-4,e2e-full-5}.*`）。完了07:19:50。過去a522のreset原因は依然未確定で、377の成功で修正済みとはしない。
 
-第2回は製品全差分と指摘周辺を再確認し新規要修正なし。最新main e103d80（M08/E11含む）へのsquashで12 reviewed blobs一致。統合側は新規全308単体/37file・型/check/fresh builds・全Edge50/50成功（tested tree `5427ca9e98c15aaae1fc439bf090ae2734c3830b`）。これは候補287/45の再利用ではない。記録整合後の通常commit/ff-onlyはこれから。[統合証拠](../../inventory/r17-tabs-verification.json)。配信許可ではない。
+第2回は製品全差分と指摘周辺を再確認し新規要修正なし。最新main e103d80（M08/E11含む）へのsquashで12 reviewed blobs一致。統合側は新規全308単体/37file・型/check/fresh builds・全Edge50/50成功（tested tree `5427ca9e98c15aaae1fc439bf090ae2734c3830b`）。これは候補287/45の再利用ではない。記録整合と9負例拒否、全19回（11+4+2+2）の元session照合、R18/E11/M08履歴の値完全保持を確認。後続はdocs/記録検査器のみで、製品/単体/config不変と12 blobs一致を再照合した最終tree `b6731f051ce043500b893e02c3779ddb84820cfc`を通常commit `27eb63137f065764276f1e9016b115be361ef996`とし、08:04:49までにmainへff-only統合した。[統合証拠](../../inventory/r17-tabs-verification.json)。配信許可ではない。
 
 ## 原版と残件の境界
 
