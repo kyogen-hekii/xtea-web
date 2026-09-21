@@ -4,7 +4,7 @@ piで並列実装を進める場合は [Orchestrator起動プロンプト](orche
 
 別の担当へ実装・レビューを引き継ぐときは [レビュー運用と依頼文](../review/README.md) を使う。実装の自己検証と独立レビューを分け、対象SHAと指摘への対応を記録する。
 
-**2026-09-22 M08統合済み:** [項目並替](issues/M08.md)は独立レビュー実2回でRV-01/02解消。承認454b2a5の12 file blobsを最新main39990b4へのsquashと一致確認し、統合側の型/check/build・全282単体/35file・全Edge47件が成功。記録整合と6負例検査を通し、通常commit `d5692ff`からmainへff-onlyで取り込んだ。[証拠](../inventory/m08-field-order-verification.json)・[レビュー](../review/reports/M08-776d76c.md)。E11の検証は`verificationHistory.E11-3152c0e`へ内容を変えず保存し、R18履歴も不変。M08/G05.3の広い状態・142/36は昇格せず、配信しない。R17-tabsは別Solのfixture訂正a5220daを再検証待ち、キー入力/U17は保留。
+**2026-09-22 M08統合済み:** [項目並替](issues/M08.md)は独立レビュー実2回でRV-01/02解消。承認454b2a5の12 file blobsを最新main39990b4へのsquashと一致確認し、統合側の型/check/build・全282単体/35file・全Edge47件が成功。記録整合と6負例検査を通し、通常commit `d5692ff`からmainへff-onlyで取り込んだ。[証拠](../inventory/m08-field-order-verification.json)・[レビュー](../review/reports/M08-776d76c.md)。E11の検証は`verificationHistory.E11-3152c0e`へ内容を変えず保存し、R18履歴も不変。M08/G05.3の広い状態・142/36は昇格せず、配信しない。R17-tabsは初回独立レビューの2件をSol是正中、M09キーmetadataを通常担当が別worktreeで実装中、キー入力/U17は保留。
 
 **2026-09-22 E11区切り:** XF300の明細呼出/行返信/NONE・交換方法・追加引数をEditorへ接続し、独立レビュー実4回を終了。`9f2ed89`を最新main79a414dへ再squashした統合側で型/check/build・全Edge42件が成功し、`3152c0e`としてmainへff-onlyで取り込んだ。単体261件は製品/単体/config同一性を確認した初回統合の結果として区別した。[証拠](../inventory/e11-detail-call-verification.json)・[レビュー](../review/reports/E11-71a45b0.md)。原本監査/旧R18の11回はM1台帳の`verificationHistory.R18-e839366`へ内容を変えずに保持。142項目/36条件の広い状態は不変、4317へ配信しない。R17は別worktreeのSol checkpointで数値型由来の未解決差を保留し、合格扱いにしない。
 
