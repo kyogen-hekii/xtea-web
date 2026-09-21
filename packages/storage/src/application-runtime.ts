@@ -49,7 +49,16 @@ import {
   type RecordDialog,
   type HeaderDialog,
   type ExecuteQuery,
+  type ScriptDialog,
+  type ModelField,
 } from '@xtea/model';
+import {
+  acceptKeyValues,
+  headerKeyFields,
+  isNullKeyValue,
+  keyDialogFields,
+  KEY_INPUT_GUIDE,
+} from './application-header-key-input';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication } from './application-session';
 import { RuleExecution, withRules } from './application-rule-execution';
@@ -915,6 +924,11 @@ export class HeaderInvocation {
   /** Checkbox marks per tab, like the original per-tab row models. */
   private checked = new Map<string, Set<string>>();
   private key: RecordValues;
+  private keyFields: ModelField[];
+  private lastKeyValues: Record<string, unknown> = {};
+  private loaded = false;
+  /** Original keyInputRequired: fixed once before the fetch loop; a retry keeps re-opening the dialog. */
+  readonly keysRequired: boolean;
 
   constructor(
     private db: DatabaseSync,
@@ -927,16 +941,76 @@ export class HeaderInvocation {
     if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
     if (fn.details.some((detail) => detail.attributes.InitialReadCount))
       fail('共通呼出でのInitialReadCountは未対応です。通常のページ検索を使用してください。');
-    const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
+    // Original fetchHeaderRecord: a key that is missing or holds its null value (0/'') makes the
+    // frame wait for key input instead of failing; the qualified name wins over the plain one.
+    this.keyFields = headerKeyFields(fn, table);
+    const seed: ScriptParameters = { ...parameters };
+    const key: RecordValues = {};
+    let required = false;
+    for (const field of this.keyFields) {
+      const qualified = table.id + '.' + field.id;
+      let value: unknown;
+      if (Object.hasOwn(parameters, qualified)) {
+        value = parameters[qualified];
+        seed[field.id] = value;
+      } else if (Object.hasOwn(parameters, field.id)) {
+        value = parameters[field.id];
+      } else {
+        required = true;
+        continue;
+      }
+      if (isNullKeyValue(field, value)) required = true;
+      else key[field.id] = String(value);
+    }
+    this.keysRequired = required;
+    this.key = key;
+    this.rules = new RuleExecution(db, document, fn.id, seed);
+  }
+
+  /** The offered key input dialog; like the original, the last attempt pre-fills the retry.
+   * An empty message shows the original guidance text, as requestKeyValues does. */
+  keyDialog(message = ''): ScriptDialog {
+    const fields = keyDialogFields(this.keyFields, this.lastKeyValues);
+    this.lastKeyValues = Object.fromEntries(fields.map((field) => [field.key, field.value]));
+    return {
+      kind: 'input',
+      title: this.ctx.fn.name,
+      message: message || KEY_INPUT_GUIDE,
+      options: [],
+      fields,
+    };
+  }
+
+  /** Applies entered keys and mirrors them into parmMap/returnMap like the original dialog;
+   * returns the dialog message for a rejected attempt or '' when accepted. */
+  acceptKeys(values: ScriptParameters): string {
+    let entered: Record<string, string | number | boolean>;
+    try {
+      entered = acceptKeyValues(this.keyFields, values, this.lastKeyValues);
+    } catch (error) {
+      return error instanceof Error && error.message ? error.message : 'キー値を確認してください。';
+    }
     this.key = Object.fromEntries(
-      keys.map((key) => {
-        const value = parameters[table.id + '.' + key] ?? parameters[key];
-        if (value == null || !['string', 'number', 'boolean'].includes(typeof value))
-          fail('見出しキーを呼出引数に指定してください: ' + key);
-        return [key, String(value)];
-      }),
+      Object.entries(entered).map(([key, value]) => [key, String(value)]),
     );
-    this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key });
+    this.lastKeyValues = { ...this.lastKeyValues, ...entered };
+    // The original replaces parmMap with the entered keys and copies them into the return map;
+    // arguments other than the keys do not survive the dialog.
+    this.rules.replaceParameters({ ...entered });
+    this.rules.replaceReturnMap({ ...this.rules.returnMap(), ...entered });
+    return '';
+  }
+
+  /** Original cancel paths without a search: key-dialog cancel and caller-key record miss both
+   * close with RETURN_CODE 01 and the shared commit (99 is the only no-commit code). */
+  closeWithCancelCode() {
+    this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '01' });
+  }
+
+  /** Only the frame's first read may re-open the key dialog or close with code 01;
+   * a failed re-read keeps the established frame-failure contract. */
+  initialReadMiss(error: unknown): boolean {
+    return !this.loaded && error instanceof StorageError && error.status === 404;
   }
 
   async read() {
@@ -949,10 +1023,12 @@ export class HeaderInvocation {
     this.tabs = controls.tabs;
     this.disabled = controls.disabledButtons;
     this.rules.replaceParameters(controls.parameters);
+    this.loaded = true;
   }
 
-  async open() {
-    await this.read();
+  /** Panel setup after a successful header read; split from read() so the original fetch loop
+   * can retry the read itself through the key input dialog. */
+  async begin() {
     this.tab = this.tabs.find((tab) => tab.enabled)?.id ?? '';
     this.setupButtons();
     await this.loadTab();

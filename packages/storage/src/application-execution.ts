@@ -31,6 +31,7 @@ import {
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 import { CheckList } from './application-check-list';
+import { KEY_NOT_FOUND, KEY_RECORD_UNPROCESSABLE } from './application-header-key-input';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -600,7 +601,43 @@ export class ScriptExecution {
           this.dirty = true;
         },
       );
-      let message = await frame.open();
+      // Original fetchHeaderRecord: insufficient keys wait for input and a missing record re-opens
+      // the dialog for correction; cancel and a caller-key miss close with RETURN_CODE 01.
+      let dialogMessage = '';
+      for (;;) {
+        if (frame.keysRequired) {
+          const keyReply = await this.dialog(frame.keyDialog(dialogMessage));
+          this.guard();
+          if (keyReply.cancel) {
+            frame.closeWithCancelCode();
+            const result = frame.result();
+            this.endBoundary(boundary);
+            if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+            return result;
+          }
+          dialogMessage = frame.acceptKeys(keyReply.values);
+          if (dialogMessage) continue;
+        }
+        try {
+          await frame.read();
+        } catch (error) {
+          if (frame.initialReadMiss(error)) {
+            if (frame.keysRequired) {
+              dialogMessage = KEY_NOT_FOUND;
+              continue;
+            }
+            this.state.logs.push(KEY_RECORD_UNPROCESSABLE);
+            frame.closeWithCancelCode();
+            const result = frame.result();
+            this.endBoundary(boundary);
+            if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+            return result;
+          }
+          throw error;
+        }
+        break;
+      }
+      let message = await frame.begin();
       for (;;) {
         const reply = await this.dialog(frame.dialog(message));
         this.guard();

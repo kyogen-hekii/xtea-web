@@ -16,6 +16,7 @@ import {
   type ModelDetail,
 } from '@xtea/model';
 import { headerExecutionFixture, headerRule } from '../../../tests/fixtures/header-execution';
+import { KEY_INPUT_GUIDE } from './application-header-key-input';
 import { ProjectStore } from './index';
 
 function setup(
@@ -338,8 +339,13 @@ test('qualified composite keys, initial message, all tabs disabled and initial l
   expect(() => f.reply(state, { action: 'headerQuery', query: {} })).toThrow('選択できません');
   state = await f.reply(state, { cancel: true });
   expect(state.status).toBe('completed');
+  // Missing keys now wait for input instead of failing the frame (original key input dialog).
   const missing = await f.start({ CODE: null });
-  expect(missing.error).toContain('見出しキー');
+  expect(missing.status).toBe('waiting');
+  expect(missing.pending?.dialog).toMatchObject({ kind: 'input', message: KEY_INPUT_GUIDE });
+  const cancelled = await f.reply(missing, { cancel: true });
+  expect(cancelled.status).toBe('completed');
+  expect(cancelled.result?.RETURN_CODE).toBe('01');
   const limited = setup((m) => {
     m.header.details[0]!.attributes.InitialReadCount = '10';
   });
