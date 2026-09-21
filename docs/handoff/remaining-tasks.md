@@ -1,8 +1,10 @@
 # 残りタスクと進める順序
 
+**2026-09-22 R17-tabs:** 承認377d676のreviewed12 blobs一致、M08/E11を含む統合候補で新規全308単体/37file・全Edge50/50・型/check/build成功。[検証](../inventory/r17-tabs-verification.json)。原版55入口ケース・独立2回と広い未計測境界を区別し、R17 partial/G02.1・G02.2 in_progress/G03.4 pendingを維持。a522の通信reset原因は不明。記録整合後に通常commit→main ff-only、未配信。
+
 **2026-09-22 M08:** 項目並替の独立レビュー実2回でRV-01/02解消。454b2a5のreviewed12 blobs一致・統合側全282単体/35file・全Edge47件と記録整合を確認し、通常commit `d5692ff`でmainへff-only取り込み済み。[証拠](../inventory/m08-field-order-verification.json)。G05.3全体はpending、M08はpartialを維持。R17-tabsは377d676の全287単体/34file・原版55件・全Edge45/45後、第2回独立レビューで指摘なしとし統合準備（a522のECONNRESET失敗と原因未確定も保持）。M09は10f4ed4の全299単体/38file・全Edge49/51を受け、既知参照ガードとfixtureを通常担当が是正中。キー入力/U17保留と混同しない。配信なし。
 
-**2026-09-22:** [E11のEditor区切り](issues/E11.md)は独立レビュー実4回と再統合の全Edge42件まで成功し、`3152c0e`でmainへff-only取り込み済み。G04.1/G04.2には部分証拠を追加しただけで完了にしない。R17はSolの`21ab4a8`で空の数値入力と証拠境界を是正したが、到達可能なNashorn `0.0`のDouble型由来がWebで失われる実装前提を未解決として保持。S09/XF000/RuleExecutionの共通boxingが必要で、RV-11の承認へ混ぜない。R17独立レビューは未実行。以下の142項目/36条件と他の独立した作業を維持する。
+**2026-09-22:** [E11のEditor区切り](issues/E11.md)は独立レビュー実4回と再統合の全Edge42件まで成功し、`3152c0e`でmainへff-only取り込み済み。G04.1/G04.2には部分証拠を追加しただけで完了にしない。R17はSolの`21ab4a8`で空の数値入力と証拠境界を是正したが、到達可能なNashorn `0.0`のDouble型由来がWebで失われる実装前提を未解決として保持。S09/XF000/RuleExecutionの共通boxingが必要で、RV-11の承認へ混ぜない。R17キー入力の独立レビューは未実行（別のR17-tabsは実2回）。以下の142項目/36条件と他の独立した作業を維持する。
 
 **2026-09-21 現在:** R18の明細行呼出・行返信・RETURN_ROWSは`e839366`で取込済み。独立レビュー計11回、RV-12解消・RV-13訂正済み（[集約記録](../review/reports/R18-294ed76.md)）。RV-11は[ADR 0006](../adr/0006-java8-floating-point-text.md)の承認済み仕様差であり停止理由にしない。他のR18残件・36条件は維持する。下記表は停止時のスナップショットで、旧パッチを再適用しない。現在の割当は[作業表](orchestration-20260921.md)。
 

@@ -1,0 +1,356 @@
+{
+  "format": "xtea-r17-tabs-verification",
+  "version": 1,
+  "recordedAt": "2026-09-22T07:54:40.772630+09:00",
+  "scope": "R17 20-tab/native per-tab read timing and associated returnMap/permission boundaries only. Not fullR17/R18/M1 or deployment.",
+  "base": "01daaa82fece1803ec7e7d94d25237c9b84b4163",
+  "reviewedWorkerHead": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+  "integration": {
+    "state": "gates-passed-awaiting-ledger-commit",
+    "base": "e103d80b103342794a5062bdd6d17bb9e955be14",
+    "testedProductTree": "5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+    "reviewedBlobEquality": {
+      "integrationBase": "e103d80b103342794a5062bdd6d17bb9e955be14",
+      "reviewBase": "01daaa82fece1803ec7e7d94d25237c9b84b4163",
+      "reviewedHead": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "testedProductTree": "5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "reviewedPaths": {
+        "docs/inventory/driver-header-tabs-reference.json": {
+          "reviewed": "f52405036183faf96f0379a778d09d557a170600",
+          "staged": "f52405036183faf96f0379a778d09d557a170600"
+        },
+        "docs/inventory/driver-header-tabs-reference.md": {
+          "reviewed": "36a957b44235f84db9cdcd9d8b084772f28d11d1",
+          "staged": "36a957b44235f84db9cdcd9d8b084772f28d11d1"
+        },
+        "docs/tasks/r17-tabs.md": {
+          "reviewed": "9414791b494df66fbff7ca8d0e468bd994887f0d",
+          "staged": "9414791b494df66fbff7ca8d0e468bd994887f0d"
+        },
+        "packages/model/src/header-controls.ts": {
+          "reviewed": "fe1db65fca10b4cd0ff91b93b52f2ac8f75df183",
+          "staged": "fe1db65fca10b4cd0ff91b93b52f2ac8f75df183"
+        },
+        "packages/storage/src/application-header-tabs.test.ts": {
+          "reviewed": "da7004b941958ab31a6411fa176b835c97816702",
+          "staged": "da7004b941958ab31a6411fa176b835c97816702"
+        },
+        "packages/storage/src/application-runtime.ts": {
+          "reviewed": "44d522940b18aa435bcd7b5bb9cc3e222b857afa",
+          "staged": "44d522940b18aa435bcd7b5bb9cc3e222b857afa"
+        },
+        "packages/storage/src/driver-tabs-verifier.test.ts": {
+          "reviewed": "3e699d9e10c932e76b17ef8b427cba993859e350",
+          "staged": "3e699d9e10c932e76b17ef8b427cba993859e350"
+        },
+        "tests/e2e/header-tabs.spec.ts": {
+          "reviewed": "cf4c4d9833d927f3b2b7fe095618a78d8df3a380",
+          "staged": "cf4c4d9833d927f3b2b7fe095618a78d8df3a380"
+        },
+        "tests/fixtures/header-execution.ts": {
+          "reviewed": "3f73d35909b3276bbb70eadefe013d5d3bb96a49",
+          "staged": "3f73d35909b3276bbb70eadefe013d5d3bb96a49"
+        },
+        "tests/fixtures/header-tabs.ts": {
+          "reviewed": "45cef363d659e572292f7c8d8ba1b3564bfb658c",
+          "staged": "45cef363d659e572292f7c8d8ba1b3564bfb658c"
+        },
+        "tools/reference-probe/DriverProbe.java": {
+          "reviewed": "75d0632132293ad67048103f9b0bab3b47182383",
+          "staged": "75d0632132293ad67048103f9b0bab3b47182383"
+        },
+        "tools/verify-driver-tabs.ts": {
+          "reviewed": "2155ba90b899ddaff06560f4d2bac26cf219b836",
+          "staged": "2155ba90b899ddaff06560f4d2bac26cf219b836"
+        }
+      },
+      "allEqual": true,
+      "unstagedChanges": false
+    },
+    "unitTests": 308,
+    "unitFiles": 37,
+    "browserPassed": 50,
+    "browserFailed": 0,
+    "note": "Fresh integration executions include M08 and E11. Candidate287/34+45/45 is separate, not reused."
+  },
+  "review": {
+    "calls": 2,
+    "reviewerSession": "01a0c5e1-84f0-711f-a760-67b19806d262",
+    "normalImplementationSession": "01a0c530-514b-74da-ba73-fc45ded8a0eb",
+    "implementationSession": "01a0c58f-3175-75ad-8b58-1a723126e73b",
+    "rounds": [
+      {
+        "round": 1,
+        "head": "a5220dad3d7589f8b69203d63588276122cdf68b",
+        "start": "2026-09-22T06:31:25+09:00",
+        "end": "2026-09-22T06:38:20+09:00",
+        "verdict": "needs-fixes",
+        "sourceSessionSha256": "417caee9269542c82933d480b96a024d4dbbe24e868cb2d0e8109c008d6b17c4",
+        "rawReportPath": "docs/review/reports/R17-tabs-a5220da-report-1.md",
+        "stdoutSha256": "e456c52eec93fa39702771c50c36948084e792338150c48abe929e3ae4a2957a"
+      },
+      {
+        "round": 2,
+        "head": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+        "start": "2026-09-22T07:21:50+09:00",
+        "end": "2026-09-22T07:25:00+09:00",
+        "verdict": "no-findings",
+        "sourceSessionSha256": "5fbc9f5aa588dca2ad72e572a1baa7b0ef1fb419c1fd03b47b98de4d9cb7ffa3",
+        "rawReportPath": "docs/review/reports/R17-tabs-a5220da-report-2.md",
+        "stdoutSha256": "9fe55cf60ab44bdc0da81ca208b325735468057ffe2d9b732b6726db3c7bf742"
+      }
+    ],
+    "resolved": [
+      "R17T-RV-01 P2",
+      "R17T-RV-02 P2"
+    ],
+    "reviewerExecutedTests": false
+  },
+  "native": {
+    "executedHead": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+    "candidateResult": {
+      "head": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "nativeExecutedHere": true,
+      "fullSha256": "70555b3911cab0ec7e9727ddbdc807e6e0a319f1f880d2363504091428308e69",
+      "old54FullSha256": "23a187b4d3f3690fe37406ab2e03491135a1c9946ce0b1a80b8a7834ec7d69fa",
+      "historicalSha256": "c9abbc8bb94293b282312a42a9e40f96950e5b1f1a7dd72edfceae3b364b9fbe",
+      "probeSha256": "91cd39b1202f7549beda96331e7815945d0c41741722af32ccfb803d53eeb24f",
+      "newTabCases": 55,
+      "binaryEqualsPinned": true,
+      "allPrevious54CasesDeepEqual": true,
+      "priorResultSections": 24,
+      "priorResultValuesDeepEqual": true,
+      "knownGlobalDifferences": [
+        "fieldControls.field.oldValue",
+        "fieldControls.field.valueList",
+        "fieldControls.cleared.clearListError",
+        "checkLists"
+      ],
+      "note": "Coordinator JSON-value equality is separate from verifier historical structural gate. Added Swing adapter/startupSelection is bounded; execute/initial loop and actual listing bodies not measured."
+    },
+    "integrationReuse": "All reviewed probe/verifier/product blobs equal. Native execution belongs to377; integration freshly ran wholeunits/browser but not Java again.",
+    "cases": 55,
+    "previous54CasesPreserved": true,
+    "historical24SectionsDeepValuesPreserved": true,
+    "historicalVerifierGateOnlyStructural": true,
+    "limits": [
+      "List/clear bodies are injected recorders; SQL/GUI/row-model bodies not compared",
+      "startupSelection is actual Swing adapter plus explicit original stateChanged from injected post-loop state; execute/initial loop not executed",
+      "Cancellation override throws after entry; realrollback/99/close not continuously observed",
+      "Symbolic javap3matches8differences doesnotestablishsemanticequivalence orcompilercause",
+      "Known4 global differences unchanged; U17boxing notwaived byADR0006"
+    ]
+  },
+  "runs": [
+    {
+      "name": "tsc",
+      "scope": "integration staged tree 5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-r17-tabs\\.scratch\\coordinator-verification\\tsc.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0,
+      "start": "2026-09-22T07:46:25+09:00",
+      "end": "2026-09-22T07:46:27+09:00"
+    },
+    {
+      "name": "check",
+      "scope": "integration staged tree 5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-r17-tabs\\.scratch\\coordinator-verification\\check.log",
+      "sha256": "a7c1fe35b148712103cf9f6589987d15fbfc0e6571b04f9b0c9ac28e4ffec7a8",
+      "exit": 0,
+      "start": "2026-09-22T07:46:27+09:00",
+      "end": "2026-09-22T07:46:31+09:00"
+    },
+    {
+      "name": "unit-full",
+      "scope": "integration staged tree 5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-r17-tabs\\.scratch\\coordinator-verification\\unit-full.log",
+      "sha256": "13387e18abb9b109725abbd0f6fa35a83b1bd9825629ece1926e26aa123acacd",
+      "exit": 0,
+      "start": "2026-09-22T07:46:31+09:00",
+      "end": "2026-09-22T07:48:24+09:00"
+    },
+    {
+      "name": "build-web",
+      "scope": "integration staged tree 5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-r17-tabs\\.scratch\\coordinator-verification\\build-web.log",
+      "sha256": "b9077d191cc9c3dea8b72ff9a11ec1aa6bbb01d50ba5de6534500daa5ec40b3a",
+      "exit": 0,
+      "start": "2026-09-22T07:48:24+09:00",
+      "end": "2026-09-22T07:48:26+09:00"
+    },
+    {
+      "name": "build-server",
+      "scope": "integration staged tree 5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-r17-tabs\\.scratch\\coordinator-verification\\build-server.log",
+      "sha256": "b5c0b5cd7866daf6c72243b094a403cd8ee49071ac4ce5488fc99ddedf37a015",
+      "exit": 0,
+      "start": "2026-09-22T07:48:27+09:00",
+      "end": "2026-09-22T07:48:28+09:00"
+    },
+    {
+      "name": "e2e-full",
+      "scope": "integration staged tree 5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-r17-tabs\\.scratch\\coordinator-verification\\e2e-full.log",
+      "sha256": "e36cd91af566422efba2a7ae9226dfc810b991722d2d3868d899b775fbed340f",
+      "exit": 0,
+      "start": "2026-09-22T07:48:28+09:00",
+      "end": "2026-09-22T07:50:57+09:00"
+    },
+    {
+      "name": "native-4",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\native-4.log",
+      "sha256": "953e09284fb04f1ca7612214d42612e3ce41b6589794858156737e711c91d61b",
+      "exit": 0,
+      "start": "2026-09-22T07:14:59+09:00",
+      "end": "2026-09-22T07:15:45+09:00"
+    },
+    {
+      "name": "native-value-comparison-377d676",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\native-value-comparison-377d676.log",
+      "sha256": "a1ca7f6f4b0ae735ae2305853c650cb63543fc39158498452f15c9addaeeccf4",
+      "exit": 0,
+      "start": "2026-09-22T07:15:45+09:00",
+      "end": "2026-09-22T07:15:45+09:00"
+    },
+    {
+      "name": "tsc-4",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\tsc-4.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0,
+      "start": "2026-09-22T07:15:45+09:00",
+      "end": "2026-09-22T07:15:46+09:00"
+    },
+    {
+      "name": "check-4",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\check-4.log",
+      "sha256": "7f6d2a7c531ae8cf28da50366c131a73bac2699c38a589be0bbdd1e13652b465",
+      "exit": 0,
+      "start": "2026-09-22T07:15:46+09:00",
+      "end": "2026-09-22T07:15:48+09:00"
+    },
+    {
+      "name": "unit-full-4",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\unit-full-4.log",
+      "sha256": "b0a5939428ca932cddb26bd6a9b94a066d1072411596998e153d950191a7d8d4",
+      "exit": 0,
+      "start": "2026-09-22T07:15:48+09:00",
+      "end": "2026-09-22T07:17:31+09:00"
+    },
+    {
+      "name": "build-web-4",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\build-web-4.log",
+      "sha256": "bd0d2afc43d4b3f6983c2d3ac5e47dcb4a6f75d155b2813ddd0824470dba82b2",
+      "exit": 0,
+      "start": "2026-09-22T07:17:31+09:00",
+      "end": "2026-09-22T07:17:33+09:00"
+    },
+    {
+      "name": "build-server-4",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\build-server-4.log",
+      "sha256": "ce29c9e783ae09a2ddcfbe48db8c07d44bda0ceac87a58449a1a8c851e8d52cd",
+      "exit": 0,
+      "start": "2026-09-22T07:17:33+09:00",
+      "end": "2026-09-22T07:17:34+09:00"
+    },
+    {
+      "name": "e2e-full-5",
+      "scope": "candidate 377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\e2e-full-5.log",
+      "sha256": "b65dd7168317c4815e3d9ed734f0ede2319e7e78510edfc8d3cfba9278135ec8",
+      "exit": 0,
+      "start": "2026-09-22T07:17:34+09:00",
+      "end": "2026-09-22T07:19:50+09:00"
+    }
+  ],
+  "historicalAttempts": [
+    {
+      "name": "e2e",
+      "description": "dadc728 dedicated2/3; missingCHILD_CODE20 caused00/title failure",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\e2e.log",
+      "sha256": "24d205ad458b3abbfc764944b83b843f2b1629ccf9856d714ef9003bbe479afa",
+      "exit": 1
+    },
+    {
+      "name": "native-2",
+      "description": "0c5 coordinator setup abortedbeforeJava: historicalJSON absentbesidedocsoutput",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\native-2.log",
+      "sha256": "2680ff4f646f00243a5a321189cef419f680d4a3480f417dc0caf1d09f3475cd",
+      "exit": 1
+    },
+    {
+      "name": "e2e-full-2",
+      "description": "0c5 full44/45; fixturefilters[] actuallyreadable, rowcorrectlyremained",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\e2e-full-2.log",
+      "sha256": "47acef4f64dd385f8768587f9f71c19181d2742dd065e590f0ee5075b5d1e06e",
+      "exit": 1
+    },
+    {
+      "name": "e2e-full-3",
+      "description": "a522 full44/45;3newcasespass; existingprompt finalGET readECONNRESET causeunknown",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\e2e-full-3.log",
+      "sha256": "cac4b9bcff6cf98e758e268b1eb102ac49cab586f943353a21041b0f7b04d8c0",
+      "exit": 1
+    },
+    {
+      "name": "prompt-isolate",
+      "description": "a522 unchangedsingleboundeddiagnostic1/1, notcausalfixproof",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\prompt-isolate.log",
+      "sha256": "e49f3b75e0950b421e973bf7f4efa138273c3412a3ef1ea47be3b60f3aad7e5a",
+      "exit": 0
+    },
+    {
+      "name": "e2e-full-4",
+      "description": "a522 unchangedoneboundedfullconfirmation45/45, notcause/resolution proof",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\e2e-full-4.log",
+      "sha256": "7da67d4dafc7792aa56534f16ad1a2baf8e0b9a0334099e5d2bc22eae280e73a",
+      "exit": 0
+    }
+  ],
+  "workerCorrectionReproduction": {
+    "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\sol-review-fixes\\pre-fix-header-tabs.log",
+    "sha256": "abc36ee29ca3505dd002dad6f55d18fe47339bee25ff2a93f5fe0951c2776f32",
+    "exit": 1,
+    "failed": 7,
+    "total": 21,
+    "postFixPassed": 21,
+    "kind": "implementation regression, not coordinator run or independent review"
+  },
+  "transportRisk": {
+    "causeIdentified": false,
+    "fixed": false,
+    "failedHead": "a5220dad3d7589f8b69203d63588276122cdf68b",
+    "case": "prompt.spec.ts122 finalAPI GET readECONNRESET",
+    "artifacts": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-r17-tabs\\.scratch\\coordinator-verification\\e2e-full-failure-3",
+    "note": "No forcedclick/sleep/APIretry/timeoutrelaxation. Boundedunchangeddiagnostic andfullconfirmation disclosedtobothreviews; latergreen doesnotprovecause orharmlessness."
+  },
+  "recordChecks": {
+    "all142Capabilities": { "partial": 81, "none": 61 },
+    "all36M1Criteria": { "in_progress": 16, "pending": 20 },
+    "previousVerificationValuesPreserved": ["R18-e839366", "E11-3152c0e", "M08-d5692ff"],
+    "inventoryHandoffReviewLog": ".scratch/coordinator-verification/records-check-2.log",
+    "inventoryHandoffReviewSha256": "c9e3aeb88c641ab871eee02a09de8fb364c48583da8eaa597a34d5d19f2ef3b7",
+    "allSourceSessionLog": ".scratch/coordinator-verification/records-all-sources.log",
+    "allSourceSessionSha256": "bfcee1afcfeb600dc5c258e25598096a867f368b8e6fe0d224a045b63e48fffe",
+    "negativeCases": 9,
+    "negativeLog": ".scratch/coordinator-verification/review-records-negative.log",
+    "negativeSha256": "bb9aeb15e7108e17d2a120d8c51d9e96928d6b338f16e29d30ad9bdb7802208b",
+    "exitCodes": 0,
+    "limits": "Record checks are not reviews. Actual calls remain R18=11/E11=4/M08=2/R17-tabs=2/M09=0/key-input=0. Source proofs do not replace native/body/GUI or original-data tests.",
+    "administrativeFailures": "ledger-format exited2 because docs targets were ignored; corrected with Python JSON formatting. records-check exited1 because generatedfeatures.md was stale; regenerated without original re-extraction, then records-check-2 passed. Logs preserved. No product/test changes."
+  },
+  "deployment": {
+    "changed": false,
+    "lastObservedPid": 31764,
+    "port": 4317,
+    "deployedCommit": "e839366",
+    "originalBusinessDataReaudited": false,
+    "note": "No production build/data/4317 operation inthisslice. HistoricalR18data/hash/audit evidence stayshistorical; productionobservation was03:31:59, notanewobservationnow."
+  }
+}

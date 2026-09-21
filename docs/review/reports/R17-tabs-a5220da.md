@@ -32,7 +32,7 @@ reviewerは独立Astra xhigh、session `01a0c5e1-84f0-711f-a760-67b19806d262`、
 
 Solの修正前21件中7 failureと修正後21/21、関連125/8の完全ログは`.scratch/sol-review-fixes/`。統括はexact377でnative-4（55件一致）、旧54件/歴史24セクション両側全値deep equality、型/check・新規全287単体/34file・fresh builds・全Edge45/45を実行し成功した（`.scratch/coordinator-verification/{native-4,native-value-comparison-377d676,tsc-4,check-4,unit-full-4,build-web-4,build-server-4,e2e-full-5}.*`）。完了07:19:50。過去a522のreset原因は依然未確定で、377の成功で修正済みとはしない。
 
-第2回は製品全差分と指摘周辺を再確認し新規要修正なし。最新main/M08とのreviewed-equivalent統合・組合せゲートはこれから。配信許可ではない。
+第2回は製品全差分と指摘周辺を再確認し新規要修正なし。最新main e103d80（M08/E11含む）へのsquashで12 reviewed blobs一致。統合側は新規全308単体/37file・型/check/fresh builds・全Edge50/50成功（tested tree `5427ca9e98c15aaae1fc439bf090ae2734c3830b`）。これは候補287/45の再利用ではない。記録整合後の通常commit/ff-onlyはこれから。[統合証拠](../../inventory/r17-tabs-verification.json)。配信許可ではない。
 
 ## 原版と残件の境界
 

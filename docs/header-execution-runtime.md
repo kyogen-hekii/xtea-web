@@ -49,7 +49,8 @@
 | --- | --- |
 | キー不足時の入力・再試行 | HeaderInvocationのconstructorからキー取得を分離し、キー入力ダイアログ→存在しない行の再試行→取消を共通実行で試験する。今は不足を明示エラーにする |
 | 明細行呼出・行返信 | `e839366`で取込済み。独立レビューは計11回、RV-01〜10/RV-12解消・RV-13表記訂正済み。RV-11は[ADR 0006](adr/0006-java8-floating-point-text.md)の承認済み仕様差。原版20ケース(processRow/RETURN_ROWS)を両版で比較し、KEYS/COLUMNS+ParmAdditional、行返信00+close、RETURN_ROWSの連結とRETURN_TO、NONE拒否を実装。残件: リンク列呼出(callLinkedFunction)、原版メッセージ文面、全タブのRETURN_ROWS組合せ |
-| InitialReadCount・全20タブ・全再読取タイミング | [R17](handoff/issues/R17.md)。InitialReadCountは黙って無視せず明示拒否。初期抑制後の再読込や非選択タブのルール実行時点は追加比較が必要 |
+| 全20タブ・タブ別再読取タイミング | [R17-tabs区切り](inventory/r17-tabs-verification.json)。377d676を独立2回で承認、M08との統合候補で全308単体/37file・全Edge50件成功。原版55入口ケース比較（list/clear本体とexecute初期ループ等は未計測）。内部行子再一覧の無効tab許可と最新returnMapも回帰。原版全GUI/全組合せの一致を意味しない |
+| InitialReadCount・通常起動の全統合 | [R17](handoff/issues/R17.md)。InitialReadCountの明示拒否を維持。通常起動/リンク列呼出等は残件。キー入力はU17の共有boxing前提待ち。a522のprompt通信ECONNRESET原因も未確定 |
 | フィルター内プロンプト | [G02.3](handoff/issues/G02.3.md)。同じ実行スタックへ接続するまで、この画面内の候補ボタンは無効化し理由を表示。直接入力は可能 |
 | 通常起動の統合 | ApplicationRunnerのHeaderDetailRunner経路は既存機能を維持して残した。行編集・キー選択・XF310等を落とさず共通化してから一本化する |
 | 構成ツリー、OUTPUT等 | 元の残件を維持。構成ツリーは拒否し、未対応ボタンは無効表示する |

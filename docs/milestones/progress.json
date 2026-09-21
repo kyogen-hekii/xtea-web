@@ -457,6 +457,9 @@
           "summary": "XF000/100/110/200/300/310の有効な呼出元・呼出先を共通の実行フレームへ接続する。",
           "status": "in_progress",
           "evidence": [
+            "docs/inventory/r17-tabs-verification.json",
+            "packages/storage/src/application-header-tabs.test.ts",
+            "tests/e2e/header-tabs.spec.ts",
             "docs/rule-execution-runtime.md",
             "packages/storage/src/application-rule-execution.ts",
             "docs/record-execution-runtime.md",
@@ -517,6 +520,7 @@
             "53d37be"
           ],
           "notes": [
+            "2026-09-22 R17-tabs: 共通VM/取引の非選択タブ読取・入力/子待ちを377d676で独立2回確認。統合候補の全308単体/37file・全Edge50件成功。通常起動/全型一本化・U17は残りin_progressを維持。",
             "2026-09-21 XF300行拡張: 型別引数(KEYS=parmMapコピー+行キー+ParmAdditional、INSTANCE_MODE維持/COLUMNS=行カラム+アンダースコア見出し鍵)を実DetailColumn型比較込みで実装。全型の予約引数は残る。",
             "共通フレームへ接続する前段として一回の要求のRuleExecutionを分離。6型の入力待ちをまたぐフレームと親子呼出は未実装。次はこの状態をサーバー側で画面寿命まで保持し、読込ルールの再実行による副作用を防ぐ接続を進める。",
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
@@ -537,6 +541,9 @@
           "summary": "型別の予約引数と戻り値をG00で確定した範囲で実装する。",
           "status": "in_progress",
           "evidence": [
+            "docs/inventory/r17-tabs-verification.json",
+            "packages/storage/src/application-header-tabs.test.ts",
+            "tests/e2e/header-tabs.spec.ts",
             "docs/record-execution-runtime.md",
             "packages/storage/src/application-record-execution.test.ts",
             "tests/e2e/record-execution.spec.ts",
@@ -602,6 +609,7 @@
             "e839366"
           ],
           "notes": [
+            "2026-09-22 R17-tabs: 20タブの抑制/子戻り別再一覧・最新returnMapの置換/削除保持を377d676で独立2回確認。原版55入口ケースはexecute/一覧SQL/GUI本体比較ではない。全予約引数とInitialReadCount/U17は残る。",
             "2026-09-21 XF300行拡張: 明細行呼出(明細選択時機能)・行返信(RETURN_CODE 00)・RETURN_ROWS(複数行連結+コード10、RETURN_TO事前設定時のみclose)・headerCheckトグルを実装。NONE拒否、未チェック行拒否、forged revision拒否を含む。全20タブ・通常起動統合は残る。",
             "XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。",
             "通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。",
@@ -766,9 +774,15 @@
           "id": "G03.4",
           "summary": "XF300の最大20明細タブと抑制、XF110/310の対象イベント・入力制御・進捗/エラーをブラウザーで検証する。",
           "status": "pending",
-          "evidence": [],
+          "evidence": [
+            "docs/inventory/r17-tabs-verification.json",
+            "docs/inventory/driver-header-tabs-reference.md",
+            "tests/e2e/header-tabs.spec.ts"
+          ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "2026-09-22: XF300共通呼出の20タブ/抑制/読取時点の限定区切りは独立2回・統合全Edge50件で確認。XF110/310の対象条件と全原版GUI/全組合せは未完了、pendingのまま。a522の通信reset原因も未確定。"
+          ]
         }
       ]
     },
@@ -1349,59 +1363,114 @@
         "note": "本区切りは配信しない。旧稼働情報と試験済み候補を混同しない。"
       },
       "nextWork": "R17キー入力はSol checkpoint21ab4a8をU17の共有boxing不足で保留、未受入・独立レビュー0回。最新main01daaa8からM08項目並替とR17の20タブ/非選択タブ再読取を別worktreeで並列開始。新タスクは未受入で、E11/G04.1/G04.2と全36条件の残件を維持。"
+    },
+    "M08-d5692ff": {
+      "date": "2026-09-22",
+      "reviewedWorkerHead": "454b2a5eb4649b33be494aca1343a56314e4f12e",
+      "integrationBase": "39990b4591b0a7005a915cff8ea61dce907c43d4",
+      "testedProductTree": "4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "integrationState": "integrated-ff-only-not-deployed",
+      "integrationCommit": "d5692ff0f3bac0a09c92f75272b359c796924060",
+      "previousVerificationId": "E11-3152c0e",
+      "environment": "Windows / Node24.19.0 / msedge; isolated build/data on4318; Mac未検証",
+      "scope": "M08項目並替・native順序投影・保存待機保護の区切りのみ。M08/G05.3全体、全142項目/全36条件の完成でも配信でもない。",
+      "vitestPassed": 282,
+      "vitestFilesPassed": 35,
+      "unitExecution": "統合worktreeの上記staged product treeで全単体を新規実行。候補454が再利用したb52の282単体とは別実行。後続はdocs/統括記録検査器のみで製品/単体/config不変を照合する。",
+      "browserRegressionCasesPassed": 47,
+      "browserExecution": {
+        "fullRun": {
+          "passed": 47,
+          "failed": 0
+        },
+        "note": "統合worktreeで全Edge47件を新規実行。候補1a/57/b52の失敗と旧776の待機保護不足の再現を別ログに保持。"
+      },
+      "typecheckLintFormat": "pass; pre-existing unused AppRecord warning remains",
+      "build": "pass; fresh isolated web/server, existing chunk-size advisory",
+      "verificationEvidence": "docs/inventory/m08-field-order-verification.json",
+      "independentReview": {
+        "reports": "docs/review/reports/M08-776d76c.md",
+        "reviewer": "separate pi session / openai-codex gpt-6-astra xhigh / read-only tools",
+        "rounds": 2,
+        "outcome": "RV-01 P1 and RV-02 P2 resolved in round2 at454b2a5; no findings in scope. Not fullM08/G05.3/M1 completion or deployment approval.",
+        "provenance": [
+          "docs/review/reports/M08-776d76c-provenance.json",
+          "docs/review/reports/M08-776d76c-provenance-2.json"
+        ]
+      },
+      "originalReference": {
+        "path": "docs/inventory/modeler-field-order-reference.md",
+        "kind": "Static help/pinned source/installed Modeler javap; no native GUI operation measurement",
+        "limit": "Uniform width beyond999 preserves logical order through2000 but differs from oldwriter bytes; not an ADR0006 exception."
+      },
+      "originalBusinessData": {
+        "retestedInThisSlice": false,
+        "previousVerificationId": "R18-e839366",
+        "note": "58表744行/旧hash/単票監査はR18履歴の実測を不変保持。今回の再監査ではなく、原本/本番を試験に使わない。"
+      },
+      "deployment": {
+        "changed": false,
+        "lastRecordedCommit": "e839366",
+        "lastRecordedPid": 31764,
+        "port": 4317,
+        "note": "配信しない。E11もM08も旧稼働版とは区別する。"
+      },
+      "nextWork": "R17-tabsの377d676は新規全287単体/34file・原版55件・全Edge45/45、第2回独立レビューで対象内指摘なし、最新mainへの統合準備中（a522のECONNRESET失敗と原因未確定も保持）。M09の10f4ed4は全299単体/38file・全Edge49/51、既知関係使用キーのPK/delete迂回とfixture2件を通常担当が是正中、レビュー0回。R17キー入力は21ab4a8/U17共有boxing待ちで保留。全36条件と広いM08/G05.3/E11等の残件を維持する。"
     }
   },
   "latestVerification": {
     "date": "2026-09-22",
-    "reviewedWorkerHead": "454b2a5eb4649b33be494aca1343a56314e4f12e",
-    "integrationBase": "39990b4591b0a7005a915cff8ea61dce907c43d4",
-    "testedProductTree": "4b616f7bf6524e84611de1626004f8e576c25cfe",
-    "integrationState": "integrated-ff-only-not-deployed",
-    "integrationCommit": "d5692ff0f3bac0a09c92f75272b359c796924060",
-    "previousVerificationId": "E11-3152c0e",
+    "reviewedWorkerHead": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+    "integrationBase": "e103d80b103342794a5062bdd6d17bb9e955be14",
+    "testedProductTree": "5427ca9e98c15aaae1fc439bf090ae2734c3830b",
+    "integrationState": "gates-passed-awaiting-ledger-commit",
+    "previousVerificationId": "M08-d5692ff",
     "environment": "Windows / Node24.19.0 / msedge; isolated build/data on4318; Mac未検証",
-    "scope": "M08項目並替・native順序投影・保存待機保護の区切りのみ。M08/G05.3全体、全142項目/全36条件の完成でも配信でもない。",
-    "vitestPassed": 282,
-    "vitestFilesPassed": 35,
-    "unitExecution": "統合worktreeの上記staged product treeで全単体を新規実行。候補454が再利用したb52の282単体とは別実行。後続はdocs/統括記録検査器のみで製品/単体/config不変を照合する。",
-    "browserRegressionCasesPassed": 47,
+    "scope": "R17の20タブ・タブ別読取時点と関連する内部許可/returnMap境界のみ。R17/R18全体、全142項目/全36条件の完成でも配信でもない。",
+    "vitestPassed": 308,
+    "vitestFilesPassed": 37,
+    "unitExecution": "統合worktreeの上記staged product treeで全単体を新規実行。候補377の287単体/34fileとは別。後続はdocs/統括記録検査器だけで製品/単体/config不変を確認する。",
+    "browserRegressionCasesPassed": 50,
     "browserExecution": {
       "fullRun": {
-        "passed": 47,
+        "passed": 50,
         "failed": 0
       },
-      "note": "統合worktreeで全Edge47件を新規実行。候補1a/57/b52の失敗と旧776の待機保護不足の再現を別ログに保持。"
+      "note": "M08/E11を含む統合側の新規全Edge。候補377は別に45/45。a522の44/45と原因不明ECONNRESET、bounded診断1/1/全体45/45を不変保持し、修正済みとはしない。"
     },
     "typecheckLintFormat": "pass; pre-existing unused AppRecord warning remains",
     "build": "pass; fresh isolated web/server, existing chunk-size advisory",
-    "verificationEvidence": "docs/inventory/m08-field-order-verification.json",
+    "verificationEvidence": "docs/inventory/r17-tabs-verification.json",
     "independentReview": {
-      "reports": "docs/review/reports/M08-776d76c.md",
+      "reports": "docs/review/reports/R17-tabs-a5220da.md",
       "reviewer": "separate pi session / openai-codex gpt-6-astra xhigh / read-only tools",
       "rounds": 2,
-      "outcome": "RV-01 P1 and RV-02 P2 resolved in round2 at454b2a5; no findings in scope. Not fullM08/G05.3/M1 completion or deployment approval.",
+      "outcome": "R17T-RV-01/02 P2と限定起動2通知の懸念を377d676で解消、第2回は対象内指摘なし。R17/R18/M1全体の完成/配信許可ではない。",
       "provenance": [
-        "docs/review/reports/M08-776d76c-provenance.json",
-        "docs/review/reports/M08-776d76c-provenance-2.json"
+        "docs/review/reports/R17-tabs-a5220da-provenance.json",
+        "docs/review/reports/R17-tabs-a5220da-provenance-2.json"
       ]
     },
     "originalReference": {
-      "path": "docs/inventory/modeler-field-order-reference.md",
-      "kind": "Static help/pinned source/installed Modeler javap; no native GUI operation measurement",
-      "limit": "Uniform width beyond999 preserves logical order through2000 but differs from oldwriter bytes; not an ADR0006 exception."
+      "path": "docs/inventory/driver-header-tabs-reference.md",
+      "executedHead": "377d6760f55e2856ea08083ecd350c8c5ca9d88f",
+      "cases": 55,
+      "binaryEqualsPinned": true,
+      "integrationReuse": "reviewed12 blobs一致で377のnative証拠を再利用。統合側Java再実行とはしない。",
+      "limit": "原版caller→注入list/clear入口、実Swing adapter+明示stateChangedの限定測定。execute/初期ループ/SQL/GUI本体、不正token後の実rollback/99/closeは未測定。symbolic javap3一致8相違は意味同一/原因の証明でない。旧54と歴史24セクションの両側全値保持は統括の別deep比較。gate自体は歴史構造のみ。既知4差とU17は残る。"
     },
     "originalBusinessData": {
       "retestedInThisSlice": false,
       "previousVerificationId": "R18-e839366",
-      "note": "58表744行/旧hash/単票監査はR18履歴の実測を不変保持。今回の再監査ではなく、原本/本番を試験に使わない。"
+      "note": "58表744行/旧hash/単票監査はR18履歴の実測を不変保持。今回の再監査ではない。"
     },
     "deployment": {
       "changed": false,
       "lastRecordedCommit": "e839366",
       "lastRecordedPid": 31764,
       "port": 4317,
-      "note": "配信しない。E11もM08も旧稼働版とは区別する。"
+      "note": "配信しない。旧稼働版の最後の観測は03:31:59。現在時刻の再観測/再監査ではない。"
     },
-    "nextWork": "R17-tabsの377d676は新規全287単体/34file・原版55件・全Edge45/45、第2回独立レビューで対象内指摘なし、最新mainへの統合準備中（a522のECONNRESET失敗と原因未確定も保持）。M09の10f4ed4は全299単体/38file・全Edge49/51、既知関係使用キーのPK/delete迂回とfixture2件を通常担当が是正中、レビュー0回。R17キー入力は21ab4a8/U17共有boxing待ちで保留。全36条件と広いM08/G05.3/E11等の残件を維持する。"
+    "nextWork": "記録整合後に通常commit→main ff-only。M09は10f4ed4の全299単体/38file・全Edge49/51を受け既知関係使用キーのPK/delete迂回とfixtureを通常担当が是正中、レビュー0回。R17共有ownership解放後にU17数値boxing前提を別枠で設計し、parked21ab4a8キー入力の再検証へ進む。全36条件と広いR17/R18/M08/E11等の残件を維持。"
   }
 }

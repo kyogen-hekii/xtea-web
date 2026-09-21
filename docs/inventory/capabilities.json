@@ -1790,7 +1790,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
-      "remaining": "全20タブと非選択タブの再読取時点、InitialReadCount、キー入力、通常起動統合と全原版照合",
+      "remaining": "InitialReadCount、キー入力/U17、通常起動統合、execute/一覧SQL/GUI本体と全組合せの原版照合。20タブ/共通呼出内タブ別時点は限定区切りのみ検証",
       "sources": [
         "driver/help/Function300.HTML"
       ],
@@ -1798,17 +1798,22 @@
         "packages/storage/src/application-runtime.ts",
         "docs/header-detail-runtime.md",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "docs/inventory/driver-header-tabs-reference.md",
+        "docs/inventory/r17-tabs-verification.json"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
+          "packages/storage/src/application-header-tabs.test.ts",
+          "packages/storage/src/driver-tabs-verifier.test.ts",
+          "tests/e2e/header-tabs.spec.ts",
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/header-detail.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
           "tests/e2e/header-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 2026-09-20: HeaderInvocationとHeaderDialogで見出し・タブ・検索・ページを保持。見出し/明細のRuleStepsを非同期駆動し、読取入力待ちとoldValueを試験した。残るのは全20タブ、非選択タブを含む再読取時点、InitialReadCount、キー入力と通常起動の統合。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 2026-09-20: HeaderInvocationとHeaderDialogで見出し・タブ・検索・ページを保持。見出し/明細のRuleStepsを非同期駆動し、読取入力待ちとoldValueを試験した。2026-09-22: 20タブ/共通呼出内のタブ別時点は377d676を独立2回で確認、M08を含む統合候補で全308単体/37file・全Edge50件成功。原版55件は注入list/clear入口・限定Swing通知の比較で、execute/SQL/GUI本体の同一証明ではない。旧54と歴史24両側全値は統括別比較で保持。a522の通信ECONNRESET原因未確定。InitialReadCount、キー入力/U17、通常起動の全統合と全原版照合は残る。"
       },
       "compatibility": "unverified"
     },

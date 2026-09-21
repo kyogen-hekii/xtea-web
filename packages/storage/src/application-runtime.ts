@@ -28,6 +28,8 @@ import {
   headerRestrictions,
   headerButtons,
   headerCallTarget,
+  headerDetailAutoList,
+  headerDetailDeferred,
   headerRowCheckbox,
   headerRowCall,
   headerRowColumns,
@@ -61,6 +63,9 @@ import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { automaticNumbers } from './application-numbering';
 import { tableFieldChoices, validateFieldChoices } from './application-field-options';
+
+/** The original XF300 frame holds 20 detail arrays; a larger definition fails like the original. */
+const MAX_DETAIL_TABS = 20;
 
 function context(db: DatabaseSync, functionId: string) {
   const active = runtimeApplication(db);
@@ -925,6 +930,8 @@ export class HeaderInvocation {
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF300') fail('見出し・明細照会の機能を指定してください。');
     if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
+    if (fn.details.length > MAX_DETAIL_TABS)
+      fail('明細タブは20個までです。定義を確認してください: ' + fn.details.length);
     if (fn.details.some((detail) => detail.attributes.InitialReadCount))
       fail('共通呼出でのInitialReadCountは未対応です。通常のページ検索を使用してください。');
     const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
@@ -953,9 +960,16 @@ export class HeaderInvocation {
 
   async open() {
     await this.read();
-    this.tab = this.tabs.find((tab) => tab.enabled)?.id ?? '';
+    // Original execute(): the first tab lists here once (when readable); every other tab
+    // starts empty and lists through its first selection or the search button.
+    if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
+    const firstEnabled = this.tabs.findIndex((tab) => tab.enabled);
+    this.tab = this.tabs[firstEnabled]?.id ?? '';
     this.setupButtons();
-    await this.loadTab();
+    // Swing fires stateChanged when execute moves selection off disabled tab 0, then execute calls
+    // stateChanged explicitly. A zero-row InitialListing tab therefore lists twice in this edge.
+    await this.afterTabChange();
+    if (firstEnabled > 0) await this.afterTabChange();
     const parameters = this.rules.parameterMap();
     const message = String(parameters.INITIAL_MESSAGE ?? '');
     delete parameters.INITIAL_MESSAGE;
@@ -963,16 +977,44 @@ export class HeaderInvocation {
     return message;
   }
 
-  private async loadTab(refresh = false) {
-    if (!this.tabs.some((tab) => tab.id === this.tab && tab.enabled)) return;
-    if (!refresh && this.pages.has(this.tab)) return;
-    const detail = this.ctx.fn.details.find((detail) => detail.id === this.tab)!;
-    const editable = detail.filters.some(
-      (field) => !/(HIDDEN|NON_EDITABLE|NO_EDIT)/.test(field.options),
-    );
-    if (!editable || detail.attributes.InitialListing === 'T' || this.queries.has(this.tab))
-      await this.query(this.queries.get(this.tab) ?? {});
-    else this.pages.delete(this.tab);
+  private detailIndex(id: string) {
+    return this.ctx.fn.details.findIndex((detail) => detail.id === id);
+  }
+
+  /** Original read condition: enabled and (no filters, none editable, or InitialListing). */
+  private shouldList(index: number) {
+    const detail = this.ctx.fn.details[index];
+    return Boolean(detail && this.tabs[index]?.enabled && !headerDetailDeferred(detail));
+  }
+
+  /** List one tab with its stored search values, without moving the frame's active tab.
+   * Internal native flows may require this after a reread disabled the selected tab. */
+  private async listTab(id: string) {
+    const active = this.tab;
+    this.tab = id;
+    try {
+      await this.queryCurrentTab(this.queries.get(id) ?? {});
+    } finally {
+      this.tab = active;
+    }
+  }
+
+  /** Original clearTableRows: rows and checkbox marks drop; entered search values stay. */
+  private clearTab(id: string) {
+    this.pages.delete(id);
+    this.checked.delete(id);
+  }
+
+  /** Original jTabbedPane_stateChanged: only a non-first, row-less InitialListing tab lists
+   * here; tabs with rows and the first tab keep their rows and only refresh their message. */
+  private async afterTabChange() {
+    if (!this.tab) return;
+    const index = this.detailIndex(this.tab);
+    const detail = this.ctx.fn.details[index]!;
+    const page = this.pages.get(this.tab);
+    if ((page && page.records.length > 0) || index === 0) return;
+    if (!headerDetailAutoList(detail)) return;
+    await this.listTab(this.tab);
   }
 
   private setupButtons() {
@@ -1110,13 +1152,14 @@ export class HeaderInvocation {
     return Boolean(target) && target !== this.ctx.fn.id;
   }
 
-  /** Row child codes 10/20/30 re-read the header and the current tab only, unlike numbered buttons.
-   * Any non-null child RETURN_TO (including '') merges the child map before returnTo routing. */
+  /** Row child codes 10/20/30 re-read the header and re-list the current tab unconditionally,
+   * unlike numbered buttons. Any non-null child RETURN_TO (including '') merges the child map
+   * before returnTo routing. */
   async afterRowChild(result: ScriptParameters) {
     const code = String(result.RETURN_CODE ?? '00');
     if (['10', '20', '30'].includes(code)) {
       await this.read();
-      await this.loadTab(true);
+      await this.listTab(this.tab);
     }
     const returned = this.rules.returnMap();
     if (result.RETURN_TO != null) {
@@ -1134,7 +1177,7 @@ export class HeaderInvocation {
     this.validateTab(id);
     this.tab = id;
     this.setupButtons();
-    await this.loadTab();
+    await this.afterTabChange();
   }
 
   button(id: string) {
@@ -1162,7 +1205,13 @@ export class HeaderInvocation {
   }
 
   async query(query: ExecuteQuery): Promise<AppPage> {
+    // Browser/API searches remain forbidden for disabled tabs. Internal original-driver flows use
+    // listTab instead because processRow lists its selected tab without an enabled check.
     this.validateTab(this.tab);
+    return this.queryCurrentTab(query);
+  }
+
+  private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage> {
     const { document, fn, headerTable, table, detail } = this.detailCtx();
     const scoped = detailFunction(fn, detail);
     const parameters = this.rules.parameterMap();
@@ -1220,7 +1269,7 @@ export class HeaderInvocation {
 
   async afterChild(action: string, result: ScriptParameters) {
     const code = String(result.RETURN_CODE ?? '00');
-    const returned = this.rules.returnMap();
+    let returned = this.rules.returnMap();
     let close = false;
     if (action !== 'ADD' && code === '30') {
       returned.RETURN_CODE = '30';
@@ -1230,13 +1279,22 @@ export class HeaderInvocation {
       (action.startsWith('CALL(') && ['10', '20'].includes(code))
     ) {
       await this.read();
-      this.pages.clear();
-      await this.loadTab(true);
-      Object.assign(returned, this.rules.returnMap());
+      // Original HEADER-20/CALL-10/20 loop: every readable tab re-lists now; the rest are
+      // cleared (rows dropped) and wait for the search button.
+      for (const [index, tab] of this.tabs.entries()) {
+        if (this.shouldList(index)) await this.listTab(tab.id);
+        else this.clearTab(tab.id);
+      }
+      // Reads and detail rules can replace, remove from or clear the VM return map. The latest map
+      // is authoritative; merging it into the pre-read snapshot would revive deleted keys.
+      returned = this.rules.returnMap();
       returned.RETURN_CODE = code;
     } else if (action === 'ADD' && code === '10') {
+      // Original ADD-10 refreshes only the selected tab, or clears it when deferred.
+      if (this.shouldList(this.detailIndex(this.tab))) await this.listTab(this.tab);
+      else this.clearTab(this.tab);
+      returned = this.rules.returnMap();
       returned.RETURN_CODE = code;
-      await this.loadTab(true);
     }
     const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
     if (target === this.ctx.fn.id) delete returned.RETURN_TO;

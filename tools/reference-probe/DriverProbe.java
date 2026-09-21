@@ -311,6 +311,11 @@ public final class DriverProbe {
     public String getSelectSQL() { return "SELECT * FROM PROBE_ROWS WHERE ID='A'"; }
     public void runScript(String event,String phase) { }
   }
+  static HeaderProbeTable probeHeaderTable(Unsafe unsafe) throws Exception {
+    HeaderProbeTable table=(HeaderProbeTable)unsafe.allocateInstance(HeaderProbeTable.class);
+    set(table,"keyFieldIDList",new ArrayList<String>());
+    return table;
+  }
   static HeaderProbe headerProbe(Session session,Unsafe unsafe,java.util.HashMap<String,Object> parameters) throws Exception {
     HeaderProbe dialog=(HeaderProbe)unsafe.allocateInstance(HeaderProbe.class);
     java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>(parameters);returned.put("RETURN_CODE","00");
@@ -400,6 +405,220 @@ public final class DriverProbe {
     PromptDialog() { super(null,0); }
     public String getFunctionID() { return "PROBE_PARENT"; }
     public void returnTo(String id) { returnTarget=id; }
+  }
+  /** Records entry into listing/clearing calls. Their bodies are deliberately replaced, and
+   * cancellation stops at the override instead of observing the original rollback/close. */
+  static class TabProbe extends XF300 {
+    List<String> listing=new ArrayList<String>();
+    List<String> lifecycle=new ArrayList<String>();
+    TabProbe() { super(null,0); }
+    public java.awt.Dimension getPreferredSize() { return new java.awt.Dimension(1000,700); }
+    public void setCursor(java.awt.Cursor cursor) { }
+    public void setVisible(boolean visible) { }
+    void setMessagesOnPanel() { }
+    void selectDetailRecordsAndSetupTableRows(int index,boolean messages) { listing.add("select:"+index+(messages?":msg":":quiet")); }
+    void clearTableRows(int index) { listing.add("clear:"+index); }
+    public void cancelWithException(Exception error) {
+      lifecycle.add("cancelWithException:"+error.getClass().getSimpleName());
+      throw new IllegalStateException(error);
+    }
+    public void cancelWithScriptException(javax.script.ScriptException error,String name) {
+      lifecycle.add("cancelWithScriptException:"+error.getClass().getSimpleName());
+      throw new IllegalStateException(error);
+    }
+  }
+  /** Tab harness with tabCount details; per-tab InitialListing, an optional visible editable filter
+   * (a bare Filter instance: the read condition only checks list size and firstEditableFilter)
+   * and preRows rows already in each table model so stateChanged sees a listed tab. */
+  static TabProbe tabProbe(Session session,Unsafe unsafe,java.util.HashMap<String,Object> parameters,
+      int tabCount,String[] initialListing,boolean[] editableFilter,boolean[] hiddenFilter,int preRows) throws Exception {
+    TabProbe dialog=(TabProbe)unsafe.allocateInstance(TabProbe.class);
+    dialog.listing=new ArrayList<String>();dialog.lifecycle=new ArrayList<String>();
+    java.util.HashMap<String,Object> returned=new java.util.HashMap<String,Object>(parameters);returned.put("RETURN_CODE","00");
+    routingFields(dialog,session,"HEADER_VIEW",returned);set(dialog,"parmMap_",parameters);
+    set(dialog,"headerTable_",probeHeaderTable(unsafe));
+    set(dialog,"headerFieldList",new ArrayList<XF300_HeaderField>());set(dialog,"headerReferTableList",new ArrayList<XF300_HeaderReferTable>());
+    set(dialog,"messageList",new ArrayList<String>());set(dialog,"disabledButtonNumberList",new ArrayList<String>());
+    set(dialog,"jPanelMain",new javax.swing.JPanel());
+    javax.swing.JTabbedPane tabs=new javax.swing.JTabbedPane();
+    XF300_DetailTable[] tables=new XF300_DetailTable[tabCount];
+    SortableDomElementListModel sorted=new SortableDomElementListModel("Order");
+    javax.swing.JPopupMenu[] popup=new javax.swing.JPopupMenu[tabCount];javax.swing.JMenuItem[] add=new javax.swing.JMenuItem[tabCount],output=new javax.swing.JMenuItem[tabCount];
+    String[] functions=new String[tabCount];String[] initialMessages=new String[tabCount];
+    XF300_Filter[] firstEditable=new XF300_Filter[tabCount];
+    TableModelReadOnly[] models=new TableModelReadOnly[tabCount];javax.swing.JTable[] grid=new javax.swing.JTable[tabCount];
+    javax.swing.JScrollPane[] filters=new javax.swing.JScrollPane[20];
+    dialog.filterListArray=new ArrayList[20];
+    for(int i=0;i<tabCount;i++) {
+      org.w3c.dom.Element element=DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream((
+        "<Detail Order='"+i+"'><Button Position='6' Number='10' Caption='Exit' Action='EXIT'/>"+
+        "<Button Position='4' Number='2' Caption='Header' Action='HEADER'/><Button Position='1' Number='3' Caption='Add' Action='ADD'/>"+
+        "<Button Position='3' Number='8' Caption='Other' Action='CALL(CHILD)'/></Detail>"
+      ).getBytes(StandardCharsets.UTF_8))).getDocumentElement();
+      tables[i]=(XF300_DetailTable)unsafe.allocateInstance(XF300_DetailTable.class);set(tables[i],"detailTableElement_",element);
+      set(tables[i],"orderByFieldIDList",new ArrayList<String>());set(tables[i],"keyFieldIDList",new ArrayList<String>());
+      set(tables[i],"dialog_",dialog);set(tables[i],"tabIndex_",Integer.valueOf(i));
+      sorted.addElement(element);tabs.addTab("Tab "+i,new javax.swing.JPanel());popup[i]=new javax.swing.JPopupMenu();add[i]=new javax.swing.JMenuItem();output[i]=new javax.swing.JMenuItem();
+      functions[i]="CHILD";initialMessages[i]="";
+      dialog.filterListArray[i]=new ArrayList<XF300_Filter>();
+      if(editableFilter[i]) { dialog.filterListArray[i].add((XF300_Filter)unsafe.allocateInstance(XF300_Filter.class));firstEditable[i]=(XF300_Filter)unsafe.allocateInstance(XF300_Filter.class); }
+      if(hiddenFilter[i]) dialog.filterListArray[i].add((XF300_Filter)unsafe.allocateInstance(XF300_Filter.class));
+      filters[i]=new javax.swing.JScrollPane();
+      models[i]=new TableModelReadOnly();models[i].addColumn("");grid[i]=new javax.swing.JTable(models[i]);
+      for(int r=0;r<preRows;r++)models[i].addRow(new Object[]{new XF300_DetailRowNumber(r+1,new java.util.HashMap<String,Object>(),new java.util.HashMap<String,Object>(),new ArrayList<TableCellReadOnly>())});
+    }
+    set(dialog,"jTabbedPane",tabs);set(dialog,"detailTabSortingList",sorted);set(dialog,"detailTableArray",tables);
+    set(dialog,"detailFunctionIDArray",functions);set(dialog,"detailInitialListingArray",initialListing);set(dialog,"initialMsgArray",initialMessages);
+    String[] listingMessages=new String[tabCount];for(int i=0;i<tabCount;i++)listingMessages[i]="";
+    set(dialog,"listingResultMsgArray",listingMessages);
+    set(dialog,"headerFunctionID","CHILD");set(dialog,"headerFunctionParm","EXTRA:header;EMPTY:;IGNORED:a:b");
+    set(dialog,"firstEditableFilter",firstEditable);set(dialog,"jScrollPaneFilters",filters);
+    set(dialog,"tableModelMainArray",models);set(dialog,"jTableMainArray",grid);set(dialog,"tablesReadyToUse",Boolean.TRUE);
+    // stateChanged touches the real layout fields; allocation bypasses their initializers.
+    set(dialog,"jPanelCenter",new javax.swing.JPanel());set(dialog,"jPanelTop",new javax.swing.JPanel());
+    set(dialog,"jSplitPaneTop",new javax.swing.JSplitPane());set(dialog,"jScrollPaneTable",new javax.swing.JScrollPane());
+    set(dialog,"jButtonList",new javax.swing.JButton());set(dialog,"rowsOfDisplayedFilters",new int[20]);
+    set(dialog,"jPopupMenu",popup);set(dialog,"jMenuItemToCallToAdd",add);set(dialog,"jMenuItemToOutput",output);
+    set(dialog,"actionToCallToAdd",new String[tabCount]);set(dialog,"buttonReturnRows",new javax.swing.JButton[tabCount]);set(dialog,"functionKeyToSelectRows",new String[tabCount]);
+    String[] parmTypes=new String[tabCount];String[] additionals=new String[tabCount];for(int i=0;i<tabCount;i++){parmTypes[i]="KEYS";additionals[i]="";}
+    set(dialog,"detailParmTypeArray",parmTypes);set(dialog,"detailParmAdditionalArray",additionals);
+    javax.swing.JButton[] buttons=new javax.swing.JButton[7];ButtonAction[] actions=new ButtonAction[7];
+    for(int i=0;i<7;i++){buttons[i]=new javax.swing.JButton();actions[i]=new ButtonAction(buttons[i]);}
+    set(dialog,"jButtonArray",buttons);set(dialog,"actionButtonArray",actions);set(dialog,"actionDefinitionArray",new String[7]);
+    return dialog;
+  }
+  static boolean[] flags(int tabCount,int marked) {
+    boolean[] result=new boolean[tabCount];result[marked]=true;return result;
+  }
+  static List<Object> tabEnabled(TabProbe dialog) throws Exception {
+    javax.swing.JTabbedPane tabs=(javax.swing.JTabbedPane)get(dialog,"jTabbedPane");List<Object> enabled=new ArrayList<Object>();
+    for(int i=0;i<tabs.getTabCount();i++)enabled.add(tabs.isEnabledAt(i));
+    return enabled;
+  }
+  /** Which tabs the original re-lists or clears: child returns, tab changes, 20-tab limits and
+   * malformed disabled tokens. Listing methods are recorded, not executed: this proves CALL
+   * TIMING only, not SQL or GUI equivalence. */
+  static List<Object> headerTabReads(Session session,Connection manual,Connection auto,Unsafe unsafe) throws Exception {
+    List<Object> output=new ArrayList<Object>();
+    // Child returns on the reference 3-tab frame (tab 1 disabled, all InitialListing): the loop
+    // after fetchHeaderRecord must show every select/clear with its index and override flag.
+    for(String action:Arrays.asList("HEADER","ADD","CALL(CHILD)")) for(String code:Arrays.asList("00","10","20","30","99")) {
+      manual.rollback();try(Statement statement=auto.createStatement()){statement.execute("DELETE FROM PROBE_PENDING");}
+      try(Statement statement=manual.createStatement()){statement.execute("INSERT INTO PROBE_PENDING VALUES 7");}
+      RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE",code);child.answer.put("RETURN_MESSAGE","child result");
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");parameters.put("INSTANCE_MODE","INQ");parameters.put("DISABLED_TAB_LIST","1");parameters.put("DISABLED_BUTTON_LIST","2");
+      TabProbe dialog=tabProbe(child,unsafe,parameters,3,new String[]{"T","T","T"},new boolean[3],new boolean[3],0);
+      dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);
+      dialog.listing.clear();dialog.doButtonAction(action);
+      output.add(map("group","childReturn","action",action,"childCode",code,"listing",new ArrayList<String>(dialog.listing),
+        "tabsEnabled",tabEnabled(dialog),"parameters",new LinkedHashMap<String,Object>(dialog.getParmMap()),
+        "returned",new LinkedHashMap<String,Object>(dialog.getReturnMap()),"events",new ArrayList<String>(child.events)));
+    }
+    // Readable-tab variations: InitialListing, a visible editable filter and disabled tabs change
+    // which tabs refresh after the same child returns.
+    for(String[] config:Arrays.asList(
+        new String[]{"T;;",":"},       // InitialListing only on the first tab, nothing disabled
+        new String[]{";;",":"},        // no InitialListing anywhere
+        new String[]{"T;T;T","0:"},    // all InitialListing, visible editable filter on tab 0
+        new String[]{"T;T;","1:2"},    // tab 2 disabled, editable filter on tab 1
+        new String[]{"T;;","2:1"})) {  // tab 1 disabled, editable filter on tab 2
+      // config: per-tab InitialListing ('T' or empty, ';' separated), then editable filter index
+      // and disabled token separated by ':' (either may be empty).
+      String[] parts=config[0].split(";",-1);String[] options=config[1].split(":",-1);
+      String[] listing=new String[3];for(int i=0;i<3;i++)listing[i]=i<parts.length?parts[i]:"";
+      boolean[] editable=new boolean[3];if(!options[0].equals(""))editable[Integer.parseInt(options[0])]=true;
+      String disabled=options.length>1?options[1]:"";
+      for(String action:Arrays.asList("HEADER","ADD","CALL(CHILD)")) {
+        String code=action.equals("ADD")?"10":action.equals("HEADER")?"20":"10";
+        manual.rollback();
+        RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE",code);
+        java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");
+        if(!disabled.equals(""))parameters.put("DISABLED_TAB_LIST",disabled);
+        TabProbe dialog=tabProbe(child,unsafe,parameters,3,listing,editable,new boolean[3],0);
+        dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);
+        dialog.listing.clear();dialog.doButtonAction(action);
+        output.add(map("group","childVariation","action",action,"childCode",code,"initialListing",String.join("/",listing),
+          "editableFilter",options[0],"disabledTabs",disabled,"tabsEnabledAfterFetch",tabEnabled(dialog),
+          "listing",new ArrayList<String>(dialog.listing)));
+      }
+    }
+    // Tab changes: stateChanged lists a zero-row tab only when it is not the first tab and
+    // InitialListing is set; tabs with rows and the first tab never re-list here.
+    for(int index=0;index<3;index++) for(int rows:new int[]{0,2}) for(String listing:new String[]{"T",""}) {
+      RoutingSession child=routingSession(session,unsafe);child.answer=null;
+      TabProbe dialog=tabProbe(child,unsafe,new java.util.HashMap<String,Object>(),3,new String[]{listing,listing,listing},new boolean[3],new boolean[3],rows);
+      javax.swing.JTabbedPane tabs=(javax.swing.JTabbedPane)get(dialog,"jTabbedPane");tabs.setSelectedIndex(index);
+      dialog.listing.clear();dialog.jTabbedPane_stateChanged(null);
+      output.add(map("group","tabChange","selectedIndex",index,"preRows",rows,"initialListing",listing,
+        "listing",new ArrayList<String>(dialog.listing),"messages",new ArrayList<Object>((List<?>)get(dialog,"messageList"))));
+    }
+    RoutingSession plain=routingSession(session,unsafe);plain.answer=null;
+    TabProbe blocked=tabProbe(plain,unsafe,new java.util.HashMap<String,Object>(),3,new String[]{"T","",""},new boolean[3],flags(3,1),0);
+    ((javax.swing.JTabbedPane)get(blocked,"jTabbedPane")).setSelectedIndex(1);
+    blocked.listing.clear();blocked.jTabbedPane_stateChanged(null);
+    output.add(map("group","tabChange","selectedIndex",1,"preRows",0,"initialListing","hidden filter on tab 1",
+      "listing",new ArrayList<String>(blocked.listing),"messages",new ArrayList<Object>((List<?>)get(blocked,"messageList"))));
+    // Bounded startup-selection trace after the initial loop: execute itself is not run. The real
+    // Swing adapter invokes the original stateChanged once when selection moves off disabled tab 0;
+    // execute's explicit stateChanged call then invokes it again. The listing override leaves zero
+    // rows, matching the risk case and measuring call entry only (not SQL/GUI/listing bodies).
+    TabProbe startup=tabProbe(plain,unsafe,new java.util.HashMap<String,Object>(),3,new String[]{"","T",""},new boolean[3],new boolean[3],0);
+    javax.swing.JTabbedPane startupTabs=(javax.swing.JTabbedPane)get(startup,"jTabbedPane");
+    startupTabs.setEnabledAt(0,false);
+    startupTabs.addChangeListener(new XF300_jTabbedPane_changeAdapter(startup));
+    startup.listing.clear();
+    int selectedBefore=startupTabs.getSelectedIndex();
+    startupTabs.setSelectedIndex(1);
+    List<String> afterSwingEvent=new ArrayList<String>(startup.listing);
+    startup.jTabbedPane_stateChanged(null);
+    output.add(map("group","startupSelection","initialLoopExecuted",Boolean.FALSE,"tabZeroEnabled",Boolean.FALSE,
+      "selectedBefore",selectedBefore,"selectedAfter",startupTabs.getSelectedIndex(),"selectedInitialListing","T","preRows",0,
+      "afterSwingEvent",afterSwingEvent,"afterExplicitStateChanged",new ArrayList<String>(startup.listing)));
+    // Twenty tabs: full-size frame, valid/invalid disabled tokens, and a 21st detail failing loudly.
+    String[] twenty=new String[20];boolean[] none=new boolean[20];for(int i=0;i<20;i++)twenty[i]="T";
+    for(String token:Arrays.asList("0,5,19","19",",,19,,","20"," 19","-1","x")) {
+      RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE","20");
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");parameters.put("DISABLED_TAB_LIST",token);
+      TabProbe dialog=tabProbe(child,unsafe,parameters,20,twenty,none,none,0);
+      Map<String,Object> row=map("group","twentyTabs","disabledTabs",token);
+      try {
+        dialog.fetchHeaderRecord(false);row.put("tabsEnabled",tabEnabled(dialog));row.put("parameters",new LinkedHashMap<String,Object>(dialog.getParmMap()));
+        javax.swing.JTabbedPane tabs=(javax.swing.JTabbedPane)get(dialog,"jTabbedPane");tabs.setSelectedIndex(19);
+        dialog.listing.clear();dialog.jTabbedPane_stateChanged(null);row.put("stateChangedListing",new ArrayList<String>(dialog.listing));
+        dialog.listing.clear();dialog.doButtonAction("HEADER");row.put("childListing",new ArrayList<String>(dialog.listing));
+      } catch(IllegalStateException error) {
+        Throwable cause=error.getCause();
+        row.put("error",(cause==null?error:cause).getClass().getSimpleName());
+        row.put("probeLifecycle",new ArrayList<String>(dialog.lifecycle));
+      }
+      output.add(row);
+    }
+    RoutingSession overflow=routingSession(session,unsafe);overflow.answer=null;
+    TabProbe over=tabProbe(overflow,unsafe,new java.util.HashMap<String,Object>(),20,twenty,none,none,0);
+    SortableDomElementListModel sorted=(SortableDomElementListModel)get(over,"detailTabSortingList");
+    sorted.addElement(DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream(
+      ("<Detail Order='20'>"+"</Detail>").getBytes(StandardCharsets.UTF_8))).getDocumentElement());
+    Map<String,Object> row=map("group","twentyTabs","disabledTabs","21st detail element");
+    try { over.fetchHeaderRecord(false);row.put("tabsEnabled",tabEnabled(over)); }
+    catch(IllegalStateException error) {
+      Throwable cause=error.getCause();
+      row.put("error",(cause==null?error:cause).getClass().getSimpleName());
+      row.put("probeLifecycle",new ArrayList<String>(over.lifecycle));
+    }
+    output.add(row);
+    // Row selection: processRow re-lists only the selected tab after child codes 10/20/30.
+    for(String code:Arrays.asList("10","20","30")) {
+      manual.rollback();
+      RoutingSession child=routingSession(session,unsafe);child.answer=new java.util.HashMap<String,Object>();child.answer.put("RETURN_CODE",code);child.answer.put("RETURN_MESSAGE","row result");
+      java.util.HashMap<String,Object> parameters=new java.util.HashMap<String,Object>();parameters.put("ID","A");
+      TabProbe dialog=tabProbe(child,unsafe,parameters,3,new String[]{"T","T","T"},new boolean[3],new boolean[3],2);
+      dialog.fetchHeaderRecord(false);dialog.setupFunctionKeysAndButtonsForTabIndex(0);
+      javax.swing.JTable table=((javax.swing.JTable[])get(dialog,"jTableMainArray"))[0];table.setRowSelectionInterval(0,0);
+      dialog.listing.clear();dialog.processRow(false);
+      output.add(map("group","rowReturn","childCode",code,"listing",new ArrayList<String>(dialog.listing),
+        "returned",new LinkedHashMap<String,Object>(dialog.getReturnMap()),"events",new ArrayList<String>(child.events)));
+    }
+    return output;
   }
   static class RoutingSession extends PromptSession {
     RoutingSession() { super(); }
@@ -991,6 +1210,7 @@ public final class DriverProbe {
       output.put("xf300Controls",headerControls(session,(Unsafe)unsafeField.get(null)));
       output.put("xf300Actions",headerActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf300RowActions",headerRowActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
+      output.put("xf300TabReads",headerTabReads(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Actions",recordActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200InsertActions",insertActions(session,manual,auto,(Unsafe)unsafeField.get(null)));
       output.put("xf200Prompts",promptActions(session,(Unsafe)unsafeField.get(null)));

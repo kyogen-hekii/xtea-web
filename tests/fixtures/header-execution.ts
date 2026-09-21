@@ -37,6 +37,9 @@ export function headerExecutionFixture(prefix = 'HeaderFlow') {
     ),
   ];
   header.attributes.HeaderFunction = edit.id;
+  // The original lists a non-first tab on selection only when InitialListing is set; the notes
+  // tab opts in so existing switch-then-select scenarios keep their rows on the shared fixture.
+  header.details[1]!.attributes.InitialListing = 'T';
   for (const detail of header.details) {
     detail.attributes.DetailFunction = child.id;
     detail.buttons = [

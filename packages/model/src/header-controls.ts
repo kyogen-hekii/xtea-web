@@ -38,6 +38,21 @@ export function headerRestrictions(fn: ModelFunction, parameters: ScriptParamete
   };
 }
 
+/** Original XF300_Filter: HIDDEN and NON_EDITABLE conditions never become the editable
+ * filter that defers a tab's listing. NO_EDIT is the model spelling of NON_EDITABLE. */
+export function headerDetailDeferred(detail: ModelDetail): boolean {
+  return (
+    detail.filters.some((field) => !/(?:HIDDEN|NON_EDITABLE|NO_EDIT)/.test(field.options)) &&
+    detail.attributes.InitialListing !== 'T'
+  );
+}
+
+/** The original lists a non-first tab on entry only while it has no rows and InitialListing is
+ * set, so an InitialListing tab whose last listing found nothing lists again on every entry. */
+export function headerDetailAutoList(detail: ModelDetail): boolean {
+  return detail.attributes.InitialListing === 'T';
+}
+
 export function headerButtons(
   document: ModelDocument,
   fn: ModelFunction,
