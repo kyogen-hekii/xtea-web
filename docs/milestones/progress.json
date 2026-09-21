@@ -832,7 +832,8 @@
             "1cdfc76",
             "b17535d",
             "e93dd07",
-            "53d37be"
+            "53d37be",
+            "3152c0e"
           ],
           "notes": [
             "採番制御表の選択と項目AUTO_NUMBERの編集を保存/適用/実行まで接続。対象6型/XF290の全編集項目は未完了。",
@@ -855,7 +856,8 @@
             "docs/review/reports/E11-71a45b0.md"
           ],
           "commits": [
-            "549dade"
+            "549dade",
+            "3152c0e"
           ],
           "notes": [
             "区分制御表/必要列の不足、不正な真偽値定義、1000件を超える静的候補の診断を追加。位置付き構文検査/全属性/遷移等は未完了。",
@@ -1291,8 +1293,8 @@
     "date": "2026-09-22",
     "reviewedWorkerHead": "9f2ed89efc76ce7c99d6c21b6c418b24559300b4",
     "integrationBase": "79a414d0df456fc94d4e776da4c248f3babb58e4",
-    "integrationState": "verified-staged",
-    "integrationCommit": null,
+    "integrationState": "integrated-ff-only-not-deployed",
+    "integrationCommit": "3152c0e9c0c43b3406fe63ebcd76ec7235aef961",
     "previousVerificationId": "R18-e839366",
     "environment": "Windows / Node 24.19.0 / msedge; isolated build/data on 4318; Mac未検証",
     "scope": "E11: XF300明細の呼出/行返信/NONE・交換方法・追加引数のEditor区切り。全142項目/全36条件の完了でも配信でもない。",

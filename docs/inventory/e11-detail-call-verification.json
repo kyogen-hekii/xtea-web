@@ -4,7 +4,10 @@
   "worktree": "../xtea-web-integration-e11",
   "reviewedWorkerHead": "9f2ed89efc76ce7c99d6c21b6c418b24559300b4",
   "integrationBase": "79a414d0df456fc94d4e776da4c248f3babb58e4",
-  "integrationCommit": null,
+  "integrationCommit": "3152c0e9c0c43b3406fe63ebcd76ec7235aef961",
+  "integrationTree": "2d875d4460076e41a89276c141e20c9887f13826",
+  "mainFastForwardAt": "2026-09-22T03:01:02+09:00",
+  "deploymentChanged": false,
   "initialReviewedBlobEquivalence": {
     "reviewedHead": "145ff9352cfc922b8e166d4c1ae877c77b9302c8",
     "integrationBase": "4e14b17d976c0c7f4ce5b44917a62bfb5c2c27d7",

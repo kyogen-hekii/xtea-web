@@ -18,7 +18,8 @@
 | worker A / R17-keys | 終了・Solへ所有権移転 | 23:52:01 | `ebf8c9a` clean・終了0。原版10ケースのbinary/pinned一致、全単体262件、統括build/専用Edge3件成功。ただし数値型対応・空入力に未解決差を申告 | 旧sessionは再開しない | 未解決差は承認せず、独立レビューもまだ0回 |
 | Sol / R17-keys | 終了・共通boxingの実装前提待ち | 02:13:04 | clean `21ab4a8`、専用単体15件/型/check/probe成功。空の数値入力と証拠の観測限界を是正し、Nashorn実呼出で0=Integer・0.0=Doubleを確認 | 共有XF000/RuleExecutionの値由来保持を別前提として扱う。旧差を承認して統合しない | 到達可能な0.0の誤フローが残る実装障害。独立レビュー0回 |
 | worker B / E11-detail-call | 終了・Solへ所有権移転済み | 23:52:10 | checkpoint `1ee266e`でclean・終了0。以後の修正はSol | 旧sessionは再開しない | なし |
-| Sol / E11-detail-call | 終了・統合待ち | 01:36:14 | `145ff93`でRV-03修正、専用Edge9件成功。統合回帰で見つけた既存テストの非同期待機をTEST-ONLY `9f2ed89`で修正。全Edge42件成功、clean・終了0 | 統括が最新mainへ再squash・検証 | 初回統合の失敗ログは保持、製品未統合 |
+| Sol / E11-detail-call | 終了・main統合済み | 01:36:14 | `145ff93`でRV-03修正、専用Edge9件成功。既存試験の非同期待機をTEST-ONLY `9f2ed89`で修正。全Edge42件成功、clean・終了0 | `3152c0e`へ統合、配信せず次の独立単位へ | 初回の失敗と修正証拠を保持 |
+| 統括 / E11統合 | 完了 | 03:01:02（ff） | 最新main上へ再squash、11 reviewed blobs一致、型/check/build/統合Edge42成功。単体261は製品/単体/config同一性を証明して再利用。通常commit3152c0eへmainをff-only | E11/G04はpartial/in_progressのまま。4317は変更しない | なし |
 | reviewer / E11 第1〜4回 | 完了・対象範囲で指摘なし | 01:00:14 | 実4回。第3回でRV-01〜03解消、第4回はTEST-ONLY差分と解消判断維持を確認。各原文をsession最終応答とbyte一致確認 | 合格は配信/全体完了承認ではない | [報告](../review/reports/E11-71a45b0.md) |
 
 ## 依存と変更所有権
@@ -44,7 +45,7 @@
 
 E11 Solは`145ff93`でRV-03修正後いったん終了。統合側の全E2Eは41/42、無変更の単独確認も失敗したが、保存DOMでは非同期選択が成立していた。02:07:56に同じSol sessionを`sol-followup-1/`の依頼で再開し、TEST-ONLY `9f2ed89efc76ce7c99d6c21b6c418b24559300b4`で終了0・clean。統括は正確なHEADでbuildと全Edge42/42（1.7分）を確認した。製品コードはレビュー済み145ff93と同一。第4回の別Astraは02:19:13〜02:24:12に検証コード差分を確認し指摘なし。Sol初回修正・第3回レビュー・統合失敗・追加修正・第4回レビューの原本は各別フォルダへ保持した。
 
-初回統合worktree `../xtea-web-integration-e11`ではmain4e14b17上へ145ff93を未commitでsquashした。10変更ファイルのblob一致、型/check/単体261/build/各台帳検査は成功したが、全Edge失敗のため取り込まなかった。この**統括所有の未commit squashだけ**をpatchへ保存して撤回し、最新main79a414dへff後、最終承認9f2ed89を再squashした。原文/出典、`.scratch`の旧失敗は保持。11変更ファイルのreviewed HEAD/index blob一致、型/check/buildと再統合側の全Edge42/42（1.7分）を確認した。製品/単体/configは145ff93と同一で、初回統合の単体261件を再利用し、9f2ed89で再実行したとはしない。[検証証拠](../inventory/e11-detail-call-verification.json)。記録の最終整合後にcommit/ff-onlyする。
+初回統合worktree `../xtea-web-integration-e11`ではmain4e14b17上へ145ff93を未commitでsquashした。10変更ファイルのblob一致、型/check/単体261/build/各台帳検査は成功したが、全Edge失敗のため取り込まなかった。この**統括所有の未commit squashだけ**をpatchへ保存して撤回し、最新main79a414dへff後、最終承認9f2ed89を再squashした。原文/出典、`.scratch`の旧失敗は保持。11変更ファイルのreviewed HEAD/index blob一致、型/check/buildと再統合側の全Edge42/42（1.7分）を確認した。製品/単体/configは145ff93と同一で、初回統合の単体261件を再利用し、9f2ed89で再実行したとはしない。[検証証拠](../inventory/e11-detail-call-verification.json)。記録整合・142項目/36条件・歴史R18データのJSON完全一致を確認し、03:00:34に通常commit `3152c0e9c0c43b3406fe63ebcd76ec7235aef961`、03:01:02にmainへff-onlyで取り込んだ。旧R18の11回はhistoryから、今回E11の4回はlatestから別に検査する。検査器の誤カウント/履歴消失3負例も拒否した。配信しない。
 
 各保存先の`request.md`は受入条件/原典/変更所有権、`launch.json`はBASE・モデル・worktree・PID、`worker.jsonl`は明示セッション、`stdout.log`/`stderr.log`は受信時からの全文。`start.txt`/`end.txt`/`exit-code.txt`で時刻・実終了コードを記録する。終了コード0は実装/レビュー合格を意味しない。最初のlauncher作成はGit Bashの既定パス不在で失敗（pi呼出前）、実インストールパスを確認して起動した。Git Bashログイン初期化の既存`/etc`ファイル警告はlauncherログに保存、workerのstderrとは分離。
 
@@ -54,6 +55,6 @@ E11初回修正は`71a45b0191870ded85414654f18f670f666efff5`、00:53終了（修
 
 R17初回は`97a8af6697985fe4e140fda0f461d273347b5be9`、00:52終了（調査/実装/自己検証約60分、全単体260件）。統括buildは成功、専用Edge E2E2件は訂正/復元の操作後、複数のddに対する単一要素assertionで失敗。`.scratch/coordinator-verification/e2e.log`/`e2e-failure-1/`へ保存。workerの「JVM不在」はPATH確認に基づく誤認で、統括はXTeaLab/runtime/binのJava・javac 1.8.0_504を実行確認した。原版比較の不足をその理由で閉じず、同sessionで00:54再開（supervisor PID 6264）。依頼/起動/出力は`r17-keys/fix-1/`。既存probe/verifierの所有権はAのみ。キーnull/0/文字列0の型別の意味を実測し、推測だけの互換宣言を避ける。
 
-時間は実装と自己試験が交互のため上記では区間合計。自己試験の実コマンド時間は各workerログ、統括の検証はstart/endと試験Duration、レビューは専用start/endに分離。候補固定を待つ間は統括が監視・証拠整備・失敗triageを実施した。まだ製品コードのmain取り込みはない。
+時間は実装と自己試験が交互のため上記では区間合計。自己試験の実コマンド時間は各workerログ、統括の検証はstart/endと試験Duration、レビューは専用start/endに分離。候補固定を待つ間は統括が監視・証拠整備・失敗triageを実施した。これら初期段階では製品コードをmainへ入れず、上記の全ゲートを満たしたE11だけを3152c0eで統合した。R17は未統合。
 
 記録整合: 整理・実装約5分、整合検証1分未満、独立レビュー0分、待機0分。workerの実装/検証/レビュー/待機時間と固定HEAD・統合SHAは終了時に追記する。レビュー対象worktreeは終了まで固定し、合格後は専用統合worktreeでsquash→検証→通常コミット→mainへff-onlyする。

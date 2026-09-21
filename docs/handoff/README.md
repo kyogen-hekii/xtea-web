@@ -4,7 +4,7 @@ piで並列実装を進める場合は [Orchestrator起動プロンプト](orche
 
 別の担当へ実装・レビューを引き継ぐときは [レビュー運用と依頼文](../review/README.md) を使う。実装の自己検証と独立レビューを分け、対象SHAと指摘への対応を記録する。
 
-**2026-09-22 E11区切り:** XF300の明細呼出/行返信/NONE・交換方法・追加引数をEditorへ接続し、独立レビュー実4回を終了。`9f2ed89`を最新main79a414dへ再squashした統合側で型/check/build・全Edge42件が成功し、main取り込み待ち。単体261件は製品/単体/config同一性を確認した初回統合の結果として区別した。[証拠](../inventory/e11-detail-call-verification.json)・[レビュー](../review/reports/E11-71a45b0.md)。原本監査/旧R18の11回はM1台帳の`verificationHistory.R18-e839366`へ内容を変えずに保持。142項目/36条件の広い状態は不変、4317へ配信しない。R17は別worktreeのSol checkpointで数値型由来の未解決差を保留し、合格扱いにしない。
+**2026-09-22 E11区切り:** XF300の明細呼出/行返信/NONE・交換方法・追加引数をEditorへ接続し、独立レビュー実4回を終了。`9f2ed89`を最新main79a414dへ再squashした統合側で型/check/build・全Edge42件が成功し、`3152c0e`としてmainへff-onlyで取り込んだ。単体261件は製品/単体/config同一性を確認した初回統合の結果として区別した。[証拠](../inventory/e11-detail-call-verification.json)・[レビュー](../review/reports/E11-71a45b0.md)。原本監査/旧R18の11回はM1台帳の`verificationHistory.R18-e839366`へ内容を変えずに保持。142項目/36条件の広い状態は不変、4317へ配信しない。R17は別worktreeのSol checkpointで数値型由来の未解決差を保留し、合格扱いにしない。
 
 **2026-09-21 追記:** 実装を再開し、R18の明細行呼出・行返信・RETURN_ROWSを実装した(`e839366`、台帳更新`bf772c7`)。独立レビューは計11回(RV-01〜10解消、11回目でRV-12解消、RV-13表記訂正済み)。RV-11はユーザー承認済みの仕様差として[ADR 0006](../adr/0006-java8-floating-point-text.md)へ記録し、R18は他の残件によりpartialを維持する。単体250件/Edge 33件/原本不変、4317へ反映済み(PID 31764)。現在の範囲・残件は [共通呼出の実装記録](../header-execution-runtime.md) と [レビュー記録](../review/reports/R18-294ed76.md)、最終状態は [M1台帳](../milestones/progress.json)。以下の表・PID・テスト件数は2026-09-20停止時の履歴。今回のOrchestrator起動指示で作業を再開した。下記のpaused・サブエージェント不使用・未コミットXF300という記述は当時のものであり、今回の作業指示ではない。最新の担当・段階は[作業表](orchestration-20260921.md)を参照。
 
