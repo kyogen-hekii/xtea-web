@@ -1,0 +1,301 @@
+{
+  "format": "xtea-m08-field-order-verification",
+  "version": 1,
+  "recordedAt": "2026-09-22T06:09:55.915305+09:00",
+  "scope": "M08 field ordering/native projection/save boundary only; full M08/G05.3 and 142/36 remain incomplete",
+  "base": "01daaa82fece1803ec7e7d94d25237c9b84b4163",
+  "reviewedWorkerHead": "454b2a5eb4649b33be494aca1343a56314e4f12e",
+  "integration": {
+    "state": "gates-passed-awaiting-ledger-commit",
+    "base": "39990b4591b0a7005a915cff8ea61dce907c43d4",
+    "testedProductTree": "4b616f7bf6524e84611de1626004f8e576c25cfe",
+    "reviewedBlobEquality": {
+      "reviewedHead": "454b2a5eb4649b33be494aca1343a56314e4f12e",
+      "integrationBase": "39990b4591b0a7005a915cff8ea61dce907c43d4",
+      "indexTree": "4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "reviewedFileCount": 12,
+      "allEqual": true,
+      "files": [
+        {
+          "path": "apps/web/src/ApplicationStudio.tsx",
+          "reviewedBlob": "8b8ea1323897b8fe6e5bb4b7e0990f2b75496d6f",
+          "indexBlob": "8b8ea1323897b8fe6e5bb4b7e0990f2b75496d6f"
+        },
+        {
+          "path": "apps/web/src/Modeler.tsx",
+          "reviewedBlob": "f84414e07a3dd978c6a78623de635be0a76d99b1",
+          "indexBlob": "f84414e07a3dd978c6a78623de635be0a76d99b1"
+        },
+        {
+          "path": "apps/web/src/studio.css",
+          "reviewedBlob": "f47048b59d594a22fca0f4fbcce2e70fa10ba32b",
+          "indexBlob": "f47048b59d594a22fca0f4fbcce2e70fa10ba32b"
+        },
+        {
+          "path": "docs/inventory/modeler-field-order-reference.md",
+          "reviewedBlob": "106613edb2389da74def253755f398d9c3e7feef",
+          "indexBlob": "106613edb2389da74def253755f398d9c3e7feef"
+        },
+        {
+          "path": "docs/tasks/m08-field-order.md",
+          "reviewedBlob": "e4695ccba3d1e07413d2f5a2a01d294e6374cc7a",
+          "indexBlob": "e4695ccba3d1e07413d2f5a2a01d294e6374cc7a"
+        },
+        {
+          "path": "packages/legacy-import/src/application.ts",
+          "reviewedBlob": "90436d3abf82c80c16cc378a505b8ce82cd3199a",
+          "indexBlob": "90436d3abf82c80c16cc378a505b8ce82cd3199a"
+        },
+        {
+          "path": "packages/legacy-import/src/field-order.test.ts",
+          "reviewedBlob": "2897a02918e76aaeee562280cfec35f6d3d6bd8a",
+          "indexBlob": "2897a02918e76aaeee562280cfec35f6d3d6bd8a"
+        },
+        {
+          "path": "packages/model/src/index.ts",
+          "reviewedBlob": "47ffc47c541328e7d688d55c1aad4dfac8c43dd5",
+          "indexBlob": "47ffc47c541328e7d688d55c1aad4dfac8c43dd5"
+        },
+        {
+          "path": "packages/model/src/modeler-field-order.test.ts",
+          "reviewedBlob": "3168cfb80aaf462628d6b6540e7ce0aa92decc8b",
+          "indexBlob": "3168cfb80aaf462628d6b6540e7ce0aa92decc8b"
+        },
+        {
+          "path": "packages/model/src/modeler-field-order.ts",
+          "reviewedBlob": "76bc578f80b11dbb18e33b0d3f87c1d255c93e98",
+          "indexBlob": "76bc578f80b11dbb18e33b0d3f87c1d255c93e98"
+        },
+        {
+          "path": "packages/storage/src/application-modeler-field-order.test.ts",
+          "reviewedBlob": "9bac2b82e017da49a05fc2d33cd2f41e90754f64",
+          "indexBlob": "9bac2b82e017da49a05fc2d33cd2f41e90754f64"
+        },
+        {
+          "path": "tests/e2e/modeler-field-order.spec.ts",
+          "reviewedBlob": "330b494ba13cd4ee8103a27f79ef0ac6003b89d6",
+          "indexBlob": "330b494ba13cd4ee8103a27f79ef0ac6003b89d6"
+        }
+      ]
+    },
+    "unitTests": 282,
+    "unitFiles": 35,
+    "browserPassed": 47,
+    "browserFailed": 0,
+    "note": "Fresh whole-unit and full Edge execution in this integration worktree; not the candidate unit-reuse claim. Final bookkeeping may only change docs and coordinator checkers."
+  },
+  "candidateUnitReuse": {
+    "executedUnitHead": "b52d365700f6af88fe6362fe86defc4643a98b8c",
+    "candidate": "454b2a5eb4649b33be494aca1343a56314e4f12e",
+    "changedPaths": [
+      "docs/tasks/m08-field-order.md",
+      "tests/e2e/modeler-field-order.spec.ts"
+    ],
+    "productUnitAndConfigurationUnchanged": true,
+    "reusedUnitResult": {
+      "tests": 282,
+      "files": 35,
+      "log": ".scratch\\coordinator-verification\\unit-full-5.log",
+      "sha256": "95b5d1fbb483e783cb0a5aa6bbed79e390f8671cae172949706336321450d18b"
+    },
+    "notANewUnitExecution": true
+  },
+  "review": {
+    "calls": 2,
+    "reviewerSession": "01a0c582-b7e8-7408-9aab-d494472b57bd",
+    "implementationSession": "01a0c530-4168-73af-92b0-a966a2422a44",
+    "rounds": [
+      {
+        "round": 1,
+        "head": "776d76cdf608ab4be85fcef3d7b70b7e599ff1a9",
+        "start": "2026-09-22T04:47:52+09:00",
+        "end": "2026-09-22T04:52:46+09:00",
+        "verdict": "needs-fixes",
+        "sourceSessionSha256": "5f713d464fb7ebfc3c3ba37e6f0a3fcb96b243328838be06511871a5454c4e1f",
+        "rawReport": "docs/review/reports/M08-776d76c-report-1.md",
+        "stdoutSha256": "9767b670d290dd32eff8fbb03f51db54b602a4d097763412c7bc90b8c885f9c6"
+      },
+      {
+        "round": 2,
+        "head": "454b2a5eb4649b33be494aca1343a56314e4f12e",
+        "start": "2026-09-22T05:35:31+09:00",
+        "end": "2026-09-22T05:42:46+09:00",
+        "verdict": "no-findings",
+        "sourceSessionSha256": "15a9f3e27b3be6f676e04deec461f64ab6dfcad6e4b807559e40b051ac4c3e06",
+        "rawReport": "docs/review/reports/M08-776d76c-report-2.md",
+        "stdoutSha256": "254ad920f411c7c4130b0da60eb61747c1f980d6696a41f517e1d27ee8b8968b"
+      }
+    ],
+    "resolved": [
+      "RV-01 P1",
+      "RV-02 P2"
+    ],
+    "reviewerExecutedTests": false
+  },
+  "runs": [
+    {
+      "name": "tsc",
+      "scope": "integration staged product tree 4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\tsc.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exit": 0,
+      "start": "2026-09-22T05:52:18+09:00",
+      "end": "2026-09-22T05:52:20+09:00"
+    },
+    {
+      "name": "check",
+      "scope": "integration staged product tree 4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\check.log",
+      "sha256": "d3d609dfe44ee62d55f2dae6c60adf5dfce49f36ed32f781e0a168e40bb032fd",
+      "exit": 0,
+      "start": "2026-09-22T05:52:20+09:00",
+      "end": "2026-09-22T05:52:24+09:00"
+    },
+    {
+      "name": "unit-full",
+      "scope": "integration staged product tree 4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\unit-full.log",
+      "sha256": "ea45e66c80ffb9a098f1fc562a13662c8a0b36a2e9eda557648c6252da3cd27c",
+      "exit": 0,
+      "start": "2026-09-22T05:52:25+09:00",
+      "end": "2026-09-22T05:54:16+09:00"
+    },
+    {
+      "name": "build-web",
+      "scope": "integration staged product tree 4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\build-web.log",
+      "sha256": "21e49f9d7f8afd53c212917aea0e6033907893633eac8cee6d7fd9dfd6fa34a0",
+      "exit": 0,
+      "start": "2026-09-22T05:54:17+09:00",
+      "end": "2026-09-22T05:54:19+09:00"
+    },
+    {
+      "name": "build-server",
+      "scope": "integration staged product tree 4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\build-server.log",
+      "sha256": "b475362a15c71fb4d131fd81f5cbdc7411994dc11d9ee308625af67538f377cc",
+      "exit": 0,
+      "start": "2026-09-22T05:54:19+09:00",
+      "end": "2026-09-22T05:54:20+09:00"
+    },
+    {
+      "name": "e2e-full",
+      "scope": "integration staged product tree 4b616f7bf6524e84611de1626004f8e576c25cfe",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\e2e-full.log",
+      "sha256": "6d4ae2d2256f7b50b2cc1a30a96007c913ae23cafaeb949a361a6ab6d75d1797",
+      "exit": 0,
+      "start": "2026-09-22T05:54:20+09:00",
+      "end": "2026-09-22T05:56:49+09:00"
+    },
+    {
+      "name": "unit-full-2",
+      "scope": "48a276c; historical279/35",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\unit-full-2.log",
+      "sha256": "c6f81870b4c4a82e87af80534cca0a05c98bdfe85cf95cc6aed8375b66098ad5",
+      "exit": 0,
+      "start": "2026-09-22T04:19:13+09:00",
+      "end": "2026-09-22T04:20:51+09:00"
+    },
+    {
+      "name": "e2e-full-3",
+      "scope": "57b4cfb; historical45/46 failure",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\e2e-full-3.log",
+      "sha256": "a63181ca8848879893a074fbd667763469a7be5acad4b8ecb24793d68c079c30",
+      "exit": 1,
+      "start": "2026-09-22T04:33:59+09:00",
+      "end": "2026-09-22T04:36:50+09:00"
+    },
+    {
+      "name": "e2e-full-4",
+      "scope": "776d76c; historical46/46 before review findings",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\e2e-full-4.log",
+      "sha256": "5166752112007742e7cab70c5c6f6e62f251d230bfa94f43489bedc9af10af30",
+      "exit": 0,
+      "start": "2026-09-22T04:41:53+09:00",
+      "end": "2026-09-22T04:44:13+09:00"
+    },
+    {
+      "name": "rv01-baseline",
+      "scope": "b52 tests against saved776 Web/server builds; disabled assertion fails, not measured edit erasure",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\rv01-baseline.log",
+      "sha256": "7e0b7feb6baca5700ea942cd5b69d5a008e51a6186191a394318f1281510c2e9",
+      "exit": 1,
+      "start": "2026-09-22T05:16:38+09:00",
+      "end": "2026-09-22T05:16:49+09:00"
+    },
+    {
+      "name": "unit-full-5",
+      "scope": "b52d365;282/35",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\unit-full-5.log",
+      "sha256": "95b5d1fbb483e783cb0a5aa6bbed79e390f8671cae172949706336321450d18b",
+      "exit": 0,
+      "start": "2026-09-22T05:17:27+09:00",
+      "end": "2026-09-22T05:19:09+09:00"
+    },
+    {
+      "name": "e2e-full-5",
+      "scope": "b52d365;46/47 reload fixture-name failure",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\e2e-full-5.log",
+      "sha256": "3d36a6ccefc810ce0d5c13f1c9305ac99e98731e1728fe1c8f1c164a566d81a9",
+      "exit": 1,
+      "start": "2026-09-22T05:19:11+09:00",
+      "end": "2026-09-22T05:22:10+09:00"
+    },
+    {
+      "name": "e2e-full-6",
+      "scope": "454b2a5eb4649b33be494aca1343a56314e4f12e;47/47",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-m08-field-order\\.scratch\\coordinator-verification\\e2e-full-6.log",
+      "sha256": "b413c54fe78cfde0af2883f1c3bb186d847d8565b83b5ad02e65df00175e1e66",
+      "exit": 0,
+      "start": "2026-09-22T05:30:40+09:00",
+      "end": "2026-09-22T05:33:10+09:00"
+    }
+  ],
+  "failureArtifacts": {
+    "candidate1": "../xtea-web-m08-field-order/.scratch/coordinator-verification/e2e-failure-1",
+    "candidate57": "../xtea-web-m08-field-order/.scratch/coordinator-verification/e2e-full-failure-3",
+    "oldGuard": "../xtea-web-m08-field-order/.scratch/coordinator-verification/rv01-baseline-failure",
+    "candidateB52": "../xtea-web-m08-field-order/.scratch/coordinator-verification/e2e-full-failure-5"
+  },
+  "originalEvidence": {
+    "kind": "static help/pinned Modeler and Driver source/installed Modeler javap; not measured native GUI operations",
+    "reference": "docs/inventory/modeler-field-order-reference.md",
+    "largeTablePolicy": "Uniform width max(4,digits(count*10)) preserves lexical/array coherence through2000; >999 differs from original four-digit writer bytes. Not ADR0006."
+  },
+  "limits": [
+    "No original GUI/Mac/original58-table744-row data re-audit",
+    "Duplicate-ID persistence follows static store inspection; dedicated duplicate-ID roundtrip not executed",
+    "Corrupt caller-supplied tree with fewer fields is not fully diagnosed; ordinary import derives both from same tree",
+    "Busy protection covers new movement only, not all inherited editing races",
+    "Domain/origin/fullPK/copy/delete/Undo/Redo/diagram dragging/LegacyWorkspace order remain incomplete"
+  ],
+  "deployment": {
+    "changed": false,
+    "lastRecordedCommit": "e839366",
+    "lastRecordedPid": 31764,
+    "port": 4317,
+    "newBusinessDataAudit": false
+  },
+  "inventory": {
+    "capabilities": 142,
+    "partial": 81,
+    "none": 61,
+    "m1Criteria": 36,
+    "inProgress": 16,
+    "pending": 20,
+    "statusesPromoted": false
+  },
+  "recordChecks": {
+    "records-check": {
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\records-check.log",
+      "sha256": "768a44493c056355b6af62d617b22eca8c3c19aeab2ca1454a3086e11cb8f314",
+      "exit": 0
+    },
+    "review-records-negative": {
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-m08\\.scratch\\coordinator-verification\\review-records-negative.log",
+      "sha256": "6f0711885be73bdcf2f8b6265a0b9f3a033c1a6f694b74722bc0b07c76330427",
+      "exit": 0
+    }
+  },
+  "recordChecksNote": "Inventory/handoff checks and historical11+E11four+M08two report checks passed; optional E11/M08 source bytes/identity/request/prefix checked. Six negative count/history/HEAD cases rejected. These are coordinator checks, not additional independent reviews."
+}

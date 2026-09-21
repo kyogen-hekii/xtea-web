@@ -177,14 +177,23 @@
         "modeler/help/TableField.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/Modeler.tsx",
+        "packages/model/src/modeler-field-order.ts",
+        "packages/legacy-import/src/application.ts",
+        "docs/tasks/m08-field-order.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/model/src/modeler-field-order.test.ts",
+          "packages/legacy-import/src/field-order.test.ts",
+          "packages/storage/src/application-modeler-field-order.test.ts",
+          "tests/e2e/modeler-field-order.spec.ts",
+          "docs/inventory/m08-field-order-verification.json",
+          "docs/review/reports/M08-776d76c.md"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "2026-09-22項目並替の区切り: 上下/境界/保存待機、文書kind別native順序、取込のnodeId対応、未知属性/キー構成順/参照/source保持を検証。実2レビューでRV-01/02解消、統合側全282単体/35file・Edge47件成功。全M08/G05.3の受入ではなくpartial/unverifiedを維持。原版GUI実測なし、999超の統一桁幅は旧writerとのbyte一致ではない。"
       },
       "compatibility": "unverified"
     },

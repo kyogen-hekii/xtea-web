@@ -6,6 +6,7 @@ import {
   type ScreenField,
   type XmlNode,
 } from '@xtea/model';
+import { LegacyImportError } from './xml';
 
 const child = (node: XmlNode | undefined, name: string) =>
   node?.children.filter((item) => item.name === name) ?? [];
@@ -16,6 +17,21 @@ const list = (value = '') =>
     .filter(Boolean);
 const ordered = (nodes: XmlNode[]) =>
   [...nodes].sort((a, b) => Number(a.attributes.Order ?? 0) - Number(b.attributes.Order ?? 0));
+/**
+ * 旧Modeler/Driverは項目一覧をTableField@SortKey（設計）・Field@Order（実行）の
+ * 属性文字列昇順（XeadNode.compareToと同じコード単位比較）で表示する。要素の物理順は
+ * 保存時に並び替えられないため一致するとは限らない（MfgOrder.xeadでは物理末尾の項目が
+ * SortKey=0030で3番目に表示される）。取込では原典の表示順を配列順へ投影する。欠落・同一値は
+ * 元の物理順を安定に保つ。戻り値は並び替え後の添字。
+ */
+const nativeFieldOrderIndices = (nodes: XmlNode[], attribute: string) =>
+  nodes
+    .map((node, index) => ({
+      index,
+      order: node.attributes[attribute] ?? '',
+    }))
+    .sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.index - b.index))
+    .map((entry) => entry.index);
 const number = (value: string | undefined, fallback: number) =>
   value !== undefined && Number.isFinite(Number(value)) ? Number(value) : fallback;
 function scripts(node: XmlNode | undefined): ModelScript[] {
@@ -47,6 +63,37 @@ function buttons(node: XmlNode | undefined) {
     attributes: { ...button.attributes },
   }));
 }
+/** 出自（nodeId）で元ノードを引けるようにする。業務IDは重複し得るため対応付けの鍵にしない。 */
+const indexNodes = (tree: XmlNode) => {
+  const nodes = new Map<string, XmlNode>();
+  const walk = (node: XmlNode) => {
+    nodes.set(node.id, node);
+    for (const child of node.children) walk(child);
+  };
+  walk(tree);
+  return nodes;
+};
+/**
+ * 投影対象の元ノードを出自で解決する。見つからない場合は空の投影を黙って返すのではなく、
+ * 曖昧さのない不正な入力条件として報告する（業務IDの照合だと重複IDの最初のノードへ
+ * 誤対応し、項目の脱落や属性の誤対応が起きていた）。
+ */
+const sourceNode = (
+  nodes: Map<string, XmlNode>,
+  origin: { nodeId: string; path: string },
+  kind: string,
+): XmlNode => {
+  const node = nodes.get(origin.nodeId);
+  if (!node)
+    throw new LegacyImportError(
+      '取り込んだ元定義との対応が壊れています（' +
+        kind +
+        ' ' +
+        origin.path +
+        '）。元ファイルを含めて再度取り込んでください。',
+    );
+  return node;
+};
 export function applicationFromLegacy(
   bundle: LegacyBundle,
   trees: Record<string, XmlNode>,
@@ -64,7 +111,13 @@ export function applicationFromLegacy(
       })),
     documents: bundle.documents.map((document) => {
       const tree = trees[document.id];
-      const tableNodes = child(tree, 'Table');
+      if (!tree)
+        throw new LegacyImportError(
+          '取り込んだ定義（' +
+            document.id +
+            '）の元ツリーがありません。元ファイルを含めて再度取り込んでください。',
+        );
+      const nodeById = indexNodes(tree);
       return {
         id: document.id,
         kind: document.kind,
@@ -105,29 +158,48 @@ export function applicationFromLegacy(
             : [],
         ),
         tables: document.tables.map((table, index) => {
-          const node = tableNodes.find((item) => item.attributes.ID === table.id);
-          const fieldNodes = child(node, document.kind === 'design' ? 'TableField' : 'Field');
+          // 業務IDは重複し得るため、出自（nodeId）で元ノードを対応付ける。ID照合だと重複時に
+          // 最初のノードへ誤対応し、項目の脱落や属性の誤対応が起きていた。
+          const node = sourceNode(nodeById, table, 'テーブル');
+          // LegacyDocumentのtable.fieldsと同名子要素の列は同じ元ノードの同じ物理順で揃う。
+          // 原典の表示順（ネイティブ順序属性）へ両方を一緒に並べ替える。
+          const rawFieldNodes = child(node, document.kind === 'design' ? 'TableField' : 'Field');
+          const fieldOrder = nativeFieldOrderIndices(
+            rawFieldNodes,
+            document.kind === 'design' ? 'SortKey' : 'Order',
+          );
           return {
             id: table.id,
             name: table.name,
             code: table.code,
             group: table.subsystemId,
             description: table.description,
-            fields: table.fields.map((field) => ({
-              id: field.id,
-              name: field.name,
-              type: field.dataType === 'DATETIME' ? 'TIMESTAMP' : field.dataType || 'VARCHAR',
-              size:
-                field.dataType === 'LONG VARCHAR' && !Number(field.length)
-                  ? 32700
-                  : number(field.length, 100),
-              scale: number(field.decimals, 0),
-              nullable: field.nullable ?? true,
-              virtual: field.virtual,
-              description: field.description,
-              attributes:
-                fieldNodes.find((item) => item.attributes.ID === field.id)?.attributes ?? {},
-            })),
+            fields: fieldOrder.flatMap((fieldIndex) => {
+              const field = table.fields[fieldIndex];
+              const fieldNode = rawFieldNodes[fieldIndex];
+              if (!field || !fieldNode)
+                throw new LegacyImportError(
+                  '取り込んだ元定義（' +
+                    table.path +
+                    '）の項目対応が壊れています。元ファイルを含めて再度取り込んでください。',
+                );
+              return [
+                {
+                  id: field.id,
+                  name: field.name,
+                  type: field.dataType === 'DATETIME' ? 'TIMESTAMP' : field.dataType || 'VARCHAR',
+                  size:
+                    field.dataType === 'LONG VARCHAR' && !Number(field.length)
+                      ? 32700
+                      : number(field.length, 100),
+                  scale: number(field.decimals, 0),
+                  nullable: field.nullable ?? true,
+                  virtual: field.virtual,
+                  description: field.description,
+                  attributes: fieldNode.attributes ?? {},
+                },
+              ];
+            }),
             keys: table.keys.map((key) => ({ type: key.type, fields: key.fields })),
             references: child(node, 'Refer').map((ref) => ({
               id: ref.id,
@@ -148,7 +220,7 @@ export function applicationFromLegacy(
           };
         }),
         functions: document.functions.map((fn) => {
-          const node = child(tree, 'Function').find((item) => item.attributes.ID === fn.id);
+          const node = sourceNode(nodeById, fn, '機能');
           return {
             id: fn.id,
             name: fn.name,

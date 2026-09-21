@@ -278,6 +278,33 @@
   color: #7a8b83;
   font-size: 10px;
 }
+/* 項目の上下移動。summaryの右端に小さな正方ボタンを並べ、無効時は境界として見分ける。 */
+.field-order {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+.field-order .order-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #dce5e1;
+  border-radius: 5px;
+  background: #fff;
+  color: #398d86;
+  cursor: pointer;
+}
+.field-order .order-button:hover:not(:disabled) {
+  background: #eef5f2;
+}
+.field-order .order-button:disabled {
+  color: #b6c4bd;
+  background: #f4f7f5;
+  cursor: default;
+}
 .field-definition-body {
   border-top: 1px solid #e9eeeb;
   padding: 10px;

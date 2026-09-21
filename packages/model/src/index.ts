@@ -3,6 +3,7 @@ export * from './legacy';
 export * from './legacy-data';
 export * from './application';
 export * from './field-options';
+export * from './modeler-field-order';
 
 export const projectIdSchema = z.uuid();
 export const projectInputSchema = z.object({

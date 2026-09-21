@@ -1,6 +1,6 @@
-"""Check historical R18 and E11 review records; not a code review.
+"""Check historical R18, E11 and M08 review records; not a code review.
 
-python tools/check-review-records.py [--session R18_JSONL] [--e11-sessions]
+python tools/check-review-records.py [--session R18_JSONL] [--e11-sessions] [--m08-sessions]
 By default validates tracked hashes/ledgers. Optional source checks validate
 original JSONL messages and identities without executing pi. New verification
 records must not overwrite historical review counts or original reports.
@@ -63,10 +63,60 @@ def check_e11(progress, source_checks):
     assert meta['head'] == verification['reviewedWorkerHead']
 
 
+def check_m08(progress, source_checks):
+    verification = verification_for(progress, 'reports', 'docs/review/reports/M08-776d76c.md')
+    review = verification['independentReview']
+    assert review['rounds'] == len(review['provenance']) == 2
+    heads, calls = set(), set()
+    previous = None
+    for number, path in enumerate(review['provenance'], 1):
+        meta = load(ROOT / path)
+        assert meta['round'] == number and meta['exitCode'] == 0
+        assert meta['model'] == 'openai-codex/gpt-6-astra' and meta['thinking'] == 'xhigh'
+        assert meta['actualModel'] == 'gpt-6-astra' and meta['actualProvider'] == 'openai-codex'
+        assert meta['tools'] == ['read', 'grep', 'find', 'ls']
+        assert meta['sessionId'] != meta['implementationSession']
+        assert meta['verdict'] == ('needs-fixes' if number == 1 else 'no-findings')
+        raw = (ROOT / meta['rawReportPath']).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == meta['stdoutSha256'], path
+        heads.add(meta['head'])
+        calls.add((meta['sourceFinalEntryId'], meta['sourceFinalTimestamp']))
+        if source_checks:
+            source_path = Path(meta['sourceSessionPath'])
+            data = source_path.read_bytes()
+            assert hashlib.sha256(data).hexdigest() == meta['sourceSessionSha256'], path
+            entries = [json.loads(line) for line in data.splitlines()]
+            assert entries[0]['id'] == meta['sessionId']
+            entry = entries[meta['sourceFinalLine'] - 1]
+            assert entry['id'] == meta['sourceFinalEntryId']
+            assert entry['timestamp'] == meta['sourceFinalTimestamp']
+            message = entry['message']
+            assert message['role'] == 'assistant'
+            assert message['model'] == meta['actualModel'] and message['provider'] == meta['actualProvider']
+            text = '\n'.join(b['text'] for b in message['content'] if b.get('type') == 'text') + '\n'
+            assert raw == text.encode('utf-8'), path
+            assert hashlib.sha256((source_path.parent / 'request.md').read_bytes()).hexdigest() == meta['requestSha256']
+            assert hashlib.sha256((source_path.parent / 'review.diff').read_bytes()).hexdigest() == meta['diffSha256']
+            for item in entries:
+                for block in item.get('message', {}).get('content', []):
+                    if isinstance(block, dict) and block.get('type') == 'toolCall':
+                        assert block['name'] in meta['tools'], path
+            if previous is not None:
+                old = Path(previous['sourceSessionPath']).read_bytes()
+                assert hashlib.sha256(old).hexdigest() == meta['previousSessionSha256']
+                assert len(old) == meta['previousSessionBytes'] and data.startswith(old)
+                assert previous['sessionId'] == meta['sessionId']
+        previous = meta
+        print(f'M08 round {number}: hash OK' + ('; source bytes/identity/request/prefix OK' if source_checks else ''))
+    assert len(heads) == len(calls) == 2
+    assert meta['head'] == verification['reviewedWorkerHead']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--session', type=Path)
     parser.add_argument('--e11-sessions', action='store_true')
+    parser.add_argument('--m08-sessions', action='store_true')
     args = parser.parse_args()
     alignment = load(ROOT / 'docs/review/reports/R18-294ed76-alignment.json')
     progress = load(ROOT / 'docs/milestones/progress.json')
@@ -98,7 +148,8 @@ def main():
             assert call['timestamp'] == r['start'] and result['timestamp'] == r['end']
         print(f"round {r['round']}: hash OK" + ('; source bytes/call/result OK' if entries else ''))
     check_e11(progress, args.e11_sessions)
-    print('OK: historical R18 11 rounds + E11 4 rounds; R18 partial, 142 capabilities, 36 M1 criteria; no review invoked.')
+    check_m08(progress, args.m08_sessions)
+    print('OK: historical R18 11 rounds + E11 4 rounds + M08 2 rounds; R18 partial, 142 capabilities, 36 M1 criteria; no review invoked.')
 
 
 if __name__ == '__main__':

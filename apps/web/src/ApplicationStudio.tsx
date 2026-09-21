@@ -315,7 +315,7 @@ export function ApplicationStudio({
           )}
           {document ? (
             mode === 'modeler' ? (
-              <Modeler key={document.id} document={document} onChange={update} />
+              <Modeler key={document.id} document={document} onChange={update} busy={busy} />
             ) : document.kind === 'runtime' ? (
               <DefinitionEditor
                 key={document.id}

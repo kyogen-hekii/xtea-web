@@ -14,6 +14,9 @@ import '@xyflow/react/dist/style.css';
 import {
   autoNumberId,
   optionTokens,
+  canMoveTableField,
+  moveTableField,
+  nativeFieldOrderAttributeFor,
   newField,
   newTable,
   primaryKey,
@@ -59,9 +62,12 @@ const nodeTypes = { table: RelationTable };
 export function Modeler({
   document,
   onChange,
+  busy = false,
 }: {
   document: ModelDocument;
   onChange: (document: ModelDocument) => void;
+  /** 保存（PUT）の応答待機中。応答がdraftを置き換えるため、待機中の新たな並替は受け付けない。 */
+  busy?: boolean;
 }) {
   const [selected, setSelected] = useState<string>();
   const [search, setSearch] = useState('');
@@ -337,6 +343,8 @@ export function Modeler({
             <TableEditor
               key={selected}
               table={document.tables.find((table) => table.id === selected)!}
+              documentKind={document.kind}
+              busy={busy}
               onChange={replace}
               onDelete={() => {
                 if (
@@ -397,10 +405,14 @@ export function Modeler({
 }
 function TableEditor({
   table,
+  documentKind,
+  busy,
   onChange,
   onDelete,
 }: {
   table: ModelTable;
+  documentKind: ModelDocument['kind'];
+  busy?: boolean;
   onChange: (table: ModelTable) => void;
   onDelete: () => void;
 }) {
@@ -448,6 +460,34 @@ function TableEditor({
             </span>
             <strong>{field.name || field.id}</strong>
             <code>{field.type}</code>
+            <span className="field-order">
+              {(['up', 'down'] as const).map((direction) => (
+                <button
+                  type="button"
+                  key={direction}
+                  className="order-button"
+                  aria-label={field.id + (direction === 'up' ? ' を上へ移動' : ' を下へ移動')}
+                  title={direction === 'up' ? '1つ上へ移動' : '1つ下へ移動'}
+                  disabled={busy || !canMoveTableField(table, field.id, direction)}
+                  onClick={(event) => {
+                    // summaryの開閉を起こさず、文書種別から決めた形式の順序属性だけを
+                    // 保ちながら、共通のonChange経由でモデル変換を適用する。
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onChange(
+                      moveTableField(
+                        table,
+                        field.id,
+                        direction,
+                        nativeFieldOrderAttributeFor(documentKind),
+                      ),
+                    );
+                  }}
+                >
+                  <Icon name={direction} size={12} />
+                </button>
+              ))}
+            </span>
           </summary>
           <div className="field-definition-body">
             <code>{field.id}</code>
