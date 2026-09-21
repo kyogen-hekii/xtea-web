@@ -269,6 +269,21 @@ public final class DriverProbe {
     for(int i=0;i<pairs.length;i+=2) map.put(String.valueOf(pairs[i]),pairs[i+1]);
     return map;
   }
+  /** Build parameters through a reachable original caller: Nashorn mutates an XF300 parmMap and
+   * the real XF300.callFunction passes that same HashMap to Session.executeFunction. */
+  static java.util.HashMap<String,Object> scriptCallerParameters(Session session,Unsafe unsafe,String script) throws Exception {
+    RoutingSession route=routingSession(session,unsafe);route.answer=new java.util.HashMap<String,Object>();route.answer.put("RETURN_CODE","00");
+    HeaderProbe caller=headerProbe(route,unsafe,new java.util.HashMap<String,Object>());
+    javax.script.ScriptEngine engine=new ScriptEngineManager().getEngineByName("js");engine.put("instance",caller);
+    engine.eval(script+";instance.callFunction('HEADER_KEYS');");
+    return new java.util.HashMap<String,Object>((Map<String,Object>)route.received.get("parameters"));
+  }
+  static Map<String,Object> parameterTypes(Map<String,Object> parameters) {
+    Map<String,Object> types=new java.util.TreeMap<String,Object>();
+    for(Map.Entry<String,Object> entry:parameters.entrySet())
+      types.put(entry.getKey(),entry.getValue()==null?"null":entry.getValue().getClass().getName());
+    return types;
+  }
   static Map<String,Object> runKeyCase(String name,Session session,Connection manual,Connection auto,Unsafe unsafe,
       java.util.HashMap<String,Object> parameters,java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>> script) throws Exception {
     manual.rollback();
@@ -279,7 +294,8 @@ public final class DriverProbe {
     KeyDialogWindow window=(KeyDialogWindow)get(dialog,"keyInputDialog");
     window.script=script;
     Map<String,Object> result=map("case",name,
-      "scope","original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; window ops, screen rectangle, script evaluation and cancel dialogs injected");
+      "scope","original fetchHeaderRecord loop, XF300_KeyInputDialog fields/handlers and Derby select; caller maps marked by parameterTypes; window ops, screen rectangle and BR evaluation injected; cancelWithException throws before its original message/rollback/99 continuation");
+    result.put("parameterTypes",parameterTypes(parameters));
     int traceStart=trace.size();
     try {
       dialog.fetchHeaderRecord(false);
@@ -312,20 +328,26 @@ public final class DriverProbe {
     partialScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("TENANT","2026","CODE","A"))));
     java.util.HashMap<String,Object> partial=new java.util.HashMap<String,Object>();partial.put("TENANT",Integer.valueOf(2026));partial.put("EXTRA","kept");
     output.add(runKeyCase("partial-compound-keys",session,manual,auto,unsafe,partial,partialScript));
-    // Caller Integer 0 equals the Integer nullValue: the dialog opens despite CODE being present.
-    java.util.HashMap<String,Object> integerZero=new java.util.HashMap<String,Object>();integerZero.put("TENANT",Integer.valueOf(0));integerZero.put("CODE","A");
+    // Reachable caller scripts mutate an actual XF300 parmMap and call its original callFunction.
+    // Nashorn boxes integer literal 0 as Integer, so it equals the Integer nullValue and opens.
+    java.util.HashMap<String,Object> integerZero=scriptCallerParameters(session,unsafe,
+      "instance.getParmMap().put('TENANT',0);instance.getParmMap().put('CODE','A')");
     output.add(runKeyCase("caller-integer-zero",session,manual,auto,unsafe,integerZero,partialScript));
-    // Caller String "0" is a different type: no dialog, the search for 0 runs into the caller-key miss.
-    java.util.HashMap<String,Object> stringZero=new java.util.HashMap<String,Object>();stringZero.put("TENANT","0");stringZero.put("CODE","A");
+    // The string literal is java.lang.String: no dialog, then the search reaches the caller-key miss.
+    java.util.HashMap<String,Object> stringZero=scriptCallerParameters(session,unsafe,
+      "instance.getParmMap().put('TENANT','0');instance.getParmMap().put('CODE','A')");
     output.add(runKeyCase("caller-string-zero",session,manual,auto,unsafe,stringZero,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
-    // Caller Double 0.0 also differs from the Integer nullValue: no dialog either.
-    java.util.HashMap<String,Object> doubleZero=new java.util.HashMap<String,Object>();doubleZero.put("TENANT",Double.valueOf(0.0));doubleZero.put("CODE","A");
+    // A decimal literal is reachably boxed as java.lang.Double and does not equal Integer nullValue.
+    java.util.HashMap<String,Object> doubleZero=scriptCallerParameters(session,unsafe,
+      "instance.getParmMap().put('TENANT',0.0);instance.getParmMap().put('CODE','A')");
     output.add(runKeyCase("caller-double-zero",session,manual,auto,unsafe,doubleZero,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
-    // Explicit Java null: the original null check dereferences it, surfacing through cancelWithException.
-    java.util.HashMap<String,Object> explicitNull=new java.util.HashMap<String,Object>();explicitNull.put("TENANT",null);explicitNull.put("CODE","A");
+    // JavaScript null reaches HashMap as Java null; the original null check dereferences it.
+    java.util.HashMap<String,Object> explicitNull=scriptCallerParameters(session,unsafe,
+      "instance.getParmMap().put('TENANT',null);instance.getParmMap().put('CODE','A')");
     output.add(runKeyCase("caller-explicit-null",session,manual,auto,unsafe,explicitNull,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
     // Qualified name wins over the plain name and is copied onto the field id before the check.
-    java.util.HashMap<String,Object> qualified=new java.util.HashMap<String,Object>();qualified.put("PROBE_KEYS.TENANT",Integer.valueOf(0));qualified.put("TENANT",Integer.valueOf(2026));qualified.put("CODE","A");
+    java.util.HashMap<String,Object> qualified=scriptCallerParameters(session,unsafe,
+      "instance.getParmMap().put('PROBE_KEYS.TENANT',0);instance.getParmMap().put('TENANT',2026);instance.getParmMap().put('CODE','A')");
     output.add(runKeyCase("qualified-name-wins",session,manual,auto,unsafe,qualified,partialScript));
     // An empty STRING key is rejected by the original OK handler (message stays, dialog open);
     // the corrected second attempt closes the same dialog instance.
@@ -340,7 +362,8 @@ public final class DriverProbe {
     retryScript.add(new java.util.ArrayList<java.util.HashMap<String,Object>>(java.util.Arrays.asList(keys("TENANT","2026","CODE","A"))));
     output.add(runKeyCase("dialog-empty-numeric-searches-zero",session,manual,auto,unsafe,new java.util.HashMap<String,Object>(),retryScript));
     // Full caller keys with no record: no dialog, the frame runs into the caller-key miss.
-    java.util.HashMap<String,Object> nonexistent=new java.util.HashMap<String,Object>();nonexistent.put("TENANT",Integer.valueOf(2026));nonexistent.put("CODE","ZZZ");
+    java.util.HashMap<String,Object> nonexistent=scriptCallerParameters(session,unsafe,
+      "instance.getParmMap().put('TENANT',2026);instance.getParmMap().put('CODE','ZZZ')");
     output.add(runKeyCase("caller-nonexistent",session,manual,auto,unsafe,nonexistent,new java.util.ArrayList<java.util.ArrayList<java.util.HashMap<String,Object>>>()));
     return output;
   }

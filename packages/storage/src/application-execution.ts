@@ -62,6 +62,9 @@ export class ScriptExecution {
   private selectionQuery = '';
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
+  /** Validation belongs to the currently offered input. XF300's native key dialog alone maps an
+   * empty numeric edit to its internal text "0"; authored ScriptDialog numerics stay strict. */
+  private pendingInputMode: 'standard' | 'header-key' = 'standard';
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
 
@@ -334,12 +337,16 @@ export class ScriptExecution {
             invalid();
         } else if (field.type === 'NUMERIC') {
           const text = String(value);
+          const emptyHeaderKey = this.pendingInputMode === 'header-key' && text === '';
           if (
-            !/^-?\d+(\.\d+)?$/.test(text) ||
-            !Number.isFinite(Number(text)) ||
-            (text.split('.')[1]?.length ?? 0) > field.decimal ||
-            text.replace(/[-.]/g, '').length > field.size ||
-            (!field.decimal && (Number(text) < -2147483648 || Number(text) > 2147483647))
+            !emptyHeaderKey &&
+            (!/^-?\d+(\.\d+)?$/.test(text) ||
+              !Number.isFinite(Number(text)) ||
+              (text.split('.')[1]?.length ?? 0) > field.decimal ||
+              text.replace(/[-.]/g, '').length > field.size ||
+              (this.pendingInputMode === 'standard' &&
+                !field.decimal &&
+                (Number(text) < -2147483648 || Number(text) > 2147483647)))
           )
             invalid();
         } else {
@@ -359,6 +366,7 @@ export class ScriptExecution {
     }
     const waiter = this.pending;
     this.pending = undefined;
+    this.pendingInputMode = 'standard';
     this.state = { ...this.state, status: 'running', pending: undefined };
     this.next = deferred<ExecutionState>();
     const result = this.next.promise;
@@ -367,13 +375,18 @@ export class ScriptExecution {
     return result;
   }
 
-  private async dialog(dialog: ScriptDialog, preserveSelection = false) {
+  private async dialog(
+    dialog: ScriptDialog,
+    preserveSelection = false,
+    inputMode: 'standard' | 'header-key' = 'standard',
+  ) {
     if (!preserveSelection) {
       this.offered.clear();
       this.offeredOrder.clear();
       this.selectionQuery = '';
     }
     this.pending = deferred<ExecutionReply>();
+    this.pendingInputMode = inputMode;
     this.state = {
       ...this.state,
       status: 'waiting',
@@ -392,6 +405,7 @@ export class ScriptExecution {
       this.next = deferred<ExecutionState>();
       const pending = this.pending;
       this.pending = undefined;
+      this.pendingInputMode = 'standard';
       pending.reject(new Error(message));
     }
     return this.next.promise;
@@ -606,7 +620,7 @@ export class ScriptExecution {
       let dialogMessage = '';
       for (;;) {
         if (frame.keysRequired) {
-          const keyReply = await this.dialog(frame.keyDialog(dialogMessage));
+          const keyReply = await this.dialog(frame.keyDialog(dialogMessage), false, 'header-key');
           this.guard();
           if (keyReply.cancel) {
             frame.closeWithCancelCode();

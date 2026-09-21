@@ -20,6 +20,8 @@ export const NUMERIC_KEY_TYPES = [
   'NUMERIC',
   'DOUBLE',
   'FLOAT',
+  'DOUBLE PRECISION',
+  'REAL',
 ];
 
 /** Primary-key fields of the header table in the function's key order. */
@@ -33,8 +35,10 @@ export function headerKeyFields(fn: ModelFunction, table: ModelTable): ModelFiel
 }
 
 /** The original check is `parmMap value.equals(field.getNullValue())` on Java types: only the
- * integer 0 equals the numeric null value and only "" equals the text one. A JSON number is the
- * closest correspondent of the boxed Integer, so "0" (string) and 0.0 are supplied values. */
+ * boxed Integer 0 equals the numeric null value and only "" equals the text one. Web number 0 is
+ * mapped to Integer 0 because reachable Nashorn integer literals and JDBC INTEGER keys use that
+ * box; string "0" remains supplied. Decimal-literal Double provenance is a separately recorded
+ * compatibility prerequisite because JSON/ECMAScript values alone do not retain the Java box. */
 export function isNullKeyValue(field: ModelField, value: unknown): boolean {
   if (value == null) return false;
   if (typeof value === 'number') return NUMERIC_KEY_TYPES.includes(field.type) && value === 0;

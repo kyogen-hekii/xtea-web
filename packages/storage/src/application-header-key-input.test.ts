@@ -126,12 +126,30 @@ test('an explicit null key argument cancels the frame like the original NPE path
   expect(records.find((row) => row.key.CODE === 'A')?.values[f.table.id + '.TITLE']).toBe('first');
 });
 
-test('a string zero is a supplied key: no dialog, the search runs into the caller-key miss', async () => {
-  const f = setup();
-  const state = await f.start({ TENANT: '0', CODE: 'A' });
+test('a script integer literal zero requires input and a string zero is supplied', async () => {
+  const f = setup((m) => {
+    m.root.scripts[0]!.text =
+      `instance.parmMap.put('TENANT',0);instance.parmMap.put('CODE','A');` +
+      m.root.scripts[0]!.text;
+  });
+  // Nashorn boxes the reachable original `HashMap.put(..., 0)` call as Integer 0.
+  // The Web script bridge therefore maps the same integer-valued literal to required input.
+  let state = await f.start({}, f.root.id);
+  expect(keyDialog(state).message).toBe(KEY_INPUT_GUIDE);
+  await f.reply(state, { cancel: true });
+
+  state = await f.start({ TENANT: '0', CODE: 'A' });
   expect(state.status).toBe('completed');
   expect(state.result?.RETURN_CODE).toBe('01');
   expect(state.logs).toContain(KEY_RECORD_UNPROCESSABLE);
+});
+
+test('a qualified zero wins over a supplied plain key and requires input', async () => {
+  const f = setup();
+  const state = await f.start({ TENANT: 2026, [f.table.id + '.TENANT']: 0, CODE: 'A' });
+  expect(keyDialog(state).message).toBe(KEY_INPUT_GUIDE);
+  const done = await f.reply(state, { cancel: true });
+  expect(done.result?.RETURN_CODE).toBe('01');
 });
 
 test('a missing row re-opens the dialog for correction with the previous attempt kept', async () => {
@@ -148,21 +166,29 @@ test('a missing row re-opens the dialog for correction with the previous attempt
   expect(done.result?.RETURN_CODE).toBe('00');
 });
 
-test('an empty text key is rejected, an untouched numeric one searches for zero', async () => {
-  const f = setup();
+test('an empty text key is rejected while a cleared numeric key searches as string zero', async () => {
+  const f = setup((m) => {
+    m.header.scripts.push(
+      keyRule(
+        `if(instance.returnMap.get('FIRST_TENANT')==null) instance.returnMap.put('FIRST_TENANT',typeof instance.parmMap.get('TENANT')+':'+instance.parmMap.get('TENANT'));`,
+        'BR',
+      ),
+    );
+  });
   let state = await f.start();
   // The numeric field reads back "0" and passes OK; the empty text key rejects the attempt.
   state = await f.reply(state, { values: { TENANT: 0, CODE: '' } });
   expect(keyDialog(state).message).toBe(KEY_NULL_REJECTED);
   expect(keyDialog(state).fields.map((field) => field.value)).toEqual([0, '']);
-  // An untouched numeric field therefore searches for zero and comes back with the not-found text.
-  state = await f.reply(state, { values: { CODE: 'A' } });
+  // Clearing the numeric browser/API value is valid only for this native key dialog. Its internal
+  // value reaches parmMap and the read rule as the exact string "0", then the typed edit is kept.
+  state = await f.reply(state, { values: { TENANT: '', CODE: 'A' } });
   expect(keyDialog(state).message).toBe(KEY_NOT_FOUND);
-  expect(keyDialog(state).fields.map((field) => field.value)).toEqual([0, 'A']);
-  // Missing entries fall back to the offered defaults, so an empty submit stays rejected.
+  expect(keyDialog(state).fields.map((field) => field.value)).toEqual(['', 'A']);
   state = await f.reply(state, { values: { TENANT: 2026 } });
   expect(panelDialog(state).header.key).toEqual({ TENANT: '2026', CODE: 'A' });
-  await f.reply(state, { cancel: true });
+  const done = await f.reply(state, { cancel: true });
+  expect(done.result?.FIRST_TENANT).toBe('string:0');
 });
 
 test('type and digit violations reuse the input dialog reply contract', async () => {
@@ -176,6 +202,24 @@ test('type and digit violations reuse the input dialog reply contract', async ()
   );
   expect(() => f.reply(state, { values: { TENANT: 2026, CODE: '0123456789' } })).toThrow(
     'コードの値・型・桁数を確認してください。',
+  );
+  await f.reply(state, { cancel: true });
+});
+
+test('ordinary ScriptDialog numeric fields still reject empty text', async () => {
+  const f = setup((m) => {
+    m.root.scripts[0]!.text = `
+      var dialog=session.getInputDialog();
+      var field=dialog.addField('通常数値','NUMERIC');field.setSize(4);field.setDecimal(0);
+      dialog.request('通常入力');
+    `;
+  });
+  const state = await f.start({}, f.root.id);
+  expect(keyDialog(state).fields.map((field) => [field.caption, field.type])).toEqual([
+    ['通常数値', 'NUMERIC'],
+  ]);
+  expect(() => f.reply(state, { values: { '0': '' } })).toThrow(
+    '通常数値の値・型・桁数を確認してください。',
   );
   await f.reply(state, { cancel: true });
 });
@@ -210,13 +254,23 @@ test('entered keys replace caller keys and flow into parmMap, returnMap and the 
   });
 });
 
-test('full caller keys with no record close the frame with code 01 and the original message', async () => {
-  const f = setup();
-  const state = await f.start({ TENANT: 2026, CODE: 'MISS' });
+test('full caller keys with no record close 01 and commit the shared transaction', async () => {
+  const f = setup((m) => {
+    m.root.scripts[0]!.text =
+      `var op=instance.createTableOperator('UPDATE','${m.table.id}');` +
+      `op.addValue('TITLE','full miss committed');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.execute();` +
+      `instance.parmMap.put('TENANT',2026);instance.parmMap.put('CODE','MISS');` +
+      m.root.scripts[0]!.text;
+  });
+  const state = await f.start({}, f.root.id);
   expect(state.status).toBe('completed');
   expect(state.result?.RETURN_CODE).toBe('01');
   expect(state.logs).toContain(KEY_RECORD_UNPROCESSABLE);
   expect(state.pending).toBeUndefined();
+  const records = f.store.applicationList(f.id, 'KeyTest_LIST', {}, 'owner').records;
+  expect(records.find((row) => row.key.CODE === 'A')?.values[f.table.id + '.TITLE']).toBe(
+    'full miss committed',
+  );
 });
 
 test('a repeated key reply resolves once and never runs the read twice', async () => {
@@ -230,11 +284,16 @@ test('a repeated key reply resolves once and never runs the read twice', async (
   const state = await f.start();
   const stepId = state.pending!.stepId;
   const values = { TENANT: 2026, CODE: 'A' };
+  expect(() =>
+    f.store.replyExecution(f.id, state.id, { stepId, cancel: false, values }, 'outsider'),
+  ).toThrow('見つかりません');
+  expect(() => f.reply(state, { stepId: randomUUID(), values })).toThrow('終了しています');
   const opened = await f.reply(state, { values });
   expect(panelDialog(opened).header.key).toEqual({ TENANT: '2026', CODE: 'A' });
   // The exact same reply is idempotent and returns the already reached state.
   const again = await f.reply(state, { stepId, cancel: false, values });
   expect(again.pending?.dialog.kind).toBe('header');
+  expect(() => f.reply(state, { stepId, cancel: true })).toThrow('異なる内容');
   const done = await f.reply(opened, { cancel: true });
   expect(done.result?.BR_RUNS).toBe(1);
 });
@@ -269,8 +328,8 @@ test('key dialog fields follow the key order and the Java equals null-value sema
     'X',
   ]);
   expect(keyDialogFields(fields).map((field) => field.value)).toEqual([0, '']);
-  // value.equals(getNullValue()): only the boxed Integer 0 equals the numeric null value;
-  // "0", 0.0 and explicit null are different Java types and reach the search as supplied.
+  // value.equals(getNullValue()): boxed Integer 0 is required, while text "0" is supplied.
+  // Java Double 0.0 differs too, but JavaScript/JSON has no distinct runtime value for it here.
   expect(isNullKeyValue(fields[0]!, 0)).toBe(true);
   expect(isNullKeyValue(fields[0]!, '0')).toBe(false);
   expect(isNullKeyValue(fields[0]!, '0.0')).toBe(false);
@@ -282,7 +341,35 @@ test('key dialog fields follow the key order and the Java equals null-value sema
   expect(isNullKeyValue(fields[0]!, null)).toBe(false);
 });
 
-test('accepted keys travel as dialog strings, including large integer keys', () => {
+test('incoming and entered BIGINT keys stay exact through the invocation', async () => {
+  const big = '9007199254740993';
+  const f = setup((m) => {
+    const tenant = m.table.fields.find((field) => field.id === 'TENANT')!;
+    tenant.type = 'BIGINT';
+    tenant.size = 18;
+    m.header.scripts.push(
+      keyRule(
+        `if(!instance.returnMap.containsKey('FIRST_BIG')) instance.returnMap.put('FIRST_BIG',instance.parmMap.get('TENANT'));`,
+        'BR',
+      ),
+    );
+  });
+  let state = await f.start();
+  state = await f.reply(state, { values: { TENANT: big, CODE: 'A' } });
+  expect(keyDialog(state).message).toBe(KEY_NOT_FOUND);
+  expect(keyDialog(state).fields.map((field) => field.value)).toEqual([big, 'A']);
+  state = await f.reply(state, { values: { TENANT: '2026' } });
+  const done = await f.reply(state, { cancel: true });
+  expect(done.result?.FIRST_BIG).toBe(big);
+
+  // Caller strings are never narrowed through Number before the full-key miss either.
+  state = await f.start({ TENANT: big, CODE: 'A' });
+  expect(state.status).toBe('completed');
+  expect(state.result?.TENANT).toBe(big);
+  expect(state.logs).toContain(KEY_RECORD_UNPROCESSABLE);
+});
+
+test('accepted key conversion preserves large integer text', () => {
   const big = {
     id: 'ID',
     name: 'ID',

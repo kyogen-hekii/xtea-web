@@ -57,7 +57,7 @@ test('missing keys wait for input, allow correcting a missing row and cancel', a
   expect(errors).toEqual([]);
 });
 
-test('null keys are rejected, invalid input stays and a reload restores the server dialog', async ({
+test('empty text keys are rejected, cleared numeric input retries, and reload restores the dialog', async ({
   page,
 }) => {
   const m = headerKeyInputFixture('KeyReload');
@@ -79,6 +79,14 @@ test('null keys are rejected, invalid input stays and a reload restores the serv
   let keyDialog = page.getByRole('dialog', { name: m.header.name, exact: true });
   await keyDialog.getByRole('button', { name: '確定', exact: true }).click();
   await expect(keyDialog.getByText(NULL_REJECTED)).toBeVisible();
+  // The native numeric key can be cleared: its exact reply is accepted as internal string "0",
+  // reaches the read, and returns to the correction dialog without the ordinary 422 validation.
+  await keyDialog.getByLabel('コード', { exact: true }).fill('A');
+  await keyDialog.getByLabel('年度', { exact: true }).fill('');
+  await keyDialog.getByRole('button', { name: '確定', exact: true }).click();
+  await expect(keyDialog.getByText(NOT_FOUND)).toBeVisible();
+  await expect(keyDialog.getByLabel('年度', { exact: true })).toHaveValue('');
+  await expect(keyDialog.getByLabel('コード', { exact: true })).toHaveValue('A');
   // A type/digit violation reuses the shared input dialog rejection and keeps the typed value.
   await keyDialog.getByLabel('年度', { exact: true }).fill('abc');
   await keyDialog.getByRole('button', { name: '確定', exact: true }).click();

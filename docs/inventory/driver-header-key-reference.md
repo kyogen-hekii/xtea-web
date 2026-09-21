@@ -7,61 +7,75 @@
 | 対象 | 版 / 固定 | 位置 |
 | --- | --- | --- |
 | `driver/help/Function300.HTML` | 配布 1.3.36 / sha256 `db88db3207faa2148066052acdd9de5f17a5e691eadc76a2db1ae33b67021a94` | 空のキー値マップでダイアログ表示の記述と「アルゴリズム・パターン」 |
-| `src/xeadDriver/XF300.java` | 固定 1.3.34 / `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` | `fetchHeaderRecord` L1250-1400、`XF300_KeyInputDialog` L8762-8900、`cancelWithException` L1200、`setErrorAndCloseFunction` L1147 |
+| `src/xeadDriver/XF300.java` | 固定 1.3.34 / `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` | `fetchHeaderRecord` L1260-1387、`closeFunction` L1169-1182、`cancelWithException` L1200-1205、`XF300_KeyInputDialog` L8762-8935 |
 | `src/xeadDriver/XFUtility.java` | 同上 | `getNullValueOfBasicType` L360、`getBasicTypeOf` L843、`XFTextField.getStringNumber` L5054、`XFTextField.getInternalValue` L5098 |
 | `src/xeadDriver/Res.java` / `Res_ja.java` | 同上 | `FunctionMessage29`、`FunctionError5`、`FunctionError23`、`FunctionError37`、`FunctionError38` |
 | 配布バイナリ | 1.3.36（`%LOCALAPPDATA%/XTeaLab/driver/xteadrv.jar`、javapで確認） | `fetchHeaderRecord` のループ構造は固定ソースと一致 |
 
-## 実比較（probe）の方法と結果
+## 実比較の方法
 
-[DriverProbe.java](../../tools/reference-probe/DriverProbe.java) に `xf300KeyInputs` 10ケースを追加し、配布1.3.36バイナリと固定1.3.34ソースの両方で実行した。隔離した一時Derby、複合主キー `(TENANT INT, CODE CHAR(8))` の fixture 表、実在の `XF300_KeyInputDialog`（unsafe構築＋`initComponentsAndVariants`、OK/Cancelは実ボタンハンドラ、拒否されたOKはダイアログが開いたままになる）を使用。`requestKeyValues` は原メソッドのまま。
+[DriverProbe.java](../../tools/reference-probe/DriverProbe.java) の `xf300KeyInputs` 10ケースを、XTeaLab同梱Temurin 1.8.0_504で配布1.3.36バイナリと固定1.3.34ソースの両方に対して実行した。隔離した一時Derby、複合主キー `(TENANT INT, CODE CHAR(8))` のfixture表、実在の `XF300_KeyInputDialog`（unsafe構築＋`initComponentsAndVariants`、OK/Cancelは実ボタンハンドラ）を使用した。
 
-結果: **`xf300KeyInputs` は binary==pinned（10ケース完全一致）**。既存の全配列（xf300Controls/xf300Actions/xf300RowActions等23配列）も前回出力から一切変わらない。`comparedBehaviorEqual: false` の4パス（fieldControls×3、checkLists）は本件以前から既知の差分であり、キー入力には無関係。
+呼出値の型を任意のJavaオブジェクトだけで決めないため、Integer/String/Double/null/修飾名/全指定の各callerケースは、**実Nashornスクリプトが実XF300の`getParmMap().put`を呼び、その実`callFunction`が`Session.executeFunction`へ渡したHashMap**から作る。JSONでは失われるクラス名を各ケースの`parameterTypes`へ記録する。これにより、`0`は`java.lang.Integer`、`0.0`は`java.lang.Double`、`"0"`は`java.lang.String`として実到達することを確認した。
+
+結果は `xf300KeyInputs` が **binary==pinned（10ケース完全一致）**。既存の他23出力キーは前回出力から不変。全体の`comparedBehaviorEqual:false`は本件以前から既知のfieldControls×3/checkLists差分だけである。
 
 - 出力: `.scratch/key-probe/driver-key-reference.json`（このworktree、Git外）
-- ログ: `.scratch/worker-logs/probe-key-verify-01/02.log`、javap出力 `.scratch/key-probe/keydialog-bytecode.txt`
+- 完全ログ: `.scratch/worker-logs/sol-probe-key-final.log`、厳密比較: `.scratch/worker-logs/sol-probe-key-compare-final.log`
 - 実行: `node --import tsx tools/verify-driver-reference.ts "%LOCALAPPDATA%/XTeaLab" <固定ソースルート> .scratch/key-probe/driver-key-reference.json`
 
-## 確定した契約（実測。以前のソースだけの記述を修正）
+## ケース別の結果と証拠の強さ
 
-| # | ケース | 観測された原版の動作（1.3.36==1.3.34） |
-| --- | --- | --- |
-| 1 | 空マップで起動 | ダイアログ表示。メッセージは `＊キー値を入力して「OK」を押してください。`。項目内部値は TENANT(整数)=`"0"`、CODE(文字)=`""`。Cancel → keyMap空 → `RETURN_CODE=01`、isClosing、`close:01`、**共有commitで外来の先行書込が確定する** |
-| 2 | 複合キーの一部のみ供給 | ダイアログ表示（項目は空。供給済み値もプレフィルしない）。OK → keyMapは**文字列**（`{"TENANT":"2026","CODE":"A"}`）でparmMapを**置換**（呼出元の他引数はparmMapから消える）、returnMapは呼出元引数のコピー＋キー文字列＋`RETURN_CODE=00`。BRは入力キーで1回実行 |
-| 3 | 呼出元が `Integer 0` | `0.equals(Integer 0)` → **required、ダイアログ表示** |
-| 4 | 呼出元が `文字列 "0"` | equals不成立 → **ダイアログ無し**、BRが `TENANT="0"` で実行され検索 → 未存在なら FunctionError38 のポイントへ（probeではヘッドレス制限でメッセージダイアログ生成時にNPE、RETURN_CODE代入前） |
-| 5 | 呼出元が `Double 0.0` | 4と同じ（`Double(0.0).equals(Integer 0)` は不成立） |
-| 6 | 呼出元が明示 `null` | nullチェックの `value.equals(...)` が **NPE**（BRもダイアログも前）→ `cancelWithException` = FunctionError5表示＋**rollback**＋`setErrorAndCloseFunction` → **RETURN_CODE=99**、commit無し |
-| 7 | 修飾名 `表.項目` と項目IDの両方 | 修飾名が優先され項目IDへコピーされる（平名2026でも修飾名0ならrequired）。returnMapには平名の値が開始コピーとして残る |
-| 8 | ダイアログで文字キーが空のままOK | `"".equals("")` → FunctionError23 `正しい値を指定してください。` を表示し**ダイアログは開いたまま**、打った値は項目に残る。訂正OKで閉じる |
-| 9 | 数値キー未入力のままOK | 内部値 `"0"` は `Integer 0` と**等しくないため受理**され、TENANT=0で検索 → 未存在 → FunctionError37 `＊指定されたキー値を持つデータが存在しません。` で**再入力**（値は保持、BRは試行ごとに再実行=2回）→ 訂正OKで読取成功 |
-| 10 | 全キー指定＋該当無し | ダイアログ無し → 4/5と同じ FunctionError38 のポイント |
+「観測」はそのケースのprobeが最後まで通した範囲。「ソース継続」は固定ソースとbytecodeで確認したが、そのケースではGUIスタブにより連続実測していない範囲である。
 
-`fetchHeaderRecord` の `keyInputRequired` はループの前で一度だけ計算され、ダイアログ応答後の未存在では FunctionError37 で再入力になる（bytecodeで確認: 299-512のループ、`iload 6`）。ダイアログOKは内部値（常に文字列）を `Integer 0` と `equals` 比較するため、**数値キーの0/空はOKを通過し検索に進む**。文字列型（CHAR/VARCHAR/DATE等、getBasicTypeOfのSTRING）のみ空文字が FunctionError23 で拒否される。
+| # | ケース | 観測した範囲 | ソース継続 / 未計測 |
+| --- | --- | --- | --- |
+| 1 | 空マップ→Cancel | 案内文、TENANT内部値`"0"`/CODE`""`、実Cancelハンドラ、keyMap空、RETURN_CODE=01、実`closeFunction`、隔離DBの先行書込commitを連続観測 | メッセージの実画面描画は未計測 |
+| 2 | 複合キーの一部のみ供給 | 全キー欄は空で開始。OK後は文字列`{"TENANT":"2026","CODE":"A"}`でparmMapを置換、returnMapは開始コピー＋キー＋00。BR/SELECT/ARを実行 | BRの中身は呼出時点のMapを記録するスタブ |
+| 3 | script literal `0` | Nashorn→`Integer`、null値`Integer 0`とequals成立、ダイアログ表示、その後の訂正読取成功 | なし（画面描画を除く） |
+| 4 | script string `"0"` | Nashorn→`String`、ダイアログ無し、BRと未存在SELECTの後にFunctionError38表示点へ到達 | probeではヘッドレス表示が例外となり、後続のRETURN_CODE=01/close/commitは**このケースでは未観測** |
+| 5 | script decimal literal `0.0` | Nashorn→`Double`、4と同じく供給扱いでFunctionError38表示点へ到達 | 4と同じ |
+| 6 | script `null` | HashMap値はJava null。`value.equals`でNPEとなり、catchから注入した`cancelWithException`入口へ到達 | probeのoverrideはそこでthrowする。FunctionError5表示、rollback、RETURN_CODE=99、closeは**このケースでは未観測**。その順序はL1200-1205/L1147-1151からのソース導出 |
+| 7 | 修飾名と項目IDの両方 | 両方ともNashorn Integer。修飾名が優先され項目IDへコピーされ、修飾値0によりダイアログ表示。returnMapの開始コピーには平名値が残る | なし（画面描画を除く） |
+| 8 | ダイアログで文字キー空 | FunctionError23文言、ダイアログを閉じない、打鍵値保持、同じインスタンスで訂正OK | メッセージの実画面描画は未計測 |
+| 9 | ダイアログで数値キー空 | OKが内部文字列`"0"`を返し、BR/0検索、FunctionError37で同じダイアログへ戻る。値保持、訂正、2回目BR、読取成功 | メッセージの実画面描画は未計測 |
+| 10 | scriptで全キー指定＋該当無し | Nashorn Integer/Stringの型、ダイアログ無し、BRと未存在SELECT、FunctionError38表示点まで | 4と同じ |
 
-## Web実装との対応（2026-09-22 probe後に整合させた）
+`fetchHeaderRecord`の`keyInputRequired`はループ前に一度だけ計算される。ダイアログ応答後の未存在はFunctionError37で再入力となり、BRは試行ごとに再実行される。ダイアログOKの内部値は文字列なので、数値キーの空欄は`"0"`として受理される。STRING基本型の空文字だけがFunctionError23で拒否される。
+
+## 注入した範囲と実処理
+
+- **注入**: ウィンドウ操作（pack/表示/位置/タイトル）、画面矩形、利用者の打鍵、BR/ARスクリプト本体（呼出事実とその時点のparmMapだけを記録）、`cancelWithException`（throwして停止）。
+- **実処理**: Nashornによるcaller値のJava boxing、実XF300 `getParmMap`/`callFunction`、`fetchHeaderRecord`の不足判定とループ、実キー入力項目、実OK/Cancelハンドラ、keyMap→parmMap置換とreturnMapコピー、BR呼出点、Derby SELECT、FunctionError23/37/38の分岐点、CancelケースのRETURN_CODE=01・`closeFunction`・commit。
+- **別ケースで観測**: 既存`xf300Actions`は実`closeFunction`をRETURN_CODE 00/20/30/99で呼び、99だけcommitしないことを隔離DBで比較している。ただし、FunctionError38やnull例外からその処理へ進む一続きのGUIケースを測ったものではない。
+- **未計測**: モーダルメッセージの実表示、FunctionError38後の01/close/commitの連続経路、FunctionError5後のrollback/99/closeの連続経路、パネル表示・明細読取・フォント・配置。
+
+## Web実装との対応
 
 | 原版 | Web実装 |
 | --- | --- |
-| keyInputRequired（Integer 0 / ""のみ、修飾名優先） | `HeaderInvocation` constructor＋`isNullKeyValue`。JSON数値0をInteger 0対応、JSON文字列"0"は供給扱い |
-| 明示null → NPE → 99＋rollback | その場で `KEY_CANCELLED`（FunctionError5文言）＋キー名でfail → フレーム失敗＝未確定取消。probe `caller-explicit-null` と対応 |
-| ダイアログ（項目・メッセージ・OK/Cancel・保持） | 既存の入力ダイアログ契約（`kind:'input'`）。`acceptKeys` は数値0/空を受理して'0'で検索へ、文字キーの空のみFunctionError23で再提示。キーは**すべて文字列**でparmMap/returnMapへ（大きな整数も精度を損なわない） |
-| parmMap置換＋returnMapコピー | `acceptKeys` 内の `replaceParameters` / `replaceReturnMap` |
-| FunctionError37再試行・BR再実行 | `header()` のfetchループが `read()` を再実行 |
-| Cancel／全キー指定の未存在 → 01＋commit | `closeWithCancelCode()` → 既存の閉じ契約（99以外commit）。38文言は `state.logs` へ |
+| Integer 0 / 文字空 / 欠落と、修飾名優先 | `HeaderInvocation`＋`isNullKeyValue`。Web number 0は、実到達するNashorn integer literal/JDBC INTEGERに対応するInteger 0として扱う。文字列`"0"`は供給扱い |
+| 明示null例外 | `KEY_CANCELLED`でフレーム失敗とし、共有取引をrollback。原版の最終99はソース導出で、probeのnullケースでは連続未計測であることを上表に残す |
+| キーダイアログの空数値 | 共通返信検証にこの待機ステップ専用の`header-key`モードを付け、空文字を422にせず`acceptKeyValues`へ渡す。そこで正確な文字列`"0"`へ変換。通常ScriptDialogのNUMERIC空文字は従来どおり422 |
+| parmMap置換＋returnMapコピー | `acceptKeys`の`replaceParameters` / `replaceReturnMap` |
+| FunctionError37再試行・BR再実行 | `header()`のfetchループが`read()`を再実行 |
+| Cancel / 全指定未存在 | Cancelは`closeWithCancelCode()`で01＋共有commit。全指定未存在もWebは同契約だが、原版probeで38からの連続commitは未計測 |
 
-## 注入と実処理の範囲
+## Java数値boxingの残る前提条件
 
-- **注入**: ウィンドウ操作（pack/表示/位置/タイトル）、画面矩形（`getMenuRectangle`）、BR/ARスクリプトの評価（呼び出し事実とその時点のparmMapを記録、既存probeのHeaderProbeTableと同じ）、cancel系の例外表面化（HeaderProbeは `cancelWithException` をthrowに変更）、OK/Cancel前の項目値設定（利用者の打鍵相当）。
-- **実処理**: fetchHeaderRecordの不足判定と検索ループ全体、ダイアログの項目構築とOK/Cancelハンドラ、keyMap→parmMap置換とreturnMapコピー、BR呼び出し点、Derbyでの実SELECT、FunctionError37/23/38の分岐点、RETURN_CODE、closeFunctionのcommit、DISABLED_*消費。
-- **未計測**: メッセージダイアログの実際の表示（ヘッドレスのため FunctionError38/5 のポイントで例外として表面化。文言はリソースとソース位置で確認）、パネル表示ループ、明細読取、フォント・レイアウト、FunctionError5/38表示後の残り処理（ソース上は01代入・close・commitの順）。
+`Web number 0 = Java Integer 0`は任意の推測ではなく、今回の実caller probeで最も一般的な`instance.getParmMap().put('TENANT', 0)`がIntegerになることに対応する。HTTP JSONの整数`0`も同じ規則に置く。文字列`"0"`なら供給値を明示できる。
 
-## 既知差・未検証として残すもの
+ただし、原版で実到達する`put(..., 0.0)`と`put(..., Number(0))`はNashornの`java.lang.Double 0.0`となり、ダイアログを開かない。一方WebのQuickJS→JSON制御境界では`0`と`0.0`が同じJSON number 0になり、現在はInteger対応としてダイアログを開く。これは**到達可能な未解決互換差**であり、「Doubleは表現不能だから許容」とはしない。ADR0006の同一浮動小数点値のJava 8文字列表現差にも含まれない。
+
+最小前提は、サンプル別分岐ではなく、`application-script-environment.ts`を使うXF000とRuleExecutionの両方でNashorn相当のJava boxing provenance（少なくともInteger対Double/Long）を`ScriptMap.put`から`callFunction`まで保持する共有adapterである。式`0`/`0.0`/`Number(0)`/DB列値を区別するには、値比較や近似比較ではなく、スクリプト変換または明示的な型付きbridgeが必要になる。この共有boxing層は今回の割当外なので変更していない。
+
+原版のnative callerにも、結果セットのキー値（INTEGER等）と画面列内部値（Long/Double/文字列）がある。既存`xf300RowActions`はその型を記録しているが、数値0を次のXF300キーへ渡す全組合せは未比較であり、同じboxing prerequisiteへ含める。
+
+## その他の既知差・未検証
 
 | 項目 | 状態 |
 | --- | --- |
-| JSONの数値型対応 | Javaの `Integer 0`（required）と `Double 0.0`（供給）の違いはJSONでは表現できない。Webは「数値0＝required／文字列"0"＝供給」を採用。Double 0.0相当（供給扱い）を意図する呼出しはWebでは表現不可 — **名指し済みの未解決差** |
-| 再読取（子コード10/20/30後）でレコードが消えた場合 | 原版はメッセージ無しで01閉じ（`fetchHeaderRecord(true)`）。Webは既存のフレーム失敗契約を維持（変更外として残す） |
-| FunctionError38/5の表示方法 | 原版はモーダル。Webはログ記録（38）または実行失敗（5） |
-| BOOLEAN/TIME主キー、WebのDATE入力の空値 | 原版実比較なし。DATEはSTRING基本型（空はFunctionError23）として実装 |
-| 数値キー未入力時のWebクライアント | 原版は項目テキスト空でOK→内部"0"。Webの共有NUMERIC検証は空文字を422で拒むため、既定値0が送られる。実質同じ検索結果（0で検索→37）だがエラーメッセージ経路が異なる |
+| 再読取（子コード10/20/30後）でレコードが消えた場合 | 原版はメッセージ無しで01閉じ。Webは既存のフレーム失敗契約を維持（変更外） |
+| FunctionError38/5の表示方法 | 原版はモーダル。Webはログ（38）または実行失敗（5） |
+| BOOLEAN/TIME/BINARY/CLOB/BYTEA主キー | 原版実比較なし。DATEはSTRING基本型として実装 |
+| R17/R18全体 | 全20タブ、InitialReadCount、通常起動統合、全caller型等が残るためpartialのまま |
