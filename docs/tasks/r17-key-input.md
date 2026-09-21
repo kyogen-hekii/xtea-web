@@ -28,9 +28,9 @@
 
 | 試験 | 結果 |
 | --- | --- |
-| `packages/storage/src/application-header-key-input.test.ts`（新規9件） | 複合キー不足→ダイアログ（案内メッセージ・既定値0/''）、取消で01＋commit、未存在→FunctionError37＋前回値保持→訂正で復帰、null/0/空はFunctionError23で再提示、型・桁違反は既存422契約、入力キーによるparmMap置換（親引数はparmMapから消えreturnMapには残る）＋returnMapへのキー copying、全キー指定の未存在→01＋FunctionError38ログ、同じ返信の再送べき等（読取は1回）、親先行書込がキー入力取消でcommitされる |
+| `packages/storage/src/application-header-key-input.test.ts`（新規10件） | 複合キー不足→ダイアログ（案内メッセージ・既定値0/''）、取消で01＋commit、未存在→FunctionError37＋前回値保持→訂正で復帰、null/0/空はFunctionError23で再提示、型・桁違反は既存422契約、入力キーによるparmMap置換（親引数はparmMapから消えreturnMapには残る）＋returnMapへのキー copying、全キー指定の未存在→01＋FunctionError38ログ、同じ返信の再送べき等（読取は1回）、親先行書込がキー入力取消でcommitされる、2^53超の整数キーは精度維持のため文字列のまま |
 | `packages/storage/src/application-header-execution.test.ts` | 36件全パス（回帰更新はキー不足1箇所のみ） |
-| 全単体 | 259件 / 32ファイルパス（最終: `.scratch/worker-logs/unit-full-final.log`、2026-09-22 00:43。初回258件は `unit-full-01.log`） |
+| 全単体 | 260件 / 32ファイルパス（最終: `.scratch/worker-logs/unit-full-final2.log`、2026-09-22 00:49） |
 | `tsc --noEmit` / `vp check` | 通過。checkはBASE段階から存在する `apps/web/src/ScriptLauncher.tsx` の未使用import警告1件のみ（今回の変更外、触っていない） |
 | `inventory-xtea-features.py --check` / `check-handoff-issues.py` | 両方OK。handoff checkerの「Evidence changed」警告はapplication-runtime/execution等のハッシュが記録位置から動いたためで、issue側の記録欄・manifestは今回更新していない（統括の判断範囲） |
 
@@ -65,7 +65,7 @@ $env:XTEA_BROWSER_CHANNEL = 'msedge'
 | probe原版比較 | 未検証（JVM不在）。上の注入計画のみ |
 | 配布1.3.36の実GUI動作照合 | 未検証（ヘルプ記述とは一致） |
 | 再読取（子コード10/20/30後）でレコードが消えた場合 | 原版はメッセージ無しで01閉じ。Webは既存のフレーム失敗契約を維持（今回の変更外。回帰を壊さないため残す） |
-| BIGINT 2^53超・BOOLEAN・TIME/TIMESTAMP主キー | 原版実比較なし |
+| BIGINT 2^53超・BOOLEAN・TIME/TIMESTAMP主キー | 原版実比較なし。2^53超の整数キーはWeb側で精度維持のため文字列のまま受け渡す防御を実装（原版はlongのまま。実比較未実施） |
 | BIGINT数値キーの戻りMap精度 | JSON数値の限界内。検索は文字列キーで行うため検索精度は影響なし |
 | FunctionError38の表示方法 | 原版はモーダル表示後に閉じる。Webは `state.logs` に記録して閉じる（表示文言は同じ） |
 | R17の広い受入（全20タブ・InitialReadCount・通常起動統合・XF310等） | 従来残件のまま。この区切りでは扱わない |

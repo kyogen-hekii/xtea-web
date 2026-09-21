@@ -89,7 +89,21 @@ export function acceptKeyValues(
     )
       throw new Error(KEY_NULL_REJECTED);
     const text = String(value);
-    entered[field.id] = NUMERIC_KEY_TYPES.includes(field.type) ? Number(text) : text;
+    if (!NUMERIC_KEY_TYPES.includes(field.type)) {
+      entered[field.id] = text;
+      continue;
+    }
+    if (['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type)) {
+      // Beyond double precision a JSON number would no longer identify the row; keep the text.
+      if (
+        /^-?\d+$/.test(text) &&
+        (BigInt(text) > 9007199254740991n || BigInt(text) < -9007199254740991n)
+      ) {
+        entered[field.id] = text;
+        continue;
+      }
+    }
+    entered[field.id] = Number(text);
   }
   return entered;
 }

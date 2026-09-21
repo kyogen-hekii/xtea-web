@@ -8,17 +8,19 @@ import {
   type ExecutionReply,
   type ExecutionState,
   type HeaderDialog,
+  type ModelField,
   type ScriptDialogField,
 } from '@xtea/model';
 import { headerKeyInputFixture, keyRule } from '../../../tests/fixtures/header-key-input';
 import {
+  acceptKeyValues,
+  headerKeyFields,
+  isNullKeyValue,
+  keyDialogFields,
   KEY_INPUT_GUIDE,
   KEY_NOT_FOUND,
   KEY_NULL_REJECTED,
   KEY_RECORD_UNPROCESSABLE,
-  headerKeyFields,
-  isNullKeyValue,
-  keyDialogFields,
 } from './application-header-key-input';
 import { ProjectStore } from './index';
 
@@ -243,4 +245,20 @@ test('key dialog fields follow the key order and numeric null values are zero', 
   expect(isNullKeyValue(fields[1]!, null)).toBe(true);
   expect(isNullKeyValue(fields[1]!, 'A')).toBe(false);
   expect(isNullKeyValue(fields[0]!, 2026)).toBe(false);
+});
+
+test('integer keys beyond double precision keep their exact text', () => {
+  const big = {
+    id: 'ID',
+    name: 'ID',
+    type: 'BIGINT',
+    size: 18,
+    scale: 0,
+    nullable: false,
+    virtual: false,
+    description: '',
+    attributes: {},
+  } as ModelField;
+  expect(acceptKeyValues([big], { ID: '9007199254740993' })).toEqual({ ID: '9007199254740993' });
+  expect(acceptKeyValues([big], { ID: '1000' })).toEqual({ ID: 1000 });
 });
