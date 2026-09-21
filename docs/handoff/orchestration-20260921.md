@@ -15,13 +15,13 @@
 | 担当・task | 段階 | 開始 JST | 最新の進展 | 次の行動 | 障害 |
 | --- | --- | --- | --- | --- | --- |
 | 統括 / RV-11・記録整合 | 完了 | 23:43 | `494a086`。11回の原文/呼出/返信の照合、台帳142項目・36条件・97issue/3456リンク検査成功 | worker監視・検証・レビュー準備 | なし |
-| worker A / R17-keys | 実装（原典調査） | 23:52:01 | キー不足・未存在の再入力と取消の原典を調査 | 共通実行へ接続・試験・コミット | なし |
-| worker B / E11-detail-call | 実装（原典調査） | 23:52:10 | 実装済み行呼出契約とEditorを確認 | 設定UI・試験・コミット | なし |
+| worker A / R17-keys | 実装・検証 | 23:52:01 | 00:38確認: 共通入力待ち/訂正再試行/01取消、専用fixture・単体・E2Eを作成。候補worktreeの全単体258件成功 | 原版根拠・最終確認・コミット | 固定HEAD/ブラウザ検証はまだ |
+| worker B / E11-detail-call | 初回修正 | 23:52:10 | `1a156b8`で終了0・clean、全単体258件/型/check成功。統括build成功、専用Edge E2Eは3件失敗。00:38同じsessionを再開 | アクセシブルroleのlocator修正と、NONE/行返信→呼出の編集遷移を検証・回帰追加 | UI E2E未通過。独立レビュー・統合前 |
 
 ## 依存と変更所有権
 
 - R17-keys（R17/R18、G02.1/G02.2/G02.4）: `packages/storage/src/application-runtime.ts`、`application-execution.ts`、必要なら`packages/model/src/execution.ts`、`apps/web/src/ScriptLauncher.tsx`および専用入力UI。専用単体/E2E・原版比較・task文書。キー入力契約以外の既存行呼出を再実装しない。
-- E11-detail-call（E11、G04.1/G04.2）: `apps/web/src/DefinitionEditor.tsx`、専用Editorコンポーネント、モデルの編集補助と専用試験、専用E2E・task文書。既存`DetailFunction`/`ParmType`/`ParmAdditional`の契約を使い、実行基盤・共通実行型を変更しない。
+- E11-detail-call（E11、G04.1/G04.2）: `apps/web/src/DefinitionEditor.tsx`、専用Editorコンポーネント、モデルの編集補助と専用試験、専用E2E・task文書。既存`DetailFunction`/`ParmType`/`ParmAdditional`の契約を使い、実行基盤・共通実行型を変更しない。`studio.css`の専用クラス追加は担当の申告を確認し所有範囲に含めた（Aの変更と重ならない）。
 - どちらも`progress.json`、`capabilities.json`、全体引継ぎ、レビュー報告、mainへ書かない。追加ファイルの必要性で所有権が重なる場合は止めて統括へ返す。
 - 通常担当が根拠ある修正/検証を同原因で2回失敗、または原典解釈で停止したら、旧担当終了とcheckpointを確認して同じ枠をSol xhighへ移管する。
 
@@ -35,5 +35,7 @@
 | E11-detail-call | `task/e11-detail-call` / `../xtea-web-e11-detail-call` | `01a0c473-fad4-70ae-bcc2-1a83a923a6c2` | 8244 / 24248 | `e11-detail-call/` |
 
 各保存先の`request.md`は受入条件/原典/変更所有権、`launch.json`はBASE・モデル・worktree・PID、`worker.jsonl`は明示セッション、`stdout.log`/`stderr.log`は受信時からの全文。`start.txt`/`end.txt`/`exit-code.txt`で時刻・実終了コードを記録する。終了コード0は実装/レビュー合格を意味しない。最初のlauncher作成はGit Bashの既定パス不在で失敗（pi呼出前）、実インストールパスを確認して起動した。Git Bashログイン初期化の既存`/etc`ファイル警告はlauncherログに保存、workerのstderrとは分離。
+
+E11初回は00:32終了。`83df5e1`＋`1a156b837dd5d64a8d39f42a44858073610c74de`（BASE `494a086`）。実装/自己検証約40分。統括のbuild・専用E2Eは約1分、3件ともdatalist付き入力のrole不一致で失敗。原ログ/画面/traceは同worktreeの`.scratch/coordinator-verification/e2e.log`および`e2e-failure-1/`に保存。加えて一時編集中の空IDを直ちにNONE保存値へ正規化するため、NONE/行返信から呼出への遷移が戻される疑いを固定コードから特定し、実UIの回帰を依頼。合格扱いにせず、独立レビューは未呼出。初回担当の実終了を確認後、同session/同worktreeを再開（supervisor PID 26236）。続きの依頼/起動/出力は`e11-detail-call/fix-1/`、session原本は既存`worker.jsonl`への追記。根拠ある修正の第1回であり、同原因の失敗2回とはまだ数えない。
 
 記録整合: 整理・実装約5分、整合検証1分未満、独立レビュー0分、待機0分。workerの実装/検証/レビュー/待機時間と固定HEAD・統合SHAは終了時に追記する。レビュー対象worktreeは終了まで固定し、合格後は専用統合worktreeでsquash→検証→通常コミット→mainへff-onlyする。
