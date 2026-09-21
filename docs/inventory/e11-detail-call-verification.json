@@ -8,6 +8,15 @@
   "integrationTree": "2d875d4460076e41a89276c141e20c9887f13826",
   "mainFastForwardAt": "2026-09-22T03:01:02+09:00",
   "deploymentChanged": false,
+  "productionReadOnlyObservation": {
+    "at": "2026-09-22T03:31:59+09:00",
+    "port": 4317,
+    "listeningPid": 31764,
+    "historicalVerificationId": "R18-e839366",
+    "matchedAllFiveHistoricalDeployedBuildHashes": true,
+    "businessDataRetested": false,
+    "productOperationsExecuted": false
+  },
   "initialReviewedBlobEquivalence": {
     "reviewedHead": "145ff9352cfc922b8e166d4c1ae877c77b9302c8",
     "integrationBase": "4e14b17d976c0c7f4ce5b44917a62bfb5c2c27d7",

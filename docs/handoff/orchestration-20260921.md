@@ -22,6 +22,21 @@
 | 統括 / E11統合 | 完了 | 03:01:02（ff） | 最新main上へ再squash、11 reviewed blobs一致、型/check/build/統合Edge42成功。単体261は製品/単体/config同一性を証明して再利用。通常commit3152c0eへmainをff-only | E11/G04はpartial/in_progressのまま。4317は変更しない | なし |
 | reviewer / E11 第1〜4回 | 完了・対象範囲で指摘なし | 01:00:14 | 実4回。第3回でRV-01〜03解消、第4回はTEST-ONLY差分と解消判断維持を確認。各原文をsession最終応答とbyte一致確認 | 合格は配信/全体完了承認ではない | [報告](../review/reports/E11-71a45b0.md) |
 
+## 現在の追加2枠（03:17開始）
+
+E11統合後の最新main `01daaa82fece1803ec7e7d94d25237c9b84b4163`から新規branch/worktreeを作成した。通常モデルは前回と同じ **zai/glm-5.3-flash / max** を明示し、session内のmodel_change/thinking_level_changeでも一致を確認。両方の独立npm ciはexit0、Node24.19.0と`@xtea/model`の実体が各worktree自身へ解決することを確認した。
+
+| task | 段階 | branch / worktree | session | supervisor PID / ログ |
+| --- | --- | --- | --- | --- |
+| M08-field-order | 原典調査・実装、未受入 | `task/m08-field-order` / `../xtea-web-m08-field-order` | `01a0c530-4168-73af-92b0-a966a2422a44` | 1876 / `m08-field-order/` |
+| R17-tabs | 原典調査・実装、未受入 | `task/r17-tabs` / `../xtea-web-r17-tabs` | `01a0c530-514b-74da-ba73-fc45ded8a0eb` | 16520 / `r17-tabs/` |
+
+現在の実装writerはこの2名だけ。E11担当・reviewer4とR17キー入力Solの終了0/cleanを確認済み。キー入力の[U17保留](r17-key-boxing-blocker.md)は実装前提不足として残し、旧sessionを再開しない。新タブ担当はキー候補をコピーせず、InitialReadCountの明示拒否も維持する。実装/検証/レビュー時間は各taskのstart/end/exitで分離し、新タスクの試験/独立レビューはまだ未実行。
+
+- M08はModeler、専用modeler-field-order helper/単体、model/index.ts、studio.css、必要最小限のlegacy modeler Order投影とstore保存/適用・専用試験、task/reference文書を所有。キー構成順や参照ID、未知/原本情報を変えず、new/importと設計専用保存を確認する。
+- R17-tabsはHeaderInvocation/common execution、header-controlsとexecution型、必要なXF300 tab-limit検査、ExecutionHeader/ScriptLauncher・共有表示の必要最小限、専用単体/E2E、DriverProbe/verifierを所有。20タブ/非選択タブのread-once/初期/子復帰の時点を原版で確定し、既存取引/待機/再送を守る。studio.css、model/index.ts、importer/storeは変更しない。
+- 正確な許可/禁止path・受入・原典・BASEは各`request.md`、モデル/時刻/PID/hashは`launch.json`。全単体とブラウザは**統括のみが直列実行**し、workerは専用/関連単体・型/checkを行う。4317/本番data/distは触らない。以下の旧割当は履歴であり、現在の所有権はこの節を優先する。
+
 ## 依存と変更所有権
 
 - R17-keys（R17/R18、G02.1/G02.2/G02.4）: `packages/storage/src/application-runtime.ts`、`application-execution.ts`、必要なら`packages/model/src/execution.ts`、`apps/web/src/ScriptLauncher.tsx`および専用入力UI。専用単体/E2E・原版比較・task文書。キー入力契約以外の既存行呼出を再実装しない。
