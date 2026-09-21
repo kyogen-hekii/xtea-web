@@ -37,7 +37,7 @@
 | --- | --- |
 | `application-header-key-input.test.ts`（新規12件） | 複合キー不足→ダイアログ（案内文・既定値0/''）、取消01＋共有commit、明示null→99相当の失敗＋親先行書込のrollback、文字列"0"は供給扱いで01閉じ、未存在→FunctionError37＋値保持→訂正復帰、文字キーの空→FunctionError23、数値0は受理して0検索→37、型/桁422、入力キーによるparmMap置換＋returnMap、再送べき等、キーは文字列（大きな整数も精度維持）、equals対応表 |
 | `application-header-execution.test.ts` | 36件全パス（回帰更新1箇所） |
-| 全単体 | 261件 / 32ファイル パス（`.scratch/worker-logs/unit-full-final3.log`） |
+| 全単体 | 262件 / 32ファイル パス（最終: `.scratch/worker-logs/unit-full-final4.log`、format後再実行） |
 | `tsc --noEmit` / `vp check` | 通過（checkの警告1件はBASE由来のScriptLauncher未使用import、変更外） |
 | probe実比較 | `xf300KeyInputs` 10ケース binary==pinned、既存配列不変（`.scratch/key-probe/driver-key-reference.json`、`.scratch/worker-logs/probe-key-verify-02.log`） |
 
@@ -74,5 +74,5 @@ $env:XTEA_BROWSER_CHANNEL = 'msedge'
 - `30d7944` feat(runtime): XF300 key input dialog for missing header keys in the common execution
 - `166d525` style: format the new key input helper and test
 - `6490c38` docs: record the XF300 key input reference and task evidence
-- `97a8af6` fix(runtime): keep exact text for integer header keys beyond double precision（**その後のprobeで数値→Number変換自体が原版不一致と判明し、文字列受け渡しへ再修正**）
-- 以降: E2E修正、probe拡張、equals整合、文書更新を別コミットで。
+- `97a8af6` fix(runtime): keep exact text for integer header keys beyond double precision（**後のprobeで数値→Number変換自体が原版不一致と判明し、文字列受け渡しへ再修正済み**）
+- 以降: E2E修正（definition絞込み＋KeyCancel追加）、probe拡張と実比較、equals整合、文書更新を別コミットで。最終HEADは終了報告と `.scratch/worker-status.md` に併記。
