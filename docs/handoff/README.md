@@ -1,5 +1,7 @@
 # X-TEA Web 作業引継ぎ
 
+piで並列実装を進める場合は [Orchestrator起動プロンプト](orchestrator-prompt.md) を使う。統括はAstra xhigh、難航時の実装担当はSol xhigh、独立レビューは別セッションのAstra xhigh。
+
 別の担当へ実装・レビューを引き継ぐときは [レビュー運用と依頼文](../review/README.md) を使う。実装の自己検証と独立レビューを分け、対象SHAと指摘への対応を記録する。
 
 **2026-09-21 追記:** 実装を再開し、R18の明細行呼出・行返信・RETURN_ROWSを実装した(`e839366`、台帳更新`bf772c7`)。独立レビュー5回(RV-01〜10修正、RV-11=Java 8桁選択差はU16へ部分受入)。単体250件/Edge 33件/原本不変、4317へ反映済み(PID 31764)。現在の範囲・残件は [共通呼出の実装記録](../header-execution-runtime.md) と [レビュー記録](../review/reports/R18-294ed76.md)、最終状態は [M1台帳](../milestones/progress.json)。以下の表・PID・テスト件数は2026-09-20停止時の履歴。
