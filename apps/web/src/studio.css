@@ -608,6 +608,28 @@
   display: grid;
   gap: 12px;
 }
+.detail-call-editor {
+  min-width: 0;
+  margin: 4px 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: grid;
+  gap: 10px;
+}
+.detail-call-editor legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.detail-call-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.detail-call-editor p[role='note'] {
+  margin: 0;
+}
 .aggregate-fieldset {
   border: 0;
   padding: 0;

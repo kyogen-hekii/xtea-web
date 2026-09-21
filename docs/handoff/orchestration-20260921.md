@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 統括 / RV-11・記録整合 | 完了 | 23:43 | `494a086`。11回の原文/呼出/返信の照合、台帳142項目・36条件・97issue/3456リンク検査成功 | worker監視・検証・レビュー準備 | なし |
 | worker A / R17-keys | 終了・Solへ所有権移転 | 23:52:01 | `ebf8c9a` clean・終了0。原版10ケースのbinary/pinned一致、全単体262件、統括build/専用Edge3件成功。ただし数値型対応・空入力に未解決差を申告 | 旧sessionは再開しない | 未解決差は承認せず、独立レビューもまだ0回 |
-| Sol / R17-keys | 原典対応の行詰まりを引継ぎ | 02:13:04 | 同じ枠へ交代、checkpoint ebf8c9a。実際の呼出元で型対応を確認し、空の数値入力と原版証拠の観測限界を是正 | bounded fix・専用回帰・commit。全単体/ブラウザは統括が直列実行 | 実装中、main未統合 |
+| Sol / R17-keys | 終了・共通boxingの実装前提待ち | 02:13:04 | clean `21ab4a8`、専用単体15件/型/check/probe成功。空の数値入力と証拠の観測限界を是正し、Nashorn実呼出で0=Integer・0.0=Doubleを確認 | 共有XF000/RuleExecutionの値由来保持を別前提として扱う。旧差を承認して統合しない | 到達可能な0.0の誤フローが残る実装障害。独立レビュー0回 |
 | worker B / E11-detail-call | 終了・Solへ所有権移転済み | 23:52:10 | checkpoint `1ee266e`でclean・終了0。以後の修正はSol | 旧sessionは再開しない | なし |
 | Sol / E11-detail-call | 終了・統合待ち | 01:36:14 | `145ff93`でRV-03修正、専用Edge9件成功。統合回帰で見つけた既存テストの非同期待機をTEST-ONLY `9f2ed89`で修正。全Edge42件成功、clean・終了0 | 統括が最新mainへ再squash・検証 | 初回統合の失敗ログは保持、製品未統合 |
 | reviewer / E11 第1〜4回 | 完了・対象範囲で指摘なし | 01:00:14 | 実4回。第3回でRV-01〜03解消、第4回はTEST-ONLY差分と解消判断維持を確認。各原文をsession最終応答とbyte一致確認 | 合格は配信/全体完了承認ではない | [報告](../review/reports/E11-71a45b0.md) |
@@ -38,13 +38,13 @@
 | R17-keys | `task/r17-keys` / `../xtea-web-r17-keys` | `01a0c473-d804-7489-aadd-cc3cc3c17501` | 31012 / 31936 | `r17-keys/` |
 | E11-detail-call | `task/e11-detail-call` / `../xtea-web-e11-detail-call` | `01a0c473-fad4-70ae-bcc2-1a83a923a6c2` | 8244 / 24248 | `e11-detail-call/` |
 
-E11の現在の実装所有者はSol xhigh。`sol-handoff-1/`、session `01a0c4d3-486d-74d7-ba54-653d26618273`、supervisor PID 32256、01:36:14開始、checkpoint `1ee266ee0638f4aead99b02486366da9f555b279`。旧glm担当の書込みは終了済みで、以後再開しない。最大2並列はA＋Solの2枠を維持する。局所状態＋echo signature、続くexternalRevisionで置換境界の同種の不足が残ったため、3度目の局所的対応を同じ担当で繰り返さず交代した。
+01:36時点のE11実装所有者はSol xhigh。`sol-handoff-1/`、session `01a0c4d3-486d-74d7-ba54-653d26618273`、supervisor PID 32256、01:36:14開始、checkpoint `1ee266ee0638f4aead99b02486366da9f555b279`。旧glm担当の書込みは終了済みで、以後再開しない。当時の最大2並列はA＋Solの2枠を維持した。局所状態＋echo signature、続くexternalRevisionで置換境界の同種の不足が残ったため、3度目の局所的対応を同じ担当で繰り返さず交代した。
 
 02:13:04、R17も旧担当の終了0・clean `ebf8c9a70d4bbf5b478788c58c99313e39dc02e2`確認後、原典解釈/型対応の行詰まりを別Solへ移管した。session `01a0c4f5-027a-77f6-a786-e9e1d6d7eb04`、supervisor30900、`r17-keys/sol-handoff-1/`。JVM不在の誤認は解消し実probe10件を得たが、JSON数値の型対応を未解決のまま承認せず、実際のスクリプト/呼出元による対応、空の数値入力、実測とsource推論の区別を修正対象にした。旧glm sessionは再開しない。
 
 E11 Solは`145ff93`でRV-03修正後いったん終了。統合側の全E2Eは41/42、無変更の単独確認も失敗したが、保存DOMでは非同期選択が成立していた。02:07:56に同じSol sessionを`sol-followup-1/`の依頼で再開し、TEST-ONLY `9f2ed89efc76ce7c99d6c21b6c418b24559300b4`で終了0・clean。統括は正確なHEADでbuildと全Edge42/42（1.7分）を確認した。製品コードはレビュー済み145ff93と同一。第4回の別Astraは02:19:13〜02:24:12に検証コード差分を確認し指摘なし。Sol初回修正・第3回レビュー・統合失敗・追加修正・第4回レビューの原本は各別フォルダへ保持した。
 
-初回統合worktree `../xtea-web-integration-e11`にはmain4e14b17上への145ff93 squashが未commitで存在する。10変更ファイルのreviewed HEAD/index blob一致、型/check/単体261/build/各台帳検査は成功したが、全Edge失敗のため取り込まなかった。次はこの**統括所有の未commit squashだけ**を保存/撤回し、最新mainにff後、最終承認9f2ed89をsquashし直す。原文/出典、`.scratch`の旧失敗・buildを消さない。レビュー後に製品を変更していないことを再照合し、統合側の全Edgeを別に実行する。
+初回統合worktree `../xtea-web-integration-e11`ではmain4e14b17上へ145ff93を未commitでsquashした。10変更ファイルのblob一致、型/check/単体261/build/各台帳検査は成功したが、全Edge失敗のため取り込まなかった。この**統括所有の未commit squashだけ**をpatchへ保存して撤回し、最新main79a414dへff後、最終承認9f2ed89を再squashした。原文/出典、`.scratch`の旧失敗は保持。11変更ファイルのreviewed HEAD/index blob一致、型/check/buildと再統合側の全Edge42/42（1.7分）を確認した。製品/単体/configは145ff93と同一で、初回統合の単体261件を再利用し、9f2ed89で再実行したとはしない。[検証証拠](../inventory/e11-detail-call-verification.json)。記録の最終整合後にcommit/ff-onlyする。
 
 各保存先の`request.md`は受入条件/原典/変更所有権、`launch.json`はBASE・モデル・worktree・PID、`worker.jsonl`は明示セッション、`stdout.log`/`stderr.log`は受信時からの全文。`start.txt`/`end.txt`/`exit-code.txt`で時刻・実終了コードを記録する。終了コード0は実装/レビュー合格を意味しない。最初のlauncher作成はGit Bashの既定パス不在で失敗（pi呼出前）、実インストールパスを確認して起動した。Git Bashログイン初期化の既存`/etc`ファイル警告はlauncherログに保存、workerのstderrとは分離。
 

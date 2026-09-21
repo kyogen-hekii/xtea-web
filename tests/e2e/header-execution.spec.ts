@@ -214,8 +214,23 @@ test('detail rows call their function and checked rows return to the caller', as
   await expect(header.getByRole('status')).toHaveText('子画面から戻りました。');
   await header.getByRole('tab').nth(1).click();
   const boxes = header.getByRole('checkbox');
-  await boxes.nth(0).check();
-  await boxes.nth(1).check();
+  const selectRow = async (index: number) => {
+    const box = boxes.nth(index);
+    await expect(box).toBeEnabled();
+    const checkedReply = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().method() === 'POST' &&
+        response.request().postDataJSON()?.action === 'headerCheck',
+    );
+    // Selection is server-authoritative: click once, then wait for the reply-backed checked state.
+    await box.click();
+    expect((await checkedReply).ok()).toBe(true);
+    await expect(box).toBeChecked();
+    await expect(box).toBeEnabled();
+  };
+  await selectRow(0);
+  await selectRow(1);
   // Switching tabs must not drop a pending selection; the original keeps per-tab row models.
   await header.getByRole('tab').nth(0).click();
   await header.getByRole('tab').nth(1).click();

@@ -1060,7 +1060,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "各型の属性と子要素を追加編集し不正組合せを検査する",
-      "remaining": "定義の一部のみ。詳細はXML属性台帳",
+      "remaining": "XF300明細呼出/行返信/NONE・交換方法・追加引数の編集を追加済み。全型の属性/子要素・帳票句/一括固有属性等は未完了。詳細はXML属性台帳",
       "sources": [
         "driver/help/FunctionList.HTML",
         "driver/help/Function000.HTML",
@@ -1074,6 +1074,10 @@
       ],
       "implementationEvidence": [
         "apps/web/src/DefinitionEditor.tsx",
+        "apps/web/src/DetailCallEditor.tsx",
+        "apps/web/src/detail-call.ts",
+        "docs/tasks/e11-detail-call-editor.md",
+        "docs/review/reports/E11-71a45b0.md",
         "docs/button-runtime.md",
         "docs/adr/0005-deterministic-button-restrictions.md",
         "docs/inventory/driver-button-reference.json",
@@ -1087,9 +1091,12 @@
           "packages/storage/src/application.test.ts",
           "packages/storage/src/application-buttons.test.ts",
           "packages/legacy-import/src/import.test.ts",
-          "tests/e2e/buttons.spec.ts"
+          "tests/e2e/buttons.spec.ts",
+          "apps/web/src/detail-call.test.ts",
+          "tests/e2e/detail-call-editor.spec.ts",
+          "tests/e2e/header-execution.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 XF200ボタン35ケース比較。Number/Position/未知属性を取込・編集・実行へ接続し、旧版の省略メタデータを元XMLから読出。無効操作の返信を拒否。初回から適用する原版との差はADR 0005、他型/全ボタン経路は未完了。"
+        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 XF200ボタン35ケース比較。Number/Position/未知属性を取込・編集・実行へ接続し、旧版の省略メタデータを元XMLから読出。無効操作の返信を拒否。初回から適用する原版との差はADR 0005、他型/全ボタン経路は未完了。2026-09-22 E11区切り: XF300明細呼出/行返信/NONE、KEYS/COLUMNS、ParmAdditionalをUI保存/再読込/適用/実行へ接続し未知値を保持。対象置換時の一時値残留と実効ID診断を修正。独立レビュー実4回、専用Edge9/全Edge42成功。製品同一の単体261件を区別して記録。全型の編集・診断は残る。"
       },
       "compatibility": "unverified"
     },

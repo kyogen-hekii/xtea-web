@@ -1,0 +1,287 @@
+{
+  "date": "2026-09-22T02:50:31.624328+09:00",
+  "kind": "coordinator-integration-verification-not-independent-review",
+  "worktree": "../xtea-web-integration-e11",
+  "reviewedWorkerHead": "9f2ed89efc76ce7c99d6c21b6c418b24559300b4",
+  "integrationBase": "79a414d0df456fc94d4e776da4c248f3babb58e4",
+  "integrationCommit": null,
+  "initialReviewedBlobEquivalence": {
+    "reviewedHead": "145ff9352cfc922b8e166d4c1ae877c77b9302c8",
+    "integrationBase": "4e14b17d976c0c7f4ce5b44917a62bfb5c2c27d7",
+    "allWorkerChangedPathsIndexBlobsIdentical": true,
+    "paths": {
+      "apps/web/src/ApplicationStudio.tsx": "7862636ad993c16cf4226a3c59df03a9901d366b",
+      "apps/web/src/DefinitionEditor.tsx": "5623e6d79da59cf502e17b65e8bf1bffd5514b5a",
+      "apps/web/src/DetailCallEditor.tsx": "16519438297cbf5c760e993087d9ca4e7e7a26dd",
+      "apps/web/src/detail-call.test.ts": "d3138e426f3671176012bf46584d2851e9c20a61",
+      "apps/web/src/detail-call.ts": "57bc09dcddcbcfb54e4154d6dc1411d1c5884b0b",
+      "apps/web/src/studio.css": "660c61f0a6081bb9a05af0b8370fa51803255b47",
+      "docs/tasks/e11-detail-call-editor.md": "e61b561fc3dacf48c0d6e64c8468698849fd70ef",
+      "packages/model/src/application.ts": "2949e1309ae9d36203373ee457cad5fbcb7b094d",
+      "tests/e2e/detail-call-editor.spec.ts": "9a921e8d63b6a4bfefaaf387df1ebe253d27cd61",
+      "tests/fixtures/detail-call-editor.ts": "62d23193f423accd72241facd441f47ecae3298a"
+    }
+  },
+  "finalReviewedBlobEquivalence": {
+    "time": "2026-09-22T02:33:19.055809+09:00",
+    "withdrawnUncommittedSquashHead": "145ff9352cfc922b8e166d4c1ae877c77b9302c8",
+    "backupPatchSha256": "0b8f5c543a40c0638f835fc6d4b22d5972f7de1c2a82ecdb8aeed40c37238101",
+    "integrationBase": "79a414d0df456fc94d4e776da4c248f3babb58e4",
+    "reviewedWorkerHead": "9f2ed89efc76ce7c99d6c21b6c418b24559300b4",
+    "stagedTree": "e33347a121e2e30efb0eb5833572a4df23a3ef76",
+    "allReviewedPathsMatch": true,
+    "paths": [
+      {
+        "path": "apps/web/src/ApplicationStudio.tsx",
+        "reviewedBlob": "7862636ad993c16cf4226a3c59df03a9901d366b",
+        "indexBlob": "7862636ad993c16cf4226a3c59df03a9901d366b"
+      },
+      {
+        "path": "apps/web/src/DefinitionEditor.tsx",
+        "reviewedBlob": "5623e6d79da59cf502e17b65e8bf1bffd5514b5a",
+        "indexBlob": "5623e6d79da59cf502e17b65e8bf1bffd5514b5a"
+      },
+      {
+        "path": "apps/web/src/DetailCallEditor.tsx",
+        "reviewedBlob": "16519438297cbf5c760e993087d9ca4e7e7a26dd",
+        "indexBlob": "16519438297cbf5c760e993087d9ca4e7e7a26dd"
+      },
+      {
+        "path": "apps/web/src/detail-call.test.ts",
+        "reviewedBlob": "d3138e426f3671176012bf46584d2851e9c20a61",
+        "indexBlob": "d3138e426f3671176012bf46584d2851e9c20a61"
+      },
+      {
+        "path": "apps/web/src/detail-call.ts",
+        "reviewedBlob": "57bc09dcddcbcfb54e4154d6dc1411d1c5884b0b",
+        "indexBlob": "57bc09dcddcbcfb54e4154d6dc1411d1c5884b0b"
+      },
+      {
+        "path": "apps/web/src/studio.css",
+        "reviewedBlob": "660c61f0a6081bb9a05af0b8370fa51803255b47",
+        "indexBlob": "660c61f0a6081bb9a05af0b8370fa51803255b47"
+      },
+      {
+        "path": "docs/tasks/e11-detail-call-editor.md",
+        "reviewedBlob": "e61b561fc3dacf48c0d6e64c8468698849fd70ef",
+        "indexBlob": "e61b561fc3dacf48c0d6e64c8468698849fd70ef"
+      },
+      {
+        "path": "packages/model/src/application.ts",
+        "reviewedBlob": "2949e1309ae9d36203373ee457cad5fbcb7b094d",
+        "indexBlob": "2949e1309ae9d36203373ee457cad5fbcb7b094d"
+      },
+      {
+        "path": "tests/e2e/detail-call-editor.spec.ts",
+        "reviewedBlob": "9a921e8d63b6a4bfefaaf387df1ebe253d27cd61",
+        "indexBlob": "9a921e8d63b6a4bfefaaf387df1ebe253d27cd61"
+      },
+      {
+        "path": "tests/e2e/header-execution.spec.ts",
+        "reviewedBlob": "e9d116e85e4ff64be599865291538d851b3e22df",
+        "indexBlob": "e9d116e85e4ff64be599865291538d851b3e22df"
+      },
+      {
+        "path": "tests/fixtures/detail-call-editor.ts",
+        "reviewedBlob": "62d23193f423accd72241facd441f47ecae3298a",
+        "indexBlob": "62d23193f423accd72241facd441f47ecae3298a"
+      }
+    ]
+  },
+  "unitResultReuse": {
+    "passed": 261,
+    "files": 32,
+    "executedOn": "4e14b17 + reviewed145ff93 staged integration",
+    "nonDocumentationChangesSince145ff93": [
+      "tests/e2e/header-execution.spec.ts",
+      "tools/check-review-records.py"
+    ],
+    "reason": "Only E2E synchronization and administrative review-record checker changed outside docs. Product/unit-test sources and configuration remain identical. No new whole-unit execution claimed at9f2ed89."
+  },
+  "historicalVerificationPreservedExactlyAsJson": true,
+  "historicalVerificationId": "R18-e839366",
+  "commands": [
+    {
+      "label": "tsc",
+      "command": "./node_modules/.bin/tsc.cmd --noEmit",
+      "log": ".scratch/coordinator-verification/tsc.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exitCode": 0,
+      "start": "2026-09-22T01:59:02+09:00",
+      "end": "2026-09-22T01:59:04+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "check",
+      "command": "./node_modules/.bin/vp.cmd check",
+      "log": ".scratch/coordinator-verification/check.log",
+      "sha256": "ea09e3db86869dbaddf12fc409371cd9fb1cd10127f2de7008f8fa4015b6e447",
+      "exitCode": 0,
+      "start": "2026-09-22T01:59:04+09:00",
+      "end": "2026-09-22T01:59:10+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "unit-full",
+      "command": "./node_modules/.bin/vp.cmd test run --maxWorkers=1 --testTimeout=30000",
+      "log": ".scratch/coordinator-verification/unit-full.log",
+      "sha256": "676a91dcb17c95e2dedfa66322ada1f131c91df41af2408601ddfdbdaf56b24f",
+      "exitCode": 0,
+      "start": "2026-09-22T01:59:10+09:00",
+      "end": "2026-09-22T02:00:57+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "build-web",
+      "command": "./node_modules/.bin/vp.cmd build --outDir ../../.scratch/integration-build/web",
+      "log": ".scratch/coordinator-verification/build-web.log",
+      "sha256": "b213cc31b1ca69592e78dda003ecd0efabf16d5811548ac24b7c8fedadcd1cf2",
+      "exitCode": 0,
+      "start": "2026-09-22T02:00:57+09:00",
+      "end": "2026-09-22T02:01:00+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "build-server",
+      "command": "./node_modules/.bin/vp.cmd pack --out-dir .scratch/integration-build/server",
+      "log": ".scratch/coordinator-verification/build-server.log",
+      "sha256": "bcb37492aa48c25220315bd306270b2f775013230b60075b3b72cc672501053c",
+      "exitCode": 0,
+      "start": "2026-09-22T02:01:00+09:00",
+      "end": "2026-09-22T02:01:01+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "inventory",
+      "command": "python tools/inventory-xtea-features.py --check",
+      "log": ".scratch/coordinator-verification/inventory.log",
+      "sha256": "38c2219c3a021ad5614e74b5f309fd9cb798301a7521f7954327bbc21d7b7ca3",
+      "exitCode": 0,
+      "start": "2026-09-22T02:01:01+09:00",
+      "end": "2026-09-22T02:01:01+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "handoff",
+      "command": "python tools/check-handoff-issues.py",
+      "log": ".scratch/coordinator-verification/handoff.log",
+      "sha256": "0213aa2ad764f2d94a64e4e0c7baffa7eb03da5b7c9c472a409a300566b1c5a1",
+      "exitCode": 0,
+      "start": "2026-09-22T02:01:01+09:00",
+      "end": "2026-09-22T02:01:02+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "review-records",
+      "command": "python tools/check-review-records.py",
+      "log": ".scratch/coordinator-verification/review-records.log",
+      "sha256": "cd0e6f2055312d51eba7c5af01128af9031c3297bdb5d3a68156d088dabb944f",
+      "exitCode": 0,
+      "start": "2026-09-22T02:01:02+09:00",
+      "end": "2026-09-22T02:01:02+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "e2e-full",
+      "command": "XTEA_BROWSER_CHANNEL=msedge ./node_modules/.bin/playwright.cmd test --config .scratch/orchestrator-playwright.config.ts",
+      "log": ".scratch/coordinator-verification/e2e-full.log",
+      "sha256": "24c339b5c1996dda3e0ee4f94112c791b2118bdbd872380d3fe1fb07a3e0b25f",
+      "exitCode": 1,
+      "start": "2026-09-22T02:01:42+09:00",
+      "end": "2026-09-22T02:03:35+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "e2e-isolate",
+      "command": "XTEA_BROWSER_CHANNEL=msedge ./node_modules/.bin/playwright.cmd test --config .scratch/orchestrator-playwright.config.ts tests/e2e/header-execution.spec.ts --grep checked",
+      "log": ".scratch/coordinator-verification/e2e-isolate.log",
+      "sha256": "d2fc9f02a43cb67c6da72bbb073ac8bbfde09814e130435d96060645fd3c270d",
+      "exitCode": 1,
+      "start": "2026-09-22T02:05:13+09:00",
+      "end": "2026-09-22T02:05:18+09:00",
+      "sourceVersion": "4e14b17 + reviewed145ff93 staged"
+    },
+    {
+      "label": "tsc-2",
+      "command": "./node_modules/.bin/tsc.cmd --noEmit",
+      "log": ".scratch/coordinator-verification/tsc-2.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "exitCode": 0,
+      "start": "2026-09-22T02:34:01+09:00",
+      "end": "2026-09-22T02:34:02+09:00",
+      "sourceVersion": "79a414d + reviewed9f2ed89 staged"
+    },
+    {
+      "label": "check-2",
+      "command": "./node_modules/.bin/vp.cmd check",
+      "log": ".scratch/coordinator-verification/check-2.log",
+      "sha256": "a01c5ae6dab774310c09c4262b8f49950efd3a81bf50a12d2a50d6edc2cf0c75",
+      "exitCode": 0,
+      "start": "2026-09-22T02:34:02+09:00",
+      "end": "2026-09-22T02:34:04+09:00",
+      "sourceVersion": "79a414d + reviewed9f2ed89 staged"
+    },
+    {
+      "label": "build-web-2",
+      "command": "./node_modules/.bin/vp.cmd build --outDir ../../.scratch/integration-build/web",
+      "log": ".scratch/coordinator-verification/build-web-2.log",
+      "sha256": "de8f79ef4581909ee6c067b2911d87a383737af8e4aabab999ea2c3548e346fc",
+      "exitCode": 0,
+      "start": "2026-09-22T02:34:04+09:00",
+      "end": "2026-09-22T02:34:05+09:00",
+      "sourceVersion": "79a414d + reviewed9f2ed89 staged"
+    },
+    {
+      "label": "build-server-2",
+      "command": "./node_modules/.bin/vp.cmd pack --out-dir .scratch/integration-build/server",
+      "log": ".scratch/coordinator-verification/build-server-2.log",
+      "sha256": "974f5ba5373c16cf37dcb173a2a3260f1254648d85fa3f028e294ad8b59916ee",
+      "exitCode": 0,
+      "start": "2026-09-22T02:34:05+09:00",
+      "end": "2026-09-22T02:34:06+09:00",
+      "sourceVersion": "79a414d + reviewed9f2ed89 staged"
+    },
+    {
+      "label": "e2e-full-2",
+      "command": "XTEA_BROWSER_CHANNEL=msedge ./node_modules/.bin/playwright.cmd test --config .scratch/orchestrator-playwright.config.ts",
+      "log": ".scratch/coordinator-verification/e2e-full-2.log",
+      "sha256": "b81d37231cd19d00be0f040d7f66f96331d250813900da1aa283ec48ef80f959",
+      "exitCode": 0,
+      "start": "2026-09-22T02:34:06+09:00",
+      "end": "2026-09-22T02:35:50+09:00",
+      "sourceVersion": "79a414d + reviewed9f2ed89 staged"
+    }
+  ],
+  "browserSummary": {
+    "initialFull": {
+      "passed": 41,
+      "failed": 1
+    },
+    "unchangedIsolatedRerun": {
+      "passed": 0,
+      "failed": 1
+    },
+    "finalFull": {
+      "passed": 42,
+      "failed": 0
+    },
+    "cause": "Controlled checkbox updates from server reply; old check() asserted native state before reply. Captured failure DOM eventually checked. One click + exact action reply + checked/enabled waits preserve all original assertions.",
+    "failureArtifacts": [
+      ".scratch/coordinator-verification/e2e-full-failure-1/",
+      ".scratch/coordinator-verification/e2e-isolate-failure/"
+    ]
+  },
+  "recordFormatterAttempt": {
+    "command": "vp fmt docs/milestones/progress.json docs/inventory/capabilities.json",
+    "exitCode": 2,
+    "log": ".scratch/coordinator-verification/ledger-format.log",
+    "cause": "Targets excluded by formatter rules; no formatting executed. JSON then formatted by python -m json.tool --no-ensure-ascii --indent 2. Historical JSON equality asserted."
+  },
+  "limits": [
+    "No deployment or writes to production4317, original DB or production build.",
+    "Original business-data/record-frame audit not reexecuted; previous results preserved in history.",
+    "Mac not executed.",
+    "E11/G04.1/G04.2 remain partial/in_progress; all142 capabilities and36 criteria remain.",
+    "R17 worktree is not included."
+  ]
+}

@@ -534,6 +534,23 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           for (const field of [...detail.columns, ...detail.filters])
             if (!sourceField(document, child, field.source))
               issue(fn.id, '明細の参照項目がありません: ' + field.source);
+          if (fn.type === 'XF300') {
+            // 原典と同じく実行時にエラー表示される指定を、無言で消さず警告として残す。
+            const target = String(detail.attributes.DetailFunction ?? '');
+            if (
+              target &&
+              target !== 'NONE' &&
+              !document.functions.some((item) => item.id === target.split(',')[0])
+            )
+              issue(fn.id, '明細から開く機能がありません: ' + target.split(',')[0], 'warning');
+            const parmType = String(detail.attributes.ParmType ?? '');
+            if (parmType && parmType !== 'KEYS' && parmType !== 'COLUMNS')
+              issue(
+                fn.id,
+                '明細の交換値は未対応の指定です。保持してKEYSとして扱います: ' + parmType,
+                'warning',
+              );
+          }
         }
       }
     }

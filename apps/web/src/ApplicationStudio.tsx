@@ -33,6 +33,10 @@ export function ApplicationStudio({
   const [state, setState] = useState<ApplicationState>();
   const [draft, setDraft] = useState<ApplicationDefinition>();
   const [documentId, setDocumentId] = useState('');
+  // 読込・取込・文書切替など、下書きがユーザー編集以外で置き換えられた回数。
+  // 定義編集UIはこの値の変化で、編集中の一時状態を保存済みの値で初期化し直す。
+  const [externalRevision, setExternalRevision] = useState(0);
+  const noteExternalChange = () => setExternalRevision((revision) => revision + 1);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -59,6 +63,7 @@ export function ApplicationStudio({
         setState(data);
         setDraft(data.definition);
         setDocumentId(data.definition.documents[0]?.id ?? '');
+        noteExternalChange();
       })
       .catch((error) => {
         if (active) setError(errorMessage(error));
@@ -126,6 +131,7 @@ export function ApplicationStudio({
     );
     setDraft({ ...draft, documents: [...draft.documents, created] });
     setDocumentId(created.id);
+    noteExternalChange();
   }
   async function previewApply() {
     if (!document) return;
@@ -187,6 +193,7 @@ export function ApplicationStudio({
         return;
       setDraft(imported);
       setDocumentId(imported.documents[0]?.id ?? '');
+      noteExternalChange();
       setMessage('定義を読み込みました。保存前に内容を確認できます。');
     } catch (error) {
       setError(errorMessage(error));
@@ -234,7 +241,10 @@ export function ApplicationStudio({
               <select
                 aria-label="編集中の定義"
                 value={documentId}
-                onChange={(event) => setDocumentId(event.target.value)}
+                onChange={(event) => {
+                  setDocumentId(event.target.value);
+                  noteExternalChange();
+                }}
               >
                 {draft.documents.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -307,7 +317,12 @@ export function ApplicationStudio({
             mode === 'modeler' ? (
               <Modeler key={document.id} document={document} onChange={update} />
             ) : document.kind === 'runtime' ? (
-              <DefinitionEditor key={document.id} document={document} onChange={update} />
+              <DefinitionEditor
+                key={document.id}
+                document={document}
+                externalRevision={externalRevision}
+                onChange={update}
+              />
             ) : (
               <div className="empty-state">
                 <h2>設計モデルを選択しています</h2>

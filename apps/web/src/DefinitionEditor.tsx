@@ -12,12 +12,16 @@ import {
 } from '@xtea/model';
 import { Icon } from './components';
 import { ScriptEditor } from './ScriptEditor';
+import { DetailCallEditor } from './DetailCallEditor';
 
 export function DefinitionEditor({
   document,
+  externalRevision,
   onChange,
 }: {
   document: ModelDocument;
+  /** 読込・取込・文書切替など、編集以外で定義が置き換えられた回数。 */
+  externalRevision: number;
   onChange: (document: ModelDocument) => void;
 }) {
   const [selected, setSelected] = useState(document.functions[0]?.id ?? '');
@@ -294,7 +298,12 @@ export function DefinitionEditor({
               search
             />
             {['XF300', 'XF310'].includes(fn.type) && (
-              <DetailEditor document={document} fn={fn} onChange={replace} />
+              <DetailEditor
+                document={document}
+                fn={fn}
+                externalRevision={externalRevision}
+                onChange={replace}
+              />
             )}
             {fn.type === 'XF100' && (
               <label>
@@ -409,10 +418,12 @@ export function DefinitionEditor({
 function DetailEditor({
   document,
   fn,
+  externalRevision,
   onChange,
 }: {
   document: ModelDocument;
   fn: ModelFunction;
+  externalRevision: number;
   onChange: (fn: ModelFunction) => void;
 }) {
   const header = document.tables.find((table) => table.id === fn.table);
@@ -460,6 +471,16 @@ function DetailEditor({
         const table = document.tables.find((table) => table.id === detail.table);
         const change = (next: typeof detail) =>
           onChange({ ...fn, details: fn.details.map((item, i) => (i === index ? next : item)) });
+        // Transient call edits belong to this exact logical target. The external generation
+        // separates same-ID imports/loads; changing the detail table calls newDetail with the
+        // same detail ID, so the table must also participate in the identity.
+        const detailCallIdentity = JSON.stringify([
+          externalRevision,
+          document.id,
+          fn.id,
+          detail.id,
+          detail.table,
+        ]);
         return (
           <section
             className="detail-editor-panel"
@@ -517,27 +538,37 @@ function DetailEditor({
                 />
               </label>
             </div>
-            <label>
-              明細から開く機能
-              <select
-                value={detail.attributes.DetailFunction ?? ''}
-                onChange={(event) =>
-                  change({
-                    ...detail,
-                    attributes: { ...detail.attributes, DetailFunction: event.target.value },
-                  })
-                }
-              >
-                <option value="">指定なし</option>
-                {document.functions
-                  .filter((item) => item.id !== fn.id)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.id})
-                    </option>
-                  ))}
-              </select>
-            </label>
+            {fn.type === 'XF300' ? (
+              <DetailCallEditor
+                key={detailCallIdentity}
+                document={document}
+                fn={fn}
+                detail={detail}
+                onChange={change}
+              />
+            ) : (
+              <label>
+                明細から開く機能
+                <select
+                  value={detail.attributes.DetailFunction ?? ''}
+                  onChange={(event) =>
+                    change({
+                      ...detail,
+                      attributes: { ...detail.attributes, DetailFunction: event.target.value },
+                    })
+                  }
+                >
+                  <option value="">指定なし</option>
+                  {document.functions
+                    .filter((item) => item.id !== fn.id)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.id})
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <label>
               明細の並び順
               <input
