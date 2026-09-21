@@ -15,8 +15,9 @@
 | 担当・task | 段階 | 開始 JST | 最新の進展 | 次の行動 | 障害 |
 | --- | --- | --- | --- | --- | --- |
 | 統括 / RV-11・記録整合 | 完了 | 23:43 | `494a086`。11回の原文/呼出/返信の照合、台帳142項目・36条件・97issue/3456リンク検査成功 | worker監視・検証・レビュー準備 | なし |
-| worker A / R17-keys | 実装・検証 | 23:52:01 | 00:38確認: 共通入力待ち/訂正再試行/01取消、専用fixture・単体・E2Eを作成。候補worktreeの全単体258件成功 | 原版根拠・最終確認・コミット | 固定HEAD/ブラウザ検証はまだ |
-| worker B / E11-detail-call | 初回修正 | 23:52:10 | `1a156b8`で終了0・clean、全単体258件/型/check成功。統括build成功、専用Edge E2Eは3件失敗。00:38同じsessionを再開 | アクセシブルroleのlocator修正と、NONE/行返信→呼出の編集遷移を検証・回帰追加 | UI E2E未通過。独立レビュー・統合前 |
+| worker A / R17-keys | 初回修正・原版比較 | 23:52:01 | `97a8af6`で00:52終了0・clean、全単体260件/型/check成功。統括build成功、専用Edge E2E2件は見出し値の複数locatorで失敗。00:54同session再開 | locator/取消回帰を修正し、既存Java 8で原版のキー型・NULL・0・取引契約を比較 | JVM不在という申告は統括が否定。原版実測とE2Eが未通過 |
+| worker B / E11-detail-call | 固定・レビュー待ち | 23:52:10 | 初回修正`71a45b0`で00:53終了0・clean。全単体260件/型/check、統括buildと専用Edge E2E5件成功 | 独立レビュー結果へ対応、合格後に統合 | 同一ID importの局所編集状態などはレビューへ未確認を明記 |
+| reviewer / E11-71a45b0 第1回 | 独立実装レビュー | 01:00:14 | Astra xhigh、新session、read/grep/find/lsのみ。BASE/HEAD・全diff・原典・成功/失敗証拠を提出 | 結論・指摘・未確認を受領 | なし |
 
 ## 依存と変更所有権
 
@@ -37,5 +38,11 @@
 各保存先の`request.md`は受入条件/原典/変更所有権、`launch.json`はBASE・モデル・worktree・PID、`worker.jsonl`は明示セッション、`stdout.log`/`stderr.log`は受信時からの全文。`start.txt`/`end.txt`/`exit-code.txt`で時刻・実終了コードを記録する。終了コード0は実装/レビュー合格を意味しない。最初のlauncher作成はGit Bashの既定パス不在で失敗（pi呼出前）、実インストールパスを確認して起動した。Git Bashログイン初期化の既存`/etc`ファイル警告はlauncherログに保存、workerのstderrとは分離。
 
 E11初回は00:32終了。`83df5e1`＋`1a156b837dd5d64a8d39f42a44858073610c74de`（BASE `494a086`）。実装/自己検証約40分。統括のbuild・専用E2Eは約1分、3件ともdatalist付き入力のrole不一致で失敗。原ログ/画面/traceは同worktreeの`.scratch/coordinator-verification/e2e.log`および`e2e-failure-1/`に保存。加えて一時編集中の空IDを直ちにNONE保存値へ正規化するため、NONE/行返信から呼出への遷移が戻される疑いを固定コードから特定し、実UIの回帰を依頼。合格扱いにせず、独立レビューは未呼出。初回担当の実終了を確認後、同session/同worktreeを再開（supervisor PID 26236）。続きの依頼/起動/出力は`e11-detail-call/fix-1/`、session原本は既存`worker.jsonl`への追記。根拠ある修正の第1回であり、同原因の失敗2回とはまだ数えない。
+
+E11初回修正は`71a45b0191870ded85414654f18f670f666efff5`、00:53終了（修正/自己検証約15分、全単体260件）。統括が同じSHAでbuildと専用Edge E2E5件（16秒）を確認。`e2e-2.log`へ第2回の結果を分離保存し、初回失敗は保持した。独立レビュー第1回は01:00:14開始、session `01a0c4b2-509a-7686-bb5e-200201ef4bd1`、supervisor PID 5256、`reviews/e11-71a45b0-round1/`に依頼・diff・原典変換/hash・起動記録・stdout/stderr・専用sessionを保存。まだ結論は出ていない。
+
+R17初回は`97a8af6697985fe4e140fda0f461d273347b5be9`、00:52終了（調査/実装/自己検証約60分、全単体260件）。統括buildは成功、専用Edge E2E2件は訂正/復元の操作後、複数のddに対する単一要素assertionで失敗。`.scratch/coordinator-verification/e2e.log`/`e2e-failure-1/`へ保存。workerの「JVM不在」はPATH確認に基づく誤認で、統括はXTeaLab/runtime/binのJava・javac 1.8.0_504を実行確認した。原版比較の不足をその理由で閉じず、同sessionで00:54再開（supervisor PID 6264）。依頼/起動/出力は`r17-keys/fix-1/`。既存probe/verifierの所有権はAのみ。キーnull/0/文字列0の型別の意味を実測し、推測だけの互換宣言を避ける。
+
+時間は実装と自己試験が交互のため上記では区間合計。自己試験の実コマンド時間は各workerログ、統括の検証はstart/endと試験Duration、レビューは専用start/endに分離。候補固定を待つ間は統括が監視・証拠整備・失敗triageを実施した。まだ製品コードのmain取り込みはない。
 
 記録整合: 整理・実装約5分、整合検証1分未満、独立レビュー0分、待機0分。workerの実装/検証/レビュー/待機時間と固定HEAD・統合SHAは終了時に追記する。レビュー対象worktreeは終了まで固定し、合格後は専用統合worktreeでsquash→検証→通常コミット→mainへff-onlyする。
