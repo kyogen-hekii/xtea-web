@@ -161,7 +161,8 @@ test('entered keys replace caller keys and flow into parmMap, returnMap and the 
   // The caller supplies TENANT=2026 and an extra argument; the dialog answers 2027/B.
   const state = await f.start({ TENANT: 2026, PARENT_PARAM: 'kept' });
   // The original dialog fields start empty even when some keys came from the caller.
-  expect(keyDialog(state).fields.map((field) => field.value)).toEqual([0, '']);  const entered = await f.reply(state, { values: { TENANT: 2027, CODE: 'B' } });
+  expect(keyDialog(state).fields.map((field) => field.value)).toEqual([0, '']);
+  const entered = await f.reply(state, { values: { TENANT: 2027, CODE: 'B' } });
   const panel = panelDialog(entered);
   expect(panel.header.values[f.table.id + '.TITLE']).toBe('second');
   expect(panel.header.key).toEqual({ TENANT: '2027', CODE: 'B' });
@@ -189,7 +190,9 @@ test('full caller keys with no record close the frame with code 01 and the origi
 test('a repeated key reply resolves once and never runs the read twice', async () => {
   const f = setup((m) => {
     m.header.scripts.push(
-      keyRule(`instance.returnMap.put('BR_RUNS', Number(instance.returnMap.get('BR_RUNS') || 0) + 1);`),
+      keyRule(
+        `instance.returnMap.put('BR_RUNS', Number(instance.returnMap.get('BR_RUNS') || 0) + 1);`,
+      ),
     );
   });
   const state = await f.start();
@@ -220,9 +223,9 @@ test('a parent write commits when the key input is cancelled, like the original 
   expect(done.status).toBe('completed');
   expect(done.result?.RETURN_CODE).toBe('01');
   const records = f.store.applicationList(f.id, 'KeyTest_LIST', {}, 'owner').records;
-  expect(
-    records.find((row) => row.key.CODE === 'A')?.values[f.table.id + '.TITLE'],
-  ).toBe('parent pending');
+  expect(records.find((row) => row.key.CODE === 'A')?.values[f.table.id + '.TITLE']).toBe(
+    'parent pending',
+  );
 });
 
 test('key dialog fields follow the key order and numeric null values are zero', () => {

@@ -1,9 +1,4 @@
-import type {
-  ModelField,
-  ModelFunction,
-  ModelTable,
-  ScriptDialogField,
-} from '@xtea/model';
+import type { ModelField, ModelFunction, ModelTable, ScriptDialogField } from '@xtea/model';
 import { primaryKey } from '@xtea/model';
 
 /** Original XF300_KeyInputDialog texts (Res_ja of the pinned 1.3.34 driver source). */
@@ -14,7 +9,15 @@ export const KEY_NULL_REJECTED = '正しい値を指定してください。';
 export const KEY_RECORD_UNPROCESSABLE = '選択されたデータは現時点で処理できません。';
 
 /** Numeric columns treat zero as their null value, strings and dates the empty text (XFUtility). */
-const NUMERIC_KEY_TYPES = ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'DOUBLE', 'FLOAT'];
+const NUMERIC_KEY_TYPES = [
+  'SMALLINT',
+  'INTEGER',
+  'BIGINT',
+  'DECIMAL',
+  'NUMERIC',
+  'DOUBLE',
+  'FLOAT',
+];
 
 /** Primary-key fields of the header table in the function's key order. */
 export function headerKeyFields(fn: ModelFunction, table: ModelTable): ModelField[] {
@@ -50,11 +53,7 @@ export function keyDialogFields(
 ): ScriptDialogField[] {
   return fields.map((field) => {
     const numeric = keyDialogType(field) === 'NUMERIC';
-    const value = Object.hasOwn(lastValues, field.id)
-      ? lastValues[field.id]!
-      : numeric
-        ? 0
-        : '';
+    const value = Object.hasOwn(lastValues, field.id) ? lastValues[field.id]! : numeric ? 0 : '';
     return {
       key: field.id,
       caption: field.name || field.id,
