@@ -6,7 +6,7 @@
 - BASE: `494a0866a40f28c5666ff310d81eed9defafe116`
 - clean checkpoint: `21ab4a814ddf9ae19de90259f61b646809e784bd`
 - Sol session: `01a0c4f5-027a-77f6-a786-e9e1d6d7eb04`、`openai-codex/gpt-5.6-sol xhigh`、終了0
-- 元の通常担当とSolの書込みは終了済み。現在のruntime/probe所有者は別task `R17-tabs`。**所有権を再割当てするまで、この旧sessionを再開しない。**
+- 元の通常担当とSolの書込みは終了済み。R17-tabsは`27eb631`でmainへ統合して所有権を解放した。08:18:54から新task `U17-number-provenance`へ共通基盤を再割当てした（BASE `c570b0a`、Sol新session `01a0c643-ea54-7160-93b8-66fb0442b46e`、別worktree `../xtea-web-u17-number-provenance`）。**この旧キー入力sessionは再開せず、未承認の製品コードを前提taskへ移植しない。**
 
 ## 具体的な相違
 
@@ -38,4 +38,4 @@ INTEGERを含む複合見出しキーを、実Nashorn→実XF300 `getParmMap().p
 - 原版probeの38/5メッセージ後の処理はヘッドレス/注入で途切れる。そこでの最終01/99・取引効果はソース導出と別ケースの測定であり、連続実測とはしない。抜粋のraw RETURN_CODE00を「実測99」へ書き換えない。
 - 詳細はcheckpoint内の`docs/tasks/r17-key-input.md`と`docs/inventory/driver-header-key-reference.md`。元比較JSON、全試行ログ、修正前JSONもworktreeの`.scratch`へ保持した。
 
-この保留で全作業を止めず、最新mainからM08項目並替とR17の20タブ/非選択タブ再読取へ別枠を割り当てた。142項目・M1全36条件を維持する。
+この保留で全作業を止めず、M08項目並替とR17の20タブ/非選択タブ再読取を別枠で検証・レビューしmainへ統合した（いずれも未配信）。U17の新担当はMap/変換/演算/変数・関数/DB由来を実Nashornで確認し、値や通常JS意味を壊さない共通契約の成立性から進める。由来の無いJSON numberからJava型を推測しない。基盤全体の忠実な実装が困難なら反例と契約案をcheckpointし、部分probe合格だけでU17解消としない。M09のModeler/モデルスキーマ/import/storeは別所有者で変更禁止。142項目・M1全36条件を維持する。

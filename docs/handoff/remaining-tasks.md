@@ -2,7 +2,7 @@
 
 **2026-09-22 R17-tabs:** 承認377d676のreviewed12 blobs一致、M08/E11を含む統合候補で新規全308単体/37file・全Edge50/50・型/check/build成功。[検証](../inventory/r17-tabs-verification.json)。原版55入口ケース・独立2回と広い未計測境界を区別し、R17 partial/G02.1・G02.2 in_progress/G03.4 pendingを維持。a522の通信reset原因は不明。記録整合と9負例検査を通し、通常commit `27eb631`でmainへff-only統合済み、未配信。
 
-**2026-09-22 M08:** 項目並替の独立レビュー実2回でRV-01/02解消。454b2a5のreviewed12 blobs一致・統合側全282単体/35file・全Edge47件と記録整合を確認し、通常commit `d5692ff`でmainへff-only取り込み済み。[証拠](../inventory/m08-field-order-verification.json)。G05.3全体はpending、M08はpartialを維持。R17-tabsは377d676の全287単体/34file・原版55件・全Edge45/45後、第2回独立レビューで指摘なしとし統合準備（a522のECONNRESET失敗と原因未確定も保持）。M09は10f4ed4の全299単体/38file・全Edge49/51を受け、既知参照ガードとfixtureを通常担当が是正中。キー入力/U17保留と混同しない。配信なし。
+**2026-09-22 M08:** 項目並替の独立レビュー実2回でRV-01/02解消。454b2a5のreviewed12 blobs一致・統合側全282単体/35file・全Edge47件と記録整合を確認し、通常commit `d5692ff`でmainへff-only取り込み済み。[証拠](../inventory/m08-field-order-verification.json)。G05.3全体はpending、M08はpartialを維持。その後R17-tabsは27eb631でmainへ統合済み（a522のECONNRESET失敗と原因未確定も保持）。M09は255b491の全300単体38files/Edge51/51後、第1回独立レビューで6指摘・要修正となり同通常担当が是正中。[原文/処置](../review/reports/M09-255b491.md)。U17共通数値由来の前提は別Solが調査/実装中、旧キー入力は保留。配信なし。
 
 **2026-09-22:** [E11のEditor区切り](issues/E11.md)は独立レビュー実4回と再統合の全Edge42件まで成功し、`3152c0e`でmainへff-only取り込み済み。G04.1/G04.2には部分証拠を追加しただけで完了にしない。R17はSolの`21ab4a8`で空の数値入力と証拠境界を是正したが、到達可能なNashorn `0.0`のDouble型由来がWebで失われる実装前提を未解決として保持。S09/XF000/RuleExecutionの共通boxingが必要で、RV-11の承認へ混ぜない。R17キー入力の独立レビューは未実行（別のR17-tabsは実2回）。以下の142項目/36条件と他の独立した作業を維持する。
 
