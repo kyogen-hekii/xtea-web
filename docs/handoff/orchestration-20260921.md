@@ -16,8 +16,9 @@
 | --- | --- | --- | --- | --- | --- |
 | 統括 / RV-11・記録整合 | 完了 | 23:43 | `494a086`。11回の原文/呼出/返信の照合、台帳142項目・36条件・97issue/3456リンク検査成功 | worker監視・検証・レビュー準備 | なし |
 | worker A / R17-keys | 初回修正・原版比較 | 23:52:01 | `97a8af6`で00:52終了0・clean、全単体260件/型/check成功。統括build成功、専用Edge E2E2件は見出し値の複数locatorで失敗。00:54同session再開 | locator/取消回帰を修正し、既存Java 8で原版のキー型・NULL・0・取引契約を比較 | JVM不在という申告は統括が否定。原版実測とE2Eが未通過 |
-| worker B / E11-detail-call | レビュー指摘修正 | 23:52:10 | `71a45b0`の全単体260件/型/check、統括build/専用Edge5件成功。独立レビューは要修正。01:07同session再開 | RV-01のimport境界とRV-02の実効ID診断を修正、回帰追加 | RV-01 P2が受入を妨げるためmain未統合 |
-| reviewer / E11-71a45b0 第1回 | 完了・要修正 | 01:00:14 | 01:04:46終了。実1回、4分32秒。P2×1/P3×1。stdoutをsession最終応答とbyte一致確認して保存 | 修正SHA/新証拠の再レビュー | [報告](../review/reports/E11-71a45b0.md) |
+| worker B / E11-detail-call | 終了・Solへ所有権移転 | 23:52:10 | checkpoint `1ee266e`でclean・終了0。製品同一91e7423の単体261件、統括build/専用Edge8件成功。RV-01/02は第2回で解消 | 旧sessionは再開しない | 同種の対象置換境界の不足RV-03が残る |
+| Sol / E11-detail-call | RV-03の調査・実装修正 | 01:36:14 | 別session、旧担当終了/clean確認後に同じ実装枠・worktreeを引継ぎ。原文/失敗/受入/修正履歴を提出 | 対象同一性と実際の置換入口を確認し、汎用修正・回帰・commit | 独立レビュー前、main未統合 |
+| reviewer / E11 第1〜2回 | 完了・要修正 | 01:00:14 | 第1回4分32秒、第2回01:29:27〜01:32:47（3分20秒）。実2回。RV-01/02解消、新RV-03 P2。各stdoutをsession最終応答とbyte一致確認 | Sol修正SHA/新証拠の再レビュー | [報告](../review/reports/E11-71a45b0.md) |
 
 ## 依存と変更所有権
 
@@ -34,6 +35,8 @@
 | --- | --- | --- | --- | --- |
 | R17-keys | `task/r17-keys` / `../xtea-web-r17-keys` | `01a0c473-d804-7489-aadd-cc3cc3c17501` | 31012 / 31936 | `r17-keys/` |
 | E11-detail-call | `task/e11-detail-call` / `../xtea-web-e11-detail-call` | `01a0c473-fad4-70ae-bcc2-1a83a923a6c2` | 8244 / 24248 | `e11-detail-call/` |
+
+E11の現在の実装所有者はSol xhigh。`sol-handoff-1/`、session `01a0c4d3-486d-74d7-ba54-653d26618273`、supervisor PID 32256、01:36:14開始、checkpoint `1ee266ee0638f4aead99b02486366da9f555b279`。旧glm担当の書込みは終了済みで、以後再開しない。最大2並列はA＋Solの2枠を維持する。局所状態＋echo signature、続くexternalRevisionで置換境界の同種の不足が残ったため、3度目の局所的対応を同じ担当で繰り返さず交代した。
 
 各保存先の`request.md`は受入条件/原典/変更所有権、`launch.json`はBASE・モデル・worktree・PID、`worker.jsonl`は明示セッション、`stdout.log`/`stderr.log`は受信時からの全文。`start.txt`/`end.txt`/`exit-code.txt`で時刻・実終了コードを記録する。終了コード0は実装/レビュー合格を意味しない。最初のlauncher作成はGit Bashの既定パス不在で失敗（pi呼出前）、実インストールパスを確認して起動した。Git Bashログイン初期化の既存`/etc`ファイル警告はlauncherログに保存、workerのstderrとは分離。
 
