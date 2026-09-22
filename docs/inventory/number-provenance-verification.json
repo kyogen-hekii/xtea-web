@@ -12,7 +12,10 @@
   "reviewedWorkerBase": "c570b0ab41bb25f6dd16c2475ffc7131ca6677a8",
   "reviewedWorkerHead": "9842fe376bf460fa9fa0ffcbb05279121efded97",
   "integration": {
-    "state": "gates-passed-awaiting-research-ledger-commit",
+    "state": "integrated-research-only-not-deployed",
+    "commit": "d771c662dbf62a8dadd6608a3cf4f12c0719304c",
+    "finalStagedTree": "d9482f301529ff299d19a06a0b0d0d8c44621660",
+    "mainFastForwardObservedBy": "2026-09-22T09:50:16+09:00",
     "base": "fc7a54932b4abc3fad7cc9c18aadb17e43eda945",
     "branch": "integrate/u17-number-provenance",
     "testedResearchTree": "b01a33514962398d02ea172969ae5c4879d63c88",
