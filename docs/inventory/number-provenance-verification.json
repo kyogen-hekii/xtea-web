@@ -1,0 +1,211 @@
+{
+  "format": "xtea-research-verification",
+  "kind": "research-only",
+  "task": "U17-number-provenance",
+  "productRuntimeChanged": false,
+  "u17Resolved": false,
+  "keyInputAccepted": false,
+  "parkedKeyIndependentReviews": 0,
+  "nativeObservations": 110,
+  "fixedSemanticAssertions": 39,
+  "otherObservations": 71,
+  "reviewedWorkerBase": "c570b0ab41bb25f6dd16c2475ffc7131ca6677a8",
+  "reviewedWorkerHead": "9842fe376bf460fa9fa0ffcbb05279121efded97",
+  "integration": {
+    "state": "gates-passed-awaiting-research-ledger-commit",
+    "base": "fc7a54932b4abc3fad7cc9c18aadb17e43eda945",
+    "branch": "integrate/u17-number-provenance",
+    "testedResearchTree": "b01a33514962398d02ea172969ae5c4879d63c88",
+    "reviewedPaths": {
+      "docs/inventory/number-provenance-reference.json": {
+        "reviewed": "628fad4569bcdd2fc36fc36faef59e10ce8f3d0b",
+        "staged": "628fad4569bcdd2fc36fc36faef59e10ce8f3d0b"
+      },
+      "docs/inventory/number-provenance-reference.md": {
+        "reviewed": "135f85f58c8f571010ce4a36ce05cff798edb6d1",
+        "staged": "135f85f58c8f571010ce4a36ce05cff798edb6d1"
+      },
+      "docs/tasks/u17-number-provenance.md": {
+        "reviewed": "48a18a34adcf6ceb90509644af3a6a0818629eb7",
+        "staged": "48a18a34adcf6ceb90509644af3a6a0818629eb7"
+      },
+      "packages/storage/src/number-provenance-verifier.test.ts": {
+        "reviewed": "f4ecdd62029049f2bee75e045e104094ff31f817",
+        "staged": "f4ecdd62029049f2bee75e045e104094ff31f817"
+      },
+      "tools/number-provenance-inventory.ts": {
+        "reviewed": "f1ecb2fb9857c54c2fe6883393910dc45491c6b5",
+        "staged": "f1ecb2fb9857c54c2fe6883393910dc45491c6b5"
+      },
+      "tools/reference-probe/NumberProvenanceProbe.java": {
+        "reviewed": "6732b9307e60b0ac6332c8ca3b9b10ce86b9f07a",
+        "staged": "6732b9307e60b0ac6332c8ca3b9b10ce86b9f07a"
+      },
+      "tools/verify-number-provenance.ts": {
+        "reviewed": "163a4d7bd728787dab223de99f1022962f930429",
+        "staged": "163a4d7bd728787dab223de99f1022962f930429"
+      }
+    },
+    "all7ReviewedBlobsEqual": true
+  },
+  "independentReview": {
+    "rounds": 1,
+    "reports": "docs/review/reports/U17-9842fe3.md",
+    "provenance": [
+      "docs/review/reports/U17-9842fe3-provenance.json"
+    ],
+    "verdict": "no-findings-in-research-artifact-scope",
+    "scope": "Approval to integrate blocker research/tools only; no product implementation/compatibility exception/deployment approval. Reviewer executed nothing."
+  },
+  "candidateCoordinator": {
+    "head": "9842fe376bf460fa9fa0ffcbb05279121efded97",
+    "units": 320,
+    "unitFiles": 38,
+    "execution": {
+      "native": {
+        "command": "node --import tsx tools/verify-number-provenance.ts C:/Users/me/AppData/Local/XTeaLab ../xtea-web/.scratch/inventory-sources/XeadDriver-6c077773b74c6d7dbcc253835cf8d347e4ffb1ef .scratch/coordinator-verification/number-provenance-reference.json",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-u17-number-provenance\\.scratch\\coordinator-verification\\native.log",
+        "sha256": "a7aec6ae59835ef5a3af72023b447d84b3847b199be7140f7f2657cc13e1ed91",
+        "exit": 0,
+        "start": "2026-09-22T09:16:54+09:00",
+        "end": "2026-09-22T09:16:58+09:00"
+      },
+      "tsc": {
+        "command": "./node_modules/.bin/tsc.cmd --noEmit",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-u17-number-provenance\\.scratch\\coordinator-verification\\tsc.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "start": "2026-09-22T09:16:58+09:00",
+        "end": "2026-09-22T09:17:00+09:00"
+      },
+      "check": {
+        "command": "./node_modules/.bin/vp.cmd check",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-u17-number-provenance\\.scratch\\coordinator-verification\\check.log",
+        "sha256": "edcd2b6aec38ef7c1ba7a5ac08d94c17398b1f2f43a8fe58b1cd23fe9605ebac",
+        "exit": 0,
+        "start": "2026-09-22T09:17:00+09:00",
+        "end": "2026-09-22T09:17:02+09:00"
+      },
+      "unit-full": {
+        "command": "./node_modules/.bin/vp.cmd test run --maxWorkers=1 --testTimeout=30000",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-u17-number-provenance\\.scratch\\coordinator-verification\\unit-full.log",
+        "sha256": "6ed7a5f58acb98eb9644c42cd68a971a343f005f8ae59c16c927179a2f77bc5f",
+        "exit": 0,
+        "start": "2026-09-22T09:17:02+09:00",
+        "end": "2026-09-22T09:18:56+09:00"
+      }
+    },
+    "nativeResultSha256": "90e828d1aaed201b4a006bb4a3d69632513b53cbf4417b2da4c3057a50e750d9",
+    "comparison": {
+      "command": "Node strict deep comparison of full native object/all110 observations, Web counterexamples and unchanged product hashes against94/tracked9842; inspect BASE..HEAD paths",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-u17-number-provenance\\.scratch\\coordinator-verification\\baseline-comparison.log",
+      "sha256": "2bf24173f7236fbe30c5763b1970946b71c079e61997a0cf32d7049f22d9cfd6",
+      "exit": 0,
+      "start": "2026-09-22T09:21:30+09:00",
+      "end": "2026-09-22T09:21:30+09:00"
+    }
+  },
+  "integrationCoordinator": {
+    "base": "fc7a54932b4abc3fad7cc9c18aadb17e43eda945",
+    "testedResearchTree": "b01a33514962398d02ea172969ae5c4879d63c88",
+    "units": 320,
+    "unitFiles": 38,
+    "execution": {
+      "native": {
+        "command": "node --import tsx tools/verify-number-provenance.ts C:/Users/me/AppData/Local/XTeaLab ../xtea-web/.scratch/inventory-sources/XeadDriver-6c077773b74c6d7dbcc253835cf8d347e4ffb1ef .scratch/coordinator-verification/number-provenance-reference.json",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-u17\\.scratch\\coordinator-verification\\native.log",
+        "sha256": "d78fdba8d46dab68fdac032a52b02c7b21c838defa5a41e953e0364cbf45c5eb",
+        "exit": 0,
+        "start": "2026-09-22T09:39:17+09:00",
+        "end": "2026-09-22T09:39:23+09:00"
+      },
+      "tsc": {
+        "command": "./node_modules/.bin/tsc.cmd --noEmit",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-u17\\.scratch\\coordinator-verification\\tsc.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "exit": 0,
+        "start": "2026-09-22T09:39:23+09:00",
+        "end": "2026-09-22T09:39:24+09:00"
+      },
+      "check": {
+        "command": "./node_modules/.bin/vp.cmd check",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-u17\\.scratch\\coordinator-verification\\check.log",
+        "sha256": "c17fe02166a2fee9957945923318e788dd5c7a4fe664dd58586321ec74a9d6b1",
+        "exit": 0,
+        "start": "2026-09-22T09:39:24+09:00",
+        "end": "2026-09-22T09:39:28+09:00"
+      },
+      "unit-full": {
+        "command": "./node_modules/.bin/vp.cmd test run --maxWorkers=1 --testTimeout=30000",
+        "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-u17\\.scratch\\coordinator-verification\\unit-full.log",
+        "sha256": "532aab6b196d4677810cb959509d2669c04412faf1cfca6143ae415ae8d36ac5",
+        "exit": 0,
+        "start": "2026-09-22T09:39:28+09:00",
+        "end": "2026-09-22T09:41:23+09:00"
+      }
+    },
+    "nativeResultSha256": "90e828d1aaed201b4a006bb4a3d69632513b53cbf4417b2da4c3057a50e750d9",
+    "comparison": {
+      "command": "Node strict deep comparison of full native object/all110 observations and all input/product hashes against94/candidate, plus exact7 staged paths",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-u17\\.scratch\\coordinator-verification\\baseline-comparison.log",
+      "sha256": "87a8e8bc3f512660f51624dde7d5261ea3495ccf2071038c54e79e8330e85b55",
+      "exit": 0,
+      "start": "2026-09-22T09:43:46+09:00",
+      "end": "2026-09-22T09:43:46+09:00"
+    },
+    "baselineHashComparison": {
+      "command": "Node strict deep comparison of all prior94 input/probe/product/key-evidence hash entries",
+      "log": "C:\\Users\\me\\Documents\\obsidian\\jobsidilife\\09_Captures\\hirokaji\\workspace\\xtea-web-integration-u17\\.scratch\\coordinator-verification\\baseline-hash-comparison.log",
+      "sha256": "c342b94df54868e52a3ba7860027267980440d02045d6894e3b36413b3f8d956",
+      "exit": 0,
+      "start": "2026-09-22T09:45:28+09:00",
+      "end": "2026-09-22T09:45:28+09:00"
+    },
+    "buildBrowserExecuted": false,
+    "reason": "Only research docs/tools/dedicated verifier test changed; all product/build/E2E config bytes unchanged. Historical R17 integration308/37+Edge50 remain attributed to their original tree/commit, not executions at this research candidate or integration."
+  },
+  "historicalFailuresAndCorrections": [
+    {
+      "owner": "94c5fe1 research checkpoint",
+      "description": "Coordinator static intake: prior injected/headless U17 called GUI measurement in prose; count>=100 and duplicate-overwriting Map did not preserve exact110 inventory. Corrected at9842, 12 verifier units include negative CLI exits. This was not an independent review."
+    },
+    {
+      "owner": "worker logs",
+      "description": "Exploratory TypeScript failure and Markdown-only vp fmt exit2 (ignored targets) retained in .scratch/worker-status.md and .scratch/worker-logs; later complete successful logs do not retroactively repair older failures."
+    }
+  ],
+  "nativeBoundaries": [
+    "New actual Nashorn Object boxing/Java HashMap/temporary Derby execution only. Forwarded call is callFunction-equivalent, not original DriverSession; XF300 column conversion is source-restated, not original method execution.",
+    "Prior10-case real Nashorn/XF300/Session evidence is separate, injected/headless with interrupted paths; raw00 is not observed99/rollback.",
+    "JAR/source/help hashes establish unchanged inputs, not binary1.3.36/pinned1.3.34 equivalence of these110 observations.",
+    "39 fixed semantic assertions plus71 other observations; strict separate execution comparison preserves all110 but does not turn all110 into permanent assertions.",
+    "Contract/shadow compiler/Java-free provider are unimplemented proposals; already-collapsed-value counterexamples do not prove Web implementation generally impossible. No permanent rejection/compatibility exception authorized."
+  ],
+  "preservation": {
+    "latestProductVerificationPreservedAtThisIntegration": "R17-tabs-27eb631",
+    "progressLatestAndHistoryValueExactToIntegrationBase": true,
+    "capabilities": {
+      "partial": 81,
+      "none": 61
+    },
+    "m1Criteria": {
+      "in_progress": 16,
+      "pending": 20
+    },
+    "originalKeyEvidenceJsonUnchanged": true
+  },
+  "recordChecks": {
+    "log": ".scratch/coordinator-verification/records-check.log",
+    "sha256": "9ff5142ec3a523a19015238f9ad9b9fc894cdf148ca41e895af0d9a97a0f42d2",
+    "exit": 0,
+    "negativeCasesRejected": 12,
+    "scope": "Inventory/handoff and historical R18/E11/M08/R17 plus separate U17 research record checks. Optional original-session checks performed for E11/M08/R17/U17. Pending M09's one independent implementation review is separate and was source-captured when received; this is not another review.",
+    "preserved": "Entire progress.json/latest product verification/all history and entire capabilities.json value-exact to integration BASE; 142/36 ID states unchanged; original key blocker evidence JSON byte-identical."
+  },
+  "deployment": {
+    "changed": false,
+    "productionReobserved": false,
+    "originalBusinessDataReaudited": false,
+    "limits": "No original GUI/project/database operation, Mac test, new product browser/build or deployment. E09/M09 remain independent in-flight worktrees."
+  }
+}

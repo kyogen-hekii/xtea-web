@@ -1,0 +1,1204 @@
+{
+  "format": "xtea-number-provenance-reference",
+  "version": 1,
+  "status": "implementation-blocked",
+  "environment": {
+    "platform": "win32",
+    "architecture": "x64",
+    "javaRelease": "JAVA_VERSION=\"1.8.0_504\"\nOS_NAME=\"Windows\"\nOS_VERSION=\"5.2\"\nOS_ARCH=\"amd64\"\nSOURCE=\".:git:1358e1b273e2+\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nBUILD_SOURCE=\"git:e6ba7dec3d07654074559310376a3ae89da5f4ac\"\nBUILD_SOURCE_REPO=\"https://github.com/adoptium/temurin-build.git\"\nSOURCE_REPO=\"https://github.com/adoptium/jdk8u.git\"\nFULL_VERSION=\"1.8.0_504-b01\"\nSEMANTIC_VERSION=\"8.0.504+1\"\nBUILD_INFO=\"OS: Windows Server 2022 Version: 10.0\"\nJVM_VARIANT=\"Hotspot\"\nJVM_VERSION=\"25.504-b01\"\nIMAGE_TYPE=\"JDK\"",
+    "quickjsPackage": "0.32.0"
+  },
+  "hashes": {
+    "probe": "017a8e217cdf274ced4ec2f8d77367b7791ba036859f4ecd203d823e8b2c540b",
+    "verifier": "4bd2058476b595f7fb400745a521d379b838217993039e0e6d2216b62beee14f",
+    "inventoryChecker": "dfb02c0e475bc0a4243d18d7cb976d16167888634483ab4c9e141a3a4ee39354",
+    "driverJar": "3b4c39c49dc4aa1c816570e80fb27e4c50bf99652f51e20a7cdc06f398d83754",
+    "sources": {
+      "Session.java": "598412ec8a021a1a90adca6d98839830ca5563ef2e04a8acd9281719e6b56e5d",
+      "XF000.java": "2108965927cc757f9fd95709fe25996eb34644f0cab7480997cbd3ded16271bb",
+      "XF300.java": "ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b",
+      "XFUtility.java": "4ace0c3b3e3a4e6ff8ad25c7d12fd8833c85dbd0da772c320b9686e2d03767b1"
+    },
+    "help": {
+      "Function000.HTML": "06430109427d0d28ec0201bd4977f06a93e6727aa077a37098a5ad809f3c633f",
+      "Function300.HTML": "db88db3207faa2148066052acdd9de5f17a5e691eadc76a2db1ae33b67021a94",
+      "Instance.HTML": "3a003ab7000b42e4d55276864af97f117be86a4559106a006ee74af16906df08"
+    },
+    "webSources": {
+      "packages/model/src/execution.ts": "a929a302b76c044c9635360e38825233e476dacc318f29a8bc36533a892eb7db",
+      "packages/storage/src/application-execution.ts": "fca6774db1782896d2e05fd365f5c4bdb93b4b46e2e9d3d654e7adfb85bcbaaf",
+      "packages/storage/src/application-rule-execution.ts": "5a474334beeaf0924160e020282044124749bfd3fd2d333d5b29d5ff2b706077",
+      "packages/storage/src/application-runtime.ts": "5f7786f6f3fd9659d7f4acba532c142b8b80cf61671f092aa39cdcd8fba60196",
+      "packages/storage/src/application-script-environment.ts": "7564c1079e28c10acc07d6d407882ce434699d4017b516ab6751189c3e663b81"
+    },
+    "priorU17Evidence": {
+      "path": "docs/inventory/xf300-key-boxing-blocker.json",
+      "sha256": "70055531b670b9662b08160d6d4097aac2ce65b5ac9db1bc3081f0caeeed56db"
+    }
+  },
+  "originalFilesUnchanged": true,
+  "verifier": {
+    "compileExit": 0,
+    "compileWarnings": "",
+    "oracleExit": 0,
+    "oracleWarnings": "",
+    "inventoryCasesPinned": 110,
+    "assertions": 39,
+    "otherObservations": 71
+  },
+  "native": {
+    "format": "xtea-number-provenance-native-raw",
+    "version": 1,
+    "java": {
+      "version": "1.8.0_504",
+      "vendor": "Temurin",
+      "vm": "OpenJDK 64-Bit Server VM"
+    },
+    "nashorn": {
+      "engine": "Oracle Nashorn",
+      "engineVersion": "1.8.0_504",
+      "language": "ECMAScript",
+      "languageVersion": "ECMA - 262 Edition 5.1"
+    },
+    "caseCount": 110,
+    "cases": [
+      {
+        "family": "db-host",
+        "id": "I",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "L0",
+        "javaClass": "java.lang.Long",
+        "javaText": "0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "LX",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "D",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "db-host",
+        "id": "N",
+        "javaClass": "java.math.BigDecimal",
+        "javaText": "0.0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "NI",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "NL",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "ND",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "NATIVE_INTEGER_LONG",
+        "javaClass": "java.lang.Long",
+        "javaText": "0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "NATIVE_DOUBLE",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "db-host",
+        "id": "NATIVE_DECIMAL_DOUBLE",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "db-host",
+        "id": "NATIVE_NULL_INTEGER",
+        "javaClass": "java.lang.String",
+        "javaText": "0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "db-host",
+        "id": "NATIVE_NULL_DOUBLE",
+        "javaClass": "java.lang.String",
+        "javaText": "0.0",
+        "scriptType": "host-value",
+        "zeroSign": "",
+        "transition": "JDBC/native-row"
+      },
+      {
+        "family": "literal",
+        "id": "null",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "literal",
+        "id": "integer-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "literal",
+        "id": "decimal-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "literal",
+        "id": "negative-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "-0.0",
+        "scriptType": "number",
+        "zeroSign": "negative",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "8000000000000000"
+      },
+      {
+        "family": "literal",
+        "id": "integer-one",
+        "javaClass": "java.lang.Integer",
+        "javaText": "1",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "literal",
+        "id": "decimal-one",
+        "javaClass": "java.lang.Double",
+        "javaText": "1.0",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "3ff0000000000000"
+      },
+      {
+        "family": "literal",
+        "id": "negative-one",
+        "javaClass": "java.lang.Integer",
+        "javaText": "-1",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "boundary",
+        "id": "int32-max",
+        "javaClass": "java.lang.Integer",
+        "javaText": "2147483647",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "boundary",
+        "id": "int32-overflow",
+        "javaClass": "java.lang.Double",
+        "javaText": "2.147483648E9",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "41e0000000000000"
+      },
+      {
+        "family": "boundary",
+        "id": "unary-int32-min",
+        "javaClass": "java.lang.Double",
+        "javaText": "-2.147483648E9",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "c1e0000000000000"
+      },
+      {
+        "family": "boundary",
+        "id": "below-int32-min",
+        "javaClass": "java.lang.Double",
+        "javaText": "-2.147483649E9",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "c1e0000000200000"
+      },
+      {
+        "family": "boundary",
+        "id": "unsafe-literal-9007199254740993",
+        "javaClass": "java.lang.Double",
+        "javaText": "9.007199254740992E15",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "4340000000000000"
+      },
+      {
+        "family": "literal",
+        "id": "fraction",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.5",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "3fe0000000000000"
+      },
+      {
+        "family": "conversion",
+        "id": "Number-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "conversion",
+        "id": "Number-string-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "conversion",
+        "id": "parseInt-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "conversion",
+        "id": "parseFloat-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "conversion",
+        "id": "Math-floor-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "conversion",
+        "id": "Math-round-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "operator",
+        "id": "subtract-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "add-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "multiply-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "divide-one",
+        "javaClass": "java.lang.Integer",
+        "javaText": "1",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "remainder-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "unary-plus-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "unary-minus-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "-0.0",
+        "scriptType": "number",
+        "zeroSign": "negative",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "8000000000000000"
+      },
+      {
+        "family": "operator",
+        "id": "bitwise-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "operator",
+        "id": "decimal-add-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "operator",
+        "id": "decimal-subtract-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "variable",
+        "id": "global-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "variable",
+        "id": "global-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "branch",
+        "id": "global-mixed-true",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "branch",
+        "id": "global-mixed-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "return-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "function",
+        "id": "return-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "identity-integer-first",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "function",
+        "id": "identity-double-second",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "identity-double-third",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "identity-integer-fourth",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "function",
+        "id": "mixed-return-true",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "mixed-return-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "mixed-local-true",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "mixed-local-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "parameter-subtract-int",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "parameter-subtract-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "parameter-plus-int",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "function",
+        "id": "parameter-plus-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "storage",
+        "id": "object-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "storage",
+        "id": "object-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "storage",
+        "id": "mixed-array-integer-slot",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "storage",
+        "id": "mixed-array-double-slot",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map",
+        "id": "get-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map",
+        "id": "get-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map",
+        "id": "putAll-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map",
+        "id": "putAll-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map",
+        "id": "replacement-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map",
+        "id": "clear-missing",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map-put-get",
+        "id": "literal-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map-put-get",
+        "id": "literal-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-put-get",
+        "id": "variable-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-put-get",
+        "id": "function-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map-put-get",
+        "id": "function-mixed-return",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-put-get",
+        "id": "subtraction",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map-put-get",
+        "id": "map-get-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "map-put-get",
+        "id": "map-get-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-call",
+        "id": "literal-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "map-call",
+        "id": "literal-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-call",
+        "id": "negative-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "-0.0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction",
+        "doubleBits": "8000000000000000"
+      },
+      {
+        "family": "map-call",
+        "id": "variable-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-call",
+        "id": "function-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "map-call",
+        "id": "function-mixed-return",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-call",
+        "id": "subtraction",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "map-call",
+        "id": "putAll-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "map-call",
+        "id": "null",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "map-call",
+        "id": "string-zero",
+        "javaClass": "java.lang.String",
+        "javaText": "0",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "map-call",
+        "id": "exact-host-Long",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "map-call",
+        "id": "exact-db-Long",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "host-map-value",
+        "zeroSign": "",
+        "transition": "HashMap.put/callFunction"
+      },
+      {
+        "family": "host",
+        "id": "Integer-identity",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "host",
+        "id": "Long-identity",
+        "javaClass": "java.lang.Long",
+        "javaText": "0",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "host",
+        "id": "Double-identity",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "host",
+        "id": "Long-exact-identity",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "host-operation",
+        "id": "Long-zero-plus-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "host-operation",
+        "id": "Long-zero-minus-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "host-operation",
+        "id": "Long-exact-plus-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "9.007199254740992E15",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "4340000000000000"
+      },
+      {
+        "family": "host-map",
+        "id": "Long-exact-map-get",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "db-script",
+        "id": "INTEGER-identity",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "db-script",
+        "id": "BIGINT-zero-identity",
+        "javaClass": "java.lang.Long",
+        "javaText": "0",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "db-script",
+        "id": "BIGINT-exact-identity",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "db-script",
+        "id": "DOUBLE-zero-identity",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "db-script",
+        "id": "DECIMAL-zero-identity",
+        "javaClass": "java.math.BigDecimal",
+        "javaText": "0.0",
+        "scriptType": "object",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object"
+      },
+      {
+        "family": "db-script",
+        "id": "BIGINT-exact-plus-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "9.007199254740992E15",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "4340000000000000"
+      },
+      {
+        "family": "mutation",
+        "id": "pre-increment",
+        "javaClass": "java.lang.Double",
+        "javaText": "1.0",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "3ff0000000000000"
+      },
+      {
+        "family": "mutation",
+        "id": "post-increment-result",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "mutation",
+        "id": "post-increment-value",
+        "javaClass": "java.lang.Double",
+        "javaText": "1.0",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "3ff0000000000000"
+      },
+      {
+        "family": "mutation",
+        "id": "double-pre-increment",
+        "javaClass": "java.lang.Double",
+        "javaText": "1.0",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "3ff0000000000000"
+      },
+      {
+        "family": "mutation",
+        "id": "double-post-increment-result",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "zeroSign": "positive",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "family": "mutation",
+        "id": "double-post-increment-value",
+        "javaClass": "java.lang.Double",
+        "javaText": "1.0",
+        "scriptType": "number",
+        "zeroSign": "",
+        "transition": "nashorn-to-java-object",
+        "doubleBits": "3ff0000000000000"
+      }
+    ]
+  },
+  "webQuickJS": {
+    "sameValue": true,
+    "values": {
+      "integerLiteral": 0,
+      "decimalLiteral": 0,
+      "NumberZero": 0,
+      "parseIntZero": 0,
+      "parseFloatZero": 0,
+      "subtractionZero": 0,
+      "negativeZero": 0
+    },
+    "types": [
+      "number",
+      "number",
+      "number",
+      "number",
+      "number",
+      "number"
+    ],
+    "strings": [
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0"
+    ],
+    "negativeZeroObservable": true,
+    "externalInteger": {
+      "value": 0
+    },
+    "externalDecimal": {
+      "value": 0
+    },
+    "externalRoundTrips": [
+      "{\"value\":0}",
+      "{\"value\":0}"
+    ],
+    "unsafeExternalNumber": 9007199254740992
+  },
+  "contract": {
+    "status": "proposal-not-implemented",
+    "observedKinds": [
+      "java.lang.Integer",
+      "java.lang.Double",
+      "java.lang.Long",
+      "java.math.BigDecimal",
+      "java.lang.String",
+      "null"
+    ],
+    "classSensitiveRule": "The source Java class is part of a parameter value at Java Map/function boundaries; equal numeric values do not reconstruct it.",
+    "hostBoundary": "DB/native values derive provenance from the JDBC value or documented field conversion. Exact Long text is retained until an ordinary JavaScript numeric operator converts it.",
+    "mapBoundary": "put/get/putAll preserve the stored class; replacement replaces it and clear removes it.",
+    "externalJsonBoundary": "An untagged JSON number has unknown Java provenance. Lexical 0 versus 0.0 is not guessed after JSON.parse.",
+    "scriptBoundary": "Nashorn boxing depends on expression and compiled context: a mixed function return and parameter arithmetic are Double even when the executed operands are integer, while a global branch and direct subtraction can be Integer.",
+    "requiredWebProperties": [
+      "No metadata in user keys or ordinary nested values",
+      "No change to typeof, arithmetic, strict equality, stringification, Map identity, numeric value, rounding or precision",
+      "Metadata survives ScriptMap replacement/copy/call and source-typed DB/native row transitions",
+      "Unknown external provenance is explicit at class-sensitive controls rather than inferred from numeric shape"
+    ]
+  },
+  "blocker": {
+    "currentBridge": "application-script-environment.ts serializes ScriptMap/control values with JSON.stringify; RuleExecution and ScriptExecution parse those JSON strings.",
+    "counterexample": "QuickJS and JSON expose identical number 0 for 0, 0.0, Number(0), parseInt('0'), parseFloat('0') and 1-1, while Nashorn boxes them into different classes in the measured contexts.",
+    "whySidecarAloneIsInsufficient": "A host sidecar can preserve known DB/native/input tags, but no ECMAScript operation can recover the Nashorn class of an already-collapsed primitive. Value-, zero-, text- and safe-integer tests would be forbidden reconstruction heuristics.",
+    "implementationOptionsRequiringSeparateAuthorization": [
+      "A semantics-preserving whole-script shadow compiler covering variables, functions, control flow, arrays/objects, eval and all supported APIs, validated against Nashorn compilation contexts",
+      "A Java-free engine/provider that exposes and preserves the required Nashorn-compatible numeric provenance without changing ECMAScript-visible behavior"
+    ],
+    "rejectedPartialPatches": [
+      "Tag numeric literal tokens only",
+      "Treat integer-looking values or all zeroes as Integer",
+      "Use JSON lexical spelling after parsing",
+      "Wrap numbers in objects or reserve user-visible keys",
+      "Approximate comparisons or stringify numbers"
+    ]
+  },
+  "evidenceLimits": [
+    "The isolated probe executes Nashorn Object conversion, real Java HashMap operations and a temporary Derby DB. Its CallBoundary is a callFunction-equivalent forwarder, not the original Driver Session implementation.",
+    "The NATIVE_* XF300-style row values restate the pinned source conversions; the original XF300 column conversion method is not executed by this probe.",
+    "The prior U17 probe used real Nashorn, XF300 and Session methods with explicit injections and headless interruption; it was not an original GUI measurement. Its raw RETURN_CODE 00/exception outcomes remain evidence, while interrupted final 01/99 continuations and transaction effects remain unobserved/source-derived.",
+    "JAR/source hashes prove that inspected inputs were unchanged. They do not prove that every original method ran or that binary 1.3.36 equals pinned source 1.3.34 for these 110 cases.",
+    "Exactly 110 family/id observations are pinned. Only 39 have fixed Java class/value assertions; the other 71 are retained observations, not expanded semantic assertions.",
+    "No original GUI or project was opened and no original file was written.",
+    "Nashorn ECMA 5.1 behavior outside the enumerated cases is not promoted to a language-wide guarantee.",
+    "The contract and architecture options are proposals, not an implementation or approval. R17 key input remains parked and U17 remains unresolved."
+  ]
+}

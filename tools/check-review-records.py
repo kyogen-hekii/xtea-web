@@ -1,6 +1,6 @@
-"""Check historical R18, E11, M08 and R17-tabs review records; not a code review.
+"""Check historical implementation and U17 research review records; not a code review.
 
-python tools/check-review-records.py [--session R18_JSONL] [--e11-sessions] [--m08-sessions] [--r17-tabs-sessions]
+python tools/check-review-records.py [--session R18_JSONL] [--e11-sessions] [--m08-sessions] [--r17-tabs-sessions] [--u17-sessions]
 By default validates tracked hashes/ledgers. Optional source checks validate
 original JSONL messages and identities without executing pi. New verification
 records must not overwrite historical review counts or original reports.
@@ -161,12 +161,55 @@ def check_r17_tabs(progress, source_checks):
     assert len(calls) == 2 and meta['head'] == verification['reviewedWorkerHead']
 
 
+def check_u17_research(verification, source_checks):
+    assert verification['kind'] == 'research-only'
+    assert verification['productRuntimeChanged'] is False
+    assert verification['u17Resolved'] is False and verification['keyInputAccepted'] is False
+    assert verification['parkedKeyIndependentReviews'] == 0
+    assert verification['nativeObservations'] == 110
+    assert verification['fixedSemanticAssertions'] == 39 and verification['otherObservations'] == 71
+    review = verification['independentReview']
+    assert review['rounds'] == len(review['provenance']) == 1
+    assert review['reports'] == 'docs/review/reports/U17-9842fe3.md'
+    meta = load(ROOT / review['provenance'][0])
+    assert meta['round'] == 1 and meta['exitCode'] == 0
+    assert meta['type'] == meta['kind'] == 'independent-research-artifact-review'
+    assert meta['base'] == 'c570b0ab41bb25f6dd16c2475ffc7131ca6677a8'
+    assert meta['head'] == verification['reviewedWorkerHead'] == '9842fe376bf460fa9fa0ffcbb05279121efded97'
+    assert meta['model'] == 'openai-codex/gpt-6-astra' and meta['thinking'] == 'xhigh'
+    assert meta['actualModel'] == 'gpt-6-astra' and meta['actualProvider'] == 'openai-codex'
+    assert meta['sessionId'] != meta['implementationSession']
+    assert meta['tools'] == ['read', 'grep', 'find', 'ls']
+    assert meta['verdict'] == 'no-findings-in-research-artifact-scope'
+    assert meta['noProductFix'] is True and meta['u17RemainsBlocked'] is True
+    raw = (ROOT / meta['rawReportPath']).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == meta['stdoutSha256']
+    if source_checks:
+        source_path = Path(meta['sourceSessionPath'])
+        data = source_path.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == meta['sourceSessionSha256']
+        entries = [json.loads(line) for line in data.splitlines()]
+        assert entries[0]['id'] == meta['sessionId']
+        entry = entries[meta['sourceFinalLine'] - 1]
+        assert entry['id'] == meta['sourceFinalEntryId'] and entry['timestamp'] == meta['sourceFinalTimestamp']
+        message = entry['message']
+        assert message['role'] == 'assistant' and message['model'] == meta['actualModel'] and message['provider'] == meta['actualProvider']
+        text = '\n'.join(b['text'] for b in message['content'] if b.get('type') == 'text') + '\n'
+        assert raw == text.encode('utf-8')
+        for name, key in [('request.md', 'requestSha256'), ('review.diff', 'diffSha256'), ('correction.diff', 'correctionDiffSha256'), ('source-derivatives.json', 'sourceDerivativesManifestSha256')]:
+            assert hashlib.sha256((source_path.parent / name).read_bytes()).hexdigest() == meta[key]
+        names = {block['name'] for item in entries for block in item.get('message', {}).get('content', []) if isinstance(block, dict) and block.get('type') == 'toolCall'}
+        assert names <= set(meta['tools']) and sorted(names) == meta['actualToolNames']
+    print('U17 research round 1: hash/scope OK' + ('; source bytes/identity/request/diffs/tools OK' if source_checks else ''))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--session', type=Path)
     parser.add_argument('--e11-sessions', action='store_true')
     parser.add_argument('--m08-sessions', action='store_true')
     parser.add_argument('--r17-tabs-sessions', action='store_true')
+    parser.add_argument('--u17-sessions', action='store_true')
     args = parser.parse_args()
     alignment = load(ROOT / 'docs/review/reports/R18-294ed76-alignment.json')
     progress = load(ROOT / 'docs/milestones/progress.json')
@@ -200,7 +243,9 @@ def main():
     check_e11(progress, args.e11_sessions)
     check_m08(progress, args.m08_sessions)
     check_r17_tabs(progress, args.r17_tabs_sessions)
-    print('OK: historical R18 11 rounds + E11 4 rounds + M08 2 rounds + R17-tabs 2 rounds; R18 partial, 142 capabilities, 36 M1 criteria; no review invoked.')
+    check_u17_research(load(ROOT / 'docs/inventory/number-provenance-verification.json'), args.u17_sessions)
+    assert all(v.get('independentReview', {}).get('reports') != 'docs/review/reports/U17-9842fe3.md' for v in [progress['latestVerification'], *progress.get('verificationHistory', {}).values()])
+    print('OK: historical R18 11 rounds + E11 4 rounds + M08 2 rounds + R17-tabs 2 rounds + separate U17 research 1; U17/key unresolved, R18 partial, 142 capabilities, 36 M1 criteria; no review invoked.')
 
 
 if __name__ == '__main__':
