@@ -54,3 +54,10 @@ node tools/xtea-agents.mjs status
 強制終了後にlockが残った場合、親PIDが死んだだけで削除しない。記録されたログ・プロセス親子関係からpiと実行中ツールも終了済みと確認して、そのlockだけ除去する。自動で別会話を起動して穴埋めしない。
 
 製品台帳の142機能/36条件の状態は、この運用再編で昇格しない。wrapper試験・再開成功はE09/M09の機能合格とは別。
+
+## 再開前に確認済みのこと
+
+- wrapperの19試験、型/format/lint、skill検証は成功。既存AppRecord未使用importのwarning 1件を保持。
+- [Astra lowの独立レビューと追加実機証拠](../review/reports/ORCH-b3cb763.md)で、運用基盤を確認した。
+- E09/M09のwrite担当は別UUIDで同時起動し、それぞれ同じUUIDでの継続・ファイル追記・正常終了を確認。Sol xhighのモデル指定も実測成功。
+- `worker-e09`/`worker-m09`、および`assist-e09`に保存済みの最初のcompleted結果は、一時ファイルによる委任試験。製品タスクの終了を意味しない。統括の最初の`pair`で本来の再開依頼を既存GLM会話に送る。
