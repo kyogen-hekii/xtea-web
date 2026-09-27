@@ -11,6 +11,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const trees = path.resolve(repo, '../../worktrees/xtea-web');
 const root = path.join(trees, '.orchestration');
 const wrapper = path.join(repo, '.agents/skills/delegate-pi/scripts/delegate-pi.mjs');
+const planFile = path.join(root, 'run-plan.json');
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const alive = (pid) => {
@@ -31,6 +32,29 @@ const targets = {
   m09: { cwd: path.join(trees, 'm09-key-metadata'), task: 'docs/orchestration/m09-restart.md' },
 };
 
+function runPlan() {
+  if (!fs.existsSync(planFile)) return null;
+  const plan = read(planFile);
+  if (!plan.control_id || !Array.isArray(plan.allowed_tasks) || !plan.instruction)
+    throw Error(`Invalid run plan: ${planFile}`);
+  return plan;
+}
+
+function enforcePlan(taskId) {
+  const plan = runPlan();
+  if (!plan) return;
+  if (
+    plan.acknowledged?.control_id !== plan.control_id ||
+    plan.acknowledged?.session_id !== plan.coordinator_session_id
+  ) {
+    throw Error(
+      `USER INSTRUCTION CHANGED (${plan.control_id}). ${plan.instruction} Read ${planFile}, then explicitly acknowledge with: node tools/xtea-agents.mjs acknowledge-plan ${plan.control_id} ${plan.coordinator_session_id}. No new delegation has started. After acknowledging, continue only the permitted review/fix work.`,
+    );
+  }
+  if (plan.mode === 'batch' && !plan.allowed_tasks.includes(taskId))
+    throw Error(`Task ${taskId} is outside the current batch. ${plan.instruction}`);
+}
+
 // Two implementation slots across concurrent invocations, independent of model.
 function claim(file) {
   const token = randomUUID();
@@ -47,6 +71,7 @@ function claim(file) {
 }
 
 async function run(kind, taskId, taskFile) {
+  if (kind !== 'coordinator') enforcePlan(taskId);
   const target = targets[taskId];
   if (kind !== 'coordinator' && !target) throw Error('Task must be e09 or m09.');
   const mode = kind === 'review' ? 'read' : 'write';
@@ -64,7 +89,10 @@ async function run(kind, taskId, taskFile) {
   if ((kind === 'review' || kind === 'assist') && !taskFile)
     throw Error(`${kind} requires --task-file with a bounded request.`);
   const promptPath = path.resolve(repo, taskFile ?? defaultTask);
-  const prompt = fs.readFileSync(promptPath, 'utf8');
+  let prompt = fs.readFileSync(promptPath, 'utf8');
+  const plan = runPlan();
+  if (kind === 'coordinator' && plan)
+    prompt += `\n\nCURRENT USER RUN PLAN (${plan.control_id}):\n${plan.instruction}\nRead ${planFile} and acknowledge it before delegating. This overrides older continuous-run instructions.`;
   if (!prompt.trim()) throw Error('Task is empty.');
   fs.mkdirSync(root, { recursive: true });
   const releaseJob = claim(path.join(root, `${job}.lock`));
@@ -166,7 +194,31 @@ async function run(kind, taskId, taskFile) {
 
 const [command, ...rest] = process.argv.slice(2);
 try {
-  if (command === 'status' && rest.length === 0) {
+  if (command === 'acknowledge-plan' && rest.length === 2) {
+    const plan = runPlan();
+    const coordinator = read(path.join(root, 'coordinator.json'));
+    if (
+      !plan ||
+      rest[0] !== plan.control_id ||
+      rest[1] !== plan.coordinator_session_id ||
+      rest[1] !== coordinator.session_id
+    )
+      throw Error('Plan or coordinator identity mismatch.');
+    plan.acknowledged = {
+      control_id: plan.control_id,
+      session_id: rest[1],
+      at: new Date().toISOString(),
+    };
+    save(planFile, plan);
+    emit({
+      type: 'plan_acknowledged',
+      control_id: plan.control_id,
+      session_id: rest[1],
+      mode: plan.mode,
+      stop_after: plan.stop_after,
+      instruction: plan.instruction,
+    });
+  } else if (command === 'status' && rest.length === 0) {
     const jobs = fs.existsSync(root)
       ? fs
           .readdirSync(root)
@@ -187,7 +239,7 @@ try {
             };
           })
       : [];
-    emit({ worktree_root: trees, jobs });
+    emit({ worktree_root: trees, run_plan: runPlan(), jobs });
   } else if (command === 'pair' && rest.length === 0) {
     // Waiting occurs in Node, with no model calls. One completion does not abandon the other child.
     const results = await Promise.allSettled([run('worker', 'e09'), run('worker', 'm09')]);

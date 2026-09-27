@@ -2,6 +2,8 @@
 
 この文書と[現行起動指示](orchestrator-prompt.md)が運用の正本。9/21の作業表、古いPID、Astra xhigh統括の記述は履歴であり、再開指示ではない。
 
+**17:16 JSTのユーザー変更:** 既定を有限バッチへ変更。今回はE09/M09のレビュー指摘修正・試験・再レビュー・記録を終えたら停止する。次issue、新しい統合、配信は開始しない。現在の対象と停止条件は `worktrees/xtea-web/.orchestration/run-plan.json`。常時継続はユーザーの明示選択時だけ。実行中のprint-mode統括には次の委任前の確認ゲートで変更を通知し、統括自身の`acknowledge-plan`実行を受領証拠にする。
+
 ## 役割と配置
 
 統括はGPT-6 Sol xhigh、実装はGLM-5.3-flash maxを最大2並列、独立レビューはAstra low、難航時だけGPT-6 Sol high。pi 0.86.0でGLMのxhigh指定がmaxに変換されたため、実際の設定を明記している。
