@@ -33,7 +33,7 @@ These rules reflect the user's corrections on 2026-09-19. Detailed redesign: doc
 ## Current pi orchestration (2026-09-27)
 
 - The user-facing interactive pi session is the coordinator. Load `.agents/skills/xtea-orchestrator/SKILL.md` (in pi: `/skill:xtea-orchestrator`); do not start a second coordinator through `node tools/xtea-agents.mjs coordinator`.
-- Follow `docs/handoff/orchestration-20260927.md` for worktree and delegation history; task-specific details and stop conditions come from the current user request and current run plan.
+- Follow `docs/handoff/orchestration-20260927.md` for worktree and delegation history. A run plan marked `state: completed` is historical; a fresh explicit orchestrator skill invocation starts one new bounded batch from the capability ledger unless the user narrows or stops it.
 - Coordinator: `openai-codex/gpt-6-sol` xhigh. At most two implementation workers: `zai/glm-5.3-flash` max (pi maps xhigh to max for this model). Independent reviewer: `openai-codex/gpt-6-astra` low. Exceptional implementation handoff only: `openai-codex/gpt-6-sol` high.
 - Keep worktrees under `../../worktrees/xtea-web/`, never directly under `workspace/`. Preserve E09/M09 checkpoints; R17-keys remains parked on U17.
 - Use `.agents/skills/delegate-pi/SKILL.md` for explicit persistent child sessions and compact results. `tools/xtea-agents.mjs` is a supporting launcher with limited E09/M09 routes; it is not the user-facing coordinator.

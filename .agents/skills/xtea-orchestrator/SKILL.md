@@ -11,9 +11,15 @@ Invoke explicitly in pi with `/skill:xtea-orchestrator`. It can also be selected
 
 ## Begin a task
 
-Work from `workspace/xtea-web`. Read `AGENTS.md`, then inspect the current git/worktree state, the relevant issue document and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope. A previous bounded plan does not authorize continuing beyond its stop condition; a new user request can establish a new bounded task.
+Work from `workspace/xtea-web`. Read `AGENTS.md`, then inspect the current git/worktree state, the relevant issue document and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
 
-Keep the full X-TEA platform generic. Use the capability inventory and acceptance criteria as the source of scope. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Keep partial implementation separate from verified completion.
+The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh interactive pi session explicitly started with this skill, or an explicit `/skill:xtea-orchestrator` invocation without a narrower task, means resume that overall project goal. Do not ask the user to pick an issue or define the routine acceptance boundary. Inspect the capability ledger, issue handoffs, active worktrees, and blockers; select the next ready bounded work package yourself and state the selected scope before dispatching.
+
+Treat a run plan as active only when it is not marked `state: completed` and its work is still underway. After its workers/reviews have reached the stated stop condition and the result is recorded, mark that plan completed. A completed plan is history: it stops that batch but does not veto a fresh skill invocation. For the next invocation, select a new bounded batch from the ledger. A direct user request to pause, stop, or limit scope overrides this continuation rule.
+
+Keep the full X-TEA platform generic. Use `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs to choose work. Prioritize unblocked dependencies and work with precise source-backed acceptance criteria; avoid overlapping active worktrees. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Keep partial implementation separate from verified completion.
+
+Default each fresh invocation to one bounded batch of up to two independent issues. Define each boundary from its issue acceptance criteria and evidence: implementation, required tests, independent review, and result record. Do not start the following batch in the same invocation after reaching the boundary. Report the next candidate, but do not ask a broad "which issue and how far?" question. Ask only when a concrete product decision or unresolved dependency genuinely prevents safe progress, and include the evidence and a recommended option.
 
 ## Delegate and review
 
@@ -34,6 +40,6 @@ The existing `tools/xtea-agents.mjs` launcher has task-specific routes for E09 a
 
 ## User control and completion
 
-Keep work bounded to the user's current request. Before moving to another issue, integrating, or deploying, check that the user authorized that next step. When the user changes scope or asks to stop, acknowledge it in this conversation, finish or safely checkpoint active child work, and stop at the requested boundary. Do not use periodic LLM polling; wait on visible tool calls and check status when a real decision or user request needs it.
+Keep work bounded to one batch per invocation. A user starting a fresh coordinator session or explicitly invoking this skill is authorization to resume the already-approved overall implementation goal for the next batch; it is not authorization to integrate product changes or deploy. When the user changes scope or asks to stop, acknowledge it in this conversation, finish or safely checkpoint active child work, and stop at the requested boundary. Do not use periodic LLM polling; wait on visible tool calls and check status when a real decision or user request needs it.
 
 Report the current issue, coordinator session, worktree, implementation session, reviewer session, result, remaining checks, and next action. Update local dashboard metadata from observed session records. Distinguish a completed agent run from an accepted issue or verified feature. Main integration follows the project's squash-then-fast-forward procedure and requires explicit scope authorization.

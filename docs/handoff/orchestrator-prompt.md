@@ -6,7 +6,9 @@
 pi --model openai-codex/gpt-6-sol --thinking xhigh
 ```
 
-piの入力欄で `/skill:xtea-orchestrator` を実行します。通常の依頼ならskillは自動選択もできます。統括はこの対話中のpiです。別プロセスの統括を起動する `node tools/xtea-agents.mjs coordinator` は使用しません。
+piの入力欄で `/skill:xtea-orchestrator` を実行します。統括はこの対話中のpiです。別プロセスの統括を起動する `node tools/xtea-agents.mjs coordinator` は使用しません。
+
+作業対象を個別指定しない場合、skillは機能台帳とissue資料から次のreadyな作業を選び、最大2件のbounded batchとして進めます。各batchの完了後はそこで止まります。完了済みの過去run-planは次の起動を妨げません。ユーザーに「次はどのissueか、どこまでか」を聞き返しません。
 
 ## 開始時の確認と今回の意思決定
 
