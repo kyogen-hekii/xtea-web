@@ -32,9 +32,10 @@ These rules reflect the user's corrections on 2026-09-19. Detailed redesign: doc
 
 ## Current pi orchestration (2026-09-27)
 
-- Follow `docs/handoff/orchestrator-prompt.md` and `docs/handoff/orchestration-20260927.md`; older role assignments are historical.
+- The user-facing interactive pi session is the coordinator. Load `.agents/skills/xtea-orchestrator/SKILL.md` (in pi: `/skill:xtea-orchestrator`); do not start a second coordinator through `node tools/xtea-agents.mjs coordinator`.
+- Follow `docs/handoff/orchestration-20260927.md` for worktree and delegation history; task-specific details and stop conditions come from the current user request and current run plan.
 - Coordinator: `openai-codex/gpt-6-sol` xhigh. At most two implementation workers: `zai/glm-5.3-flash` max (pi maps xhigh to max for this model). Independent reviewer: `openai-codex/gpt-6-astra` low. Exceptional implementation handoff only: `openai-codex/gpt-6-sol` high.
 - Keep worktrees under `../../worktrees/xtea-web/`, never directly under `workspace/`. Preserve E09/M09 checkpoints; R17-keys remains parked on U17.
-- Use `tools/xtea-agents.mjs` and `.agents/skills/delegate-pi/SKILL.md` for explicit persistent sessions and compact results. The coordinator owns decisions and main integration; workers perform implementation, reproduction, tests and evidence preparation.
+- Use `.agents/skills/delegate-pi/SKILL.md` for explicit persistent child sessions and compact results. `tools/xtea-agents.mjs` is a supporting launcher with limited E09/M09 routes; it is not the user-facing coordinator.
 - Allocate fixed-port browser tests to one worker at a time. Keep raw logs and running state outside Git under the worktree root's `.orchestration/`. No deployment is authorized by a worker task.
-- Default to a bounded batch. Read `.orchestration/run-plan.json` under the worktree root for the current scope and stopping condition. As of 2026-09-27 17:16 JST, finish E09/M09 review fixes, checks, re-review and reporting, then stop before new integration or the next issue. Continuous operation requires the user's explicit choice; do not bypass a pending plan acknowledgment.
+- Default to a bounded batch. Read `.orchestration/run-plan.json` under the worktree root for an active scope and stopping condition. Continuous operation requires the user's explicit choice.

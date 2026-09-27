@@ -1,6 +1,6 @@
 # X-TEA Web 作業引継ぎ
 
-piで並列実装を進める場合は [Orchestrator起動プロンプト](orchestrator-prompt.md) を使う。**2026-09-27再編:** 統括はGPT-6 Sol xhigh、実装はGLM-5.3-flash maxを2並列、独立レビューは別セッションのAstra low、難航時だけGPT-6 Sol high。[現在の配置・途中作業・再開方法](orchestration-20260927.md)を先に読む。以下の古い担当/PID/起動指示は当時の履歴。
+piでX-TEA Webを進めるときは、対話中のpiを統括にし、[`xtea-orchestrator` skill](../../.agents/skills/xtea-orchestrator/SKILL.md)を `/skill:xtea-orchestrator` で読み込む。別の統括プロセスは起動しない。役割分担と worktree の来歴は[運用引継ぎ](orchestration-20260927.md)、起動方法は[統括skillの案内](orchestrator-prompt.md)を参照。
 
 別の担当へ実装・レビューを引き継ぐときは [レビュー運用と依頼文](../review/README.md) を使う。実装の自己検証と独立レビューを分け、対象SHAと指摘への対応を記録する。
 
