@@ -29,3 +29,11 @@ These rules reflect the user's corrections on 2026-09-19. Detailed redesign: doc
 - Use [docs/review/README.md](docs/review/README.md) and its request templates when handing work to a separate reviewer. The reusable reviewer role is defined in `.codex/agents/xtea_reviewer.toml` and `docs/review/reviewer.md`.
 - Keep implementation self-checks and independent agent review distinct. Do not claim independent review without a separate reviewer's report for the target revision.
 - Reviewers return evidence and findings without editing implementation or delegating recursively. The coordinating agent owns fixes, verification records, and final disposition.
+
+## Current pi orchestration (2026-09-27)
+
+- Follow `docs/handoff/orchestrator-prompt.md` and `docs/handoff/orchestration-20260927.md`; older role assignments are historical.
+- Coordinator: `openai-codex/gpt-6-sol` xhigh. At most two implementation workers: `zai/glm-5.3-flash` max (pi maps xhigh to max for this model). Independent reviewer: `openai-codex/gpt-6-astra` low. Exceptional implementation handoff only: `openai-codex/gpt-6-sol` high.
+- Keep worktrees under `../../worktrees/xtea-web/`, never directly under `workspace/`. Preserve E09/M09 checkpoints; R17-keys remains parked on U17.
+- Use `tools/xtea-agents.mjs` and `.agents/skills/delegate-pi/SKILL.md` for explicit persistent sessions and compact results. The coordinator owns decisions and main integration; workers perform implementation, reproduction, tests and evidence preparation.
+- Allocate fixed-port browser tests to one worker at a time. Keep raw logs and running state outside Git under the worktree root's `.orchestration/`. No deployment is authorized by a worker task.
