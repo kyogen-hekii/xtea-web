@@ -1,19 +1,38 @@
+import { useRef } from 'react';
 import type { ModelScript } from '@xtea/model';
 import { Icon } from './components';
+import { ScriptSyntaxCheck } from './ScriptSyntaxCheck';
+import { clampSelection } from './script-syntax';
 
 export function ScriptEditor({
   scripts,
   onChange,
   shared = false,
   launcher = false,
+  syntax,
 }: {
   scripts: ModelScript[];
   onChange: (scripts: ModelScript[]) => void;
   shared?: boolean;
   launcher?: boolean;
+  /** 構文検査の表示条件。省略時は検査UIを置かない（既存の呼出元は変わりません）。 */
+  syntax?: {
+    /** 保存・適用など、Studio全体の処理中は検査できない。 */
+    disabled?: boolean;
+    /** 外部差し替え境界＋論理的な親（文書・機能・明細）。結果の有効範囲の唯一の根拠。 */
+    contextKey: string;
+  };
 }) {
+  const textareas = useRef(new Map<string, HTMLTextAreaElement>());
   function change(index: number, patch: Partial<ModelScript>) {
     onChange(scripts.map((script, i) => (i === index ? { ...script, ...patch } : script)));
+  }
+  function navigate(scriptId: string, start: number, end: number) {
+    const element = textareas.current.get(scriptId);
+    if (!element) return;
+    const [selectionStart, selectionEnd] = clampSelection(element.value, start, end);
+    element.focus();
+    element.setSelectionRange(selectionStart, selectionEnd);
   }
   return (
     <div className="script-editor">
@@ -61,10 +80,24 @@ export function ScriptEditor({
               aria-label="スクリプト"
               className="code-editor"
               spellCheck={false}
+              ref={(element) => {
+                if (element) textareas.current.set(script.id, element);
+                else textareas.current.delete(script.id);
+              }}
               value={script.text}
               onChange={(event) => change(index, { text: event.target.value })}
             />
           </label>
+          {syntax && (
+            <ScriptSyntaxCheck
+              text={script.text}
+              name={script.name}
+              scriptId={script.id}
+              identity={syntax.contextKey + ':' + script.id}
+              disabled={syntax.disabled}
+              onNavigate={(start, end) => navigate(script.id, start, end)}
+            />
+          )}
           <button
             className="text-button danger"
             onClick={() => onChange(scripts.filter((_, i) => i !== index))}

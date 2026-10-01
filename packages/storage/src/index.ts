@@ -69,6 +69,14 @@ export { backupDatabase } from './sqlite';
 
 export { StorageError } from './errors';
 
+export {
+  checkScriptSyntax,
+  syntaxSelection,
+  SCRIPT_SYNTAX_MAX_TEXT,
+  SCRIPT_SYNTAX_BODY_LIMIT,
+  type ScriptSyntaxResult,
+} from './application-script-syntax';
+
 export class ProjectStore {
   private readonly sessions = new Map<string, RuntimeSession>();
   private readonly checkLists = new Map<string, { sessionId: string; dialog: CheckList }>();

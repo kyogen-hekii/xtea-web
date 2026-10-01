@@ -24,7 +24,13 @@ import {
   executionReplySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
-import { ProjectStore, StorageError } from '@xtea/storage';
+import {
+  ProjectStore,
+  StorageError,
+  checkScriptSyntax,
+  SCRIPT_SYNTAX_MAX_TEXT,
+  SCRIPT_SYNTAX_BODY_LIMIT,
+} from '@xtea/storage';
 
 function jsonBody<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
@@ -96,6 +102,10 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     maxSize: 2 * 1024 * 1024,
     onError: (c) => c.json({ error: '一括編集の入力が2MBを超えています。' }, 413),
   });
+  const syntaxLimit = bodyLimit({
+    maxSize: SCRIPT_SYNTAX_BODY_LIMIT,
+    onError: (c) => c.json({ error: 'スクリプトが大きすぎて構文検査できません。' }, 413),
+  });
   app.use('/api/*', (c, next) =>
     (c.req.path === '/api/imports' && c.req.method === 'POST') ||
     (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
@@ -105,7 +115,9 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         : /^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate$/.test(c.req.path) &&
             c.req.method === 'PUT'
           ? aggregateLimit(c, next)
-          : standardLimit(c, next),
+          : c.req.path === '/api/script-syntax' && c.req.method === 'POST'
+            ? syntaxLimit(c, next)
+            : standardLimit(c, next),
   );
   app.onError((error, c) => {
     if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
@@ -123,7 +135,32 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       500,
     );
   });
-  return app
+  // Stateless compile-only diagnostic. It never reads the store, opens an execution frame,
+  // or evaluates the submitted text: see checkScriptSyntax in @xtea/storage. The sub-app keeps
+  // the route out of the formatted chain and still appears on the AppType for the web client.
+  const scriptSyntaxApp = new Hono<{ Variables: { runtimeClient: string } }>().post(
+    '/api/script-syntax',
+    jsonBody(z.object({ text: z.string().max(SCRIPT_SYNTAX_MAX_TEXT) }).strict()),
+    async (c) => {
+      const result = await checkScriptSyntax(c.req.valid('json').text);
+      if (result.status === 'unavailable') throw new StorageError(result.message, 503);
+      return c.json(
+        result.status === 'valid'
+          ? { ok: true as const }
+          : {
+              ok: false as const,
+              message: result.message,
+              line: result.line,
+              column: result.column,
+              selectionStart: result.selectionStart,
+              selectionEnd: result.selectionEnd,
+            },
+      );
+    },
+  );
+  // The merged value carries the sub-app's route type, so AppType exposes it to the web client.
+  const appWithSyntax = app.route('/', scriptSyntaxApp);
+  return appWithSyntax
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))
     .post('/api/imports', jsonBody(legacyImportInputSchema), (c) =>

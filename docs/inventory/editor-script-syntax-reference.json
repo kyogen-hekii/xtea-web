@@ -1,0 +1,229 @@
+{
+  "format": "xtea-editor-script-syntax-reference",
+  "version": 1,
+  "note": "原版Editorの実メソッド呼出とNashorn標準API測定を区別して記録する。Web側の検査はQuickJSであり、方言やメッセージの一致を主張しない。",
+  "inputs": {
+    "hashes": {
+      "xteaedt.jar": "6cd8976a67c6ff4a44a712ba4a3fcb4ffd899f20a0f533c9dea282e599d24c1e",
+      "Editor.java (pinned 1.3.34)": "ac8301ce9092f20c4186ec8578b3769a86fb035e9b595fb7ca66c291053909a4",
+      "EditorSyntaxProbe.java": "4e8eaf6c2f373afef7d6e3255b06ed8cb7369fb96532623abb0282e4e34a2453"
+    },
+    "expected": {
+      "xteaedt.jar": "6cd8976a67c6ff4a44a712ba4a3fcb4ffd899f20a0f533c9dea282e599d24c1e",
+      "Editor.java (pinned 1.3.34)": "ac8301ce9092f20c4186ec8578b3769a86fb035e9b595fb7ca66c291053909a4",
+      "EditorSyntaxProbe.java": "4e8eaf6c2f373afef7d6e3255b06ed8cb7369fb96532623abb0282e4e34a2453"
+    }
+  },
+  "probeHeader": {
+    "record": "header",
+    "javaVersion": "1.8.0_504",
+    "editorClass": "xeadEditor.Editor",
+    "editorMethodInvoked": true,
+    "guiConstructed": false,
+    "compiledScriptsEvaluated": false,
+    "engineName": "Oracle Nashorn",
+    "engineVersion": "1.8.0_504"
+  },
+  "cases": [
+    {
+      "record": "case",
+      "id": "valid_simple",
+      "utf16Length": 10,
+      "codePoints": 10,
+      "editorMessage": "",
+      "nashorn": {
+        "message": null,
+        "lineNumber": null,
+        "columnNumber": null
+      }
+    },
+    {
+      "record": "case",
+      "id": "invalid_simple",
+      "utf16Length": 9,
+      "codePoints": 9,
+      "editorMessage": "<eval>:1:8 Expected an operand but found ;\r\nvar x = ;\r\n        ^ in <eval> at line number 1 at column number 8",
+      "nashorn": {
+        "message": "<eval>:1:8 Expected an operand but found ;\r\nvar x = ;\r\n        ^ in <eval> at line number 1 at column number 8",
+        "lineNumber": 1,
+        "columnNumber": 8
+      }
+    },
+    {
+      "record": "case",
+      "id": "same_line_repeat",
+      "utf16Length": 9,
+      "codePoints": 9,
+      "editorMessage": "<eval>:1:4 Expected ident but found =\r\nvar = = ;\r\n    ^ in <eval> at line number 1 at column number 4",
+      "nashorn": {
+        "message": "<eval>:1:4 Expected ident but found =\r\nvar = = ;\r\n    ^ in <eval> at line number 1 at column number 4",
+        "lineNumber": 1,
+        "columnNumber": 4
+      }
+    },
+    {
+      "record": "case",
+      "id": "multiline",
+      "utf16Length": 31,
+      "codePoints": 31,
+      "editorMessage": "<eval>:3:8 Expected an operand but found ;\r\nvar c = ;\r\n        ^ in <eval> at line number 3 at column number 8",
+      "nashorn": {
+        "message": "<eval>:3:8 Expected an operand but found ;\r\nvar c = ;\r\n        ^ in <eval> at line number 3 at column number 8",
+        "lineNumber": 3,
+        "columnNumber": 8
+      }
+    },
+    {
+      "record": "case",
+      "id": "japanese",
+      "utf16Length": 23,
+      "codePoints": 23,
+      "editorMessage": "<eval>:1:22 Expected an operand but found ;\r\nvar 値 = '漢字'; var y = ;\r\n                      ^ in <eval> at line number 1 at column number 22",
+      "nashorn": {
+        "message": "<eval>:1:22 Expected an operand but found ;\r\nvar 値 = '漢字'; var y = ;\r\n                      ^ in <eval> at line number 1 at column number 22",
+        "lineNumber": 1,
+        "columnNumber": 22
+      }
+    },
+    {
+      "record": "case",
+      "id": "surrogate",
+      "utf16Length": 23,
+      "codePoints": 22,
+      "editorMessage": "<eval>:1:22 Expected an operand but found ;\r\nvar 名 = \"😀\"; var x = ;\r\n                      ^ in <eval> at line number 1 at column number 22",
+      "nashorn": {
+        "message": "<eval>:1:22 Expected an operand but found ;\r\nvar 名 = \"😀\"; var x = ;\r\n                      ^ in <eval> at line number 1 at column number 22",
+        "lineNumber": 1,
+        "columnNumber": 22
+      }
+    },
+    {
+      "record": "case",
+      "id": "crlf_tab",
+      "utf16Length": 19,
+      "codePoints": 18,
+      "editorMessage": "<eval>:2:9 Expected an operand but found ;\r\n\tvar x = ;\r\n\t        ^ in <eval> at line number 2 at column number 9",
+      "nashorn": {
+        "message": "<eval>:2:9 Expected an operand but found ;\r\n\tvar x = ;\r\n\t        ^ in <eval> at line number 2 at column number 9",
+        "lineNumber": 2,
+        "columnNumber": 9
+      }
+    },
+    {
+      "record": "case",
+      "id": "bom",
+      "utf16Length": 10,
+      "codePoints": 10,
+      "editorMessage": "<eval>:1:9 Expected an operand but found ;\r\n﻿var x = ;\r\n         ^ in <eval> at line number 1 at column number 9",
+      "nashorn": {
+        "message": "<eval>:1:9 Expected an operand but found ;\r\n﻿var x = ;\r\n         ^ in <eval> at line number 1 at column number 9",
+        "lineNumber": 1,
+        "columnNumber": 9
+      }
+    },
+    {
+      "record": "case",
+      "id": "eof_paren",
+      "utf16Length": 9,
+      "codePoints": 9,
+      "editorMessage": "<eval>:1:9 Expected an operand but found eof\r\nvar x = (\r\n         ^ in <eval> at line number 1 at column number 9",
+      "nashorn": {
+        "message": "<eval>:1:9 Expected an operand but found eof\r\nvar x = (\r\n         ^ in <eval> at line number 1 at column number 9",
+        "lineNumber": 1,
+        "columnNumber": 9
+      }
+    },
+    {
+      "record": "case",
+      "id": "repeated_tokens",
+      "utf16Length": 9,
+      "codePoints": 9,
+      "editorMessage": "<eval>:1:3 Expected ( but found if\r\nif if if;\r\n   ^ in <eval> at line number 1 at column number 3",
+      "nashorn": {
+        "message": "<eval>:1:3 Expected ( but found if\r\nif if if;\r\n   ^ in <eval> at line number 1 at column number 3",
+        "lineNumber": 1,
+        "columnNumber": 3
+      }
+    },
+    {
+      "record": "case",
+      "id": "effect_db_host",
+      "utf16Length": 77,
+      "codePoints": 77,
+      "editorMessage": "",
+      "nashorn": {
+        "message": null,
+        "lineNumber": null,
+        "columnNumber": null
+      }
+    },
+    {
+      "record": "case",
+      "id": "effect_loop",
+      "utf16Length": 9,
+      "codePoints": 9,
+      "editorMessage": "",
+      "nashorn": {
+        "message": null,
+        "lineNumber": null,
+        "columnNumber": null
+      }
+    },
+    {
+      "record": "case",
+      "id": "effect_throw",
+      "utf16Length": 25,
+      "codePoints": 25,
+      "editorMessage": "",
+      "nashorn": {
+        "message": null,
+        "lineNumber": null,
+        "columnNumber": null
+      }
+    },
+    {
+      "record": "case",
+      "id": "deep_nesting",
+      "utf16Length": 1001,
+      "codePoints": 1001,
+      "editorMessage": "<eval>:1:1000 Expected an operand but found )\r\n(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((()\r\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ^ in <eval> at line number 1 at column number 1000",
+      "nashorn": {
+        "message": "<eval>:1:1000 Expected an operand but found )\r\n(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((()\r\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ^ in <eval> at line number 1 at column number 1000",
+        "lineNumber": 1,
+        "columnNumber": 1000
+      }
+    },
+    {
+      "record": "case",
+      "id": "empty",
+      "utf16Length": 0,
+      "codePoints": 0,
+      "editorMessage": "",
+      "nashorn": {
+        "message": null,
+        "lineNumber": null,
+        "columnNumber": null
+      }
+    }
+  ],
+  "installedJarMethod": {
+    "bytecodeConstants": {
+      "engine name \"js\"": true,
+      "getEngineByName call": true,
+      "Compilable cast": true,
+      "compile call": true,
+      "Rhino prefix strip": true,
+      "UnknownSource strip": true,
+      "dialog only via isShowResult": true,
+      "ScriptException catch": true
+    },
+    "excerpt": "public java.lang.String checkSyntaxError(java.lang.String, boolean);\r\n    Code:\r\n       0: ldc_w         #2149               // String\r\n       3: astore_3\r\n       4: new           #12594              // class javax/script/ScriptEngineManager\r\n       7: dup\r\n       8: invokespecial #12596              // Method javax/script/ScriptEngineManager.\"<init>\":()V\r\n      11: astore        4\r\n      13: aload         4\r\n      15: ldc_w         #12597              // String js\r\n      18: invokevirtual #12599              // Method javax/script/ScriptEngineManager.getEngineByName:(Ljava/lang/String;)Ljavax/script/ScriptEngine;\r\n      21: checkcast     #12603              // class javax/script/Compilable\r\n      24: astore        5\r\n      26: aload         5\r\n      28: aload_1\r\n      29: invokeinterface #12605,  2        // InterfaceMethod javax/script/Compilable.compile:(Ljava/lang/String;)Ljavax/script/CompiledScript;\r\n      34: pop\r\n      35: goto          66\r\n      38: astore        6\r\n      40: aload         6\r\n      42: invokevirtual #12608              // Method javax/script/ScriptException.getMessage:()Ljava/lang/String;\r\n      45: ldc_w         #12611              // String sun.org.mozilla.javascript.internal.EvaluatorException:\r\n      48: ldc_w         #2149               // String\r\n      51: invokevirtual #10124              // Method java/lang/String.replaceAll:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;\r\n      54: astore_3\r\n      55: aload_3\r\n      56: ldc_w         #12613              // String <Unknown Source>\r\n      59: ldc_w         #2149               // String\r\n      62: invokevirtual #10124              // Method java/lang/String.replaceAll:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;\r\n      65: astore_3\r\n      66: iload_2\r\n      67: ifeq          132\r\n      70: aload_3\r\n      71: ldc_w         #2149               // String\r\n      74: invokevirtual #5663               // Method java/lang/String.equals:(Ljava/lang/Object;)Z\r\n      77: ifeq          96\r\n      80: aconst_null\r\n      81: getstatic     #2005               // Field res:Ljava/util/ResourceBundle;\r\n      84: ldc_w         #12615              // String ScriptErrorNotFound\r\n      87: invokevirtual #5674               // Method java/util/ResourceBundle.getString:(Ljava/lang/String;)Ljava/lang/String;\r\n      90: invokestatic  #5677               // Method javax/swing/JOptionPane.showMessageDialog:(Ljava/awt/Component;Ljava/lang/Object;)V\r\n      93: goto          132\r\n      96: aconst_null\r\n      97: new           #5741               // class java/lang/StringBuilder\r\n     100: dup\r\n     101: getstatic     #2005               // Field res:Ljava/util/ResourceBundle;\r\n     104: ldc_w         #12617              // String ScriptError\r\n     107: invokevirtual #5674               // Method java/util/ResourceBundle.getString:(Ljava/lang/String;)Ljava/lang/String;\r\n     110: invokestatic  #5776               // Method java/lang/String.valueOf:(Ljava/lang/Object;)Ljava/lang/String;\r\n     113: invokespecial #5745               // Method java/lang/StringBuilder.\"<init>\":(Ljava/lang/String;)V\r\n     116: ldc_w         #2076               // String \\n\r\n     119: invokevirtual #5748               // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\r\n     122: aload_3\r\n     123: invokevirtual #5748               // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\r\n     126: invokevirtual #5752               // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\r\n     129: invokestatic  #5677               // Method javax/swing/JOptionPane.showMessageDialog:(Ljava/awt/Component;Ljava/lang/Object;)V\r\n     132: aload_3\r\n     133: areturn\r\n    Exception table:\r\n       from    to  target type\r\n          26    35    38   Class javax/script/ScriptException\r\n\r\n  void repaintErrorStatusOfParentNodes(xeadEditor.Editor$MainTreeNode);\r\n    Code:\r\n       0: iconst_1\r\n       1: istore_3\r\n       2"
+  },
+  "pinnedSourceMethod": {
+    "excerpt": "public String checkSyntaxError(String script, boolean isShowResult) {\r\n\t\tString message = \"\";\r\n\t\tScriptEngineManager manager = new ScriptEngineManager();\r\n\t\tCompilable engine = (Compilable)manager.getEngineByName(\"js\");\r\n\t\ttry {\r\n\t\t\tengine.compile(script);\r\n\t\t} catch (ScriptException ex) {\r\n\t\t\tmessage = ex.getMessage().replaceAll(\"sun.org.mozilla.javascript.internal.EvaluatorException: \" , \"\");\r\n\t\t\tmessage = message.replaceAll(\"<Unknown Source>\" , \"\");\r\n\t\t}\r\n\t\tif (isShowResult) {\r\n\t\t\tif (message.equals(\"\")) {\r\n\t\t\t\tJOptionPane.showMessageDialog(null, res.getString(\"ScriptErrorNotFound\"));\r\n\t\t\t} else {\r\n\t\t\t\tJOptionPane.showMessageDialog(null, res.getString(\"ScriptError\") + \"\\n\" + message);\r\n\t\t\t}\r\n\t\t}\r\n\t\treturn message;\r"
+  },
+  "gates": {
+    "passed": true,
+    "failures": []
+  }
+}

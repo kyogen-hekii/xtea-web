@@ -14,7 +14,7 @@ export default defineConfig({
   build: { outDir: '../../dist/web', emptyOutDir: true },
   test: {
     root: fileURLToPath(new URL('.', import.meta.url)),
-    include: ['packages/**/*.test.ts', 'apps/**/*.test.ts'],
+    include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
   },
   fmt: { singleQuote: true, ignorePatterns: ['docs/**', 'package-lock.json'] },
   lint: { ignorePatterns: ['docs/**', 'dist/**', 'test-results/**', '.scratch/**'] },

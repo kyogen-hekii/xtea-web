@@ -17,11 +17,14 @@ import { DetailCallEditor } from './DetailCallEditor';
 export function DefinitionEditor({
   document,
   externalRevision,
+  busy = false,
   onChange,
 }: {
   document: ModelDocument;
   /** 読込・取込・文書切替など、編集以外で定義が置き換えられた回数。 */
   externalRevision: number;
+  /** 保存・適用など、Studio全体の処理中。スクリプトの構文検査は待たせる。 */
+  busy?: boolean;
   onChange: (document: ModelDocument) => void;
 }) {
   const [selected, setSelected] = useState(document.functions[0]?.id ?? '');
@@ -302,6 +305,7 @@ export function DefinitionEditor({
                 document={document}
                 fn={fn}
                 externalRevision={externalRevision}
+                busy={busy}
                 onChange={replace}
               />
             )}
@@ -381,6 +385,10 @@ export function DefinitionEditor({
             <ScriptEditor
               scripts={fn.scripts}
               launcher={fn.type === 'XF000'}
+              syntax={{
+                disabled: busy,
+                contextKey: [externalRevision, document.id, fn.id].join(':'),
+              }}
               onChange={(scripts) => replace({ ...fn, scripts })}
             />
             <details>
@@ -419,11 +427,13 @@ function DetailEditor({
   document,
   fn,
   externalRevision,
+  busy,
   onChange,
 }: {
   document: ModelDocument;
   fn: ModelFunction;
   externalRevision: number;
+  busy?: boolean;
   onChange: (fn: ModelFunction) => void;
 }) {
   const header = document.tables.find((table) => table.id === fn.table);
@@ -622,6 +632,13 @@ function DetailEditor({
             />
             <ScriptEditor
               scripts={detail.scripts}
+              syntax={{
+                disabled: busy,
+                // 明細テーブルの差し替え（同一明細IDのままの内容置換）も論理対象の交代とする。
+                contextKey: [externalRevision, document.id, fn.id, detail.id, detail.table].join(
+                  ':',
+                ),
+              }}
               onChange={(scripts) => change({ ...detail, scripts })}
             />
             <div className="definition-tools">

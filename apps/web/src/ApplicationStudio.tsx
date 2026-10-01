@@ -321,6 +321,7 @@ export function ApplicationStudio({
                 key={document.id}
                 document={document}
                 externalRevision={externalRevision}
+                busy={busy}
                 onChange={update}
               />
             ) : (

@@ -1,0 +1,48 @@
+.script-syntax {
+  margin-top: 8px;
+}
+.script-syntax-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.script-syntax-actions small {
+  max-width: 480px;
+}
+.script-syntax-pending {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.script-syntax-result {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #dce5e1;
+  font-size: 13px;
+}
+.script-syntax-result p {
+  margin: 0 0 4px;
+}
+.script-syntax-result.valid {
+  border-color: #b7d9c8;
+}
+.script-syntax-result.invalid {
+  border-color: #d9a0a0;
+  background: #fdf5f5;
+}
+.script-syntax-result.unavailable {
+  border-color: #d9c78f;
+  background: #fdfaf0;
+}
+.script-syntax-message {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.script-syntax-target code {
+  font-size: 11px;
+  color: #72877b;
+}
+.script-syntax-nav {
+  padding-left: 0;
+}
