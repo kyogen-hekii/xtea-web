@@ -200,7 +200,66 @@ export function applicationFromLegacy(
                 },
               ];
             }),
-            keys: table.keys.map((key) => ({ type: key.type, fields: key.fields })),
+            keys: table.keys.map((key) => {
+              // キーも出自（nodeId）で元ノードを対応付ける。投影した属性以外の未知属性は
+              // 値ごと保持する（無言で落とさない）。実行形式（.xeaf）のKeyはType/Fields
+              // だけで表現されるため、id/sortKey/componentsは設計の取込にしか現れない。
+              // 出自（nodeId）で元ノードを対応付ける。取込元ツリーの全ノードは
+              // nodeByIdに存在するはずであり、見つからないのは対応の破綻。未知属性を
+              // 黙って空にするのではなく、項目と同じく明示的なエラーとして報告する。
+              const keyNode = nodeById.get(key.nodeId);
+              if (!keyNode)
+                throw new LegacyImportError(
+                  '取り込んだ元定義との対応が壊れています（キー ' +
+                    key.path +
+                    '）。元ファイルを含めて再度取り込んでください。',
+                );
+              const projectedAttributes =
+                document.kind === 'design' ? ['ID', 'Type', 'SortKey'] : ['Type', 'Fields'];
+              const unknownKeyAttributes = Object.fromEntries(
+                Object.entries(keyNode.attributes).filter(
+                  ([name]) => !projectedAttributes.includes(name),
+                ),
+              );
+              const components = key.components?.map((component) => {
+                const componentNode = nodeById.get(component.nodeId);
+                if (!componentNode)
+                  throw new LegacyImportError(
+                    '取り込んだ元定義との対応が壊れています（キーの構成 ' +
+                      component.path +
+                      '）。元ファイルを含めて再度取り込んでください。',
+                  );
+                const unknownComponentAttributes = Object.fromEntries(
+                  Object.entries(componentNode.attributes).filter(
+                    ([name]) => !['FieldID', 'SortKey', 'AscDesc'].includes(name),
+                  ),
+                );
+                return {
+                  field: component.field,
+                  ...(component.sortKey !== undefined ? { sortKey: component.sortKey } : {}),
+                  ...(component.ascDesc !== undefined ? { ascDesc: component.ascDesc } : {}),
+                  ...(Object.keys(unknownComponentAttributes).length
+                    ? { attributes: unknownComponentAttributes }
+                    : {}),
+                };
+              });
+              const hasComponentMetadata = components?.some(
+                (component) =>
+                  component.sortKey !== undefined ||
+                  component.ascDesc !== undefined ||
+                  component.attributes !== undefined,
+              );
+              return {
+                type: key.type,
+                fields: key.fields,
+                ...(key.id !== undefined ? { id: key.id } : {}),
+                ...(key.sortKey !== undefined ? { sortKey: key.sortKey } : {}),
+                ...(components && hasComponentMetadata ? { components } : {}),
+                ...(Object.keys(unknownKeyAttributes).length
+                  ? { attributes: unknownKeyAttributes }
+                  : {}),
+              };
+            }),
             references: child(node, 'Refer').map((ref) => ({
               id: ref.id,
               target: ref.attributes.ToTable ?? '',

@@ -36,6 +36,13 @@ function projectDocument(
     keys.add(key);
     return node.attributes[key] ?? '';
   };
+  /** 属性が無いことは意味を持つ（原典のgetAttributeと同じ""扱い）ため、任意値はそのまま返す。 */
+  const readOptional = (node: XmlNode, key: string) => {
+    const keys = used.get(node.id) ?? new Set<string>();
+    used.set(node.id, keys);
+    keys.add(key);
+    return node.attributes[key];
+  };
   const mark = (node: XmlNode) => {
     if (!used.has(node.id)) used.set(node.id, new Set());
   };
@@ -62,13 +69,41 @@ function projectDocument(
     functionTypeNodes.map((node) => [read(node, 'ID'), read(node, 'Name')]),
   );
   const tables = children(tree, 'Table').map((table) => {
-    const keys = children(table, design ? 'TableKey' : 'Key').map((key) => ({
-      ...origin(key),
-      type: read(key, 'Type'),
-      fields: design
-        ? children(key, 'TableKeyField').map((field) => read(field, 'FieldID'))
-        : tokens(read(key, 'Fields')),
-    }));
+    const keys = children(table, design ? 'TableKey' : 'Key').map((key) => {
+      // 構成要素の表示順はTableKeyField@SortKey属性文字列の昇順・安定
+      // （XeadElement.compareTo + Collections.sortと同じ）。物理順ではない。
+      const components = design
+        ? children(key, 'TableKeyField')
+            .map((field, index) => ({
+              index,
+              node: field,
+              order: field.attributes.SortKey ?? '',
+            }))
+            .sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.index - b.index))
+            .map(({ node }) => {
+              const sortKey = readOptional(node, 'SortKey');
+              const ascDesc = readOptional(node, 'AscDesc');
+              return {
+                ...origin(node),
+                field: read(node, 'FieldID'),
+                ...(sortKey !== undefined ? { sortKey } : {}),
+                ...(ascDesc !== undefined ? { ascDesc } : {}),
+              };
+            })
+        : undefined;
+      const keyId = design ? readOptional(key, 'ID') : undefined;
+      const keySortKey = design ? readOptional(key, 'SortKey') : undefined;
+      return {
+        ...origin(key),
+        type: read(key, 'Type'),
+        ...(keyId !== undefined ? { id: keyId } : {}),
+        ...(keySortKey !== undefined ? { sortKey: keySortKey } : {}),
+        fields: components
+          ? components.map((component) => component.field)
+          : tokens(read(key, 'Fields')),
+        ...(components ? { components } : {}),
+      };
+    });
     const primaryFields = new Set(
       keys.filter((key) => key.type === 'PK').flatMap((key) => key.fields),
     );

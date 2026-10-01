@@ -1,0 +1,209 @@
+import { expect, test } from 'vitest';
+import { importLegacyFiles, applicationFromLegacy, LegacyImportError } from './index';
+
+const file = (text: string, name = 'test.xeaf') => ({
+  name,
+  base64: Buffer.from(text).toString('base64'),
+});
+const importOf = (...files: ReturnType<typeof file>[]) => {
+  const { bundle, sources } = importLegacyFiles({ name: 'キー投影', files });
+  return {
+    bundle,
+    definition: applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+    ),
+  };
+};
+
+test('projects design keys with native identity, list order and component metadata', () => {
+  const { definition } = importOf(
+    file(
+      `<?xml version="1.0"?><System Name="キーの設計">
+    <DataType ID="01" Name="文字" BasicType="String" Length="005" Decimal="0"/>
+    <DataType ID="02" Name="数値" BasicType="Number" Length="009" Decimal="0"/>
+    <Table ID="10" Name="T">
+      <TableField ID="1" Name="先頭" Alias="F1" DataTypeID="01" NotNull="true" SortKey="0010"/>
+      <TableField ID="2" Name="二番" Alias="F2" DataTypeID="02" SortKey="0020"/>
+      <TableField ID="3" Name="三番" Alias="F3" DataTypeID="01" SortKey="0030"/>
+      <TableKey ID="1" SortKey="" Type="PK">
+        <TableKeyField FieldID="2" SortKey="0020"/>
+        <TableKeyField FieldID="1" SortKey="0010"/>
+      </TableKey>
+      <TableKey ID="2" SortKey="900" Type="XK">
+        <TableKeyField FieldID="1" SortKey="0010" AscDesc="A"/>
+        <TableKeyField FieldID="3" SortKey="0020" AscDesc="D"/>
+      </TableKey>
+    </Table>
+  </System>`,
+      'keys.xead',
+    ),
+  );
+  const table = definition.documents[0]!.tables[0]!;
+  // 構成順はSortKey属性順（物理順ではない）。fieldsは安定した項目IDのまま。
+  expect(table.keys[0]).toEqual({
+    type: 'PK',
+    fields: ['1', '2'],
+    id: '1',
+    sortKey: '',
+    components: [
+      { field: '1', sortKey: '0010' },
+      { field: '2', sortKey: '0020' },
+    ],
+  });
+  // XKの昇降は値ごとに残る。XKは降順(D)を含んでいても取込では値を変えない。
+  expect(table.keys[1]).toEqual({
+    type: 'XK',
+    fields: ['1', '3'],
+    id: '2',
+    sortKey: '900',
+    components: [
+      { field: '1', sortKey: '0010', ascDesc: 'A' },
+      { field: '3', sortKey: '0020', ascDesc: 'D' },
+    ],
+  });
+});
+
+test('keeps unknown TableKey/TableKeyField attributes with the node they came from', () => {
+  const { definition } = importOf(
+    file(
+      `<?xml version="1.0"?><System Name="未知属性のキー">
+    <DataType ID="01" Name="文字" BasicType="String" Length="005" Decimal="0"/>
+    <Table ID="10" Name="T">
+      <TableField ID="1" Name="F1" Alias="A1" DataTypeID="01" SortKey="0010"/>
+      <TableField ID="2" Name="F2" Alias="A2" DataTypeID="01" SortKey="0020"/>
+      <TableKey ID="1" SortKey="" Type="PK" Custom="キーの痕跡">
+        <TableKeyField FieldID="1" SortKey="0010" Hint="構成の痕跡"/>
+        <TableKeyField FieldID="2" SortKey="0020"/>
+      </TableKey>
+    </Table>
+  </System>`,
+      'unknown.xead',
+    ),
+  );
+  const table = definition.documents[0]!.tables[0]!;
+  // キー要素の未知属性はキーに、構成要素の未知属性はその構成要素に残る。
+  // SortKeyが無い構成要素は原典のgetAttributeと同じ""扱いで先頭に来る（XeadElement.compareTo）。
+  expect(table.keys[0]).toEqual({
+    type: 'PK',
+    fields: ['1', '2'],
+    id: '1',
+    sortKey: '',
+    components: [
+      { field: '1', sortKey: '0010', attributes: { Hint: '構成の痕跡' } },
+      { field: '2', sortKey: '0020' },
+    ],
+    attributes: { Custom: 'キーの痕跡' },
+  });
+});
+
+test('runtime keys stay projection-only: token order fields without invented metadata', () => {
+  const { definition } = importOf(
+    file(
+      `<?xml version="1.0"?><System Name="キーの実行">
+    <Table ID="AT010" Name="T">
+      <Field ID="C1" Name="一" Type="CHAR" Size="5" Nullable="F"/>
+      <Field ID="C2" Name="二" Type="CHAR" Size="5" Nullable="F"/>
+      <Key Type="PK" Fields="C1;C2"/>
+      <Key Type="SK" Fields="C2"/>
+    </Table>
+  </System>`,
+    ),
+  );
+  const table = definition.documents[0]!.tables[0]!;
+  // 実行形式のKeyはTypeとFieldsだけで表現される。id/sortKey/componentsは作らない。
+  expect(table.keys).toEqual([
+    { type: 'PK', fields: ['C1', 'C2'] },
+    { type: 'SK', fields: ['C2'] },
+  ]);
+});
+
+test('duplicate table ids keep each table key projection separate and physical order stable', () => {
+  const { definition } = importOf(
+    file(
+      `<?xml version="1.0"?><System Name="重複IDのキー">
+    <DataType ID="01" Name="文字" BasicType="String" Length="005" Decimal="0"/>
+    <Table ID="7" Name="最初" SortKey="S1">
+      <TableField ID="1" Name="F1" Alias="A1" DataTypeID="01" SortKey="0010"/>
+      <TableKey ID="1" SortKey="" Type="PK"><TableKeyField FieldID="1"/></TableKey>
+    </Table>
+    <Table ID="7" Name="二番" SortKey="S2">
+      <TableField ID="1" Name="G1" Alias="B1" DataTypeID="01" SortKey="0010"/>
+      <TableKey ID="1" SortKey="" Type="PK"><TableKeyField FieldID="1" Hint="二番目の側"/></TableKey>
+    </Table>
+  </System>`,
+      'dup-keys.xead',
+    ),
+  );
+  const [first, second] = definition.documents[0]!.tables;
+  // 業務IDが重複しても、出自（nodeId）で対応付けるため項目・キー・未知属性が混ざらない。
+  // 構成要素が1つもメタデータを持たないキーは、旧形式と同じ形（components無し）で投影される。
+  expect(first?.keys[0]).toEqual({
+    type: 'PK',
+    fields: ['1'],
+    id: '1',
+    sortKey: '',
+  });
+  expect(second?.keys[0]).toEqual({
+    type: 'PK',
+    fields: ['1'],
+    id: '1',
+    sortKey: '',
+    components: [{ field: '1', attributes: { Hint: '二番目の側' } }],
+  });
+});
+
+test('design keys without identity attributes keep the old key shape', () => {
+  const { definition } = importOf(
+    file(
+      `<?xml version="1.0"?><System Name="最小の設計">
+    <DataType ID="01" Name="文字" BasicType="String" Length="005" Decimal="0"/>
+    <Table ID="10" Name="T">
+      <TableField ID="1" Name="F1" Alias="A1" DataTypeID="01" SortKey="0010"/>
+      <TableKey Type="PK"><TableKeyField FieldID="1"/></TableKey>
+    </Table>
+  </System>`,
+      'minimal.xead',
+    ),
+  );
+  const table = definition.documents[0]!.tables[0]!;
+  // ID/SortKey/AscDescが無い設計ファイルでは、失われた属性を補ってメタデータを作らない。
+  expect(table.keys).toEqual([{ type: 'PK', fields: ['1'] }]);
+});
+
+test('unresolvable source key/component pairing is reported explicitly, never silently emptied', () => {
+  const files = file(
+    `<?xml version="1.0"?><System Name="対応破綻のキー">
+    <DataType ID="01" Name="文字" BasicType="String" Length="005" Decimal="0"/>
+    <Table ID="10" Name="T">
+      <TableField ID="1" Name="F1" Alias="A1" DataTypeID="01" SortKey="0010" Custom="keep"/>
+      <TableKey ID="1" SortKey="" Type="PK" Custom="キーの痕跡">
+        <TableKeyField FieldID="1" SortKey="0010" Hint="構成の痕跡"/>
+      </TableKey>
+    </Table>
+  </System>`,
+    'pairing.xead',
+  );
+  const { bundle, sources } = importLegacyFiles({ name: '対応破綻', files: [files] });
+  const trees = Object.fromEntries(sources.map((source) => [source.document.id, source.tree]));
+  // 正常な対応では未知属性がキー／構成要素に残る。
+  const intact = applicationFromLegacy(bundle, trees);
+  expect(intact.documents[0]!.tables[0]!.keys[0]).toMatchObject({
+    attributes: { Custom: 'キーの痕跡' },
+    components: [{ attributes: { Hint: '構成の痕跡' } }],
+  });
+  // キー元ノードが探せない対応破綻は、未知属性を黙って空にせず明示的に報告する。
+  const brokenKey = structuredClone(bundle);
+  brokenKey.documents[0]!.tables[0]!.keys[0]!.nodeId = 'n999999';
+  expect(() => applicationFromLegacy(brokenKey, trees)).toThrow(LegacyImportError);
+  expect(() => applicationFromLegacy(brokenKey, trees)).toThrow(/元定義との対応が壊れています/);
+  // 構成要素の元ノードも同じ（元ツリーに全ノードが存在する限り起きない破綻の検出）。
+  const brokenComponent = structuredClone(bundle);
+  const key = brokenComponent.documents[0]!.tables[0]!.keys[0]!;
+  key.components = [
+    ...(key.components ?? []),
+    { nodeId: 'n999999', path: '/System/Table[1]/TableKey[1]/TableKeyField[9]', field: '1' },
+  ];
+  expect(() => applicationFromLegacy(brokenComponent, trees)).toThrow(LegacyImportError);
+  expect(() => applicationFromLegacy(brokenComponent, trees)).toThrow(/キーの構成/);
+});

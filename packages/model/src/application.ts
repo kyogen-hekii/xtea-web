@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 
+/**
+ * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
+ * 文字数上限。採番側（modeler-keyのnextNativeKeyId）もこの上限内で生成値を選ぶため、
+ * 定数はschemaと単一の情報源を共有する（RV-08）。
+ */
+export const MODEL_ID_MAX_LENGTH = 128;
+
 /** XF310 names the header predicate separately in the original XML. An explicit Web value wins. */
 export function functionFixedWhere(fn: ModelFunction): string {
   return (
@@ -11,7 +18,7 @@ export function functionFixedWhere(fn: ModelFunction): string {
 const id = z
   .string()
   .min(1)
-  .max(128)
+  .max(MODEL_ID_MAX_LENGTH)
   .refine((value) => [...value].every((char) => char.charCodeAt(0) >= 32));
 const attributes = z.record(z.string().max(128), z.string().max(2_000_000));
 export const modelFieldSchema = z
@@ -49,6 +56,56 @@ export const modelScriptSchema = z
     attributes,
   })
   .strict();
+/**
+ * キー構成要素1つの任意メタデータ（M09）。旧形式のTableKeyField要素が持つ値を、
+ * fields配列の同一位置の項目IDに対応付けて保持する。
+ *
+ * - field: 対応するTableKeyField@FieldID。必ずkeys[].fields[i]と一致する（整列不変式）。
+ * - sortKey: 原典の構成順TableKeyField@SortKey（4桁ゼロ埋め・10刻み。Modeler 1.4.49
+ *   Modeler.java 25831付近の getFormatted4ByteString(lastSortKey + 10)）。XeadElement.compareTo
+ *   と同じ属性文字列コード単位比較で昇順が原典の表示順。無い場合は無いまま（原典は""扱い）。
+ * - ascDesc: 原典の昇降TableKeyField@AscDesc（原典はXK追加時のみ"A"を書き、昇降切替はA↔D。
+ *   Modeler.java 35197-35221、属性が無い場合やA/D以外の値の切替は原典でも変化なし）。
+ *   原典と同じく値をそのまま保持し（A/D以外も表示・保持はする）、XK以外のキー種別では
+ *   原典は書かないため、取込できた値は保持し診断だけ出す。
+ * - attributes: 上記で吸収しなかったTableKeyFieldの未知属性。
+ */
+export const modelKeyComponentSchema = z
+  .object({
+    field: id,
+    sortKey: z.string().max(64).optional(),
+    ascDesc: z.string().max(16).optional(),
+    attributes: attributes.optional(),
+  })
+  .strict();
+export type ModelKeyComponent = z.infer<typeof modelKeyComponentSchema>;
+/**
+ * テーブルのキー1つ。type/fieldsは既存契約のままで、構成順の安定した項目ID列を持つ。
+ * M09で原典由来の次の任意メタデータを追加した（無いキーは {type, fields} のまま）:
+ *
+ * - id: 原典TableKey@ID（テーブル内で一意のキー識別子。関係はTableKey1ID/TableKey2IDで
+ *   このIDを参照する。新規追加はテーブル内最大数値+1。Modeler.java 20504-20536）。
+ * - sortKey: 原典TableKey@SortKey（キー一覧の並び順。PKは常に""で先頭に来て表示は"*TOP"。
+ *   新規追加はSK/FK="010"、XK="900"。Modeler.java 20537-20544）。並び順の比較は
+ *   XeadTreeNode.compareToと同じ属性文字列の昇順・安定。
+ * - components: 構成要素のメタデータ（modelKeyComponentSchema）。ある時は必ずfieldsと
+ *   同じ長さ・同じ順で整列する。1つもメタデータを持たない構成では配列自体を省略し、
+ *   旧形式のキーと同じ形を保つ。
+ * - attributes: 上記で吸収しなかったTableKey要素の未知属性（設計.xead）。実行.xeafの
+ *   Key要素はType/Fieldsだけで表現されるため、文脈（文書種別）が決めるものであり
+ *   属性の有無から推測しない。
+ */
+export const modelKeySchema = z
+  .object({
+    type: z.string().max(32),
+    fields: z.array(id),
+    id: id.optional(),
+    sortKey: z.string().max(64).optional(),
+    components: z.array(modelKeyComponentSchema).optional(),
+    attributes: attributes.optional(),
+  })
+  .strict();
+export type ModelKey = z.infer<typeof modelKeySchema>;
 export const modelTableSchema = z
   .object({
     id,
@@ -57,7 +114,7 @@ export const modelTableSchema = z
     group: z.string().max(128),
     description: z.string().max(20000),
     fields: z.array(modelFieldSchema).max(2000),
-    keys: z.array(z.object({ type: z.string().max(32), fields: z.array(id) }).strict()),
+    keys: z.array(modelKeySchema),
     references: z.array(modelReferenceSchema),
     scripts: z.array(modelScriptSchema),
     position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict(),
@@ -444,6 +501,67 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         for (const field of key.fields)
           if (!table.fields.some((item) => item.id === field))
             issue(table.id, 'キー項目がありません: ' + field);
+      // 原典はテーブルに1つのPKだけを許す（新規テーブルに自動追加され、追加後は種別変更も
+      // もう1つのPK追加もできない。TableKey.HTML L46とModeler.java 20504-20544）。
+      if (table.keys.filter((key) => key.type === 'PK').length > 1)
+        issue(table.id, '一次識別子(PK)は1つだけです。');
+      for (const value of duplicate(
+        table.keys.flatMap((key) => (key.id === undefined ? [] : [key.id])),
+      ))
+        issue(table.id, 'キーIDが重複しています: ' + value);
+      for (const key of table.keys) {
+        // 構成メタデータはfieldsと必ず整列する。崩れたまま実行へ進めないため診断する。
+        if (
+          key.components &&
+          (key.components.length !== key.fields.length ||
+            key.components.some((component, index) => component.field !== key.fields[index]))
+        )
+          issue(table.id, 'キーの構成メタデータと項目の対応が壊れています: ' + key.type);
+        for (const value of duplicate(key.fields))
+          issue(table.id, 'キーに同じ項目が重複しています: ' + value);
+        // 原典はXK以外にAscDescを書かない（新規追加・採番とも）。取込できた値は保持し、
+        // 無言で削除しない。既存値のA/D切替は原典でも種別を問わず可能なので、これは
+        // 「原典が書かない値」への目印であり、切替の禁止ではない。
+        if (
+          key.type !== 'XK' &&
+          key.components?.some((component) => component.ascDesc !== undefined)
+        )
+          issue(
+            table.id,
+            'インデックスキー以外の昇降指定は原典にありません。保持はしています: ' + key.type,
+            'warning',
+          );
+        // 原典が書く昇降はA/Dだけ。A/D以外の値（例: Z）は原典でも切替不可・そのまま
+        // 表示・適用は昇順扱いのため、欠落と同じに見せず未知の値として保持を明示する。
+        for (const value of new Set(
+          (key.components ?? [])
+            .map((component) => component.ascDesc)
+            .filter((value) => value !== undefined && value !== 'A' && value !== 'D'),
+        ))
+          issue(
+            table.id,
+            '昇降の値「' +
+              value +
+              '」は原典のA/D以外です。保持はしていますが、切替はできません（原典もA/D以外は変化しません）。適用は昇順として扱われます: ' +
+              key.type,
+            'warning',
+          );
+        // 構成順の値（欠落は原典と同じ""扱い）が配列順に対して非減少でないキーは、
+        // 原典の文字列比較での表示順がWebの配列順とずれる。取込は常に一致するため、
+        // これは主に手修正・PK補完経路の状態の目印。値は保持し、無言で振り直さない。
+        if (
+          key.components &&
+          key.components.some(
+            (component, index) =>
+              index > 0 && (key.components![index - 1]!.sortKey ?? '') > (component.sortKey ?? ''),
+          )
+        )
+          issue(
+            table.id,
+            'キーの構成順の値が並び順と一致していません。保持はしています: ' + key.type,
+            'warning',
+          );
+      }
       if (document.kind === 'runtime' && !primaryKey(table).length)
         issue(table.id, '主キーを設定してください。');
       for (const field of table.fields) {

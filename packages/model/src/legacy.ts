@@ -48,7 +48,25 @@ const tableSchema = originSchema.extend({
   subsystemId: z.string(),
   description: z.string(),
   fields: z.array(fieldSchema),
-  keys: z.array(originSchema.extend({ type: z.string(), fields: z.array(z.string()) })),
+  // キーは原典のTableKey（設計）/Key（実行）を投影する。id/sortKey/componentsは設計だけが
+  // 持つ属性で、実行形式には存在しないため文書種別が決める（属性の有無から推測しない）。
+  keys: z.array(
+    originSchema.extend({
+      type: z.string(),
+      fields: z.array(z.string()),
+      id: z.string().optional(),
+      sortKey: z.string().optional(),
+      components: z
+        .array(
+          originSchema.extend({
+            field: z.string(),
+            sortKey: z.string().optional(),
+            ascDesc: z.string().optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
   references: z.array(
     originSchema.extend({ targetTable: z.string(), fields: z.string(), targetFields: z.string() }),
   ),

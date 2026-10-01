@@ -1,0 +1,92 @@
+{
+  "id": "modeler-key-reference",
+  "created": "2026-09-22",
+  "task": "M09 key identity / component metadata (bounded slice)",
+  "sources": [
+    {
+      "id": "modeler/help/TableKey.HTML",
+      "version": "1.4.50",
+      "path": "%LOCALAPPDATA%/XTeaLab/modeler/help/TableKey.HTML",
+      "encoding": "CP932",
+      "sha256": "74e738a502292cacc6298c484d5b754945d5211f8928d68158d81ea3b68af6b3",
+      "note": "Matches docs/inventory/sources.json. The original file was not modified; decoded copy at .scratch/m09/native/TableKey.utf8.html (sha1 f92b4e26939b4bcd4647d6384e71f9c6acf81635)."
+    },
+    {
+      "id": "XeadModeler pinned source",
+      "version": "1.4.49",
+      "commit": "68f1535b1c5dd80a327dfced37be401ecd3093c9",
+      "path": "xtea-web/.scratch/inventory-sources/XeadModeler-68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/Modeler.java (read-only reference from the main worktree)"
+    },
+    {
+      "id": "modeler/xteamdl.jar",
+      "version": "1.4.50 (2024-07-06)",
+      "path": "%LOCALAPPDATA%/XTeaLab/modeler/xteamdl.jar",
+      "sha1": "58b38271e52b0cdf76787eafb04749776778c148"
+    },
+    {
+      "id": "samples/MfgOrder",
+      "path": "%LOCALAPPDATA%/XTeaLab/samples/MfgOrder/MfgOrder.xead / MfgOrder.xeaf",
+      "note": "read-only inspection; no project/DB/GUI was operated"
+    },
+    {
+      "id": "bundled runtime javap",
+      "path": "%LOCALAPPDATA%/XTeaLab/runtime/bin/javap.exe (1.8.0_504)",
+      "output": ".scratch/m09/native/modeler-javap-full.txt"
+    }
+  ],
+  "nativeFacts": [
+    {
+      "fact": "TableKey element carries ID, Type (PK/SK/FK/XK), SortKey",
+      "evidence": "Modeler.java 20404-20410 (new table auto-creates TableKey ID=1, SortKey='', Type='PK'); 20504-20544 (add key: ID = max numeric ID + 1, SortKey '010' for SK/FK and '900' for XK); MfgOrder.xead (56 x <TableKey ID=\"1\" SortKey=\"\" Type=\"PK\">, SK/FK SortKey 010); javap confirms the same TableKey/SortKey strings in 1.4.50"
+    },
+    {
+      "fact": "Key list order is the TableKey@SortKey attribute string ascending, stable; PK has SortKey='' hence always first and is displayed as *TOP with the list-order field non-editable",
+      "evidence": "Modeler.java 19737-19740 (XeadTreeNode.compareTo compares SortKey strings), 21901 (sortChildNodes uses Collections.sort = stable), 24243-24253 (key list: PK rows show *TOP), 24282-24297 (PK: SortKey field shows *TOP and setEditable(false); others editable)"
+    },
+    {
+      "fact": "TableKeyField element carries FieldID, SortKey, AscDesc; components display in SortKey attribute order (stable), not physical DOM order",
+      "evidence": "Modeler.java 24305-24333 (key field list sorts with XeadElement.compareTo over SortKey then renders), 19682-19696 (XeadElement.compareTo on SortKey), 11604-11642 (SortableDomElementListModel = ArrayList + Collections.sort, stable, no dedup)"
+    },
+    {
+      "fact": "Adding a component assigns SortKey = max(existing integer SortKeys)+10 formatted with 4-digit zero padding, and AscDesc='A' only when the key type is XK",
+      "evidence": "Modeler.java 25804-25846 (drop into key field list: parseInt of existing SortKeys, getFormatted4ByteString(lastSortKey+10), AscDesc='A' if Type=XK); getFormattedNumberString(number,4) at 30332 area; paste path 21408-21421 mirrors this"
+    },
+    {
+      "fact": "Asc/Desc toggle switches 'A'<->'D'; a component without the attribute or with a non-A/D value stays unchanged; NEITHER the popup-menu addition NOR the handler has a key-type condition, so existing A/D values toggle on any key type (the raw column shows '-' for non-XK; new components get 'A' only when the key type is XK)",
+      "evidence": "Modeler.java 35197-35221 (jMenuItemComponentToSetAscDesc_actionPerformed); Res_ja S884=昇降切替; 1.4.50 jar javap of the same method shows the identical A/D logic (static inspection only)"
+    },
+    {
+      "fact": "Key display name: components in SortKey order joined by ' + ' (' > ' for XK), using field Name or Alias; XK descending components get a (D) suffix; an empty key is shown as *none",
+      "evidence": "Modeler.java 25434-25478 (getNameOfTableKey)"
+    },
+    {
+      "fact": "Key component rows support drag reorder within a key even while the key is relationship-used: the moved row gets target SortKey+1, then ALL components are re-sorted and renumbered in steps of 10. This differs from membership add/remove, which has explicit relationship guards.",
+      "evidence": "Modeler.java jTableTableKeyFieldList_mouseReleased L38625-38667 (setAttribute target+1, sortElements, renumber 10-step), mousePressed L38612-38621 and mouseDragged L38683-38710; none checks relationship usage. Listeners are attached unconditionally at L5026-5028, and static source search found no relationship-driven setEnabled/setDragEnabled call for jTableTableKeyFieldList. 1.4.50 jar javap modeler-javap.utf8 L77108-77271 contains the same mouseReleased handler (static check). Removing and re-adding is NOT equivalent: component attributes would be lost. Original GUI remains unmeasured."
+    },
+    {
+      "fact": "Composition change is refused while a Relationship references the key via Table1ID/TableKey1ID or Table2ID/TableKey2ID (S5586 on add, S2536 on remove); the same field cannot be added twice (S5595)",
+      "evidence": "Modeler.java 25778-25849 (drop blocked when relationship exists, S5586); 35828-35846 (remove blocked, S2536); S5595 message"
+    },
+    {
+      "fact": "Key type is chosen only at creation and never editable afterwards; only one PK exists per table (auto-added with the new table); list order (一覧順) is editable for non-PK keys only",
+      "evidence": "TableKey.HTML L46 (*1/*2); Modeler.java 4978 (jTextFieldTableKeyType.setEditable(false)), 24284-24296"
+    },
+    {
+      "fact": "CreateTable generation: PK/SK become PRIMARY KEY/UNIQUE constraints in column SortKey order; XK becomes CREATE INDEX with ' DESC' appended for components whose AscDesc is 'D'",
+      "evidence": "Modeler.java 10266-10290 (PK/SK constraints), 10332-10358 (CREATE INDEX ... ASC/DESC from AscDesc)"
+    },
+    {
+      "fact": "Deleting a table field is refused while the field belongs to ANY key composition of its own table (independent of relationship usage)",
+      "evidence": "Modeler.java deleteNode() TableField branch (~L20934): any TableKeyField with the same FieldID sets errorMessage S3858 = この項目はこのテーブルのいずれかのキーに含まれているため、削除できません。 (Res_ja); the key composition must be edited first, then the field"
+    },
+    {
+      "fact": "Runtime .xeaf keys have no component metadata: <Key Type=\"...\" Fields=\"A;B\"/>; order is the Fields token order; no AscDesc exists in the runtime format",
+      "evidence": "MfgOrder.xeaf (72 Key elements, none with Order/AscDesc); import projection reads Type/Fields only"
+    }
+  ],
+  "limits": [
+    "Original GUI was not operated (no probe execution, no project/DB writes). Evidence is static: CP932 help text, pinned 1.4.49 source, javap disassembly of the 1.4.50 jar, and read-only sample files.",
+    "The javap check confirms the 1.4.50 jar references the same attributes and the same A/D toggle logic; it does not prove byte-level equality of the whole 1.4.49/1.4.50 compiler output and is not claimed as such.",
+    "Native on-screen list-order renumbering, undo/redo and copy/paste of keys were not measured in the original GUI."
+  ]
+}

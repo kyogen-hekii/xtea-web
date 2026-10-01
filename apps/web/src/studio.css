@@ -761,3 +761,128 @@
   max-width: 100%;
   overflow-x: auto;
 }
+
+/* キー定義の編集（M09）。一覧順・構成順・昇降を、原典のキー一覧/フィールド構成に対応する見た目で扱う。 */
+.key-editor .key-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.key-editor .key-add select {
+  font-size: 11px;
+  padding: 4px 6px;
+}
+.key-definition {
+  border: 1px solid #e3d9b8;
+  border-radius: 7px;
+  margin-bottom: 8px;
+  background: #fffdf4;
+}
+.key-definition summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 10px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.key-definition summary code {
+  margin-left: auto;
+  color: #a08c4e;
+  font-size: 10px;
+}
+.key-definition-body {
+  border-top: 1px solid #efe6c8;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+}
+.key-definition-body .key-list-order {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.key-definition-body .key-list-order input {
+  width: 90px;
+  font-size: 12px;
+}
+.key-definition-body .key-list-order input:disabled {
+  background: #f4f1e4;
+  color: #9d9474;
+}
+.key-definition .key-warning {
+  margin: 0;
+  font-size: 11px;
+  color: #8a5a11;
+}
+.key-definition .key-components {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.key-definition .key-components li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.key-definition .key-component-no {
+  width: 18px;
+  text-align: right;
+  color: #a08c4e;
+  font-size: 10px;
+}
+.key-definition .key-component-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-definition .key-component-name code {
+  margin-left: 6px;
+  font-size: 10px;
+  color: #a08c4e;
+}
+.key-definition .key-component-direction {
+  width: 58px;
+  text-align: center;
+  font-size: 11px;
+  color: #6d7d73;
+}
+.key-definition .key-components .order-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid #e3d9b8;
+  border-radius: 5px;
+  background: #fff;
+  color: #786322;
+  font-size: 10px;
+  cursor: pointer;
+}
+.key-definition .key-components .order-button:hover:not(:disabled) {
+  background: #f6efd6;
+}
+.key-definition .key-components .order-button:disabled {
+  color: #c9c1a4;
+  background: #f7f4e8;
+  cursor: default;
+}
+.key-definition .key-component-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.key-definition .key-component-add select {
+  font-size: 11px;
+  max-width: 240px;
+}

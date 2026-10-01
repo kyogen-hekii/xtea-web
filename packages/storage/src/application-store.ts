@@ -10,6 +10,7 @@ import {
   type ApplicationDefinition,
   type ApplicationState,
   type ModelDocument,
+  type ModelKey,
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
@@ -126,6 +127,11 @@ export function saveApplication(
         '別の画面で設計が変更されています。入力を保存する前に最新版を確認してください。',
         409,
       );
+    // 既知の関係参照（TableKey1ID/TableKey2ID）で結ばれたキーの構成項目を保護する。
+    // UIの追加/除去ガード（S5586/S2536）を保存境界でも強制する一方、原典にある
+    // 構成順の並替は許す。関係種別の意味判定はM10に譲る。
+    const problems = referencedKeyCompositionChanges(current.definition, parsed);
+    if (problems.length) throw new StorageError(problems.join('\n'), 422);
     initialize(db);
     const revision =
       Number(
@@ -142,6 +148,94 @@ export function saveApplication(
     return applicationState(db, initial);
   });
 }
+/** fieldsを順不同の多重集合として比べる。重複数と要素数は構成項目の所属に含む。 */
+function sameKeyFieldMembership(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const sortedLeft = [...left].sort(compare);
+  const sortedRight = [...right].sort(compare);
+  return sortedLeft.every((field, index) => field === sortedRight[index]);
+}
+
+/** 配列中でIDが一意に解決できる要素だけを返す。欠落・重複は未知の端点として扱う。 */
+function uniqueById<T extends { id?: string }>(items: T[], id: string): T | undefined {
+  const matches = items.filter((item) => item.id === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/**
+ * 関係が参照する既知キーのうち、今回の保存で構成項目の所属または存在が変わるものを
+ * 列挙する。`fields`の順序は構成項目の所属ではない。原典には関係使用中でも無条件の
+ * ドラッグ並替処理があり、並替後にSortKeyを再採番するため、同じ項目の順序変更は許す。
+ *
+ * 境界は保存済み文書ID＋関係ID＋各側の（テーブルID, TableKey1ID/TableKey2ID）。同じ
+ * 関係IDでも一方の束縛を付け替えた場合、その側の旧キーは最終定義で参照されないため
+ * 解放する。関係の削除も同じ。反対側の束縛が残れば、そちらの既知キーは引き続き守る。
+ *
+ * 「既知」は以前の文書・関係・テーブル・キーIDがそれぞれ一意に解決できる場合だけ。
+ * 欠落キーや重複IDなど、以前の端点を一意に解決できない不正下書きには凍結できる既存
+ * 構成がないため、キー追加・一意化による修復を許す。一方、以前のキーが一意に解決
+ * できたのに次定義で削除・重複ID化された場合は、存在を保てないので拒否する。
+ *
+ * 構成項目は順不同の多重集合として比べ、A→B、追加/除去、重複数の変更を拒否する。
+ * `components`はfieldsと整列する記述なので、並替時のSortKey・昇降・未知属性を含めて
+ * guardでは書き換えない。一般の整列診断はvalidateApplicationが担う。WebのJSON定義
+ * 取込は既存プロジェクトのPUTなのでこの境界を通る。旧XMLから作る新規プロジェクトや
+ * 新規文書には同じIDの保存済み関係がなく、過去文書の構成には束縛されない。
+ * 実行文書のreferencesや関係種別の意味判定はM10/適用側の別契約であり、ここでは扱わない。
+ */
+export function referencedKeyCompositionChanges(
+  current: ApplicationDefinition,
+  next: ApplicationDefinition,
+): string[] {
+  const problems: string[] = [];
+  for (const nextDocument of next.documents) {
+    const currentDocument = uniqueById(current.documents, nextDocument.id);
+    if (!currentDocument) continue;
+    for (const relation of nextDocument.relationships) {
+      const previous = uniqueById(currentDocument.relationships, relation.id);
+      if (!previous) continue;
+      const pairs = [
+        {
+          unchanged:
+            previous.from === relation.from &&
+            String(previous.attributes.TableKey1ID ?? '') ===
+              String(relation.attributes.TableKey1ID ?? ''),
+          tableId: relation.from,
+          keyId: String(relation.attributes.TableKey1ID ?? ''),
+        },
+        {
+          unchanged:
+            previous.to === relation.to &&
+            String(previous.attributes.TableKey2ID ?? '') ===
+              String(relation.attributes.TableKey2ID ?? ''),
+          tableId: relation.to,
+          keyId: String(relation.attributes.TableKey2ID ?? ''),
+        },
+      ];
+      for (const pair of pairs) {
+        if (!pair.unchanged || !pair.keyId) continue;
+        const currentTable = uniqueById(currentDocument.tables, pair.tableId);
+        const currentKey = currentTable ? uniqueById(currentTable.keys, pair.keyId) : undefined;
+        // 保存済み端点が欠落・重複していれば既知の構成はない。修復を凍結しない。
+        if (!currentKey) continue;
+        const nextTable = uniqueById(nextDocument.tables, pair.tableId);
+        const nextKey = nextTable ? uniqueById(nextTable.keys, pair.keyId) : undefined;
+        if (!nextKey || !sameKeyFieldMembership(nextKey.fields, currentKey.fields))
+          problems.push(
+            'テーブル関連（' +
+              relation.id +
+              '）で使われているキー（' +
+              pair.tableId +
+              ' #' +
+              pair.keyId +
+              '）の構成は変更できません。関連を削除してから変更してください。',
+          );
+      }
+    }
+  }
+  return problems;
+}
 export function physicalTable(db: DatabaseSync, document: string, table: string): string {
   const binding = hasTable(db, 'xtea_table_bindings')
     ? db
@@ -150,6 +244,33 @@ export function physicalTable(db: DatabaseSync, document: string, table: string)
     : undefined;
   if (!binding) throw new StorageError('データベースに適用されていないテーブルです: ' + table, 422);
   return String(binding.physical);
+}
+/**
+ * キーのSQLite索引の同一性。M09で追加されたキーのメタデータ（id/sortKey/componentsの
+ * 順序属性や未知属性）は索引の意味を変えないため同一性に入れず、メタデータだけの
+ * 変更で索引を作り直さない。変わるのは種別・構成項目と構成順、そして原典の
+ * CreateTable生成（DialogCreateTableStatement）と同じくXKの降順だけ。降順は原典と同じ
+ * AscDesc="D"だけが意味を持ち、全構成要素が昇順（無し含む）のキーは旧来と同じ名前になる。
+ */
+function indexIdentity(key: ModelKey): string {
+  const descending =
+    key.type === 'XK' && key.components?.some((component) => component.ascDesc === 'D')
+      ? key.components.map((component) => (component.ascDesc === 'D' ? 'D' : 'A')).join('')
+      : '';
+  return JSON.stringify({
+    type: key.type,
+    fields: key.fields,
+    ...(descending ? { descending } : {}),
+  });
+}
+function indexColumns(key: ModelKey): string {
+  return key.fields
+    .map(
+      (field, index) =>
+        quoteIdentifier(field) +
+        (key.type === 'XK' && key.components?.[index]?.ascDesc === 'D' ? ' DESC' : ''),
+    )
+    .join(', ');
 }
 export function activeApplication(db: DatabaseSync): { document: ModelDocument; revision: number } {
   const state = hasTable(db, 'xtea_application')
@@ -395,7 +516,7 @@ export function applyApplication(
         .map((key) => ({
           name:
             indexPrefix +
-            createHash('sha256').update(JSON.stringify(key)).digest('hex').slice(0, 16),
+            createHash('sha256').update(indexIdentity(key)).digest('hex').slice(0, 16),
           key,
         }));
       for (const item of db.prepare('PRAGMA index_list(' + quoteIdentifier(physical) + ')').all()) {
@@ -412,7 +533,7 @@ export function applyApplication(
             ' ON ' +
             quoteIdentifier(physical) +
             ' (' +
-            key.fields.map(quoteIdentifier).join(', ') +
+            indexColumns(key) +
             ')',
         );
     }

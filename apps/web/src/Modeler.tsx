@@ -20,7 +20,18 @@ import {
   newField,
   newTable,
   primaryKey,
+  KEY_TYPE_LABELS,
+  isTopKey,
+  nativeKeyListOrder,
+  keyCompositionBlock,
+  fieldDeleteBlock,
+  addTableKey,
+  addKeyComponent,
+  removeKeyComponent,
+  setPrimaryKeyFields,
+  toggleKeyComponentDirection,
   type ModelDocument,
+  type ModelKeyComponent,
   type ModelTable,
 } from '@xtea/model';
 import { Icon, Modal } from './components';
@@ -135,7 +146,8 @@ export function Modeler({
     while (document.tables.some((table) => table.id === 'TABLE_' + index)) index++;
     const table = newTable('TABLE_' + index, '新しいテーブル', document.tables.length);
     table.fields = [{ ...newField('ID', '識別子'), nullable: false }];
-    table.keys = [{ type: 'PK', fields: ['ID'] }];
+    // 原典と同じく、テーブル作成は最初のキーとしてPKを自動追加する（ID=1、一覧順は空で"*TOP"）。
+    table.keys = [{ type: 'PK', fields: ['ID'], id: '1', sortKey: '' }];
     table.group = group;
     onChange({
       ...document,
@@ -344,6 +356,7 @@ export function Modeler({
               key={selected}
               table={document.tables.find((table) => table.id === selected)!}
               documentKind={document.kind}
+              relationships={document.relationships}
               busy={busy}
               onChange={replace}
               onDelete={() => {
@@ -406,17 +419,26 @@ export function Modeler({
 function TableEditor({
   table,
   documentKind,
+  relationships,
   busy,
   onChange,
   onDelete,
 }: {
   table: ModelTable;
   documentKind: ModelDocument['kind'];
+  relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
   onDelete: () => void;
 }) {
   const keys = primaryKey(table);
+  // 関係使用中のPKは構成を変えられない（S5586と同じ規則）。キーに含まれる項目は
+  // 削除できない（S3858）。どちらもUIの無効化とモデル側の変換で同じ根拠を使う。
+  const pkBlock = keyCompositionBlock(
+    relationships,
+    table.id,
+    table.keys.find((key) => key.type === 'PK') ?? { type: 'PK', fields: [] },
+  );
   return (
     <div className="table-editor">
       <p className="eyebrow">TABLE</p>
@@ -452,176 +474,139 @@ function TableEditor({
           項目を追加
         </button>
       </div>
-      {table.fields.map((field) => (
-        <details className="field-definition" key={field.id}>
-          <summary>
-            <span className={keys.includes(field.id) ? 'key-badge' : 'field-badge'}>
-              {keys.includes(field.id) ? 'PK' : field.virtual ? '算' : '項'}
-            </span>
-            <strong>{field.name || field.id}</strong>
-            <code>{field.type}</code>
-            <span className="field-order">
-              {(['up', 'down'] as const).map((direction) => (
-                <button
-                  type="button"
-                  key={direction}
-                  className="order-button"
-                  aria-label={field.id + (direction === 'up' ? ' を上へ移動' : ' を下へ移動')}
-                  title={direction === 'up' ? '1つ上へ移動' : '1つ下へ移動'}
-                  disabled={busy || !canMoveTableField(table, field.id, direction)}
-                  onClick={(event) => {
-                    // summaryの開閉を起こさず、文書種別から決めた形式の順序属性だけを
-                    // 保ちながら、共通のonChange経由でモデル変換を適用する。
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onChange(
-                      moveTableField(
-                        table,
-                        field.id,
-                        direction,
-                        nativeFieldOrderAttributeFor(documentKind),
-                      ),
-                    );
-                  }}
-                >
-                  <Icon name={direction} size={12} />
-                </button>
-              ))}
-            </span>
-          </summary>
-          <div className="field-definition-body">
-            <code>{field.id}</code>
-            <label>
-              項目名
-              <input
-                value={field.name}
-                aria-label={field.id + ' の項目名'}
-                onChange={(event) =>
-                  onChange({
-                    ...table,
-                    fields: table.fields.map((item) =>
-                      item.id === field.id ? { ...field, name: event.target.value } : item,
-                    ),
-                  })
-                }
-              />
-            </label>
-            <label>
-              型
-              <select
-                value={field.type}
-                onChange={(event) =>
-                  onChange({
-                    ...table,
-                    fields: table.fields.map((item) =>
-                      item.id === field.id ? { ...field, type: event.target.value } : item,
-                    ),
-                  })
-                }
-              >
-                {[
-                  ...new Set([
-                    field.type,
-                    'VARCHAR',
-                    'CHAR',
-                    'INTEGER',
-                    'BIGINT',
-                    'DECIMAL',
-                    'DATE',
-                    'TIME',
-                    'TIMESTAMP',
-                    'BOOLEAN',
-                  ]),
-                ].map((type) => (
-                  <option key={type}>{type}</option>
+      {table.fields.map((field) => {
+        const deleteBlock = fieldDeleteBlock(table, field.id);
+        return (
+          <details className="field-definition" key={field.id}>
+            <summary>
+              <span className={keys.includes(field.id) ? 'key-badge' : 'field-badge'}>
+                {keys.includes(field.id) ? 'PK' : field.virtual ? '算' : '項'}
+              </span>
+              <strong>{field.name || field.id}</strong>
+              <code>{field.type}</code>
+              <span className="field-order">
+                {(['up', 'down'] as const).map((direction) => (
+                  <button
+                    type="button"
+                    key={direction}
+                    className="order-button"
+                    aria-label={field.id + (direction === 'up' ? ' を上へ移動' : ' を下へ移動')}
+                    title={direction === 'up' ? '1つ上へ移動' : '1つ下へ移動'}
+                    disabled={busy || !canMoveTableField(table, field.id, direction)}
+                    onClick={(event) => {
+                      // summaryの開閉を起こさず、文書種別から決めた形式の順序属性だけを
+                      // 保ちながら、共通のonChange経由でモデル変換を適用する。
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onChange(
+                        moveTableField(
+                          table,
+                          field.id,
+                          direction,
+                          nativeFieldOrderAttributeFor(documentKind),
+                        ),
+                      );
+                    }}
+                  >
+                    <Icon name={direction} size={12} />
+                  </button>
                 ))}
-              </select>
-            </label>
-            <div className="two-inputs">
+              </span>
+            </summary>
+            <div className="field-definition-body">
+              <code>{field.id}</code>
               <label>
-                長さ
+                項目名
                 <input
-                  type="number"
-                  min="0"
-                  max="1000000"
-                  value={field.size}
+                  value={field.name}
+                  aria-label={field.id + ' の項目名'}
                   onChange={(event) =>
                     onChange({
                       ...table,
                       fields: table.fields.map((item) =>
-                        item.id === field.id
-                          ? { ...field, size: Number(event.target.value) }
-                          : item,
+                        item.id === field.id ? { ...field, name: event.target.value } : item,
                       ),
                     })
                   }
                 />
               </label>
               <label>
-                小数桁
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={field.scale}
+                型
+                <select
+                  value={field.type}
                   onChange={(event) =>
                     onChange({
                       ...table,
                       fields: table.fields.map((item) =>
-                        item.id === field.id
-                          ? { ...field, scale: Number(event.target.value) }
-                          : item,
+                        item.id === field.id ? { ...field, type: event.target.value } : item,
                       ),
                     })
                   }
-                />
+                >
+                  {[
+                    ...new Set([
+                      field.type,
+                      'VARCHAR',
+                      'CHAR',
+                      'INTEGER',
+                      'BIGINT',
+                      'DECIMAL',
+                      'DATE',
+                      'TIME',
+                      'TIMESTAMP',
+                      'BOOLEAN',
+                    ]),
+                  ].map((type) => (
+                    <option key={type}>{type}</option>
+                  ))}
+                </select>
               </label>
-            </div>
-            <label>
-              自動採番のID
-              <input
-                aria-label={field.id + ' の採番ID'}
-                value={autoNumberId(field) ?? ''}
-                placeholder="空欄なら手入力"
-                onChange={(event) =>
-                  onChange({
-                    ...table,
-                    fields: table.fields.map((item) =>
-                      item.id === field.id
-                        ? {
-                            ...item,
-                            attributes: {
-                              ...item.attributes,
-                              TypeOptions: [
-                                ...optionTokens(item.attributes.TypeOptions ?? '').filter(
-                                  (option) => !option.startsWith('AUTO_NUMBER('),
-                                ),
-                                ...(event.target.value
-                                  ? ['AUTO_NUMBER(' + event.target.value + ')']
-                                  : []),
-                              ].join(','),
-                            },
-                          }
-                        : item,
-                    ),
-                  })
-                }
-              />
-            </label>
-            {[
-              ['KUBUN', '区分ID'],
-              ['VALUES', '固定候補（;区切り）'],
-              ['BOOLEAN', '真偽値（真;偽）'],
-            ].map(([keyword, label]) => (
-              <label key={keyword}>
-                {label}
+              <div className="two-inputs">
+                <label>
+                  長さ
+                  <input
+                    type="number"
+                    min="0"
+                    max="1000000"
+                    value={field.size}
+                    onChange={(event) =>
+                      onChange({
+                        ...table,
+                        fields: table.fields.map((item) =>
+                          item.id === field.id
+                            ? { ...field, size: Number(event.target.value) }
+                            : item,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  小数桁
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={field.scale}
+                    onChange={(event) =>
+                      onChange({
+                        ...table,
+                        fields: table.fields.map((item) =>
+                          item.id === field.id
+                            ? { ...field, scale: Number(event.target.value) }
+                            : item,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <label>
+                自動採番のID
                 <input
-                  aria-label={field.id + ' の' + label}
-                  value={
-                    optionTokens(field.attributes.TypeOptions ?? '')
-                      .find((option) => option.startsWith(keyword + '('))
-                      ?.slice(keyword!.length + 1, -1) ?? ''
-                  }
+                  aria-label={field.id + ' の採番ID'}
+                  value={autoNumberId(field) ?? ''}
+                  placeholder="空欄なら手入力"
                   onChange={(event) =>
                     onChange({
                       ...table,
@@ -633,10 +618,10 @@ function TableEditor({
                                 ...item.attributes,
                                 TypeOptions: [
                                   ...optionTokens(item.attributes.TypeOptions ?? '').filter(
-                                    (option) => !option.startsWith(keyword + '('),
+                                    (option) => !option.startsWith('AUTO_NUMBER('),
                                   ),
                                   ...(event.target.value
-                                    ? [keyword + '(' + event.target.value + ')']
+                                    ? ['AUTO_NUMBER(' + event.target.value + ')']
                                     : []),
                                 ].join(','),
                               },
@@ -647,66 +632,109 @@ function TableEditor({
                   }
                 />
               </label>
-            ))}
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={keys.includes(field.id)}
-                onChange={(event) =>
-                  onChange({
-                    ...table,
-                    keys: [
-                      ...table.keys.filter((key) => key.type !== 'PK'),
-                      {
-                        type: 'PK',
-                        fields: event.target.checked
+              {[
+                ['KUBUN', '区分ID'],
+                ['VALUES', '固定候補（;区切り）'],
+                ['BOOLEAN', '真偽値（真;偽）'],
+              ].map(([keyword, label]) => (
+                <label key={keyword}>
+                  {label}
+                  <input
+                    aria-label={field.id + ' の' + label}
+                    value={
+                      optionTokens(field.attributes.TypeOptions ?? '')
+                        .find((option) => option.startsWith(keyword + '('))
+                        ?.slice(keyword!.length + 1, -1) ?? ''
+                    }
+                    onChange={(event) =>
+                      onChange({
+                        ...table,
+                        fields: table.fields.map((item) =>
+                          item.id === field.id
+                            ? {
+                                ...item,
+                                attributes: {
+                                  ...item.attributes,
+                                  TypeOptions: [
+                                    ...optionTokens(item.attributes.TypeOptions ?? '').filter(
+                                      (option) => !option.startsWith(keyword + '('),
+                                    ),
+                                    ...(event.target.value
+                                      ? [keyword + '(' + event.target.value + ')']
+                                      : []),
+                                  ].join(','),
+                                },
+                              }
+                            : item,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={keys.includes(field.id)}
+                  disabled={busy || !!pkBlock}
+                  title={pkBlock}
+                  onChange={(event) =>
+                    onChange({
+                      // PKのメタデータ（キーID・一覧順・構成属性）を保ったまま構成だけ
+                      // 入れ替える。関係使用中のPKはそもそも操作できない（モデル側でも拒否）。
+                      ...setPrimaryKeyFields(
+                        relationships,
+                        table,
+                        event.target.checked
                           ? [...keys, field.id]
                           : keys.filter((id) => id !== field.id),
-                      },
-                    ],
-                    fields: table.fields.map((item) =>
-                      item.id === field.id && event.target.checked
-                        ? { ...item, nullable: false }
-                        : item,
-                    ),
-                  })
-                }
-              />
-              主キー
-            </label>
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={!field.nullable}
-                onChange={(event) =>
+                      ),
+                      fields: table.fields.map((item) =>
+                        item.id === field.id && event.target.checked && !pkBlock
+                          ? { ...item, nullable: false }
+                          : item,
+                      ),
+                    })
+                  }
+                />
+                主キー
+              </label>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={!field.nullable}
+                  onChange={(event) =>
+                    onChange({
+                      ...table,
+                      fields: table.fields.map((item) =>
+                        item.id === field.id ? { ...field, nullable: !event.target.checked } : item,
+                      ),
+                    })
+                  }
+                />
+                必須
+              </label>
+              <button
+                className="text-button danger"
+                disabled={busy || !!deleteBlock}
+                title={deleteBlock}
+                onClick={() => {
+                  // 原典の項目削除と同じく、キーに含まれる項目は削除できない（S3858）。
+                  // キー構成の変更は、キー側の追加・除去だけが担う。
+                  if (deleteBlock) return;
                   onChange({
                     ...table,
-                    fields: table.fields.map((item) =>
-                      item.id === field.id ? { ...field, nullable: !event.target.checked } : item,
-                    ),
-                  })
-                }
-              />
-              必須
-            </label>
-            <button
-              className="text-button danger"
-              onClick={() =>
-                onChange({
-                  ...table,
-                  fields: table.fields.filter((item) => item.id !== field.id),
-                  keys: table.keys.map((key) => ({
-                    ...key,
-                    fields: key.fields.filter((id) => id !== field.id),
-                  })),
-                })
-              }
-            >
-              項目を削除
-            </button>
-          </div>
-        </details>
-      ))}
+                    fields: table.fields.filter((item) => item.id !== field.id),
+                  });
+                }}
+              >
+                項目を削除
+              </button>
+            </div>
+          </details>
+        );
+      })}
+      <KeyEditor table={table} relationships={relationships} busy={busy} onChange={onChange} />
       <h3>参照関係</h3>
       {table.references.length ? (
         table.references.map((ref) => (
@@ -744,6 +772,188 @@ function TableEditor({
       <button className="text-button danger" onClick={onDelete}>
         テーブル定義を削除
       </button>
+    </div>
+  );
+}
+
+const NEW_KEY_TYPES = ['SK', 'FK', 'XK'] as const;
+/**
+ * キーの編集パネル。原典（Modeler 1.4.50 TableKey.HTMLとModeler.java）の規則だけを
+ * 反映する。キー一覧は一覧順（TableKey@SortKey）の昇順・安定で、先頭は常にPK（"*TOP"）。
+ * KEYタイプは追加後は変更できず、一覧順はPK以外だけが編集できる。構成の追加・除去は
+ * テーブル関連で使用中のキーではできず、昇順/降順の切替は既存のA/D値を持つ構成要素
+ * だけが対象（原典の切替処理に種別条件はない。新規追加の既定AはXKのみ）。
+ * 保存応答の待機中（busy）は新しい操作を受け付けない。
+ */
+function KeyEditor({
+  table,
+  relationships,
+  busy,
+  onChange,
+}: {
+  table: ModelTable;
+  relationships: ModelDocument['relationships'];
+  busy?: boolean;
+  onChange: (table: ModelTable) => void;
+}) {
+  const [newKeyType, setNewKeyType] = useState<string>('SK');
+  return (
+    <div className="key-editor">
+      <div className="section-heading">
+        <h3>キー</h3>
+        <span className="key-add">
+          <select
+            aria-label="追加するキーの種類"
+            value={newKeyType}
+            disabled={busy}
+            onChange={(event) => setNewKeyType(event.target.value)}
+          >
+            {NEW_KEY_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {KEY_TYPE_LABELS[type] ?? type}
+              </option>
+            ))}
+          </select>
+          <button
+            className="button secondary small"
+            disabled={busy}
+            onClick={() => onChange(addTableKey(table, newKeyType))}
+          >
+            <Icon name="plus" />
+            キーを追加
+          </button>
+        </span>
+      </div>
+      <p className="muted">
+        キー一覧の先頭は常に一次識別子(PK)。追加後にKEYタイプは変更できません。昇順(A)/降順(D)の切替は、既存の値を持つ構成要素が対象です（追加時の既定Aが付くのはインデックスキー(XK)のみ）。
+      </p>
+      {nativeKeyListOrder(table).map((key) => {
+        const block = keyCompositionBlock(relationships, table.id, key);
+        const components: ModelKeyComponent[] =
+          key.components ?? key.fields.map((field) => ({ field }));
+        const candidates = table.fields.filter((field) => !key.fields.includes(field.id));
+        return (
+          <details className="key-definition" key={table.keys.indexOf(key)} open>
+            <summary>
+              <span className="key-badge">{KEY_TYPE_LABELS[key.type] ?? key.type}</span>
+              <strong>
+                {key.fields.length
+                  ? components
+                      .map(
+                        (component) =>
+                          table.fields.find((field) => field.id === component.field)?.name ??
+                          component.field,
+                      )
+                      .join(key.type === 'XK' ? ' > ' : ' + ')
+                  : '*none'}
+              </strong>
+              {key.id !== undefined && <code>#{key.id}</code>}
+            </summary>
+            <div className="key-definition-body">
+              <label className="key-list-order">
+                一覧順
+                <input
+                  aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + ' の一覧順'}
+                  value={key.sortKey ?? ''}
+                  placeholder={isTopKey(key) ? '*TOP' : ''}
+                  disabled={busy || isTopKey(key)}
+                  title={
+                    isTopKey(key)
+                      ? '一覧の先頭は常に一次識別子(PK)のため、一覧順は指定できません。'
+                      : undefined
+                  }
+                  onChange={(event) =>
+                    onChange({
+                      ...table,
+                      keys: table.keys.map((item) =>
+                        item === key ? { ...item, sortKey: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+              </label>
+              {block && <p className="key-warning">{block}</p>}
+              <ol className="key-components">
+                {components.map((component, index) => {
+                  const field = table.fields.find((item) => item.id === component.field);
+                  // 原典の昇降切替は種別を問わず既存A/Dに効くため、切替可否は値だけで決める。
+                  const toggleable = component.ascDesc === 'A' || component.ascDesc === 'D';
+                  // 原典はXK以外のA/D列を"-"表示にするが、Webは種別を問わず既存値を切替
+                  // 対象にするため、欠落("-")・既知値・未知値を区別して表示する。
+                  const directionLabel =
+                    component.ascDesc === 'D'
+                      ? '降順(D)'
+                      : component.ascDesc === 'A'
+                        ? '昇順(A)'
+                        : component.ascDesc !== undefined && component.ascDesc !== ''
+                          ? '未知値(' + component.ascDesc + ')'
+                          : '-';
+                  return (
+                    <li key={component.field}>
+                      <span className="key-component-no">{index + 1}</span>
+                      <span className="key-component-name">
+                        {field?.name ?? component.field}
+                        <code>{field?.type ?? ''}</code>
+                      </span>
+                      <span className="key-component-direction">{directionLabel}</span>
+                      <button
+                        type="button"
+                        className="order-button"
+                        aria-label={component.field + ' の昇順/降順を切り替え'}
+                        disabled={busy || !toggleable}
+                        title={
+                          toggleable
+                            ? '昇順(A)と降順(D)を切り替えます。'
+                            : '切替は既存のA/Dだけが対象です。値が無い・未知の構成要素は原典と同じく変化しません。'
+                        }
+                        onClick={() =>
+                          onChange(toggleKeyComponentDirection(table, key, component.field))
+                        }
+                      >
+                        A/D
+                      </button>
+                      <button
+                        type="button"
+                        className="order-button"
+                        aria-label={component.field + ' をキーから外す'}
+                        disabled={busy || !!block}
+                        title={block ?? 'キーから外します。'}
+                        onClick={() =>
+                          onChange(removeKeyComponent(relationships, table, key, component.field))
+                        }
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </li>
+                  );
+                })}
+                {!key.fields.length && <li className="muted">*none（構成項目がありません）</li>}
+              </ol>
+              <div className="key-component-add">
+                <select
+                  aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + ' に加える項目'}
+                  disabled={busy || !!block || !candidates.length}
+                  onChange={(event) => {
+                    if (event.target.value)
+                      onChange(addKeyComponent(relationships, table, key, event.target.value));
+                  }}
+                  value=""
+                >
+                  <option value="">構成に加える項目…</option>
+                  {candidates.map((field) => (
+                    <option key={field.id} value={field.id}>
+                      {field.name || field.id}（{field.id}）
+                    </option>
+                  ))}
+                </select>
+                {key.type === 'XK' && (
+                  <span className="muted">昇順(A)で追加。追加後にA/Dで切り替えられます。</span>
+                )}
+              </div>
+            </div>
+          </details>
+        );
+      })}
     </div>
   );
 }
