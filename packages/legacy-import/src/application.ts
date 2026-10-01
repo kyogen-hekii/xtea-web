@@ -1,9 +1,12 @@
 import {
   applicationSchema,
+  decodeLegacyEol,
+  sortSystemTerms,
   type ApplicationDefinition,
   type LegacyBundle,
   type ModelScript,
   type ScreenField,
+  type SystemTerm,
   type XmlNode,
 } from '@xtea/model';
 import { LegacyImportError } from './xml';
@@ -124,6 +127,29 @@ export function applicationFromLegacy(
         name: document.systemName,
         sourceHash: document.sha256,
         sourceTree: tree ? JSON.stringify(tree) : '',
+        // M02: System節。元属性（Descriptions/Version/RefFiles/DocFileFormat）と
+        // System/Terms（用語とルール）を文書ごとに投影する。#EOL#の改行はここだけで復号し、
+        // 未知の属性や保守履歴（Headderという旧い綴りを含む）はsourceTreeとattributesに残す。
+        system: {
+          format: 1 as const,
+          description: decodeLegacyEol(tree.attributes.Descriptions ?? ''),
+          version: tree.attributes.Version ?? '',
+          refFiles: tree.attributes.RefFiles ?? '',
+          docFileFormat: tree.attributes.DocFileFormat ?? '',
+          terms: sortSystemTerms(
+            child(tree, 'Terms').map((termNode): SystemTerm => ({
+              // 内部識別は元ツリーのノードID（パース時に一意採番）。
+              // Terms@IDの原文は重複・欠落があり得るため編集対象の特定には使わず、
+              // 原文はattributes.IDにそのまま残す（RV-02）。
+              id: termNode.id,
+              header: termNode.attributes.Header ?? '',
+              description: decodeLegacyEol(termNode.attributes.Descriptions ?? ''),
+              htmlFileName: termNode.attributes.HtmlFileName ?? '',
+              sortKey: termNode.attributes.SortKey ?? '',
+              attributes: termNode.attributes,
+            })),
+          ),
+        },
         diagrams: child(tree, 'Subsystem')
           .filter((subsystem) => child(subsystem, 'SubsystemTable').length > 0)
           .map((subsystem) => ({

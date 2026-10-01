@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
+import { emptySystemContent, systemContentSchema } from './system-content';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -213,6 +214,9 @@ export const modelDocumentSchema = z
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
     scripts: z.array(modelScriptSchema),
+    // M02: System節（説明・版・参照元ファイル・外部資料Path様式・用語とルール）。
+    // 旧い保存形式では節ごと欠落するため任意で、意味情報の版はsystemContentSchema.formatで持つ。
+    system: systemContentSchema.optional(),
     attributes,
   })
   .strict();
@@ -384,6 +388,7 @@ export function newDocument(
     menus: [],
     groups: [],
     scripts: [],
+    system: emptySystemContent(),
     attributes: {},
   };
 }

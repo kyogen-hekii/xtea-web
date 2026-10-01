@@ -886,3 +886,39 @@
   font-size: 11px;
   max-width: 240px;
 }
+
+/* M02 システム定義（説明・版・用語とルール・外部資料） */
+.system-editor {
+  display: grid;
+  gap: 12px;
+  min-width: min(760px, 82vw);
+}
+.system-terms {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.system-terms th,
+.system-terms td {
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.system-terms th {
+  background: #f2f7f5;
+}
+.system-terms tbody tr {
+  cursor: pointer;
+}
+.system-terms tbody tr.selected {
+  background: #eaf3ef;
+}
+.system-term-description {
+  max-width: 220px;
+  overflow-wrap: anywhere;
+}
+.system-terms a,
+.system-link-unresolved {
+  overflow-wrap: anywhere;
+}

@@ -30,9 +30,15 @@ import {
   removeKeyComponent,
   setPrimaryKeyFields,
   toggleKeyComponentDirection,
+  semicolonTokens,
+  sortSystemTerms,
+  systemContentOf,
+  systemSourceLinks,
   type ModelDocument,
   type ModelKeyComponent,
   type ModelTable,
+  type SystemContent,
+  type SystemTerm,
 } from '@xtea/model';
 import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
@@ -82,6 +88,7 @@ export function Modeler({
 }) {
   const [selected, setSelected] = useState<string>();
   const [search, setSearch] = useState('');
+  const [systemOpen, setSystemOpen] = useState(false);
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<Connection>();
@@ -275,6 +282,11 @@ export function Modeler({
         >
           整列する
         </button>
+        {/* 保存中（busy）は応答が下書きを置き換えるため、開く操作自体を無効化する（RV-01）。 */}
+        <button className="button secondary" disabled={busy} onClick={() => setSystemOpen(true)}>
+          <Icon name="edit" />
+          システム定義
+        </button>
         <span className="muted">{tables.length} テーブル</span>
       </div>
       <div className="modeler-panels">
@@ -413,7 +425,286 @@ export function Modeler({
           </div>
         </Modal>
       )}
+      {systemOpen && (
+        <SystemEditor
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setSystemOpen(false)}
+        />
+      )}
     </section>
+  );
+}
+function SystemEditor({
+  document,
+  busy,
+  onChange,
+  onClose,
+}: {
+  document: ModelDocument;
+  busy?: boolean;
+  onChange: (document: ModelDocument) => void;
+  onClose: () => void;
+}) {
+  const system = systemContentOf(document);
+  const [selectedTermId, setSelectedTermId] = useState<string>();
+  const selectedTerm = system.terms.find((term) => term.id === selectedTermId);
+  function replaceSystem(next: SystemContent) {
+    onChange({ ...document, system: next });
+  }
+  function replaceTerm(term: SystemTerm) {
+    replaceSystem({
+      ...system,
+      // 原典と同じく、一覧順はSortKeyのコード単位昇順へ常に正規化して保存する。
+      terms: sortSystemTerms(system.terms.map((item) => (item.id === term.id ? term : item))),
+    });
+  }
+  function addTerm() {
+    // 原典の新規作成（Res_ja S2236）と同じ初期タイトル。並びは空SortKeyで先頭になる。
+    const term: SystemTerm = {
+      id: crypto.randomUUID(),
+      header: '新規用語定義',
+      description: '',
+      htmlFileName: '',
+      sortKey: '',
+      attributes: {},
+    };
+    replaceSystem({ ...system, terms: sortSystemTerms([...system.terms, term]) });
+    setSelectedTermId(term.id);
+  }
+  // リンク不明・資料欠損は他の説明を消さず診断として見せる。ファイル配信の契約は未実装。
+  const diagnostics = [
+    ...system.terms.flatMap((term) =>
+      systemSourceLinks(term.htmlFileName)
+        .filter((link) => !link.linkable)
+        .map(
+          (link) =>
+            '用語「' +
+            (term.header || term.id) +
+            '」のリンク ' +
+            link.text +
+            (link.kind === 'file-uri'
+              ? ' はfile:形式のため開けません。'
+              : ' は開けません（資料ファイルの配信は未対応）。'),
+        ),
+    ),
+    ...semicolonTokens(system.docFileFormat).map(
+      (token) =>
+        '外部資料Path様式 ' +
+        token +
+        ' はプロジェクト相対の目印として保持中です（ファイルの探索は未対応）。',
+    ),
+  ];
+  return (
+    <Modal title="システム定義" onClose={onClose}>
+      <div className="system-editor">
+        {/* 保存中（busy）はPUT応答が下書きを置き換えるため、変更操作をすべて無効化する（RV-01）。
+            一覧の行選択は下書きを変えないため許可する。 */}
+        <div className="two-inputs">
+          <label>
+            システム名
+            <input
+              aria-label="システム名"
+              disabled={busy}
+              value={document.name}
+              onChange={(event) => onChange({ ...document, name: event.target.value })}
+            />
+          </label>
+          <label>
+            バージョン
+            <input
+              aria-label="バージョン"
+              disabled={busy}
+              value={system.version}
+              onChange={(event) => replaceSystem({ ...system, version: event.target.value })}
+            />
+          </label>
+        </div>
+        <label>
+          システムの説明
+          <textarea
+            aria-label="システムの説明"
+            rows={5}
+            disabled={busy}
+            value={system.description}
+            onChange={(event) => replaceSystem({ ...system, description: event.target.value })}
+          />
+        </label>
+        <div className="two-inputs">
+          <label>
+            参照元ファイル
+            <input
+              aria-label="参照元ファイル"
+              placeholder="*None"
+              disabled={busy}
+              value={system.refFiles}
+              onChange={(event) => replaceSystem({ ...system, refFiles: event.target.value })}
+            />
+          </label>
+          <label>
+            外部資料Path様式
+            <input
+              aria-label="外部資料Path様式"
+              placeholder="*None"
+              disabled={busy}
+              value={system.docFileFormat}
+              onChange={(event) => replaceSystem({ ...system, docFileFormat: event.target.value })}
+            />
+          </label>
+        </div>
+        <p className="muted">
+          参照元ファイルはこの定義を参照するコンテンツファイル名（;区切り）。外部資料Path様式は
+          &lt;CURRENT&gt;（定義と同じ場所）に機能ID・機能名を組み合わせた資料パスの様式（;区切り）。
+        </p>
+        <div className="section-heading">
+          <h3>用語とルール</h3>
+          <button className="button secondary small" onClick={addTerm} disabled={busy}>
+            <Icon name="plus" />
+            用語を追加
+          </button>
+        </div>
+        <table className="system-terms" aria-label="用語とルール">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>ID（一覧順）</th>
+              <th>タイトル</th>
+              <th>説明</th>
+              <th>外部ファイル名</th>
+            </tr>
+          </thead>
+          <tbody>
+            {system.terms.map((term, index) => (
+              <tr
+                key={term.id}
+                className={term.id === selectedTermId ? 'selected' : ''}
+                onClick={() => setSelectedTermId(term.id)}
+              >
+                <td>{index + 1}</td>
+                <td>
+                  <code>{term.sortKey}</code>
+                </td>
+                <td>{term.header || <span className="muted">（無題）</span>}</td>
+                <td className="system-term-description">
+                  {term.description.split('\n')[0] || <span className="muted">（空欄）</span>}
+                  {term.description.includes('\n') && '…'}
+                </td>
+                <td>
+                  <TermSourceLinks htmlFileName={term.htmlFileName} />
+                </td>
+              </tr>
+            ))}
+            {!system.terms.length && (
+              <tr>
+                <td colSpan={5} className="muted">
+                  用語とルールはありません。
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        {selectedTerm ? (
+          <div className="system-term-editor">
+            <div className="two-inputs">
+              <label>
+                タイトル
+                <input
+                  aria-label="用語のタイトル"
+                  disabled={busy}
+                  value={selectedTerm.header}
+                  onChange={(event) => replaceTerm({ ...selectedTerm, header: event.target.value })}
+                />
+              </label>
+              <label>
+                ID（一覧順）
+                <input
+                  aria-label="用語の一覧順"
+                  disabled={busy}
+                  value={selectedTerm.sortKey}
+                  onChange={(event) =>
+                    replaceTerm({ ...selectedTerm, sortKey: event.target.value })
+                  }
+                />
+              </label>
+            </div>
+            <label>
+              外部ファイル名（HTMLファイル名 または URL。; 区切り）
+              <input
+                aria-label="用語の外部ファイル名"
+                disabled={busy}
+                value={selectedTerm.htmlFileName}
+                onChange={(event) =>
+                  replaceTerm({ ...selectedTerm, htmlFileName: event.target.value })
+                }
+              />
+            </label>
+            <label>
+              説明
+              <textarea
+                aria-label="用語の説明"
+                rows={4}
+                disabled={busy}
+                value={selectedTerm.description}
+                onChange={(event) =>
+                  replaceTerm({ ...selectedTerm, description: event.target.value })
+                }
+              />
+            </label>
+            <button
+              className="text-button danger"
+              disabled={busy}
+              onClick={() => {
+                replaceSystem({
+                  ...system,
+                  terms: system.terms.filter((item) => item.id !== selectedTerm.id),
+                });
+                setSelectedTermId(undefined);
+              }}
+            >
+              用語を削除
+            </button>
+          </div>
+        ) : (
+          <p className="muted">一覧で行を選ぶと編集できます。</p>
+        )}
+        {diagnostics.length > 0 && (
+          <details className="definition-issues">
+            <summary>リンクの確認事項 {diagnostics.length}件</summary>
+            <ul>
+              {diagnostics.map((text, index) => (
+                <li key={index}>{text}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Terms@HtmlFileNameの各トークンを安全に提示する。URLだけをアンカーにし、HTMLは実行しない。 */
+function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
+  const links = systemSourceLinks(htmlFileName);
+  if (!links.length) return <span className="muted">なし</span>;
+  return (
+    <>
+      {links.map((link, index) =>
+        link.kind === 'url' ? (
+          <a key={index} href={link.text} target="_blank" rel="noopener noreferrer">
+            {link.text}
+          </a>
+        ) : (
+          <span
+            key={index}
+            className="muted system-link-unresolved"
+            title="このアプリでは資料ファイルを配信していないため、リンクは未解決です。"
+          >
+            {link.text}（{link.kind === 'file-uri' ? 'file:は開けません' : 'リンク未解決'}）
+          </span>
+        ),
+      )}
+    </>
   );
 }
 function TableEditor({
