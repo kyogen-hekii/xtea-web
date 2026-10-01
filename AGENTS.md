@@ -33,7 +33,7 @@ These rules reflect the user's corrections on 2026-09-19. Detailed redesign: doc
 ## Current pi orchestration (2026-10-01)
 
 - The user-facing interactive pi session is the coordinator. Load `.agents/skills/xtea-orchestrator/SKILL.md` (in pi: `/skill:xtea-orchestrator`); do not start a second coordinator through `node tools/xtea-agents.mjs coordinator`.
-- `npm run gate` is the test evidence: check, unit, build, and E2E on a free port, with the verdict in `.scratch/gate/<sha>.json`. Records cite it instead of restating test runs in prose.
+- `npm run gate` is the test evidence, with the verdict in `.scratch/gate/<sha>.json`. Its tier follows the diff: `docs` (check), `quick` (affected unit tests and related E2E specs; an LLM selector, `openai-codex/gpt-6-luna` then `openrouter/typesafe/jev-router`, may only add specs), or `full` (`--full`, required on the integration tip). Records cite the JSON instead of restating test runs in prose.
 - A batch ends when its issues are integrated into local main (squash, gate on the integration tip, ff-only) or parked with a reason. The coordinator integrates reviewed, gate-passing work without separate approval; deployment, the 4317 instance, remote pushes and history rewrites still need the user.
 - Review findings about record or comment wording are non-blocking follow-ups, not reasons for another review round.
 - Coordinator: `openai-codex/gpt-6-sol` xhigh. Up to three implementation workers: `zai/glm-5.3-flash` max (pi maps xhigh to max for this model). Independent reviewer: `openai-codex/gpt-6-astra` low. Exceptional implementation handoff only: `openai-codex/gpt-6-sol` high.
