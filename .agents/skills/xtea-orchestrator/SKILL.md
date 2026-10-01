@@ -30,6 +30,7 @@ Default batch: up to three independent issues. The boundary is **every issue in 
    - Non-blocking: wording in records or comments, style, nice-to-haves. List these as follow-ups; they do not trigger another fix/re-review round.
 
    Allow at most two review rounds. If blocking findings remain after round two, decide yourself: fix directly, hand off to Sol high, or park the issue with the reason.
+
 4. **Integrate (no separate user approval needed).** In `../../worktrees/xtea-web/integration/<batch>` on `integrate/<batch>` from current main, `git merge --squash task/<id>-<slug>` for each accepted issue in turn, resolve conflicts, and commit `feat(<area>): <behavior> (<ID>)` with the reviewed SHA and review report path in the body. Run `npm run gate` on the integration tip. On pass, `git -C <main> merge --ff-only integrate/<batch>`. On failure, fix merge-caused breakage yourself; send anything else back to the owning worker with the gate log, and do not fast-forward.
 5. **Record.** One short `docs/review/reports/<ID>-<sha>.md`: scope, reviewed SHA, integration commit, gate counts from the JSON, blocking findings and their fixes, and remaining items as bullets. Change ledger status only under the ledger's own rules: integrated ≠ verified against the original. Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`.
 6. **Clean up.** After the fast-forward, `git worktree remove` the task and integration worktrees; keep the branches.

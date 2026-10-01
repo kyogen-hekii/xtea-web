@@ -44,8 +44,17 @@ function run(name, command, env = {}) {
     child.stderr.on('data', collect);
     child.on('close', (code) => {
       const seconds = Math.round((Date.now() - started) / 1000);
-      const result = { name, command, exit: code, ok: code === 0, seconds, summary: summarize(name, tail) };
-      console.log(`${result.ok ? 'PASS' : 'FAIL'} ${name} (${seconds}s)${result.summary ? ' ' + result.summary : ''}`);
+      const result = {
+        name,
+        command,
+        exit: code,
+        ok: code === 0,
+        seconds,
+        summary: summarize(name, tail),
+      };
+      console.log(
+        `${result.ok ? 'PASS' : 'FAIL'} ${name} (${seconds}s)${result.summary ? ' ' + result.summary : ''}`,
+      );
       done(result);
     });
   });
@@ -55,7 +64,8 @@ function run(name, command, env = {}) {
 function summarize(name, text) {
   const plain = text.replace(/\x1b\[[0-9;]*m/g, '');
   if (name === 'unit') return plain.match(/Tests\s+([^\n]+)/)?.[1]?.trim() ?? '';
-  if (name === 'e2e') return [...plain.matchAll(/(\d+) (passed|failed|flaky|skipped)/g)].map((m) => m[0]).join(', ');
+  if (name === 'e2e')
+    return [...plain.matchAll(/(\d+) (passed|failed|flaky|skipped)/g)].map((m) => m[0]).join(', ');
   return '';
 }
 
@@ -92,5 +102,7 @@ const verdict = {
   log: relative(root, base + '.log').replaceAll('\\', '/'),
 };
 writeFileSync(base + '.json', JSON.stringify(verdict, null, 2) + '\n');
-console.log(`${ok ? 'GATE PASS' : 'GATE FAIL'} ${sha.slice(0, 12)}${dirty ? ' (dirty tree: not valid evidence)' : ''} -> ${relative(root, base + '.json')}`);
+console.log(
+  `${ok ? 'GATE PASS' : 'GATE FAIL'} ${sha.slice(0, 12)}${dirty ? ' (dirty tree: not valid evidence)' : ''} -> ${relative(root, base + '.json')}`,
+);
 process.exit(ok ? 0 : 1);

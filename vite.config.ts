@@ -15,6 +15,9 @@ export default defineConfig({
   test: {
     root: fileURLToPath(new URL('.', import.meta.url)),
     include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
+    // SQLite-backed storage tests exceed the 5s default on an 8-thread machine running the full suite.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
   fmt: { singleQuote: true, ignorePatterns: ['docs/**', 'package-lock.json'] },
   lint: { ignorePatterns: ['docs/**', 'dist/**', 'test-results/**', '.scratch/**'] },
