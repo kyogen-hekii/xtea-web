@@ -216,7 +216,7 @@ function run(name, command, env = {}) {
     const child = spawn(command, { cwd: root, shell: true, env: { ...process.env, ...env } });
     const collect = (chunk) => {
       log.write(chunk);
-      tail = (tail + chunk.toString()).slice(-4000);
+      tail = (tail + chunk.toString()).slice(-20_000);
     };
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
@@ -233,6 +233,7 @@ function run(name, command, env = {}) {
       console.log(
         `${result.ok ? 'PASS' : 'FAIL'} ${name} (${seconds}s)${result.summary ? ' ' + result.summary : ''}`,
       );
+      Object.defineProperty(result, 'tail', { value: tail }); // for retry decisions, not the verdict
       done(result);
     });
   });
@@ -247,6 +248,26 @@ function summarize(name, text) {
   return '';
 }
 
+// Vitest gives each worker a fixed 60s to start; under load a jsdom worker can miss it while every test
+// that ran passed. Rerun only those files once instead of failing the gate on infrastructure.
+async function unitStep() {
+  const first = await run(
+    'unit',
+    tier === 'full' ? 'npm test' : `npx vp test run --changed ${base} --passWithNoTests`,
+  );
+  const plain = first.tail.replace(/\x1b\[[0-9;]*m/g, '');
+  const files = [
+    ...plain.matchAll(/Failed to start \w+ worker for test files (.+?)\.\s*$/gm),
+  ].flatMap((m) => m[1].split(', '));
+  if (first.ok || !files.length || /\d+ failed/.test(first.summary)) return first;
+  const retry = await run('unit-retry', `npx vp test run ${files.map((f) => `"${f}"`).join(' ')}`);
+  return {
+    ...first,
+    ok: retry.ok,
+    workerStartRetry: { files, ok: retry.ok, summary: retry.summary },
+  };
+}
+
 console.log(`gate ${tier} ${sha.slice(0, 12)} vs ${baseRef} (${changed.length} changed files)`);
 if (flag('dry-run')) {
   // Show the tier and E2E selection without running anything or writing a verdict.
@@ -258,12 +279,7 @@ const steps = [];
 let e2e = null;
 steps.push(await run('check', 'npm run check'));
 if (tier !== 'docs') {
-  steps.push(
-    await run(
-      'unit',
-      tier === 'full' ? 'npm test' : `npx vp test run --changed ${base} --passWithNoTests`,
-    ),
-  );
+  steps.push(await unitStep());
   steps.push(await run('build', 'npm run build'));
   e2e = await selectE2E();
   const chosen = e2e.all ? [] : Object.keys(e2e.picked);
