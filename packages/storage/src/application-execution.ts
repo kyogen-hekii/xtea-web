@@ -22,6 +22,7 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
+import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
   referenceOptions,
@@ -909,7 +910,7 @@ export class ScriptExecution {
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
-    let deadline = Date.now() + 750;
+    let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
     const methods = sessionApi(this.db, this.document);
     const evaluators = new TableEvaluators(this.db, this.document, functionId, () => {
@@ -946,7 +947,7 @@ export class ScriptExecution {
       const result = await this.control(input, depth, functionId);
       this.guard();
       // Time spent waiting for human input is not script CPU time.
-      deadline = Date.now() + 750;
+      deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       return vm.newString(JSON.stringify(result));
     });
     for (const [name, handle] of [

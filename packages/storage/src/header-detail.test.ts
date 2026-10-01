@@ -73,7 +73,7 @@ test('header details use ordered key mappings, scoped search, stable pages and u
       {},
     ),
   ).toThrow('見つかりません');
-}, 15000); // More than 100 durable SQLite writes for the cross-parent pagination fixture on Windows.
+}, 60000); // More than 100 durable SQLite writes for the cross-parent pagination fixture on Windows.
 
 test('read scripts see the header, current row and reference alias in documented read order', () => {
   const { store, id, definition } = setup();

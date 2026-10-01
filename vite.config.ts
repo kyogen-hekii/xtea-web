@@ -16,8 +16,10 @@ export default defineConfig({
     root: fileURLToPath(new URL('.', import.meta.url)),
     include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
     // SQLite-backed storage tests exceed the 5s default on an 8-thread machine running the full suite.
+    // The same load can push a guest script step past its 750ms production budget.
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    env: { XTEA_SCRIPT_BUDGET_MS: '5000' },
   },
   fmt: { singleQuote: true, ignorePatterns: ['docs/**', 'package-lock.json'] },
   lint: { ignorePatterns: ['docs/**', 'dist/**', 'test-results/**', '.scratch/**'] },

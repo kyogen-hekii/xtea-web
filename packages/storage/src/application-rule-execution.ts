@@ -16,6 +16,7 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { StorageError } from './errors';
+import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { scriptHostEnvironment } from './application-script-environment';
@@ -117,7 +118,7 @@ export class RuleExecution {
         try {
           return vm.newString(JSON.stringify(await this.control!(input)));
         } finally {
-          this.deadline = Date.now() + 750;
+          this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
         }
       });
       vm.setProp(vm.global, '__control', handle);
@@ -190,7 +191,7 @@ export class RuleExecution {
     previous?: RecordValues,
     previousScope?: RecordValues,
   ) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
     // BR may have bound empty fields before the DB read. Only the DB load resets their old value.
     const snapshot =
@@ -258,7 +259,7 @@ export class RuleExecution {
   /** Mark physical loads separately from rule assignments, without changing raw DB NULLs. */
   markColumnRead(scope: RecordValues, sources: string[]) {
     if (!this.vm) return;
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(`for (const source of ${JSON.stringify(sources)}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.kind==='column') cell.columnOrigin='read';
@@ -277,7 +278,7 @@ export class RuleExecution {
   }
 
   private setOld(scope: RecordValues, snapshot: RecordValues) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const values = Object.fromEntries(
       Object.entries(snapshot).map(([source, value]) => [source.replace('.', '_'), value]),
     );
@@ -288,7 +289,7 @@ export class RuleExecution {
 
   states(scope: RecordValues): Record<string, FieldState> {
     if (!this.vm) return {};
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.eval(`JSON.stringify(__scopes[${this.id(scope)}] ?? {})`);
     try {
       return JSON.parse(this.vm.getString(result));
@@ -298,21 +299,21 @@ export class RuleExecution {
   }
 
   resetEditable(scope: RecordValues) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
       `for (const field of Object.values(__scopes[${this.id(scope)}] ?? {})) field.setEditable(true);`,
     ).dispose();
   }
 
   clearErrors(scope: RecordValues) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
       `for (const field of Object.values(__scopes[${this.id(scope)}] ?? {})) field.setError(false)`,
     ).dispose();
   }
 
   parameterMap(): ScriptParameters {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.eval('JSON.stringify(instance.parmMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
@@ -322,21 +323,21 @@ export class RuleExecution {
   }
 
   replaceParameters(parameters: ScriptParameters) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
       `instance.parmMap.clear(); instance.parmMap.putAll(${JSON.stringify(parameters)});`,
     ).dispose();
   }
 
   replaceReturnMap(values: ScriptParameters) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
       `instance.returnMap.clear(); instance.returnMap.putAll(${JSON.stringify(values)});`,
     ).dispose();
   }
 
   returnMap(): ScriptParameters {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.eval('JSON.stringify(instance.returnMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
@@ -368,7 +369,7 @@ export class RuleExecution {
     checkErrors = true,
   ): RecordValues {
     const scripts = this.scripts(table, fn, event, phase);
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
     this.run(scripts, event + '/' + phase);
     return this.collect(table, values, scope, scopeWrites, checkErrors);
@@ -386,10 +387,10 @@ export class RuleExecution {
     checkErrors = true,
   ): Promise<RecordValues> {
     if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
     for (const source of this.sources(this.scripts(table, fn, event, phase), event + '/' + phase)) {
-      this.deadline = Date.now() + 750;
+      this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
     }
     return this.collect(table, values, scope, scopeWrites, checkErrors);
@@ -432,7 +433,7 @@ export class RuleExecution {
   }
 
   run(scripts: ModelScript[], label: string) {
-    this.deadline = Date.now() + 750;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.context();
     for (const source of this.sources(scripts, label))
       this.eval(source.text, source.label).dispose();
