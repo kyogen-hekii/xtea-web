@@ -5,41 +5,52 @@ description: Coordinate implementation, issue handoff, independent review, and b
 
 # X-TEA Web orchestration
 
-The pi session currently speaking with the user is the coordinator. Keep task decisions, scope changes, progress reports, and stop decisions in this conversation. Do not start `node tools/xtea-agents.mjs coordinator`; that creates a separate background coordinator session and hides the user-facing control loop.
+The pi session currently speaking with the user is the coordinator. Keep task decisions, scope changes, progress reports, and stop decisions in this conversation. Use `node tools/xtea-agents.mjs` only for its E09/M09 worker routes, never its `coordinator` route.
 
-Invoke explicitly in pi with `/skill:xtea-orchestrator`. It can also be selected automatically for xtea-web coordination requests. The user should not need to launch an orchestration script as a separate session.
+Invoke explicitly in pi with `/skill:xtea-orchestrator`. It can also be selected automatically for xtea-web coordination requests.
 
-## Begin a task
+## Begin a batch
 
-Work from `workspace/xtea-web`. Read `AGENTS.md`, then inspect the current git/worktree state, the relevant issue document and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
+Work from `workspace/xtea-web` (main). Read `AGENTS.md`, inspect git/worktree state, the relevant issue documents and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
 
-The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh interactive pi session explicitly started with this skill, or an explicit `/skill:xtea-orchestrator` invocation without a narrower task, means resume that overall project goal. Do not ask the user to pick an issue or define the routine acceptance boundary. Inspect the capability ledger, issue handoffs, active worktrees, and blockers; select the next ready bounded work package yourself and state the selected scope before dispatching.
+The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Prioritize unblocked dependencies and work with precise source-backed acceptance criteria. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
 
-Treat a run plan as active only when it is not marked `state: completed` and its work is still underway. After its workers/reviews have reached the stated stop condition and the result is recorded, mark that plan completed. A completed plan is history: it stops that batch but does not veto a fresh skill invocation. For the next invocation, select a new bounded batch from the ledger. A direct user request to pause, stop, or limit scope overrides this continuation rule.
+A run plan is active only while not `state: completed`. Mark it completed when its batch reaches the boundary below; a completed plan is history and does not veto the next invocation. A direct user request to pause, stop, or limit scope overrides continuation.
 
-Keep the full X-TEA platform generic. Use `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs to choose work. Prioritize unblocked dependencies and work with precise source-backed acceptance criteria; avoid overlapping active worktrees. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Keep partial implementation separate from verified completion.
+## Batch boundary
 
-Default each fresh invocation to one bounded batch of up to two independent issues. Define each boundary from its issue acceptance criteria and evidence: implementation, required tests, independent review, and result record. Do not start the following batch in the same invocation after reaching the boundary. Report the next candidate, but do not ask a broad "which issue and how far?" question. Ask only when a concrete product decision or unresolved dependency genuinely prevents safe progress, and include the evidence and a recommended option.
+Default batch: up to three independent issues. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
+
+## The loop for each issue
+
+1. **Dispatch.** Create `../../worktrees/xtea-web/<id>-<slug>` on `task/<id>-<slug>` from current main. Define owned paths, expected behavior, source evidence, and acceptance. Send it through `delegate-pi` (below).
+2. **Implement and gate.** The worker commits and runs `npm run gate` in its worktree. The gate runs check, unit, build, and E2E on a free port, and writes `.scratch/gate/<sha>.json`. The worker is done only when the gate passes on a clean tree; it returns the SHA and the gate JSON path. Do not ask workers to narrate test provenance; the JSON is the evidence.
+3. **Review.** A separate Astra session reads the diff at that fixed SHA plus the gate JSON. Ask it to classify findings:
+   - Blocking: incorrect behavior, data loss, mismatch with source evidence, the claimed behavior lacks a test, or an `AGENTS.md` architecture violation.
+   - Non-blocking: wording in records or comments, style, nice-to-haves. List these as follow-ups; they do not trigger another fix/re-review round.
+
+   Allow at most two review rounds. If blocking findings remain after round two, decide yourself: fix directly, hand off to Sol high, or park the issue with the reason.
+4. **Integrate (no separate user approval needed).** In `../../worktrees/xtea-web/integration/<batch>` on `integrate/<batch>` from current main, `git merge --squash task/<id>-<slug>` for each accepted issue in turn, resolve conflicts, and commit `feat(<area>): <behavior> (<ID>)` with the reviewed SHA and review report path in the body. Run `npm run gate` on the integration tip. On pass, `git -C <main> merge --ff-only integrate/<batch>`. On failure, fix merge-caused breakage yourself; send anything else back to the owning worker with the gate log, and do not fast-forward.
+5. **Record.** One short `docs/review/reports/<ID>-<sha>.md`: scope, reviewed SHA, integration commit, gate counts from the JSON, blocking findings and their fixes, and remaining items as bullets. Change ledger status only under the ledger's own rules: integrated ≠ verified against the original. Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`.
+6. **Clean up.** After the fast-forward, `git worktree remove` the task and integration worktrees; keep the branches.
+
+The user's approval is still required for deployment or restarting the 4317 instance, pushing to any remote, rewriting main history, and modifying original X-TEA sources.
+
+## Parallelism
+
+Run up to three implementation workers at once, each in its own worktree; reviews may run alongside them. Within a batch, prefer issues whose owned paths do not overlap. Additive changes to shared large files (`Modeler.tsx`, `studio.css`) are acceptable; they are resolved during sequential integration. E2E runs in parallel because each gate picks a free port (`XTEA_E2E_PORT`) and uses its own worktree's `.scratch`. Never run bare `npm run test:e2e` on 4318 while another worktree might be using it.
 
 ## Delegate and review
 
-Use the existing `delegate-pi` skill and wrapper for child sessions. The wrapper invocation is an internal tool call made by this coordinator; the user interacts with this skill and this pi session. Run delegation visibly from the current conversation so the accepted/status/final records and returned session IDs are available here. Do not hide work in a second coordinator or detached process.
+Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a session. From the assigned worktree, send a bounded prompt through stdin to `node <repo>/.agents/skills/delegate-pi/scripts/delegate-pi.mjs write --model zai/glm-5.3-flash --effort max --state-dir <absolute-worktree-root>/.orchestration/delegations`. Use `read` with `openai-codex/gpt-6-astra --effort low` for review. Capture the UUID and exact worktree from the JSONL records, and pass `--resume UUID` to continue the same child session: reuse a worker for fixes to its task and a reviewer for re-review. Keep the calls visible in this pi session; do not use periodic LLM polling.
 
-Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a session. From the assigned worktree, send a bounded prompt through stdin to `node <repo>/.agents/skills/delegate-pi/scripts/delegate-pi.mjs write --model zai/glm-5.3-flash --effort max --state-dir <absolute-worktree-root>/.orchestration/delegations`. Use `read` with `openai-codex/gpt-6-astra --effort low` for independent review. The wrapper prints JSONL acceptance, heartbeat, and final records; capture the UUID and exact worktree for later turns and pass `--resume UUID` to continue the same child session. Keep the call visible in this pi session and report its state when it returns.
+Roles:
 
-Project roles:
+- Coordinator: this pi session, normally `openai-codex/gpt-6-sol` at `xhigh`.
+- Implementation: `zai/glm-5.3-flash` at `max`, up to three at once.
+- Independent review: `openai-codex/gpt-6-astra` at `low`, against a fixed commit.
+- `openai-codex/gpt-6-sol` at `high`: exceptional implementation handoff for a reproduced blocker.
 
-- Coordinator: the current pi session, normally `openai-codex/gpt-6-sol` at `xhigh`.
-- Implementation: `zai/glm-5.3-flash` at `max`, at most two workers at once, each with its own worktree under `../../worktrees/xtea-web/`.
-- Independent review: a separate `openai-codex/gpt-6-astra` session at `low`, against a fixed commit.
-- `openai-codex/gpt-6-sol` at `high` is an exceptional implementation handoff for a reproduced blocker, not another coordinator.
+## Reporting
 
-Before dispatch, define each task's owned paths, expected behavior, evidence, and completion boundary. Reuse a worker session for fixes to its task and a reviewer session for re-review. Do not let workers edit shared main or overlap owned files. Keep browser tests serialized when they share ports or state.
-
-The existing `tools/xtea-agents.mjs` launcher has task-specific routes for E09 and M09 and a separate `coordinator` route. Do not use it to launch this coordinator. Its foreground calls wait until the child finishes. For other issues, follow `delegate-pi` directly from the assigned worktree; record only task/session associations evidenced by the wrapper logs in the orchestration dashboard. Do not invent a supported runner route or imply that direct wrapper calls update dashboard ownership automatically.
-
-## User control and completion
-
-Keep work bounded to one batch per invocation. A user starting a fresh coordinator session or explicitly invoking this skill is authorization to resume the already-approved overall implementation goal for the next batch; it is not authorization to integrate product changes or deploy. When the user changes scope or asks to stop, acknowledge it in this conversation, finish or safely checkpoint active child work, and stop at the requested boundary. Do not use periodic LLM polling; wait on visible tool calls and check status when a real decision or user request needs it.
-
-Report the current issue, coordinator session, worktree, implementation session, reviewer session, result, remaining checks, and next action. Update local dashboard metadata from observed session records. Distinguish a completed agent run from an accepted issue or verified feature. Main integration follows the project's squash-then-fast-forward procedure and requires explicit scope authorization.
+Report each issue as: worktree, worker/reviewer session, gate result, review verdict, integration commit (or park reason), and next candidates. Keep it short. Distinguish integrated from verified against the original.

@@ -5,7 +5,7 @@ description: Delegate a bounded coding implementation, investigation, or indepen
 
 # Delegate to pi
 
-Use the wrapper for a self-contained worker task. Provide objective, owned paths, constraints, acceptance criteria, and needed context through stdin. Run from the worker's assigned worktree. Normal workers must not delegate recursively. A task expressly assigning coordination may authorize specific child workers. Use at most two parallel workers in distinct worktrees for this project; the coordinator integrates their changes.
+Use the wrapper for a self-contained worker task. Provide objective, owned paths, constraints, acceptance criteria, and needed context through stdin. Run from the worker's assigned worktree. Normal workers must not delegate recursively. A task expressly assigning coordination may authorize specific child workers. Use at most three parallel workers in distinct worktrees for this project; the coordinator integrates their changes.
 
 Choose `read` for review/investigation or `write` for implementation. Read mode allows only `read,grep,find,ls`; it cannot run tests or shell commands. This is a tool restriction, **not an OS filesystem sandbox**. Write mode additionally allows `powershell` on Windows (`bash` elsewhere), `edit`, and `write`. The wrapper disables extension, skill, template, and theme discovery in both modes; repository context files remain enabled. Ask the coordinator to run checks unavailable to a read reviewer.
 
