@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Background,
   Controls,
@@ -39,6 +39,8 @@ import {
   MIN_DIAGRAM_WIDTH,
   MAX_DIAGRAM_WIDTH,
   relationLabel,
+  resolveModelerSearchMatch,
+  type ModelerSearchMatch,
   type ModelDocument,
   type ModelKeyComponent,
   type ModelTable,
@@ -51,6 +53,7 @@ import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
+import { ModelerSearch } from './ModelerSearch';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -151,6 +154,41 @@ export function Modeler({
   const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch>();
+  // Focus the live editor control, not a copy of the value in the result list.
+  useEffect(() => {
+    if (!searchTarget || searchTarget.documentId !== document.id) return;
+    const timer = window.setTimeout(() => {
+      const key = JSON.stringify(searchTarget.owner) + ':' + searchTarget.attribute;
+      const input = Array.from(
+        documentRoot().querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          '[data-modeler-search-key]',
+        ),
+      ).find((element) => element.dataset.modelerSearchKey === key);
+      if (!input) return;
+      input.closest('details')?.setAttribute('open', '');
+      input.focus();
+      input.setSelectionRange(searchTarget.start, searchTarget.end);
+      input.scrollIntoView({ block: 'nearest' });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [searchTarget, document.id]);
+  function documentRoot() {
+    return window.document;
+  }
+  function navigate(query: string, match: ModelerSearchMatch) {
+    if (busy || !resolveModelerSearchMatch(document, query, match)) return;
+    setSearchTarget({ ...match });
+    if (match.owner.kind === 'system' || match.owner.kind === 'term') setSystemOpen(true);
+    if (match.owner.kind === 'domain') setDomainsOpen(true);
+    if (match.owner.kind === 'table' || match.owner.kind === 'field') {
+      setSystemOpen(false);
+      setDomainsOpen(false);
+      setSearch('');
+      setGroup('');
+      setSelected(match.owner.kind === 'table' ? match.owner.id : match.owner.tableId);
+    }
+  }
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
@@ -316,6 +354,7 @@ export function Modeler({
         )}
         <span className="muted">{tables.length} テーブル</span>
       </div>
+      <ModelerSearch document={document} onNavigate={navigate} />
       <div className="modeler-panels">
         <div className="modeler-canvas" aria-label="ER図">
           <ReactFlow
@@ -484,6 +523,7 @@ export function Modeler({
           onChange={onChange}
           onClose={() => setDomainsOpen(false)}
           busy={busy}
+          searchTarget={searchTarget?.owner.kind === 'domain' ? searchTarget : undefined}
         />
       )}
       {systemOpen && (
@@ -492,6 +532,11 @@ export function Modeler({
           busy={busy}
           onChange={onChange}
           onClose={() => setSystemOpen(false)}
+          searchTarget={
+            searchTarget?.owner.kind === 'system' || searchTarget?.owner.kind === 'term'
+              ? searchTarget
+              : undefined
+          }
         />
       )}
     </section>
@@ -502,14 +547,19 @@ function SystemEditor({
   busy,
   onChange,
   onClose,
+  searchTarget,
 }: {
   document: ModelDocument;
   busy?: boolean;
   onChange: (document: ModelDocument) => void;
   onClose: () => void;
+  searchTarget?: ModelerSearchMatch;
 }) {
   const system = systemContentOf(document);
   const [selectedTermId, setSelectedTermId] = useState<string>();
+  useEffect(() => {
+    if (searchTarget?.owner.kind === 'term') setSelectedTermId(searchTarget.owner.id);
+  }, [searchTarget]);
   const selectedTerm = system.terms.find((term) => term.id === selectedTermId);
   function replaceSystem(next: SystemContent) {
     onChange({ ...document, system: next });
@@ -566,6 +616,7 @@ function SystemEditor({
           <label>
             システム名
             <input
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':name'}
               aria-label="システム名"
               disabled={busy}
               value={document.name}
@@ -575,6 +626,7 @@ function SystemEditor({
           <label>
             バージョン
             <input
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':version'}
               aria-label="バージョン"
               disabled={busy}
               value={system.version}
@@ -585,6 +637,7 @@ function SystemEditor({
         <label>
           システムの説明
           <textarea
+            data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':description'}
             aria-label="システムの説明"
             rows={5}
             disabled={busy}
@@ -596,6 +649,7 @@ function SystemEditor({
           <label>
             参照元ファイル
             <input
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':refFiles'}
               aria-label="参照元ファイル"
               placeholder="*None"
               disabled={busy}
@@ -606,6 +660,7 @@ function SystemEditor({
           <label>
             外部資料Path様式
             <input
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':docFileFormat'}
               aria-label="外部資料Path様式"
               placeholder="*None"
               disabled={busy}
@@ -671,6 +726,9 @@ function SystemEditor({
               <label>
                 タイトル
                 <input
+                  data-modeler-search-key={
+                    JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':header'
+                  }
                   aria-label="用語のタイトル"
                   disabled={busy}
                   value={selectedTerm.header}
@@ -680,6 +738,9 @@ function SystemEditor({
               <label>
                 ID（一覧順）
                 <input
+                  data-modeler-search-key={
+                    JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':sortKey'
+                  }
                   aria-label="用語の一覧順"
                   disabled={busy}
                   value={selectedTerm.sortKey}
@@ -692,6 +753,9 @@ function SystemEditor({
             <label>
               外部ファイル名（HTMLファイル名 または URL。; 区切り）
               <input
+                data-modeler-search-key={
+                  JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':htmlFileName'
+                }
                 aria-label="用語の外部ファイル名"
                 disabled={busy}
                 value={selectedTerm.htmlFileName}
@@ -703,6 +767,9 @@ function SystemEditor({
             <label>
               説明
               <textarea
+                data-modeler-search-key={
+                  JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':description'
+                }
                 aria-label="用語の説明"
                 rows={4}
                 disabled={busy}
@@ -802,6 +869,7 @@ function TableEditor({
       <label>
         テーブル名
         <input
+          data-modeler-search-key={JSON.stringify({ kind: 'table', id: table.id }) + ':name'}
           aria-label="テーブル名"
           value={table.name}
           onChange={(event) => onChange({ ...table, name: event.target.value })}
@@ -813,6 +881,7 @@ function TableEditor({
       <label>
         説明
         <textarea
+          data-modeler-search-key={JSON.stringify({ kind: 'table', id: table.id }) + ':description'}
           value={table.description}
           onChange={(event) => onChange({ ...table, description: event.target.value })}
         />
@@ -876,6 +945,9 @@ function TableEditor({
                 項目名
                 <input
                   value={field.name}
+                  data-modeler-search-key={
+                    JSON.stringify({ kind: 'field', tableId: table.id, id: field.id }) + ':name'
+                  }
                   aria-label={field.id + ' の項目名'}
                   onChange={(event) =>
                     onChange({

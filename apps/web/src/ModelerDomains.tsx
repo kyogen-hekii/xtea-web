@@ -6,6 +6,7 @@ import {
   previewDomainChange,
   type ModelDocument,
   type ModelDomain,
+  type ModelerSearchMatch,
   validateApplication,
 } from '@xtea/model';
 import { Modal } from './components';
@@ -15,17 +16,30 @@ export function ModelerDomains({
   onChange,
   onClose,
   busy,
+  searchTarget,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
+  searchTarget?: ModelerSearchMatch;
 }) {
   const [draft, setDraft] = useState<ModelDomain | null>(null);
   const [mode, setMode] = useState<'create' | 'edit'>('create');
   const [pending, setPending] = useState<ReturnType<typeof previewDomainChange> | null>(null);
   const [error, setError] = useState('');
   const entries = document.domains?.entries ?? [];
+  useEffect(() => {
+    if (searchTarget?.owner.kind !== 'domain') return;
+    const id = searchTarget.owner.id;
+    const entry = document.domains?.entries.find((item) => item.id === id);
+    if (entry) {
+      setMode('edit');
+      setDraft({ ...entry });
+      setError('');
+    }
+    // Navigation changes only; editing the draft must not reset it.
+  }, [searchTarget, document.id]);
   const priorErrors = new Set(
     validateApplication({ formatVersion: 2, documents: [document], mappings: [] })
       .filter((issue) => issue.severity === 'error')
@@ -112,6 +126,9 @@ export function ModelerDomains({
             <label>
               名称
               <input
+                data-modeler-search-key={
+                  draft && JSON.stringify({ kind: 'domain', id: draft.id }) + ':name'
+                }
                 aria-label="データタイプ名"
                 disabled={busy || !!pending}
                 value={draft.name}
@@ -152,6 +169,9 @@ export function ModelerDomains({
             <label>
               SQL表現
               <input
+                data-modeler-search-key={
+                  draft && JSON.stringify({ kind: 'domain', id: draft.id }) + ':sqlExpression'
+                }
                 aria-label="データタイプのSQL表現"
                 disabled={busy || !!pending}
                 value={draft.sqlExpression}

@@ -10,6 +10,7 @@ export * from './modeler-field-order';
 export * from './diagram-width';
 export * from './modeler-key';
 export * from './modeler-domains';
+export * from './modeler-search';
 export * from './model-relations';
 
 export const projectIdSchema = z.uuid();

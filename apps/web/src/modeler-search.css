@@ -1,0 +1,51 @@
+.modeler-text-search {
+  min-width: 0;
+  margin: 0 0 1rem;
+  padding: 0.8rem;
+  border: 1px solid #dbe4e2;
+  border-radius: 0.65rem;
+}
+.modeler-text-search > label {
+  display: block;
+  font-weight: 600;
+}
+.modeler-text-search > textarea {
+  display: block;
+  width: min(100%, 36rem);
+  box-sizing: border-box;
+}
+.modeler-text-search p {
+  margin: 0.4rem 0;
+  overflow-wrap: anywhere;
+}
+.modeler-text-results {
+  max-height: 12rem;
+  overflow: auto;
+  padding-left: 1.5rem;
+  margin: 0.5rem 0 0;
+}
+.modeler-text-results li {
+  min-width: 0;
+}
+.modeler-text-results button {
+  text-align: left;
+  max-width: 100%;
+  width: 100%;
+  padding: 0.35rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.modeler-text-results button:hover,
+.modeler-text-results button:focus-visible {
+  background: #eaf3ef;
+}
+.modeler-search-snippet {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #4e625e;
+}
