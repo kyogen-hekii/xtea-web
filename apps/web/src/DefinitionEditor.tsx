@@ -1,7 +1,10 @@
 import { ButtonEditor } from './ButtonEditor';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   newFunction,
+  definitionSearchKey,
+  resolveDefinitionSearchMatch,
+  type DefinitionSearchMatch,
   buttonDefinitions,
   newDetail,
   primaryKey,
@@ -15,6 +18,7 @@ import { ScriptEditor } from './ScriptEditor';
 import { DetailCallEditor } from './DetailCallEditor';
 import { MenuEditor } from './MenuEditor';
 import { DefinitionDiagnostics } from './DefinitionDiagnostics';
+import { DefinitionSearch } from './DefinitionSearch';
 
 export function DefinitionEditor({
   document,
@@ -33,6 +37,52 @@ export function DefinitionEditor({
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [query, setQuery] = useState('');
+  const [target, setTarget] = useState<{ query: string; match: DefinitionSearchMatch }>();
+  useEffect(() => {
+    if (!target) return;
+    // A click is a one-shot request, never a persistent focus binding to the draft.
+    const consume = () => setTarget((current) => (current === target ? undefined : current));
+    if (busy || !resolveDefinitionSearchMatch(document, target.query, target.match)) {
+      consume();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (resolveDefinitionSearchMatch(document, target.query, target.match)) {
+        const key = definitionSearchKey(target.match.owner, target.match.attribute);
+        const control = Array.from(
+          window.document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+            '[data-definition-search-key]',
+          ),
+        ).find(
+          (element) =>
+            element.dataset.definitionSearchKey === key && element.value === target.match.snapshot,
+        );
+        if (control) {
+          control.closest('details')?.setAttribute('open', '');
+          control.focus();
+          control.setSelectionRange(target.match.start, target.match.end);
+          control.scrollIntoView({ block: 'nearest' });
+        }
+      }
+      consume();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [document, target, busy]);
+  function searchNavigate(searchQuery: string, match: DefinitionSearchMatch) {
+    if (busy || !resolveDefinitionSearchMatch(document, searchQuery, match)) return;
+    setTarget({ query: searchQuery, match });
+    const owner = match.owner;
+    setQuery('');
+    setSelected(
+      owner.kind === 'function'
+        ? owner.id
+        : owner.kind === 'detail'
+          ? owner.functionId
+          : owner.parent === 'table'
+            ? ''
+            : (owner.functionId ?? owner.parentId),
+    );
+  }
   const fn = document.functions.find((item) => item.id === selected);
   const menus = document.menus;
   const inspectedTable = document.tables.find((table) => table.id === inspectedTableId);
@@ -140,6 +190,11 @@ export function DefinitionEditor({
           </p>
         </div>
       </details>
+      <DefinitionSearch
+        document={document}
+        onNavigate={searchNavigate}
+        onQueryChange={() => setTarget(undefined)}
+      />
       <DefinitionDiagnostics document={document} onNavigate={navigate} />
       {inspectedTable && (
         <section
@@ -217,6 +272,10 @@ export function DefinitionEditor({
                 機能名
                 <input
                   aria-label="機能名"
+                  data-definition-search-key={definitionSearchKey(
+                    { kind: 'function', id: fn.id },
+                    'name',
+                  )}
                   value={fn.name}
                   onChange={(event) => replace({ ...fn, name: event.target.value })}
                 />
@@ -243,6 +302,10 @@ export function DefinitionEditor({
               固定検索条件
               <textarea
                 aria-label="固定検索条件"
+                data-definition-search-key={definitionSearchKey(
+                  { kind: 'function', id: fn.id },
+                  'FixedWhere',
+                )}
                 rows={3}
                 placeholder="項目ID = '値' AND 別の項目ID >= 10"
                 value={functionFixedWhere(fn)}
@@ -312,6 +375,10 @@ export function DefinitionEditor({
                   入力時の案内
                   <textarea
                     aria-label="入力時の案内"
+                    data-definition-search-key={definitionSearchKey(
+                      { kind: 'function', id: fn.id },
+                      'InitialMsg',
+                    )}
                     rows={2}
                     value={fn.attributes.InitialMsg ?? ''}
                     onChange={(event) =>
@@ -424,6 +491,7 @@ export function DefinitionEditor({
             <h3>機能のルール</h3>
             <ScriptEditor
               scripts={fn.scripts}
+              searchOwner={{ parent: 'function', parentId: fn.id }}
               launcher={fn.type === 'XF000'}
               syntax={{
                 disabled: busy,
@@ -539,6 +607,10 @@ function DetailEditor({
                 明細名
                 <input
                   aria-label="明細名"
+                  data-definition-search-key={definitionSearchKey(
+                    { kind: 'detail', functionId: fn.id, id: detail.id },
+                    'name',
+                  )}
                   value={detail.name}
                   onChange={(event) => change({ ...detail, name: event.target.value })}
                 />
@@ -619,6 +691,10 @@ function DetailEditor({
             <label>
               明細の並び順
               <input
+                data-definition-search-key={definitionSearchKey(
+                  { kind: 'detail', functionId: fn.id, id: detail.id },
+                  'OrderBy',
+                )}
                 placeholder="テーブル.項目(A);テーブル.項目(D)"
                 value={detail.attributes.OrderBy ?? ''}
                 onChange={(event) =>
@@ -633,6 +709,10 @@ function DetailEditor({
               明細の固定検索条件
               <textarea
                 aria-label="明細の固定検索条件"
+                data-definition-search-key={definitionSearchKey(
+                  { kind: 'detail', functionId: fn.id, id: detail.id },
+                  'FixedWhere',
+                )}
                 rows={3}
                 placeholder="項目ID = '値'"
                 value={detail.attributes.FixedWhere ?? ''}
@@ -669,6 +749,7 @@ function DetailEditor({
             />
             <ScriptEditor
               scripts={detail.scripts}
+              searchOwner={{ parent: 'detail', parentId: detail.id, functionId: fn.id }}
               syntax={{
                 disabled: busy,
                 // 明細テーブルの差し替え（同一明細IDのままの内容置換）も論理対象の交代とする。

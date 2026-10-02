@@ -40,6 +40,9 @@ import {
   MAX_DIAGRAM_WIDTH,
   relationLabel,
   resolveModelerSearchMatch,
+  resolveDefinitionSearchMatch,
+  definitionSearchKey,
+  type DefinitionSearchMatch,
   type ModelerSearchMatch,
   type ModelDocument,
   type ModelKeyComponent,
@@ -54,6 +57,7 @@ import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { ModelerSearch } from './ModelerSearch';
+import { DefinitionSearch } from './DefinitionSearch';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -155,6 +159,47 @@ export function Modeler({
   const [systemOpen, setSystemOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch>();
+  const [scriptTarget, setScriptTarget] = useState<{
+    query: string;
+    match: DefinitionSearchMatch;
+  }>();
+  useEffect(() => {
+    if (!scriptTarget) return;
+    // Consume each navigation request once; unrelated edits must not reselect the old hit.
+    const consume = () =>
+      setScriptTarget((current) => (current === scriptTarget ? undefined : current));
+    if (
+      busy ||
+      !resolveDefinitionSearchMatch(document, scriptTarget.query, scriptTarget.match, 'tables')
+    ) {
+      consume();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (
+        resolveDefinitionSearchMatch(document, scriptTarget.query, scriptTarget.match, 'tables')
+      ) {
+        const key = definitionSearchKey(scriptTarget.match.owner, scriptTarget.match.attribute);
+        const input = Array.from(
+          window.document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+            '[data-definition-search-key]',
+          ),
+        ).find(
+          (element) =>
+            element.dataset.definitionSearchKey === key &&
+            element.value === scriptTarget.match.snapshot,
+        );
+        if (input) {
+          input.closest('details')?.setAttribute('open', '');
+          input.focus();
+          input.setSelectionRange(scriptTarget.match.start, scriptTarget.match.end);
+          input.scrollIntoView({ block: 'nearest' });
+        }
+      }
+      consume();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [document, scriptTarget, busy]);
   // Focus the live editor control, not a copy of the value in the result list.
   useEffect(() => {
     if (!searchTarget || searchTarget.documentId !== document.id) return;
@@ -355,6 +400,25 @@ export function Modeler({
         <span className="muted">{tables.length} テーブル</span>
       </div>
       <ModelerSearch document={document} onNavigate={navigate} />
+      {document.kind === 'runtime' && (
+        <DefinitionSearch
+          document={document}
+          area="tables"
+          onQueryChange={() => setScriptTarget(undefined)}
+          onNavigate={(query, match) => {
+            if (
+              busy ||
+              !resolveDefinitionSearchMatch(document, query, match, 'tables') ||
+              match.owner.kind !== 'script'
+            )
+              return;
+            setScriptTarget({ query, match });
+            setSearch('');
+            setGroup('');
+            setSelected(match.owner.parentId);
+          }}
+        />
+      )}
       <div className="modeler-panels">
         <div className="modeler-canvas" aria-label="ER図">
           <ReactFlow
@@ -1206,6 +1270,9 @@ function TableEditor({
       <h3>テーブルのルール</h3>
       <ScriptEditor
         scripts={table.scripts}
+        searchOwner={
+          documentKind === 'runtime' ? { parent: 'table', parentId: table.id } : undefined
+        }
         onChange={(scripts) => onChange({ ...table, scripts })}
       />
       <button className="text-button danger" onClick={onDelete}>

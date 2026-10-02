@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import type { ModelScript } from '@xtea/model';
+import { definitionSearchKey, type DefinitionSearchOwner, type ModelScript } from '@xtea/model';
 import { Icon } from './components';
 import { ScriptSyntaxCheck } from './ScriptSyntaxCheck';
 import { clampSelection } from './script-syntax';
@@ -10,11 +10,14 @@ export function ScriptEditor({
   shared = false,
   launcher = false,
   syntax,
+  searchOwner,
 }: {
   scripts: ModelScript[];
   onChange: (scripts: ModelScript[]) => void;
   shared?: boolean;
   launcher?: boolean;
+  /** Search address of the parent. Omitted for editors without search navigation. */
+  searchOwner?: { parent: 'function' | 'detail' | 'table'; parentId: string; functionId?: string };
   /** 構文検査の表示条件。省略時は検査UIを置かない（既存の呼出元は変わりません）。 */
   syntax?: {
     /** 保存・適用など、Studio全体の処理中は検査できない。 */
@@ -24,6 +27,13 @@ export function ScriptEditor({
   };
 }) {
   const textareas = useRef(new Map<string, HTMLTextAreaElement>());
+  const searchKey = (scriptId: string, attribute: string) =>
+    searchOwner
+      ? definitionSearchKey(
+          { kind: 'script', ...searchOwner, id: scriptId } as DefinitionSearchOwner,
+          attribute,
+        )
+      : undefined;
   function change(index: number, patch: Partial<ModelScript>) {
     onChange(scripts.map((script, i) => (i === index ? { ...script, ...patch } : script)));
   }
@@ -50,6 +60,7 @@ export function ScriptEditor({
           <label>
             ルール名
             <input
+              data-definition-search-key={searchKey(script.id, 'name')}
               value={script.name}
               onChange={(event) => change(index, { name: event.target.value })}
             />
@@ -58,6 +69,7 @@ export function ScriptEditor({
             <label>
               イベント
               <input
+                data-definition-search-key={searchKey(script.id, 'event')}
                 aria-label="ルールのイベント"
                 placeholder={shared ? 'ScriptFunctions' : 'BC;BU'}
                 value={script.event}
@@ -67,6 +79,7 @@ export function ScriptEditor({
             <label>
               実行段階
               <input
+                data-definition-search-key={searchKey(script.id, 'phase')}
                 aria-label="ルールの実行段階"
                 placeholder="BR() / AR()"
                 value={script.phase}
@@ -77,6 +90,7 @@ export function ScriptEditor({
           <label>
             スクリプト
             <textarea
+              data-definition-search-key={searchKey(script.id, 'text')}
               aria-label="スクリプト"
               className="code-editor"
               spellCheck={false}

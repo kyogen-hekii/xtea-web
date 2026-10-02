@@ -11,6 +11,7 @@ export * from './diagram-width';
 export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-search';
+export * from './definition-search';
 export * from './model-relations';
 
 export const projectIdSchema = z.uuid();
