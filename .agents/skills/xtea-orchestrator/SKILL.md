@@ -9,6 +9,19 @@ The pi session currently speaking with the user is the coordinator. Keep task de
 
 Invoke explicitly in pi with `/skill:xtea-orchestrator`. It can also be selected automatically for xtea-web coordination requests.
 
+## Run settings
+
+Defaults below. Arguments after the command override them for this invocation only (pi appends them as `User: <args>`), for example `/skill:xtea-orchestrator worker=openai-codex/gpt-6-sol:high workers=4`.
+
+| key          | default                        | meaning                                                     |
+| ------------ | ------------------------------ | ----------------------------------------------------------- |
+| `worker`     | `zai/glm-5.3-flash:max`        | implementation model:effort                                 |
+| `workers`    | `3`                            | parallel implementation workers, and issues per batch (1–4) |
+| `reviewer`   | `openai-codex/gpt-6-astra:low` | independent review model:effort                             |
+| `escalation` | `openai-codex/gpt-6-sol:high`  | handoff for a reproduced blocker                            |
+
+Split each `model:effort` at the last colon into the wrapper's `--model` and `--effort`. The coordinator is this pi session's own model, chosen when pi starts (for example `pi --model openai-codex/gpt-6-astra:medium`); the skill cannot change it. State the effective settings when you announce the batch. `workers` is capped at 4 because the machine has 8 threads and every gate runs a build, Vitest forks, and a browser.
+
 ## Begin a batch
 
 Work from `workspace/xtea-web` (main). Read `AGENTS.md`, inspect git/worktree state, the relevant issue documents and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
@@ -19,17 +32,17 @@ A run plan is active only while not `state: completed`. Mark it completed when i
 
 ## Batch boundary
 
-Default batch: up to three independent issues. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
+Default batch: up to `workers` independent issues. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
 
 ## The loop for each issue
 
 1. **Dispatch.** Create `../../worktrees/xtea-web/<id>-<slug>` on `task/<id>-<slug>` from current main. Define owned paths, expected behavior, source evidence, and acceptance. Send it through `delegate-pi` (below).
 2. **Implement and gate.** The worker commits and runs `npm run gate -- --spec tests/e2e/<its spec>.spec.ts` in its worktree after each round of changes. The gate picks its tier from the diff against main: `docs` (only docs/Markdown: check), `quick` (check, affected unit tests, build, and related E2E specs: the changed or named specs plus what the luna/jev selector judges affected), or `full`. It writes `.scratch/gate/<sha>.json`. The worker is done only when the gate passes on a clean tree; it returns the SHA and the gate JSON path. Do not ask workers to narrate test provenance; the JSON is the evidence.
-3. **Review.** A separate Astra session reads the diff at that fixed SHA plus the gate JSON. Ask it to classify findings:
+3. **Review.** A separate `reviewer` session reads the diff at that fixed SHA plus the gate JSON. Ask it to classify findings:
    - Blocking: incorrect behavior, data loss, mismatch with source evidence, the claimed behavior lacks a test, or an `AGENTS.md` architecture violation.
    - Non-blocking: wording in records or comments, style, nice-to-haves. List these as follow-ups; they do not trigger another fix/re-review round.
 
-   Allow at most two review rounds. If blocking findings remain after round two, decide yourself: fix directly, hand off to Sol high, or park the issue with the reason.
+   Allow at most two review rounds. If blocking findings remain after round two, decide yourself: fix directly, hand off to the `escalation` model, or park the issue with the reason.
 
 4. **Integrate (no separate user approval needed).** In `../../worktrees/xtea-web/integration/<batch>` on `integrate/<batch>` from current main, `git merge --squash task/<id>-<slug>` for each accepted issue in turn, resolve conflicts, and commit `feat(<area>): <behavior> (<ID>)` with the reviewed SHA and review report path in the body. Run `npm run gate -- --full` once on the integration tip; only a passing `full` verdict allows the fast-forward. A later docs-only record commit needs just the `docs` tier. On pass, `git -C <main> merge --ff-only integrate/<batch>`. On failure, find the culprit by running the failing specs against each squash commit, fix merge-caused breakage yourself, send anything else back to the owning worker with the gate log, and do not fast-forward.
 5. **Record.** One short `docs/review/reports/<ID>-<sha>.md`: scope, reviewed SHA, integration commit, gate counts from the JSON, blocking findings and their fixes, and remaining items as bullets. Change ledger status only under the ledger's own rules: integrated ≠ verified against the original. Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`.
@@ -39,18 +52,11 @@ The user's approval is still required for deployment or restarting the 4317 inst
 
 ## Parallelism
 
-Run up to three implementation workers at once, each in its own worktree; reviews may run alongside them. Within a batch, prefer issues whose owned paths do not overlap. Additive changes to shared large files (`Modeler.tsx`, `studio.css`) are acceptable; they are resolved during sequential integration. E2E runs in parallel because each gate picks a free port (`XTEA_E2E_PORT`) and uses its own worktree's `.scratch`. Never run bare `npm run test:e2e` on 4318 while another worktree might be using it.
+Run up to `workers` implementation workers at once, each in its own worktree; reviews may run alongside them. Within a batch, prefer issues whose owned paths do not overlap. Additive changes to shared large files (`Modeler.tsx`, `studio.css`) are acceptable; they are resolved during sequential integration. E2E runs in parallel because each gate picks a free port (`XTEA_E2E_PORT`) and uses its own worktree's `.scratch`. Never run bare `npm run test:e2e` on 4318 while another worktree might be using it.
 
 ## Delegate and review
 
-Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a session. From the assigned worktree, send a bounded prompt through stdin to `node <repo>/.agents/skills/delegate-pi/scripts/delegate-pi.mjs write --model zai/glm-5.3-flash --effort max --state-dir <absolute-worktree-root>/.orchestration/delegations`. Use `read` with `openai-codex/gpt-6-astra --effort low` for review. Capture the UUID and exact worktree from the JSONL records, and pass `--resume UUID` to continue the same child session: reuse a worker for fixes to its task and a reviewer for re-review. Keep the calls visible in this pi session; do not use periodic LLM polling.
-
-Roles:
-
-- Coordinator: this pi session, normally `openai-codex/gpt-6-sol` at `xhigh`.
-- Implementation: `zai/glm-5.3-flash` at `max`, up to three at once.
-- Independent review: `openai-codex/gpt-6-astra` at `low`, against a fixed commit.
-- `openai-codex/gpt-6-sol` at `high`: exceptional implementation handoff for a reproduced blocker.
+Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a session. From the assigned worktree, send a bounded prompt through stdin to `node <repo>/.agents/skills/delegate-pi/scripts/delegate-pi.mjs write --model <worker model> --effort <worker effort> --state-dir <absolute-worktree-root>/.orchestration/delegations`. Use `read` with the `reviewer` model and effort for review, against a fixed commit. Capture the UUID and exact worktree from the JSONL records, and pass `--resume UUID` to continue the same child session: reuse a worker for fixes to its task and a reviewer for re-review. Keep the calls visible in this pi session; do not use periodic LLM polling.
 
 ## Reporting
 
