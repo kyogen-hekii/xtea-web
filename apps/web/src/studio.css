@@ -191,6 +191,21 @@
   overflow: hidden;
   background: white;
 }
+.modeler-relation-form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.modeler-relation-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.modeler-relation-form select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
 .modeler-canvas {
   height: 620px;
   min-width: 0;

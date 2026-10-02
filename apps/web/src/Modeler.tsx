@@ -6,7 +6,6 @@ import {
   MiniMap,
   Position,
   ReactFlow,
-  type Connection,
   type Node,
   type NodeProps,
 } from '@xyflow/react';
@@ -39,6 +38,7 @@ import {
   validDiagramWidth,
   MIN_DIAGRAM_WIDTH,
   MAX_DIAGRAM_WIDTH,
+  relationLabel,
   type ModelDocument,
   type ModelKeyComponent,
   type ModelTable,
@@ -49,6 +49,8 @@ import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
+import { ModelerRelationship } from './ModelerRelationship';
+import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -60,6 +62,7 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
       style={data.width === undefined ? undefined : { width: data.width }}
     >
       <Handle type="target" position={Position.Left} id="table" />
+      <Handle type="source" position={Position.Right} id="keys" />
       <div className="model-table-name">
         <strong>{table.name || table.id}</strong>
         <code>{table.code || table.id}</code>
@@ -150,7 +153,7 @@ export function Modeler({
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
-  const [connecting, setConnecting] = useState<Connection>();
+  const [connecting, setConnecting] = useState<{ from: string; to: string }>();
   const tables = document.tables.filter(
     (table) =>
       (!group ||
@@ -183,7 +186,7 @@ export function Modeler({
             id: relation.id,
             source: relation.from,
             target: relation.to,
-            label: relation.type,
+            label: relationLabel(relation.type),
             data: { kind: 'relationship' },
           }))
         : document.tables.flatMap((table) =>
@@ -239,53 +242,6 @@ export function Modeler({
     });
     setSelected(table.id);
   }
-  function connect() {
-    if (!connecting) return;
-    const parent = document.tables.find((table) => table.id === connecting.source)!;
-    const child = document.tables.find((table) => table.id === connecting.target)!;
-    const id = crypto.randomUUID();
-    const keys = primaryKey(parent);
-    const fields = keys.map((key) => parent.fields.find((field) => field.id === key)!);
-    const localIds = fields.map((field) => parent.id + '_' + field.id);
-    const next = {
-      ...child,
-      fields: [
-        ...child.fields,
-        ...fields
-          .map((field, index) => ({
-            ...field,
-            id: localIds[index]!,
-            name: parent.name + '・' + field.name,
-            nullable: true,
-            attributes: {},
-          }))
-          .filter((field) => !child.fields.some((item) => item.id === field.id)),
-      ],
-      references: [
-        ...child.references,
-        {
-          id,
-          target: parent.id,
-          alias: '',
-          fields: localIds,
-          targetFields: keys,
-          displayFields: [],
-          enforce: true,
-          attributes: {},
-        },
-      ],
-    };
-    onChange({
-      ...document,
-      tables: document.tables.map((table) => (table.id === child.id ? next : table)),
-      relationships: [
-        ...document.relationships,
-        { id, from: parent.id, to: child.id, type: 'FAMILY', attributes: {} },
-      ],
-    });
-    setConnecting(undefined);
-    setSelected(child.id);
-  }
   return (
     <section className="modeler-workspace">
       <div className="studio-toolbar">
@@ -293,10 +249,10 @@ export function Modeler({
           <p className="eyebrow">MODELER</p>
           <h2>データモデル</h2>
           <p className="muted">
-            テーブルを選んで項目を編集。キーの接続点から関連先へ線を引けます。
+            テーブルを選んで項目を編集。キーの接続点から関連先へ線を引き、両端のキーを選べます。
           </p>
         </div>
-        <button className="button primary" onClick={add}>
+        <button className="button primary" disabled={busy} onClick={add}>
           <Icon name="plus" />
           テーブルを追加
         </button>
@@ -408,10 +364,12 @@ export function Modeler({
             }}
             onConnect={(connection) => {
               if (
-                connection.source !== connection.target &&
-                primaryKey(document.tables.find((table) => table.id === connection.source)!).length
+                !busy &&
+                connection.source &&
+                connection.target &&
+                connection.source !== connection.target
               )
-                setConnecting(connection);
+                setConnecting({ from: connection.source, to: connection.target });
             }}
             deleteKeyCode={null}
             nodesConnectable
@@ -500,26 +458,26 @@ export function Modeler({
           )}
         </aside>
       </div>
-      {connecting && (
-        <Modal title="テーブルの関連を追加" onClose={() => setConnecting(undefined)}>
-          <p>
-            参照元の主キーに対応する項目を関連先へ追加します。項目名・必須条件は追加後に編集できます。
-          </p>
-          <p>
-            <strong>{document.tables.find((table) => table.id === connecting.source)?.name}</strong>{' '}
-            →{' '}
-            <strong>{document.tables.find((table) => table.id === connecting.target)?.name}</strong>
-          </p>
-          <div className="form-actions">
-            <button className="button secondary" onClick={() => setConnecting(undefined)}>
-              キャンセル
-            </button>
-            <button className="button primary" onClick={connect}>
-              関連と項目を追加
-            </button>
-          </div>
-        </Modal>
-      )}
+      {connecting &&
+        (document.kind === 'design' ? (
+          <ModelerRelationship
+            document={document}
+            from={connecting.from}
+            to={connecting.to}
+            busy={busy}
+            onChange={onChange}
+            onClose={() => setConnecting(undefined)}
+          />
+        ) : (
+          <ModelerRuntimeReference
+            document={document}
+            from={connecting.from}
+            to={connecting.to}
+            busy={busy}
+            onChange={onChange}
+            onClose={() => setConnecting(undefined)}
+          />
+        ))}
       {domainsOpen && (
         <ModelerDomains
           document={document}

@@ -206,7 +206,23 @@ export const modelDocumentSchema = z
       .optional(),
     functions: z.array(modelFunctionSchema).max(5000),
     relationships: z.array(
-      z.object({ id, type: z.string().max(128), from: id, to: id, attributes }).strict(),
+      z
+        .object({
+          id,
+          type: z.string().max(128),
+          from: id,
+          to: id,
+          attributes,
+          /** Optional Web-created domain correspondence; legacy source attributes remain untouched. */
+          mapping: z
+            .object({
+              format: z.literal(1),
+              pairs: z.array(z.object({ from: id, to: id, domainId: id }).strict()),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict(),
     ),
     menus: z.array(
       z
