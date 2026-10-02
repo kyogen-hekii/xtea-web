@@ -9,6 +9,7 @@ export * from './model-maintenance';
 export * from './modeler-field-order';
 export * from './diagram-width';
 export * from './modeler-key';
+export * from './modeler-domains';
 
 export const projectIdSchema = z.uuid();
 export const projectInputSchema = z.object({

@@ -48,6 +48,7 @@ import {
 import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { ModelerMaintenance } from './ModelerMaintenance';
+import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -146,6 +147,7 @@ export function Modeler({
   const [selected, setSelected] = useState<string>();
   const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
+  const [domainsOpen, setDomainsOpen] = useState(false);
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<Connection>();
@@ -351,6 +353,11 @@ export function Modeler({
           <Icon name="edit" />
           システム定義
         </button>
+        {document.kind === 'design' && (
+          <button className="button secondary" disabled={busy} onClick={() => setDomainsOpen(true)}>
+            共有データタイプ
+          </button>
+        )}
         <span className="muted">{tables.length} テーブル</span>
       </div>
       <div className="modeler-panels">
@@ -454,6 +461,8 @@ export function Modeler({
               key={selected}
               table={document.tables.find((table) => table.id === selected)!}
               documentKind={document.kind}
+              document={document}
+              onDocumentChange={onChange}
               relationships={document.relationships}
               busy={busy}
               onChange={replace}
@@ -510,6 +519,14 @@ export function Modeler({
             </button>
           </div>
         </Modal>
+      )}
+      {domainsOpen && (
+        <ModelerDomains
+          document={document}
+          onChange={onChange}
+          onClose={() => setDomainsOpen(false)}
+          busy={busy}
+        />
       )}
       {systemOpen && (
         <SystemEditor
@@ -797,6 +814,8 @@ function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
 function TableEditor({
   table,
   documentKind,
+  document,
+  onDocumentChange,
   relationships,
   busy,
   onChange,
@@ -804,6 +823,8 @@ function TableEditor({
 }: {
   table: ModelTable;
   documentKind: ModelDocument['kind'];
+  document: ModelDocument;
+  onDocumentChange: (document: ModelDocument) => void;
   relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
@@ -908,9 +929,17 @@ function TableEditor({
                   }
                 />
               </label>
+              <FieldDomainSelector
+                document={document}
+                tableId={table.id}
+                fieldId={field.id}
+                busy={!!busy}
+                onChange={onDocumentChange}
+              />
               <label>
                 型
                 <select
+                  disabled={busy || !!field.domainId}
                   value={field.type}
                   onChange={(event) =>
                     onChange({
@@ -947,6 +976,7 @@ function TableEditor({
                     min="0"
                     max="1000000"
                     value={field.size}
+                    disabled={busy || !!field.domainId}
                     onChange={(event) =>
                       onChange({
                         ...table,
@@ -966,6 +996,7 @@ function TableEditor({
                     min="0"
                     max="100"
                     value={field.scale}
+                    disabled={busy || !!field.domainId}
                     onChange={(event) =>
                       onChange({
                         ...table,

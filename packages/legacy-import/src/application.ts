@@ -181,6 +181,27 @@ export function applicationFromLegacy(
               };
             }),
           })),
+        // DataType nodes are document-local identities. Keep the native attributes verbatim,
+        // including SQLExpression and unknown attributes; never coalesce same-typed entries.
+        ...(document.kind === 'design' && child(tree, 'DataType').length
+          ? {
+              domains: {
+                format: 1 as const,
+                entries: child(tree, 'DataType').map((node) => ({
+                  id: node.attributes.ID ?? '',
+                  name: node.attributes.Name ?? '',
+                  type:
+                    node.attributes.BasicType === 'DATETIME'
+                      ? 'TIMESTAMP'
+                      : node.attributes.BasicType || 'VARCHAR',
+                  size: number(node.attributes.Length, 100),
+                  scale: number(node.attributes.Decimal, 0),
+                  sqlExpression: node.attributes.SQLExpression ?? '',
+                  attributes: node.attributes,
+                })),
+              },
+            }
+          : {}),
         attributes: tree?.attributes ?? {},
         scripts: ['LoginScript', 'ScriptFunctions'].flatMap((key) =>
           tree?.attributes[key]?.trim()
@@ -227,6 +248,9 @@ export function applicationFromLegacy(
                   id: field.id,
                   name: field.name,
                   type: field.dataType === 'DATETIME' ? 'TIMESTAMP' : field.dataType || 'VARCHAR',
+                  ...(document.kind === 'design' && fieldNode.attributes.DataTypeID
+                    ? { domainId: fieldNode.attributes.DataTypeID }
+                    : {}),
                   size:
                     field.dataType === 'LONG VARCHAR' && !Number(field.length)
                       ? 32700

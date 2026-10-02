@@ -29,6 +29,8 @@ export const modelFieldSchema = z
     id,
     name: z.string().max(240),
     type: z.string().max(80),
+    /** Stable identity in this document's shared data type dictionary (design only). */
+    domainId: id.optional(),
     size: z.number().int().min(0).max(1_000_000),
     scale: z.number().int().min(0).max(100),
     nullable: z.boolean(),
@@ -37,6 +39,18 @@ export const modelFieldSchema = z
     attributes,
   })
   .strict();
+export const modelDomainSchema = z
+  .object({
+    id,
+    name: z.string().max(240),
+    type: z.string().max(80),
+    size: z.number().int().min(0).max(1_000_000),
+    scale: z.number().int().min(0).max(100),
+    sqlExpression: z.string().max(20000),
+    attributes,
+  })
+  .strict();
+export type ModelDomain = z.infer<typeof modelDomainSchema>;
 export const modelReferenceSchema = z
   .object({
     id,
@@ -185,6 +199,11 @@ export const modelDocumentSchema = z
     name: z.string().max(240),
     sourceHash: z.string().max(64),
     tables: z.array(modelTableSchema).max(2000),
+    /** Optional for earlier saves and runtime-only documents. */
+    domains: z
+      .object({ format: z.literal(1), entries: z.array(modelDomainSchema).max(2000) })
+      .strict()
+      .optional(),
     functions: z.array(modelFunctionSchema).max(5000),
     relationships: z.array(
       z.object({ id, type: z.string().max(128), from: id, to: id, attributes }).strict(),
@@ -424,6 +443,7 @@ export function newDocument(
     sourceTree: '',
     sourceHash: '',
     tables: [],
+    domains: { format: 1, entries: [] },
     functions: [],
     relationships: [],
     menus: [],
@@ -541,6 +561,8 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       issue(value, 'テーブルIDが重複しています。');
     for (const value of duplicate(document.functions.map((item) => item.id)))
       issue(value, '機能IDが重複しています。');
+    for (const value of duplicate(document.domains?.entries.map((item) => item.id) ?? []))
+      issue(value, 'データタイプIDが重複しています。');
     for (const table of document.tables) {
       for (const value of duplicate(table.fields.map((item) => item.id)))
         issue(table.id, '項目IDが重複しています: ' + value);
@@ -612,6 +634,21 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       if (document.kind === 'runtime' && !primaryKey(table).length)
         issue(table.id, '主キーを設定してください。');
       for (const field of table.fields) {
+        if (field.domainId !== undefined) {
+          const matches =
+            document.domains?.entries.filter((item) => item.id === field.domainId) ?? [];
+          if (matches.length !== 1)
+            issue(
+              table.id,
+              '項目のデータタイプ参照が解決できません: ' + field.id + ' → ' + field.domainId,
+            );
+          else if (
+            field.type !== matches[0]!.type ||
+            field.size !== matches[0]!.size ||
+            field.scale !== matches[0]!.scale
+          )
+            issue(table.id, '項目とデータタイプの型・桁・小数が一致しません: ' + field.id);
+        }
         try {
           const option = fieldOptionDefinition(field);
           if (option?.kind === 'kubun' && document.kind === 'runtime') {
