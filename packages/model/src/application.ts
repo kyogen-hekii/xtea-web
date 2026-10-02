@@ -203,6 +203,7 @@ export const modelDocumentSchema = z
                   x: z.number().finite(),
                   y: z.number().finite(),
                   visible: z.boolean(),
+                  // Box width is native SubsystemTable@ExtDivLoc in attributes; it is diagram-local.
                   instance: z.string().max(20000),
                   attributes,
                 })

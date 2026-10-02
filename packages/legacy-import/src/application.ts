@@ -174,6 +174,8 @@ export function applicationFromLegacy(
                 x: number(xy[0], 0) * 1.5,
                 y: number(xy[1], 0) * 2,
                 visible: item.attributes.ShowOnModel !== 'false',
+                // Keep native ExtDivLoc in this instance's attributes, including malformed
+                // values; the width adapter supplies a safe display fallback without rewriting XML.
                 instance: item.attributes.Instance ?? '',
                 attributes: item.attributes,
               };

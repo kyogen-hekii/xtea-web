@@ -6,6 +6,7 @@ export * from './field-options';
 export * from './system-content';
 export * from './model-maintenance';
 export * from './modeler-field-order';
+export * from './diagram-width';
 export * from './modeler-key';
 
 export const projectIdSchema = z.uuid();

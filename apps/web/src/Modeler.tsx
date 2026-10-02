@@ -34,6 +34,11 @@ import {
   sortSystemTerms,
   systemContentOf,
   systemSourceLinks,
+  renderedDiagramWidth,
+  setDiagramTableWidth,
+  validDiagramWidth,
+  MIN_DIAGRAM_WIDTH,
+  MAX_DIAGRAM_WIDTH,
   type ModelDocument,
   type ModelKeyComponent,
   type ModelTable,
@@ -44,12 +49,15 @@ import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { ModelerMaintenance } from './ModelerMaintenance';
 
-type TableNode = Node<{ table: ModelTable }>;
+type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
   const table = data.table;
   const keys = primaryKey(table);
   return (
-    <div className={'model-table-node' + (selected ? ' selected' : '')}>
+    <div
+      className={'model-table-node' + (selected ? ' selected' : '')}
+      style={data.width === undefined ? undefined : { width: data.width }}
+    >
       <Handle type="target" position={Position.Left} id="table" />
       <div className="model-table-name">
         <strong>{table.name || table.id}</strong>
@@ -77,6 +85,54 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
   );
 }
 const nodeTypes = { table: RelationTable };
+
+function DiagramWidthEditor({
+  width,
+  busy,
+  onCommit,
+}: {
+  width: number;
+  busy: boolean;
+  onCommit: (width: number) => void;
+}) {
+  const effective = width;
+  const [draft, setDraft] = useState(String(effective));
+  const number = Number(draft);
+  const valid = /^\d+$/.test(draft) && validDiagramWidth(number);
+  return (
+    <div className="diagram-width-editor">
+      <label htmlFor="diagram-table-width">この図のボックス幅 (px)</label>
+      <input
+        id="diagram-table-width"
+        aria-label="この図のボックス幅 (px)"
+        type="number"
+        min={MIN_DIAGRAM_WIDTH}
+        max={MAX_DIAGRAM_WIDTH}
+        step="1"
+        value={draft}
+        disabled={busy}
+        aria-invalid={!valid}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && valid && !busy) onCommit(number);
+        }}
+      />
+      <button
+        className="button secondary small"
+        disabled={busy || !valid || number === effective}
+        onClick={() => onCommit(number)}
+      >
+        幅を適用
+      </button>
+      {!valid && (
+        <small role="alert">
+          {MIN_DIAGRAM_WIDTH}～{MAX_DIAGRAM_WIDTH} の整数を入力してください。
+        </small>
+      )}
+    </div>
+  );
+}
+
 export function Modeler({
   document,
   onChange,
@@ -109,7 +165,14 @@ export function Modeler({
     type: 'table',
     position: diagram?.nodes.find((node) => node.table === table.id) ?? table.position,
     selected: selected === table.id,
-    data: { table },
+    data: {
+      table,
+      width: diagram
+        ? renderedDiagramWidth(
+            diagram.nodes.find((node) => node.table === table.id)?.attributes ?? {},
+          )
+        : undefined,
+    },
   }));
   const edges = useMemo(
     () =>
@@ -302,6 +365,7 @@ export function Modeler({
             maxZoom={1.7}
             onNodeClick={(_, node) => setSelected(node.id)}
             onNodesChange={(changes) => {
+              if (busy) return;
               const moved = changes.flatMap((change) =>
                 change.type === 'position' && change.position
                   ? [[change.id, change.position] as const]
@@ -364,6 +428,27 @@ export function Modeler({
           )}
         </div>
         <aside className="modeler-inspector">
+          {diagram &&
+            selected &&
+            diagram.nodes.some((node) => node.table === selected && node.visible) && (
+              <DiagramWidthEditor
+                key={
+                  diagram.id +
+                  ':' +
+                  selected +
+                  ':' +
+                  (diagram.nodes.find((node) => node.table === selected)?.attributes.ExtDivLoc ??
+                    '')
+                }
+                width={renderedDiagramWidth(
+                  diagram.nodes.find((node) => node.table === selected)?.attributes ?? {},
+                )}
+                busy={busy}
+                onCommit={(width) => {
+                  if (!busy) onChange(setDiagramTableWidth(document, diagram.id, selected, width));
+                }}
+              />
+            )}
           {selected && document.tables.some((table) => table.id === selected) ? (
             <TableEditor
               key={selected}
