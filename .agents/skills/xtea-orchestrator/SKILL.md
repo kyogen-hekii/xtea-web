@@ -36,7 +36,7 @@ Default batch: up to `workers` independent issues. The boundary is **every issue
 
 ## The loop for each issue
 
-1. **Dispatch.** Create `../../worktrees/xtea-web/<id>-<slug>` on `task/<id>-<slug>` from current main. Define owned paths, expected behavior, source evidence, and acceptance. Send it through `delegate-pi` (below).
+1. **Dispatch.** Create `../../worktrees/xtea-web/<id>-<slug>` on `task/<id>-<slug>` from current main, then run `node <main>/tools/worktree-deps.mjs` from inside it. Never junction the whole `node_modules` to main: `@xtea/*` would resolve to main's packages, and typecheck, build and E2E would test main instead of the worktree. Define owned paths, expected behavior, source evidence, and acceptance. Send it through `delegate-pi` (below).
 2. **Implement and gate.** The worker commits and runs `npm run gate -- --spec tests/e2e/<its spec>.spec.ts` in its worktree after each round of changes. The gate picks its tier from the diff against main: `docs` (only docs/Markdown: check), `quick` (check, affected unit tests, build, and related E2E specs: the changed or named specs plus what the luna/jev selector judges affected), or `full`. It writes `.scratch/gate/<sha>.json`. The worker is done only when the gate passes on a clean tree; it returns the SHA and the gate JSON path. Do not ask workers to narrate test provenance; the JSON is the evidence.
 3. **Review.** A separate `reviewer` session reads the diff at that fixed SHA plus the gate JSON. Ask it to classify findings:
    - Blocking: incorrect behavior, data loss, mismatch with source evidence, the claimed behavior lacks a test, or an `AGENTS.md` architecture violation.
