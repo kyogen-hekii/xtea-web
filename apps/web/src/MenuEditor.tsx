@@ -44,11 +44,12 @@ export function MenuEditor({
         メニューを追加
       </button>
       {menus.map((menu) => (
-        <div className="menu-editor-card" key={menu.id}>
+        <div className="menu-editor-card" key={menu.id} data-menu-id={menu.id}>
           <label>
             メニュー名{' '}
             <input
               aria-label={`${menu.id} メニュー名`}
+              data-menu-name
               value={menu.name}
               disabled={busy}
               onChange={(event) => replace({ ...menu, name: event.target.value })}

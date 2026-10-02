@@ -122,6 +122,48 @@
 .studio-toolbar .eyebrow {
   margin: 0;
 }
+.definition-diagnostics {
+  border: 1px solid #dce5e1;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.definition-table-inspector {
+  border: 1px solid #dce5e1;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 12px 0;
+  min-width: 0;
+}
+.definition-table-inspector:focus {
+  outline: 2px solid #78b59a;
+}
+.definition-table-inspector pre {
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre;
+  font-size: 12px;
+}
+.definition-diagnostics ul {
+  padding-left: 20px;
+  max-height: 280px;
+  overflow: auto;
+}
+.definition-diagnostics li {
+  margin: 8px 0;
+}
+.definition-diagnostics .text-button {
+  display: inline;
+}
+@media (max-width: 600px) {
+  .definition-diagnostics {
+    padding: 10px;
+  }
+  .definition-diagnostics ul {
+    padding-left: 16px;
+  }
+}
 .definition-issues {
   margin: 0 0 16px;
   border: 1px solid #e9d9af;

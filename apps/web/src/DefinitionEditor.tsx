@@ -14,6 +14,7 @@ import { Icon } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { DetailCallEditor } from './DetailCallEditor';
 import { MenuEditor } from './MenuEditor';
+import { DefinitionDiagnostics } from './DefinitionDiagnostics';
 
 export function DefinitionEditor({
   document,
@@ -30,9 +31,35 @@ export function DefinitionEditor({
 }) {
   const [selected, setSelected] = useState(document.functions[0]?.id ?? '');
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
+  const [inspectedTableId, setInspectedTableId] = useState('');
   const [query, setQuery] = useState('');
   const fn = document.functions.find((item) => item.id === selected);
   const menus = document.menus;
+  const inspectedTable = document.tables.find((table) => table.id === inspectedTableId);
+  function navigate(location: { kind: 'function' | 'menu' | 'table'; id: string }) {
+    if (location.kind === 'function') {
+      setQuery('');
+      setSelected(location.id);
+      requestAnimationFrame(() =>
+        globalThis.document
+          .getElementById('definition-function-editor')
+          ?.scrollIntoView({ block: 'nearest' }),
+      );
+    } else if (location.kind === 'table') {
+      if (!document.tables.some((table) => table.id === location.id)) return;
+      setInspectedTableId(location.id);
+      requestAnimationFrame(() =>
+        globalThis.document.getElementById('definition-table-inspector')?.focus(),
+      );
+    } else {
+      const card = [...globalThis.document.querySelectorAll<HTMLElement>('.menu-editor-card')].find(
+        (item) => item.dataset.menuId === location.id,
+      );
+      const input = card?.querySelector<HTMLInputElement>('input[data-menu-name]');
+      input?.scrollIntoView({ block: 'nearest' });
+      input?.focus();
+    }
+  }
   function replace(value: ModelFunction) {
     onChange({
       ...document,
@@ -113,9 +140,27 @@ export function DefinitionEditor({
           </p>
         </div>
       </details>
+      <DefinitionDiagnostics document={document} onNavigate={navigate} />
+      {inspectedTable && (
+        <section
+          id="definition-table-inspector"
+          className="definition-table-inspector"
+          aria-label={`${inspectedTable.id} テーブル定義（読み取り専用）`}
+          tabIndex={-1}
+        >
+          <h3>
+            {inspectedTable.name}（{inspectedTable.id}）
+          </h3>
+          <p className="muted">
+            編集中の下書きにあるテーブル定義とスクリプトです。ここでは変更・保存・適用できません。
+          </p>
+          <pre>{JSON.stringify(inspectedTable, null, 2)}</pre>
+        </section>
+      )}
       <MenuEditor document={document} busy={busy} onChange={onChange} />
       <div className="editor-create">
         <select
+          id="definition-table-select"
           aria-label="画面の使用テーブル"
           value={tableId}
           onChange={(event) => setTableId(event.target.value)}
@@ -166,7 +211,7 @@ export function DefinitionEditor({
             ))}
         </aside>
         {fn ? (
-          <div className="function-editor">
+          <div className="function-editor" id="definition-function-editor">
             <div className="two-inputs">
               <label>
                 機能名
