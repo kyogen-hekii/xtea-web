@@ -101,6 +101,18 @@ function whole(input: unknown, max = 366000) {
     throw new Error('日付計算の整数・範囲を確認してください。');
   return value;
 }
+// Unlike the older date APIs, this entry must not coerce null (including
+// non-finite guest numbers serialized as JSON null) or blanks into zero.
+function offsetInteger(input: unknown, max: number) {
+  if (
+    !(
+      (typeof input === 'number' && Number.isFinite(input)) ||
+      (typeof input === 'string' && /^[+-]?\d+$/.test(input.trim()))
+    )
+  )
+    throw new Error('日時の整数・範囲を確認してください。');
+  return whole(input, max);
+}
 function yearMonth(input: unknown) {
   const text = String(input);
   if (!/^\d{6}$/.test(text)) throw new Error('年月は6桁で指定してください。');
@@ -275,6 +287,35 @@ export function sessionApi(
       );
     },
     getOffsetDate: offsetDate,
+    getOffsetDateTime: (from, time, minutes, ...options) => {
+      // Session.java 1634-1664 computes the time rollover first, then calls the
+      // three-argument getOffsetDate: its kbCalendar argument is NOT forwarded.
+      // Keep that source behavior until a distribution-runtime probe says otherwise.
+      const raw = String(from);
+      if (!/^(?:\d{8}|\d{4}-\d{2}-\d{2}|\d{4}\/\d{2}\/\d{2})$/.test(raw))
+        throw new Error('日時の日付形式を確認してください。');
+      const date = dateParts(raw);
+      const text =
+        typeof time === 'number'
+          ? Number.isInteger(time) && time >= 0 && time <= 2359
+            ? String(time)
+            : ''
+          : typeof time === 'string'
+            ? time
+            : '';
+      const clock = /^\d{1,4}$/.test(text)
+        ? text.padStart(4, '0').replace(/^(\d{2})(\d{2})$/, '$1:$2')
+        : text;
+      if (!validTime(clock, 'HH:MM')) throw new Error('日時の時刻形式を確認してください。');
+      const amount = offsetInteger(minutes, 366000 * 1440);
+      const total = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)) + amount;
+      const days = Math.floor(total / 1440);
+      const remainder = total - days * 1440;
+      // Validate the count mode even if the offset does not cross a day.
+      const count = offsetInteger(options.length ? options[0] : 0, 1);
+      const day = offsetDate(iso(date), days, count);
+      return day + ' ' + pad(Math.floor(remainder / 60)) + ':' + pad(remainder % 60);
+    },
     isOffDate,
     getDaysBetweenDates: (from, thru, mode, calendar = '00') => {
       const start = dateParts(from),
