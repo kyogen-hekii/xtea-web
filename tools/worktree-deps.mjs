@@ -4,6 +4,7 @@
 // per worktree. A plain junction to main's node_modules would make @xtea/* resolve to main's source, so
 // typecheck, build and E2E would silently test main instead of the worktree.
 // Usage, from the worktree: node <main>/tools/worktree-deps.mjs
+// Remove such a worktree only with tools/worktree-remove.mjs; Git would delete through these junctions.
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
