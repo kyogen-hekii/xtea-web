@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   fieldChoiceLabel,
+  menuEntries,
+  safeMenuHelpUrl,
   sourceField,
   type AppPage,
   type ModelDocument,
@@ -160,26 +162,52 @@ export function ApplicationRunner({
                 </option>
               ))}
             </select>
-            {active.document.functions
-              .filter((item) => !menu || menu.functions.includes(item.id))
-              .map((item) => (
-                <button
-                  key={item.id}
-                  className={functionId === item.id ? 'selected' : ''}
-                  onClick={() => {
-                    setFunctionId(item.id);
-                    setParameters(undefined);
-                    setHistory([]);
-                    setMenuMessage('');
-                  }}
+            {menu?.helpUrl &&
+              (safeMenuHelpUrl(menu.helpUrl) ? (
+                <a
+                  className="menu-help-link"
+                  href={safeMenuHelpUrl(menu.helpUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
                 >
-                  <strong>{item.name}</strong>
-                  <span>
-                    <code>{item.id}</code>
-                    <small>{item.type}</small>
-                  </span>
-                </button>
+                  {menu.name} のヘルプ
+                </a>
+              ) : (
+                <p className="menu-warning" role="alert">
+                  ヘルプURLを開けません（安全なhttp(s) URLを指定してください）。
+                </p>
               ))}
+            {(menu
+              ? menuEntries(menu).map((entry) => ({
+                  entry,
+                  item: active.document.functions.find((fn) => fn.id === entry.functionId),
+                }))
+              : active.document.functions.map((item) => ({ entry: { functionId: item.id }, item }))
+            ).map(({ entry, item }, index) => (
+              <button
+                key={index}
+                disabled={!item}
+                title={!item ? `機能定義なし: ${entry.functionId}` : undefined}
+                className={functionId === entry.functionId ? 'selected' : ''}
+                onClick={() => {
+                  if (!item) return;
+                  setFunctionId(item.id);
+                  setParameters(undefined);
+                  setHistory([]);
+                  setMenuMessage('');
+                }}
+              >
+                <strong>
+                  {item
+                    ? ('optionName' in entry && entry.optionName) || item.name
+                    : `${entry.functionId}（機能定義なし）`}
+                </strong>
+                <span>
+                  <code>{entry.functionId}</code>
+                  {item && <small>{item.type}</small>}
+                </span>
+              </button>
+            ))}
           </aside>
           {fn ? (
             <div className="runner-content">

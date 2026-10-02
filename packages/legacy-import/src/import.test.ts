@@ -55,6 +55,38 @@ test('projects XF300 tabs and XF310 columns with separate header/detail key scop
   expect(definition.documents[0]!.sourceTree).toContain('Unknown');
 });
 
+test('imports native menu numeric Index, captions and HelpURL without changing the source tree', () => {
+  const { bundle, sources } = importLegacyFiles({
+    name: 'Menu',
+    files: [
+      file(`<?xml version="1.0"?><System Name="Menu">
+    <Menu ID="M" Name="Tools" HelpURL="https://example.org/help" Future="keep">
+      <Option FunctionID="B" Index="10" OptionName="Second" Future="yes"/>
+      <Option FunctionID="A" Index="02" OptionName=""/>
+      <Option FunctionID="missing" Index="20"/><Option Index="30" Future="orphan"/>
+    </Menu><Function ID="A" Name="First" Type="XF000"/><Function ID="B" Name="Second" Type="XF000"/>
+  </System>`),
+    ],
+  });
+  const definition = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  const doc = definition.documents[0]!;
+  expect(doc.menus[0]).toMatchObject({
+    name: 'Tools',
+    helpUrl: 'https://example.org/help',
+    functions: ['A', 'B', 'missing'],
+    options: [
+      { functionId: 'A', index: '02', optionName: '' },
+      { functionId: 'B', index: '10', optionName: 'Second', attributes: { Future: 'yes' } },
+      { functionId: 'missing', index: '20' },
+      { functionId: '', index: '30', attributes: { Future: 'orphan' } },
+    ],
+  });
+  expect(JSON.parse(doc.sourceTree)).toEqual(sources[0]!.tree);
+});
+
 test('editable definitions preserve complete unknown source trees through a JSON round trip', () => {
   const { bundle, sources } = importLegacyFiles({
     name: '編集用モデル',

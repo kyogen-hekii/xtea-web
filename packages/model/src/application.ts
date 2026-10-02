@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
+import { menuEntries, safeMenuHelpUrl } from './menu';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -188,7 +189,28 @@ export const modelDocumentSchema = z
     relationships: z.array(
       z.object({ id, type: z.string().max(128), from: id, to: id, attributes }).strict(),
     ),
-    menus: z.array(z.object({ id, name: z.string().max(240), functions: z.array(id) }).strict()),
+    menus: z.array(
+      z
+        .object({
+          id,
+          name: z.string().max(240),
+          functions: z.array(id),
+          helpUrl: z.string().max(20000).optional(),
+          options: z
+            .array(
+              z
+                .object({
+                  functionId: z.string().max(MODEL_ID_MAX_LENGTH),
+                  index: z.string().max(64).optional(),
+                  optionName: z.string().max(240).optional(),
+                  attributes: attributes.optional(),
+                })
+                .strict(),
+            )
+            .optional(),
+        })
+        .strict(),
+    ),
     groups: z.array(z.object({ id, name: z.string().max(240) }).strict()),
     diagrams: z
       .array(
@@ -704,10 +726,18 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         )
       )
         issue(relation.id, '関連線のテーブルがありません。');
-    for (const menu of document.menus)
-      for (const id of menu.functions)
-        if (!document.functions.some((fn) => fn.id === id))
-          issue(menu.id, 'メニューの機能がありません: ' + id);
+    for (const menu of document.menus) {
+      if (menu.helpUrl && !safeMenuHelpUrl(menu.helpUrl))
+        issue(
+          menu.id,
+          'メニューのヘルプURLは安全なhttp(s)形式ではありません。保持していますが開けません: ' +
+            menu.helpUrl,
+          'warning',
+        );
+      for (const entry of menuEntries(menu))
+        if (!document.functions.some((fn) => fn.id === entry.functionId))
+          issue(menu.id, 'メニューの機能がありません: ' + entry.functionId, 'warning');
+    }
   }
   for (const id of duplicate(definition.documents.map((item) => item.id)))
     issues.push({

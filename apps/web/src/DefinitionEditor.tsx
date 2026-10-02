@@ -13,6 +13,7 @@ import {
 import { Icon } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { DetailCallEditor } from './DetailCallEditor';
+import { MenuEditor } from './MenuEditor';
 
 export function DefinitionEditor({
   document,
@@ -31,6 +32,7 @@ export function DefinitionEditor({
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const [query, setQuery] = useState('');
   const fn = document.functions.find((item) => item.id === selected);
+  const menus = document.menus;
   function replace(value: ModelFunction) {
     onChange({
       ...document,
@@ -111,6 +113,7 @@ export function DefinitionEditor({
           </p>
         </div>
       </details>
+      <MenuEditor document={document} busy={busy} onChange={onChange} />
       <div className="editor-create">
         <select
           aria-label="画面の使用テーブル"
@@ -339,7 +342,7 @@ export function DefinitionEditor({
               onChange={(buttons) => replace({ ...fn, buttons })}
             />
             <h3>メニューへの登録</h3>
-            {document.menus.map((menu) => (
+            {menus.map((menu) => (
               <label key={menu.id} className="check-label">
                 <input
                   type="checkbox"
@@ -347,13 +350,23 @@ export function DefinitionEditor({
                   onChange={(event) =>
                     onChange({
                       ...document,
-                      menus: document.menus.map((item) =>
+                      menus: menus.map((item) =>
                         item.id === menu.id
                           ? {
                               ...menu,
                               functions: event.target.checked
                                 ? [...menu.functions, fn.id]
                                 : menu.functions.filter((id) => id !== fn.id),
+                              ...(menu.options
+                                ? {
+                                    options: event.target.checked
+                                      ? [
+                                          ...menu.options,
+                                          { functionId: fn.id, index: String(menu.options.length) },
+                                        ]
+                                      : menu.options.filter((entry) => entry.functionId !== fn.id),
+                                  }
+                                : {}),
                             }
                           : item,
                       ),
@@ -363,24 +376,6 @@ export function DefinitionEditor({
                 {menu.name}
               </label>
             ))}
-            <button
-              className="button secondary small"
-              onClick={() =>
-                onChange({
-                  ...document,
-                  menus: [
-                    ...document.menus,
-                    {
-                      id: crypto.randomUUID(),
-                      name: 'メニュー ' + (document.menus.length + 1),
-                      functions: [fn.id],
-                    },
-                  ],
-                })
-              }
-            >
-              メニューを追加
-            </button>
             <h3>機能のルール</h3>
             <ScriptEditor
               scripts={fn.scripts}
@@ -402,10 +397,7 @@ export function DefinitionEditor({
                   onChange({
                     ...document,
                     functions: document.functions.filter((item) => item.id !== fn.id),
-                    menus: document.menus.map((menu) => ({
-                      ...menu,
-                      functions: menu.functions.filter((id) => id !== fn.id),
-                    })),
+                    // Keep dangling menu references visible for diagnosis rather than erasing them.
                   });
               }}
             >

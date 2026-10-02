@@ -2,6 +2,7 @@ import { z } from 'zod';
 export * from './legacy';
 export * from './legacy-data';
 export * from './application';
+export * from './menu';
 export * from './field-options';
 export * from './system-content';
 export * from './model-maintenance';

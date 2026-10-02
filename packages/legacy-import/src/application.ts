@@ -394,11 +394,34 @@ export function applicationFromLegacy(
             child(tree, 'Relationship').find((node) => node.attributes.ID === relation.id)
               ?.attributes ?? {},
         })),
-        menus: document.menus.map((menu) => ({
-          id: menu.id,
-          name: menu.name,
-          functions: menu.functionIds.filter(Boolean),
-        })),
+        menus: document.menus.map((menu) => {
+          const node = sourceNode(nodeById, menu, 'Menu');
+          const options = child(node, 'Option')
+            .map((option, position) => ({ option, position }))
+            .sort((a, b) => {
+              const ai = Number(a.option.attributes.Index);
+              const bi = Number(b.option.attributes.Index);
+              return (
+                (Number.isFinite(ai) ? ai : Infinity) - (Number.isFinite(bi) ? bi : Infinity) ||
+                a.position - b.position
+              );
+            })
+            .map(({ option }) => ({
+              functionId: option.attributes.FunctionID ?? '',
+              ...(option.attributes.Index === undefined ? {} : { index: option.attributes.Index }),
+              ...(option.attributes.OptionName === undefined
+                ? {}
+                : { optionName: option.attributes.OptionName }),
+              attributes: { ...option.attributes },
+            }));
+          return {
+            id: menu.id,
+            name: menu.name,
+            functions: options.map((entry) => entry.functionId).filter(Boolean),
+            options,
+            ...(node.attributes.HelpURL === undefined ? {} : { helpUrl: node.attributes.HelpURL }),
+          };
+        }),
         groups: document.subsystems.map((group) => ({ id: group.id, name: group.name })),
       };
     }),
