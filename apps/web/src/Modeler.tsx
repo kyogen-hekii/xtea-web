@@ -42,6 +42,7 @@ import {
 } from '@xtea/model';
 import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
+import { ModelerMaintenance } from './ModelerMaintenance';
 
 type TableNode = Node<{ table: ModelTable }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -668,6 +669,7 @@ function SystemEditor({
         ) : (
           <p className="muted">一覧で行を選ぶと編集できます。</p>
         )}
+        <ModelerMaintenance document={document} busy={!!busy} onChange={onChange} />
         {diagnostics.length > 0 && (
           <details className="definition-issues">
             <summary>リンクの確認事項 {diagnostics.length}件</summary>

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import { emptySystemContent, systemContentSchema } from './system-content';
+import { maintenanceLogSchema } from './model-maintenance';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -217,6 +218,23 @@ export const modelDocumentSchema = z
     // M02: System節（説明・版・参照元ファイル・外部資料Path様式・用語とルール）。
     // 旧い保存形式では節ごと欠落するため任意で、意味情報の版はsystemContentSchema.formatで持つ。
     system: systemContentSchema.optional(),
+    /** Manually maintained System/MaintenanceLog entries. Optional for pre-M05 saves. */
+    maintenanceLogs: z
+      .array(maintenanceLogSchema)
+      .max(2000)
+      .superRefine((logs, ctx) => {
+        const ids = new Set<string>();
+        for (const [index, log] of logs.entries()) {
+          if (ids.has(log.id))
+            ctx.addIssue({
+              code: 'custom',
+              path: [index, 'id'],
+              message: 'Duplicate maintenance identity',
+            });
+          ids.add(log.id);
+        }
+      })
+      .optional(),
     attributes,
   })
   .strict();
@@ -389,6 +407,7 @@ export function newDocument(
     groups: [],
     scripts: [],
     system: emptySystemContent(),
+    maintenanceLogs: [],
     attributes: {},
   };
 }

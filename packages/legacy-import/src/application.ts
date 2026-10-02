@@ -2,6 +2,8 @@ import {
   applicationSchema,
   decodeLegacyEol,
   sortSystemTerms,
+  sortMaintenanceLogs,
+  type MaintenanceLog,
   type ApplicationDefinition,
   type LegacyBundle,
   type ModelScript,
@@ -129,7 +131,7 @@ export function applicationFromLegacy(
         sourceTree: tree ? JSON.stringify(tree) : '',
         // M02: System節。元属性（Descriptions/Version/RefFiles/DocFileFormat）と
         // System/Terms（用語とルール）を文書ごとに投影する。#EOL#の改行はここだけで復号し、
-        // 未知の属性や保守履歴（Headderという旧い綴りを含む）はsourceTreeとattributesに残す。
+        // 未知の属性はsourceTreeとattributesに残す。
         system: {
           format: 1 as const,
           description: decodeLegacyEol(tree.attributes.Descriptions ?? ''),
@@ -150,6 +152,15 @@ export function applicationFromLegacy(
             })),
           ),
         },
+        maintenanceLogs: sortMaintenanceLogs(
+          child(tree, 'MaintenanceLog').map((node): MaintenanceLog => ({
+            id: node.id, // source node identity; native ID may be missing or duplicated
+            sortKey: node.attributes.SortKey ?? '',
+            headder: node.attributes.Headder ?? '',
+            description: decodeLegacyEol(node.attributes.Descriptions ?? ''),
+            attributes: node.attributes,
+          })),
+        ),
         diagrams: child(tree, 'Subsystem')
           .filter((subsystem) => child(subsystem, 'SubsystemTable').length > 0)
           .map((subsystem) => ({

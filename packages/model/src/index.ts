@@ -4,6 +4,7 @@ export * from './legacy-data';
 export * from './application';
 export * from './field-options';
 export * from './system-content';
+export * from './model-maintenance';
 export * from './modeler-field-order';
 export * from './modeler-key';
 
