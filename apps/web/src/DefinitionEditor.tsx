@@ -18,6 +18,7 @@ import { ScriptEditor } from './ScriptEditor';
 import { DetailCallEditor } from './DetailCallEditor';
 import { MenuEditor } from './MenuEditor';
 import { DefinitionDiagnostics } from './DefinitionDiagnostics';
+import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { DefinitionSearch } from './DefinitionSearch';
 
 export function DefinitionEditor({
@@ -190,6 +191,21 @@ export function DefinitionEditor({
           </p>
         </div>
       </details>
+      <DefinitionBookmarks
+        key={externalRevision}
+        documentId={document.id}
+        ownerIds={document.functions.map((item) => item.id)}
+        selectedId={selected}
+        busy={busy}
+        kind="実行定義の機能"
+        onSelect={(id) => {
+          setQuery('');
+          setSelected(id);
+        }}
+        focusEditor={() =>
+          window.document.querySelector('#definition-function-editor input[aria-label="機能名"]')
+        }
+      />
       <DefinitionSearch
         document={document}
         onNavigate={searchNavigate}

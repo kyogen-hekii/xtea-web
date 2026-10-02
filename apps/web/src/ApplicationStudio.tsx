@@ -315,10 +315,16 @@ export function ApplicationStudio({
           )}
           {document ? (
             mode === 'modeler' ? (
-              <Modeler key={document.id} document={document} onChange={update} busy={busy} />
+              <Modeler
+                key={`${project.id}:${document.id}`}
+                document={document}
+                externalRevision={externalRevision}
+                onChange={update}
+                busy={busy}
+              />
             ) : document.kind === 'runtime' ? (
               <DefinitionEditor
-                key={document.id}
+                key={`${project.id}:${document.id}`}
                 document={document}
                 externalRevision={externalRevision}
                 busy={busy}

@@ -183,6 +183,42 @@
   flex: 1;
   min-width: 160px;
 }
+.definition-bookmarks {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #dce5e1;
+  border-radius: 10px;
+  background: #f8faf9;
+  min-width: 0;
+}
+.definition-bookmarks p {
+  margin: 4px 0 10px;
+}
+.bookmark-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bookmark-slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #dce5e1;
+  border-radius: 6px;
+  min-width: 0;
+}
+.bookmark-slot span {
+  overflow-wrap: anywhere;
+  max-width: 140px;
+}
+.bookmark-slot button {
+  cursor: pointer;
+}
+.bookmark-slot button:disabled {
+  cursor: not-allowed;
+}
 .modeler-panels {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 310px;

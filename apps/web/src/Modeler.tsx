@@ -56,6 +56,7 @@ import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
+import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { ModelerSearch } from './ModelerSearch';
 import { DefinitionSearch } from './DefinitionSearch';
 
@@ -146,10 +147,12 @@ function DiagramWidthEditor({
 
 export function Modeler({
   document,
+  externalRevision,
   onChange,
   busy = false,
 }: {
   document: ModelDocument;
+  externalRevision: number;
   onChange: (document: ModelDocument) => void;
   /** 保存（PUT）の応答待機中。応答がdraftを置き換えるため、待機中の新たな並替は受け付けない。 */
   busy?: boolean;
@@ -399,6 +402,22 @@ export function Modeler({
         )}
         <span className="muted">{tables.length} テーブル</span>
       </div>
+      <DefinitionBookmarks
+        key={externalRevision}
+        documentId={document.id}
+        ownerIds={document.tables.map((table) => table.id)}
+        selectedId={selected}
+        busy={busy}
+        kind="モデルのテーブル"
+        onSelect={(id) => {
+          setSearch('');
+          setGroup('');
+          setSystemOpen(false);
+          setDomainsOpen(false);
+          setSelected(id);
+        }}
+        focusEditor={() => window.document.querySelector('.modeler-inspector .table-editor input')}
+      />
       <ModelerSearch document={document} onNavigate={navigate} />
       {document.kind === 'runtime' && (
         <DefinitionSearch
