@@ -7,6 +7,7 @@ import {
   modelerSearch,
   modelerSearchTexts,
   resolveModelerSearchMatch,
+  maintenanceLogsOf,
 } from './index';
 
 describe('modeler read-only text search', () => {
@@ -80,6 +81,110 @@ describe('modeler read-only text search', () => {
         modelerSearch(doc, '東京').find((m) => m.attribute === 'description')!,
       ),
     ).toBe(true);
+  });
+  it('indexes new and source-only history through the common backfill, not native duplicate IDs', () => {
+    const doc = newDocument('design', 'D', '設計');
+    delete (doc as { maintenanceLogs?: unknown }).maintenanceLogs;
+    doc.sourceTree = JSON.stringify({
+      children: [
+        {
+          id: 'internal-a',
+          name: 'MaintenanceLog',
+          attributes: {
+            ID: '7',
+            SortKey: '20',
+            Headder: 'İ東京',
+            Descriptions: '一#EOL#東京',
+            Secret: '秘密',
+          },
+        },
+        {
+          id: 'internal-b',
+          name: 'MaintenanceLog',
+          attributes: { ID: '7', SortKey: '10', Headder: '東京', Descriptions: '二' },
+        },
+      ],
+    });
+    const match = modelerSearch(doc, '東京').find(
+      (entry) => entry.owner.kind === 'maintenance' && entry.attribute === 'description',
+    )!;
+    expect(match).toMatchObject({
+      owner: { kind: 'maintenance', id: 'internal-a' },
+      start: 2,
+      end: 4,
+      matched: '東京',
+    });
+    expect(modelerSearch(doc, '秘密')).toEqual([]);
+    expect(
+      modelerSearch(doc, 'İ').filter((entry) => entry.owner.kind === 'maintenance'),
+    ).toMatchObject([{ start: 0, end: 1 }]);
+    expect(
+      modelerSearch(doc, '東京')
+        .filter((entry) => entry.owner.kind === 'maintenance')
+        .map((entry) => entry.owner),
+    ).toEqual([
+      { kind: 'maintenance', id: 'internal-b' },
+      { kind: 'maintenance', id: 'internal-a' },
+      { kind: 'maintenance', id: 'internal-a' },
+    ]);
+    const logs = maintenanceLogsOf(doc);
+    expect(resolveModelerSearchMatch({ ...doc, maintenanceLogs: logs }, '東京', match)).toBe(true);
+    expect(
+      resolveModelerSearchMatch({ ...doc, maintenanceLogs: [...logs].reverse() }, '東京', match),
+    ).toBe(true);
+    expect(
+      resolveModelerSearchMatch(
+        { ...doc, maintenanceLogs: logs.filter((log) => log.id !== 'internal-a') },
+        '東京',
+        match,
+      ),
+    ).toBe(false);
+    expect(
+      resolveModelerSearchMatch(
+        {
+          ...doc,
+          maintenanceLogs: logs.map((log) =>
+            log.id === 'internal-a' ? { ...log, description: '改訂' } : log,
+          ),
+        },
+        '東京',
+        match,
+      ),
+    ).toBe(false);
+    expect(resolveModelerSearchMatch({ ...doc, id: 'other' }, '東京', match)).toBe(false);
+    expect(
+      modelerSearch({ ...doc, maintenanceLogs: [...logs, logs[0]!] }, '東京')
+        .filter((entry) => entry.owner.kind === 'maintenance')
+        .map((entry) => entry.owner),
+    ).toEqual([
+      { kind: 'maintenance', id: 'internal-a' },
+      { kind: 'maintenance', id: 'internal-a' },
+    ]);
+    expect(
+      modelerSearch(
+        { ...doc, maintenanceLogs: [{ ...logs[0]!, description: 42 } as never] },
+        '東京',
+      ).filter((entry) => entry.owner.kind === 'maintenance'),
+    ).toEqual([]);
+    expect(
+      modelerSearch({ ...doc, sourceTree: '{' }, '東京').filter(
+        (entry) => entry.owner.kind === 'maintenance',
+      ),
+    ).toEqual([]);
+    const fresh = newDocument('design', 'fresh', '設計');
+    fresh.maintenanceLogs = [
+      {
+        id: 'uuid',
+        sortKey: '東京',
+        headder: '見出し',
+        description: '新規',
+        attributes: { ID: '7' },
+      },
+    ];
+    expect(modelerSearch(fresh, '東京')[0]).toMatchObject({
+      owner: { kind: 'maintenance', id: 'uuid' },
+      attribute: 'sortKey',
+    });
   });
   it('rejects stale document/offset/deleted owner while keeping stable IDs after reorder or rename', () => {
     const doc = newDocument('design', 'D', '設計');

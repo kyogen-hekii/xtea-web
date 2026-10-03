@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   deleteMaintenanceLog,
   maintenanceLogsOf,
+  maintenanceLogSchema,
+  type ModelerSearchMatch,
   newMaintenanceLog,
   sortMaintenanceLogs,
   updateMaintenanceLog,
@@ -15,10 +17,12 @@ export function ModelerMaintenance({
   document,
   busy,
   onChange,
+  searchTarget,
 }: {
   document: ModelDocument;
   busy: boolean;
   onChange: (document: ModelDocument) => void;
+  searchTarget?: ModelerSearchMatch;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [error, setError] = useState('');
@@ -26,9 +30,25 @@ export function ModelerMaintenance({
   let invalid = '';
   try {
     logs = maintenanceLogsOf(document);
+    if (
+      logs.length > 2000 ||
+      logs.some((log) => !maintenanceLogSchema.safeParse(log).success) ||
+      new Set(logs.map((log) => log.id)).size !== logs.length
+    )
+      throw new Error('Invalid maintenance history');
   } catch {
     invalid = '元の保守履歴を読み取れません。履歴を保護するため編集を停止しました。';
   }
+  useEffect(() => {
+    const owner = searchTarget?.owner;
+    if (
+      !busy &&
+      owner?.kind === 'maintenance' &&
+      !invalid &&
+      logs.some((log) => log.id === owner.id)
+    )
+      setSelectedId(owner.id);
+  }, [searchTarget, busy, invalid]);
   const selected = logs.find((log) => log.id === selectedId);
   const locked = busy || !!invalid;
   function commit(next: MaintenanceLog[]) {
@@ -97,6 +117,9 @@ export function ModelerMaintenance({
             保守履歴の一覧順
             <input
               aria-label="保守履歴の一覧順"
+              data-modeler-search-key={
+                JSON.stringify({ kind: 'maintenance', id: selected.id }) + ':sortKey'
+              }
               maxLength={2_000_000}
               disabled={locked}
               value={selected.sortKey}
@@ -107,6 +130,9 @@ export function ModelerMaintenance({
             保守履歴の見出し
             <input
               aria-label="保守履歴の見出し"
+              data-modeler-search-key={
+                JSON.stringify({ kind: 'maintenance', id: selected.id }) + ':headder'
+              }
               maxLength={2_000_000}
               disabled={locked}
               value={selected.headder}
@@ -117,6 +143,9 @@ export function ModelerMaintenance({
             保守履歴の説明
             <textarea
               aria-label="保守履歴の説明"
+              data-modeler-search-key={
+                JSON.stringify({ kind: 'maintenance', id: selected.id }) + ':description'
+              }
               maxLength={2_000_000}
               rows={5}
               disabled={locked}

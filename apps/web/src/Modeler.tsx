@@ -161,7 +161,7 @@ export function Modeler({
   const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
-  const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch>();
+  const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
     query: string;
     match: DefinitionSearchMatch;
@@ -205,29 +205,50 @@ export function Modeler({
   }, [document, scriptTarget, busy]);
   // Focus the live editor control, not a copy of the value in the result list.
   useEffect(() => {
-    if (!searchTarget || searchTarget.documentId !== document.id) return;
+    if (!searchTarget) return;
+    const consume = () =>
+      setSearchTarget((current) => (current === searchTarget ? undefined : current));
+    if (busy || !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)) {
+      consume();
+      return;
+    }
     const timer = window.setTimeout(() => {
+      if (busy || !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)) {
+        consume();
+        return;
+      }
       const key = JSON.stringify(searchTarget.owner) + ':' + searchTarget.attribute;
       const input = Array.from(
         documentRoot().querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
           '[data-modeler-search-key]',
         ),
       ).find((element) => element.dataset.modelerSearchKey === key);
-      if (!input) return;
-      input.closest('details')?.setAttribute('open', '');
-      input.focus();
-      input.setSelectionRange(searchTarget.start, searchTarget.end);
-      input.scrollIntoView({ block: 'nearest' });
+      if (
+        input &&
+        !input.disabled &&
+        input.value.slice(searchTarget.start, searchTarget.end) === searchTarget.matched
+      ) {
+        input.closest('details')?.setAttribute('open', '');
+        input.focus();
+        input.setSelectionRange(searchTarget.start, searchTarget.end);
+        input.scrollIntoView({ block: 'nearest' });
+      }
+      consume();
     }, 50);
     return () => window.clearTimeout(timer);
-  }, [searchTarget, document.id]);
+  }, [searchTarget, document, busy]);
   function documentRoot() {
     return window.document;
   }
   function navigate(query: string, match: ModelerSearchMatch) {
     if (busy || !resolveModelerSearchMatch(document, query, match)) return;
-    setSearchTarget({ ...match });
-    if (match.owner.kind === 'system' || match.owner.kind === 'term') setSystemOpen(true);
+    setSearchTarget({ ...match, query });
+    if (
+      match.owner.kind === 'system' ||
+      match.owner.kind === 'term' ||
+      match.owner.kind === 'maintenance'
+    )
+      setSystemOpen(true);
     if (match.owner.kind === 'domain') setDomainsOpen(true);
     if (match.owner.kind === 'table' || match.owner.kind === 'field') {
       setSystemOpen(false);
@@ -616,7 +637,9 @@ export function Modeler({
           onChange={onChange}
           onClose={() => setSystemOpen(false)}
           searchTarget={
-            searchTarget?.owner.kind === 'system' || searchTarget?.owner.kind === 'term'
+            searchTarget?.owner.kind === 'system' ||
+            searchTarget?.owner.kind === 'term' ||
+            searchTarget?.owner.kind === 'maintenance'
               ? searchTarget
               : undefined
           }
@@ -879,7 +902,12 @@ function SystemEditor({
         ) : (
           <p className="muted">一覧で行を選ぶと編集できます。</p>
         )}
-        <ModelerMaintenance document={document} busy={!!busy} onChange={onChange} />
+        <ModelerMaintenance
+          document={document}
+          busy={!!busy}
+          onChange={onChange}
+          searchTarget={searchTarget?.owner.kind === 'maintenance' ? searchTarget : undefined}
+        />
         {diagnostics.length > 0 && (
           <details className="definition-issues">
             <summary>リンクの確認事項 {diagnostics.length}件</summary>

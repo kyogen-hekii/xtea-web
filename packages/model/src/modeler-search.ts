@@ -1,10 +1,12 @@
 import type { ModelDocument } from './application';
 import { systemContentOf } from './system-content';
+import { maintenanceLogsOf, maintenanceLogSchema } from './model-maintenance';
 
 /** Search addresses use projected owner IDs, never array offsets or display names. */
 export type ModelerSearchOwner =
   | { kind: 'system' }
   | { kind: 'term'; id: string }
+  | { kind: 'maintenance'; id: string }
   | { kind: 'domain'; id: string }
   | { kind: 'table'; id: string }
   | { kind: 'field'; tableId: string; id: string };
@@ -22,9 +24,9 @@ export type ModelerSearchMatch = Omit<ModelerSearchText, 'text'> & {
   snippet: string;
 };
 export const modelerSearchScope =
-  '現在の定義の編集可能な本文のみ: システム名・説明・版・参照元・資料Path、用語とルール、共有データタイプ名・SQL表現、テーブル名・説明、項目名。';
+  '現在の定義の編集可能な本文のみ: システム名・説明・版・参照元・資料Path、用語とルール、保守履歴の見出し・説明・一覧順、共有データタイプ名・SQL表現、テーブル名・説明、項目名。';
 export const modelerSearchLimits =
-  '対象外: 未投影の旧XML、未知属性、保守履歴、キー・関係・図・業務フロー、機能/画面/スクリプト、項目説明、他の定義・データ。置換・しおりは未対応。';
+  '対象外: 未投影の旧XML、未知属性、キー・関係・図・業務フロー、機能/画面/スクリプト、項目説明、他の定義・データ。置換は未対応。しおりはテーブルのみ対応。';
 
 /** One source of truth for both indexing and resolving a clicked result against the live draft. */
 export function modelerSearchTexts(document: ModelDocument): ModelerSearchText[] {
@@ -49,6 +51,23 @@ export function modelerSearchTexts(document: ModelDocument): ModelerSearchText[]
         attribute,
         term[attribute],
       );
+  // Use the same projection/backfill as the editor; malformed history fails closed.
+  // Native attributes.ID is not an address (imported records may share it).
+  try {
+    const logs = maintenanceLogsOf(document);
+    if (logs.length <= 2000 && logs.every((log) => maintenanceLogSchema.safeParse(log).success)) {
+      for (const log of unique(logs))
+        for (const attribute of ['headder', 'description', 'sortKey'] as const)
+          add(
+            { kind: 'maintenance', id: log.id },
+            `保守履歴 ${log.headder || log.id} (${log.attributes.ID ?? log.id})`,
+            attribute,
+            log[attribute],
+          );
+    }
+  } catch {
+    // An unreadable legacy tree must not leak source text or break other search results.
+  }
   for (const domain of unique(document.domains?.entries ?? []))
     for (const attribute of ['name', 'sqlExpression'] as const)
       add(
