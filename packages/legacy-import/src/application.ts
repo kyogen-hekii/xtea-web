@@ -356,6 +356,7 @@ export function applicationFromLegacy(
           const node = sourceNode(nodeById, fn, '機能');
           return {
             id: fn.id,
+            sourceNodeId: node.id,
             name: fn.name,
             type: fn.type,
             group: fn.subsystemId,
@@ -454,6 +455,7 @@ export function applicationFromLegacy(
             name: menu.name,
             functions: options.map((entry) => entry.functionId).filter(Boolean),
             options,
+            attributes: { ...node.attributes },
             ...(node.attributes.HelpURL === undefined ? {} : { helpUrl: node.attributes.HelpURL }),
           };
         }),

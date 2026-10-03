@@ -1,14 +1,41 @@
-import { definitionDiagnostics, type DiagnosticLocation, type ModelDocument } from '@xtea/model';
+import { definitionInspection, type DiagnosticLocation, type ModelDocument } from '@xtea/model';
+import { useState } from 'react';
 
 export function DefinitionDiagnostics({
   document,
   onNavigate,
 }: {
   document: ModelDocument;
-  onNavigate: (location: DiagnosticLocation) => void;
+  onNavigate: (location: DiagnosticLocation, path: string) => void;
 }) {
-  const diagnostics = definitionDiagnostics(document);
+  const [selection, setSelection] = useState('');
+  const { diagnostics, usages } = definitionInspection(document);
   const findings = diagnostics.filter((item) => item.kind !== 'limited');
+  const targets = [
+    ...document.functions.map((f) => ({ kind: 'function', id: f.id })),
+    ...document.tables.flatMap((t) => [
+      { kind: 'table', id: t.id },
+      ...t.fields.map((f) => ({ kind: 'field', id: `${t.id}.${f.id}` })),
+    ]),
+  ];
+  const current = targets.some((t) => `${t.kind}:${t.id}` === selection) ? selection : '';
+  const related = usages.filter((u) => `${u.target}:${u.id}` === current);
+  const navigate = (location: DiagnosticLocation, path: string) => {
+    const exists =
+      location.kind === 'document'
+        ? document.id === location.id
+        : location.kind === 'menu'
+          ? document.menus.some((m) => m.id === location.id)
+          : location.kind === 'function'
+            ? document.functions.some((f) => f.id === location.id)
+            : document.tables.some((t) => t.id === location.id);
+    if (exists) onNavigate(location, path);
+  };
+  const link = (location: DiagnosticLocation, path: string) => (
+    <button type="button" className="text-button" onClick={() => navigate(location, path)}>
+      定義へ移動
+    </button>
+  );
   return (
     <section className="definition-diagnostics" aria-label="機能の参照を検査">
       <h3>機能の参照を検査</h3>
@@ -31,16 +58,7 @@ export function DefinitionDiagnostics({
               <code>
                 {item.location.kind}:{item.location.id} / {item.path}
               </code>{' '}
-              {item.message}{' '}
-              {item.location.id && (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => onNavigate(item.location)}
-                >
-                  定義へ移動
-                </button>
-              )}
+              {item.message} {link(item.location, item.path)}
             </li>
           ))}
         </ul>
@@ -53,18 +71,41 @@ export function DefinitionDiagnostics({
             <code>
               {item.location.id} / {item.path}
             </code>{' '}
-            {item.message}{' '}
-            {item.location.id && (
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => onNavigate(item.location)}
-              >
-                定義へ移動
-              </button>
-            )}
+            {item.message} {link(item.location, item.path)}
           </p>
         ))}
+      <div className="field-definition-body">
+        <label>
+          使途要素（機能・テーブル・フィールド）
+          <select
+            aria-label="使途要素"
+            value={current}
+            onChange={(e) => setSelection(e.target.value)}
+          >
+            <option value="">参照先を選択</option>
+            {targets.map((t) => (
+              <option key={`${t.kind}:${t.id}`} value={`${t.kind}:${t.id}`}>
+                {t.kind}: {t.id}
+              </option>
+            ))}
+          </select>
+        </label>
+        {current &&
+          (related.length ? (
+            <ul>
+              {related.map((u, index) => (
+                <li key={`${u.location.kind}:${u.location.id}:${u.path}:${index}`}>
+                  <code>
+                    {u.location.kind}:{u.location.id} / {u.path}
+                  </code>{' '}
+                  {link(u.location, u.path)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>確定した明示的な参照はありません（削除可能という意味ではありません）。</p>
+          ))}
+      </div>
     </section>
   );
 }

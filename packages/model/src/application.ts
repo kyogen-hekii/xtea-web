@@ -159,6 +159,8 @@ export type ModelButton = z.infer<typeof modelButtonSchema>;
 export const modelFunctionSchema = z
   .object({
     id,
+    /** Stable provenance for unprojected native child definitions (never an application ID). */
+    sourceNodeId: z.string().max(256).optional(),
     name: z.string().max(240),
     type: z.string().max(80),
     group: z.string().max(128),
@@ -231,6 +233,8 @@ export const modelDocumentSchema = z
           name: z.string().max(240),
           functions: z.array(id),
           helpUrl: z.string().max(20000).optional(),
+          /** Native menu preload and cross-checker attributes, retained on import. */
+          attributes: attributes.optional(),
           options: z
             .array(
               z

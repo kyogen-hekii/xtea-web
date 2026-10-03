@@ -74,6 +74,24 @@ export function MenuEditor({
               placeholder="https://example.org/manual"
             />
           </label>
+          {(['FunctionsToBeLoaded', 'CrossCheckersToBeLoaded'] as const).map((key) => (
+            <label key={key}>
+              {key === 'FunctionsToBeLoaded' ? '先読みする機能 ID' : '先読みする照合テーブル ID'}
+              <input
+                aria-label={`${menu.id} ${key}`}
+                data-menu-attribute={key}
+                value={menu.attributes?.[key] ?? ''}
+                disabled={busy}
+                onChange={(event) =>
+                  replace({
+                    ...menu,
+                    attributes: { ...menu.attributes, [key]: event.target.value },
+                  })
+                }
+                placeholder="ID;ID"
+              />
+            </label>
+          ))}
           {menu.helpUrl && !safeMenuHelpUrl(menu.helpUrl) && (
             <p className="menu-warning" role="alert">
               安全なhttp(s) URLではないため開けません。値は保持されます。

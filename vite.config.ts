@@ -21,7 +21,8 @@ export default defineConfig({
     hookTimeout: 30_000,
     env: { XTEA_SCRIPT_BUDGET_MS: '5000' },
     // Eight forks importing quickjs/sqlite at once can exceed Vitest's fixed 60s worker start timeout.
-    maxWorkers: 4,
+    // Permit bounded workers for evidence runs on shared machines without weakening assertions.
+    maxWorkers: Number(process.env.XTEA_TEST_WORKERS ?? 4),
   },
   fmt: { singleQuote: true, ignorePatterns: ['docs/**', 'package-lock.json'] },
   lint: { ignorePatterns: ['docs/**', 'dist/**', 'test-results/**', '.scratch/**'] },

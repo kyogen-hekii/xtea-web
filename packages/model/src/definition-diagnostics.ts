@@ -1,124 +1,626 @@
 import { menuEntries } from './menu';
-import { promptCall } from './prompt';
 import { headerCallTarget, headerRowMode } from './header-controls';
+import { optionTokens } from './application';
 import type { ModelDocument, ModelButton, ScreenField } from './application';
+import type { XmlNode } from './legacy';
 
 export type DiagnosticLocation =
   | { kind: 'menu'; id: string }
   | { kind: 'function'; id: string }
-  | { kind: 'table'; id: string };
+  | { kind: 'table'; id: string }
+  | { kind: 'document'; id: string };
 export type DefinitionDiagnostic = {
   kind: 'missing' | 'malformed' | 'advisory' | 'limited';
   location: DiagnosticLocation;
-  /** Human-readable path inside the owner, stable across array reorder where IDs exist. */
   path: string;
   message: string;
 };
+export type DefinitionUsage = {
+  target: 'function' | 'table' | 'field';
+  id: string;
+  location: DiagnosticLocation;
+  path: string;
+};
 
-/** Read-only, declared-reference scan. No sourceTree or script evaluation. */
-export function definitionDiagnostics(document: ModelDocument): DefinitionDiagnostic[] {
-  const results: DefinitionDiagnostic[] = [];
-  const known = new Set(document.functions.map((fn) => fn.id));
-  const referenced = new Set<string>();
-  const add = (
+/** Lex only syntactic strings, identifiers and punctuation; never evaluate a script. */
+function lex(text: string): { type: string; value: string; offset: number }[] {
+  const out: { type: string; value: string; offset: number }[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const start = i;
+    if (/\s/.test(text[i]!)) {
+      i++;
+      continue;
+    }
+    if (text.startsWith('//', i)) {
+      i = text.indexOf('\n', i + 2);
+      if (i < 0) break;
+      continue;
+    }
+    if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) {
+        out.push({ type: 'error', value: 'comment', offset: i });
+        break;
+      }
+      i = end + 2;
+      continue;
+    }
+    const quote = text[i]!;
+    if (quote === '"' || quote === "'" || quote === '`') {
+      i++;
+      let value = '';
+      let closed = false;
+      while (i < text.length) {
+        const ch = text[i++]!;
+        if (ch === quote) {
+          closed = true;
+          break;
+        }
+        if (ch !== '\\') {
+          value += ch;
+          continue;
+        }
+        const escaped = text[i++];
+        if (escaped === undefined) break;
+        if (escaped === '\n') continue;
+        if (escaped === 'u' || escaped === 'x') {
+          const length = escaped === 'u' ? 4 : 2;
+          const digits = text.slice(i, i + length);
+          if (/^[0-9a-f]+$/i.test(digits) && digits.length === length) {
+            value += String.fromCharCode(parseInt(digits, 16));
+            i += length;
+          } else value += '\\' + escaped;
+        } else
+          value += ({ n: '\n', r: '\r', t: '\t' } as Record<string, string>)[escaped] ?? escaped;
+      }
+      out.push({
+        type: closed ? (quote === '`' ? 'template' : 'string') : 'error',
+        value,
+        offset: start,
+      });
+    } else if (/[a-zA-Z_$]/.test(quote)) {
+      i++;
+      while (i < text.length && /[\w$]/.test(text[i]!)) i++;
+      out.push({ type: 'word', value: text.slice(start, i), offset: start });
+    } else {
+      out.push({ type: 'punct', value: quote, offset: start });
+      i++;
+    }
+  }
+  return out;
+}
+
+export function definitionInspection(document: ModelDocument): {
+  diagnostics: DefinitionDiagnostic[];
+  usages: DefinitionUsage[];
+} {
+  const diagnostics: DefinitionDiagnostic[] = [];
+  const usages: DefinitionUsage[] = [];
+  const functionIds = new Set(document.functions.map((fn) => fn.id));
+  const tables = new Map(document.tables.map((table) => [table.id, table]));
+  const issue = (
     kind: DefinitionDiagnostic['kind'],
     location: DiagnosticLocation,
     path: string,
     message: string,
-  ) => results.push({ kind, location, path, message });
-  const reference = (target: string, location: DiagnosticLocation, path: string) => {
-    if (!target) return;
-    if (known.has(target)) referenced.add(target);
-    else add('missing', location, path, `呼び出し先の機能がありません: ${target}`);
+  ) => diagnostics.push({ kind, location, path, message });
+  const use = (
+    target: DefinitionUsage['target'],
+    id: string,
+    location: DiagnosticLocation,
+    path: string,
+  ) => {
+    if (!id) return;
+    const exists =
+      target === 'function'
+        ? functionIds.has(id)
+        : target === 'table'
+          ? tables.has(id)
+          : (() => {
+              const [tableId, fieldId] = id.split('.');
+              return !!tables.get(tableId!)?.fields.some((f) => f.id === fieldId);
+            })();
+    if (!exists) issue('missing', location, path, `${target} の参照先がありません: ${id}`);
+    else usages.push({ target, id, location, path });
   };
-  const buttons = (items: ModelButton[], location: DiagnosticLocation, path: string) => {
+  const table = (id: string, location: DiagnosticLocation, path: string) =>
+    use('table', id, location, path);
+  const field = (tableId: string, id: string, location: DiagnosticLocation, path: string) => {
+    if (id && tableId && tables.has(tableId)) use('field', `${tableId}.${id}`, location, path);
+  };
+  const script = (text: string, location: DiagnosticLocation, path: string) => {
+    const tokens = lex(text);
+    const operators = new Map<string, string>();
+    // A string prefix followed by '+' or another expression is not a literal ID.
+    const literal = (index: number, terminators: string[] = [',', ')']) =>
+      tokens[index]?.type === 'string' && terminators.includes(tokens[index + 1]?.value ?? '')
+        ? tokens[index]!.value
+        : undefined;
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i]!;
+      if (t.type === 'error')
+        issue('limited', location, path, `解析できないスクリプト（位置 ${t.offset}）`);
+      const method = t.value;
+      if (t.type === 'word' && tokens[i + 1]?.value === '=') operators.delete(method);
+      // Native datasource variables have the form TABLE_FIELD.method; a known table
+      // prefix and syntactic property access are required (never scan quoted decoys).
+      if (t.type === 'word' && tokens[i + 1]?.value === '.') {
+        const owner = [...tables.keys()]
+          .filter((id) => method.startsWith(id + '_'))
+          .sort((a, b) => b.length - a.length)[0];
+        if (owner)
+          field(owner, method.slice(owner.length + 1), location, `${path}.source@${t.offset}`);
+        if (
+          [
+            'addValue',
+            'setValueOf',
+            'getValueOf',
+            'addKeyValue',
+            'setSelectFields',
+            'setDistinctFields',
+            'setOrderBy',
+          ].includes(tokens[i + 2]?.value ?? '') &&
+          tokens[i + 3]?.value === '(' &&
+          operators.has(method)
+        ) {
+          const value = literal(i + 4);
+          const at = `${path}.${tokens[i + 2]!.value}@${t.offset}`;
+          if (value !== undefined) {
+            const list = ['setSelectFields', 'setDistinctFields', 'setOrderBy'].includes(
+              tokens[i + 2]!.value,
+            );
+            for (const part of list ? value.split(/[;,]/) : [value]) {
+              const id = part.trim().replace(/\([AD]\)$/i, '');
+              if (/^[\w]+$/.test(id)) field(operators.get(method)!, id, location, at);
+              else if (id)
+                issue('limited', location, at, `テーブル操作の項目式は未確定です: ${id}`);
+            }
+          } else issue('limited', location, at, '動的なテーブル操作のフィールドは未確定です');
+        }
+      }
+      // SQL text in quoted strings is a literal, not an executable JS expression.
+      if (t.type === 'string' && /\b(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(t.value)) {
+        for (const match of t.value.matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+([A-Z_][\w]*)\b/gi))
+          use('table', match[1]!, location, `${path}.SQL@${t.offset}`);
+      }
+      if (
+        t.type === 'word' &&
+        tokens[i - 1]?.value === '.' &&
+        ['createTableOperator', 'createTableEvaluator', 'copyTableRecords'].includes(method) &&
+        tokens[i + 1]?.value === '('
+      ) {
+        const candidates =
+          method === 'createTableOperator'
+            ? [tokens[i + 3]?.value === ',' ? i + 4 : -1]
+            : method === 'copyTableRecords'
+              ? [i + 2, tokens[i + 3]?.value === ',' ? i + 4 : -1]
+              : [i + 2];
+        candidates.forEach((position, index) => {
+          const target = position >= 0 ? literal(position) : undefined;
+          const at = `${path}.${method}${method === 'copyTableRecords' ? `[${index + 1}]` : ''}@${t.offset}`;
+          if (target !== undefined) {
+            use('table', target, location, at);
+            if (
+              method !== 'copyTableRecords' &&
+              tokens[i - 3]?.value === '=' &&
+              tokens[i - 4]?.type === 'word'
+            )
+              operators.set(tokens[i - 4]!.value, target);
+          } else issue('limited', location, at, `動的な ${method} のテーブルは未確定です`);
+        });
+      }
+      if (
+        t.type !== 'word' ||
+        !['callFunction', 'setPrompter', 'functionID'].includes(method) ||
+        tokens[i - 1]?.value !== '.'
+      )
+        continue;
+      if (method === 'functionID') {
+        const op = tokens[i + 1]?.value;
+        const rhs =
+          op === '=' && tokens[i + 2]?.value === '='
+            ? tokens[i + 3]?.value === '='
+              ? tokens[i + 4]
+              : tokens[i + 3]
+            : undefined;
+        const comparison = rhs
+          ? literal(tokens.indexOf(rhs), [')', ';', '}', '&', '|', ',', ':', ''])
+          : undefined;
+        if (comparison !== undefined)
+          use('function', comparison, location, `${path}.functionID@${t.offset}`);
+        else if (rhs)
+          issue('limited', location, path, `動的 functionID 比較（位置 ${t.offset}）は未確定です`);
+        continue;
+      }
+      if (tokens[i + 1]?.value !== '(') continue;
+      const arg = tokens[i + 2];
+      const at = `${path}.${method}@${t.offset}`;
+      if (arg?.type === 'string' && [',', ')'].includes(tokens[i + 3]?.value ?? ''))
+        use('function', arg.value, location, at);
+      else
+        issue('limited', location, at, `動的または解析できない ${method} の呼び出し先は未確定です`);
+    }
+  };
+  const scripts = (
+    items: { id: string; text: string }[],
+    location: DiagnosticLocation,
+    path: string,
+  ) => items.forEach((item) => script(item.text, location, `${path}[${item.id}]`));
+  const buttons = (
+    items: ModelButton[],
+    location: DiagnosticLocation,
+    path: string,
+    detailTarget = '',
+    headerTarget = '',
+    checkAdd = false,
+    checkHeader = false,
+  ) => {
     items.forEach((button, index) => {
-      const action = button.action;
-      if (!action.includes('CALL(')) return;
       const at = `${path}.buttons[${index + 1}]`;
-      // The Web runner accepts the exact CALL(ID) form. The native driver also accepts
-      // CALL(ID,parameters); headerCallTarget shares its first-ID interpretation.
-      const match = /^CALL\(([^()]*)\)$/.exec(action);
-      if (!match || !match[1] || !match[1].split(',')[0]) {
-        add('malformed', location, at, `CALL の形式を確認してください: ${action}`);
+      if (checkAdd && button.action === 'ADD' && !detailTarget)
+        issue('malformed', location, at, 'ADD には明細機能が必要です');
+      if (checkHeader && button.action === 'HEADER' && !headerTarget)
+        issue('malformed', location, at, 'HEADER には見出し機能が必要です');
+      if (!/\b(?:CALL|CALL_TO_ADD)\(/.test(button.action)) return;
+      const match = /^(CALL|CALL_TO_ADD)\(([^()]*)\)$/.exec(button.action);
+      if (!match || !match[2]?.split(',')[0]?.trim()) {
+        issue('malformed', location, at, `CALL の形式を確認してください: ${button.action}`);
         return;
       }
-      const target = headerCallTarget(match[1], {}, false).functionId;
-      if (!target || /[;\s]/.test(target)) {
-        add('malformed', location, at, `CALL の呼び出し先を確認してください: ${action}`);
-        return;
-      }
-      reference(target, location, at);
-      if (match[1].includes(','))
-        add('limited', location, at, `CALL の追加パラメータ・実行可否は未検査です: ${action}`);
+      const target = headerCallTarget(match[2], {}, false).functionId;
+      if (!target || /[;\s]/.test(target))
+        issue('malformed', location, at, `CALL の呼び出し先を確認してください: ${button.action}`);
+      else use('function', target, location, at);
+      if (match[2].includes(','))
+        issue(
+          'limited',
+          location,
+          at,
+          `CALL の追加パラメータ・実行可否は未検査です: ${button.action}`,
+        );
     });
   };
-  const fields = (items: ScreenField[], location: DiagnosticLocation, path: string) => {
-    items.forEach((field, index) => {
-      if (!field.options.includes('PROMPT_CALL')) return;
-      const at = `${path}[${index + 1}] (${field.source})`;
-      try {
-        const call = promptCall(field.options);
-        if (call) reference(call.functionId, location, at);
-      } catch {
-        add('malformed', location, at, `PROMPT_CALL の形式を確認してください: ${field.options}`);
+  const fieldSource = (
+    source: string,
+    ownerTable: string,
+    location: DiagnosticLocation,
+    path: string,
+  ) => {
+    const parts = source.split('.');
+    if (parts.length === 2 && tables.has(parts[0]!)) field(parts[0]!, parts[1]!, location, path);
+    else if (parts.length === 2) {
+      const aliases = tables.get(ownerTable)?.references.filter((r) => r.alias === parts[0]) ?? [];
+      if (aliases.length === 1) field(aliases[0]!.target, parts[1]!, location, path);
+      else if (aliases.length > 1)
+        issue('limited', location, path, `曖昧な結合エイリアス ${parts[0]} の項目は未確定です`);
+    } else if (parts.length === 1) field(ownerTable, parts[0]!, location, path);
+  };
+  const fieldList = (
+    value: string,
+    ownerTable: string,
+    location: DiagnosticLocation,
+    path: string,
+  ) =>
+    value
+      .split(';')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .forEach((item, index) =>
+        fieldSource(
+          item.replace(/(?:\([AD]\)|\s+(?:ASC|DESC))$/i, ''),
+          ownerTable,
+          location,
+          `${path}[${index + 1}]`,
+        ),
+      );
+  const fields = (
+    items: ScreenField[],
+    location: DiagnosticLocation,
+    path: string,
+    ownerTable: string,
+  ) => {
+    items.forEach((item, index) => {
+      const at = `${path}[${index + 1}] (${item.source})`;
+      fieldSource(item.source, ownerTable, location, at);
+      for (const token of optionTokens(item.options)) {
+        const exchange = /^PROMPT_CALL_TO_(PUT|GET_TO)\(([^()]*)\)$/.exec(token);
+        if (exchange)
+          for (const [position, id] of exchange[2]!.split(';').entries())
+            fieldSource(
+              id.trim(),
+              ownerTable,
+              location,
+              `${at}.${exchange[0].split('(')[0]}[${position + 1}]`,
+            );
+        else if (/^PROMPT_CALL_TO_(PUT|GET_TO)\b/.test(token))
+          issue('malformed', location, at, `オプションの形式を確認してください: ${token}`);
+        const match = /^(PROMPT_CALL|LINKED_CALL)\(([^()]*)\)$/.exec(token);
+        if (match) {
+          const target = match[2]!.split(',')[0]!.trim();
+          if (target && !/[;\s]/.test(target))
+            use('function', target, location, `${at}.${match[1]}`);
+          else issue('malformed', location, at, `オプションの形式を確認してください: ${token}`);
+        } else if (/^(PROMPT_CALL|LINKED_CALL)(?!_TO_)/.test(token))
+          issue('malformed', location, at, `オプションの形式を確認してください: ${token}`);
       }
     });
   };
-  for (const menu of document.menus) {
-    const location = { kind: 'menu', id: menu.id } as const;
-    menuEntries(menu).forEach((entry, index) =>
-      reference(entry.functionId, location, `options[${index + 1}]`),
-    );
-  }
-  for (const fn of document.functions) {
-    const location = { kind: 'function', id: fn.id } as const;
-    for (const key of ['DetailFunction', 'HeaderFunction', 'FunctionAfterInsert'] as const)
-      reference(fn.attributes[key] ?? '', location, key);
-    // Preserved structured source attributes not projected into the editor remain visible.
-    for (const key of ['BatchRecordFunction'] as const)
-      if (fn.attributes[key])
-        add('limited', location, key, `保持された参照は未検査です: ${key} = ${fn.attributes[key]}`);
-    buttons(fn.buttons, location, 'function');
-    for (const [key, items] of Object.entries({
-      columns: fn.columns,
-      fields: fn.fields,
-      filters: fn.filters,
-    }))
-      fields(items, location, key);
-    for (const detail of fn.details) {
-      const at = `details[${detail.id}]`;
-      const target = detail.attributes.DetailFunction ?? '';
-      if (headerRowMode(detail) === 'call')
-        reference(headerCallTarget(target, {}, false).functionId, location, `${at}.DetailFunction`);
-      buttons(detail.buttons, location, at);
-      fields(detail.columns, location, `${at}.columns`);
-      fields(detail.filters, location, `${at}.filters`);
+  let root: XmlNode | undefined;
+  if (document.sourceTree) {
+    try {
+      const parsed: unknown = JSON.parse(document.sourceTree);
+      const validateNode = (value: unknown): void => {
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+          throw new Error('invalid source node');
+        const node = value as Record<string, unknown>;
+        if (
+          typeof node.name !== 'string' ||
+          typeof node.id !== 'string' ||
+          !node.attributes ||
+          typeof node.attributes !== 'object' ||
+          Array.isArray(node.attributes) ||
+          !Object.values(node.attributes).every((attribute) => typeof attribute === 'string') ||
+          !Array.isArray(node.children)
+        )
+          throw new Error('invalid source node');
+        node.children.forEach(validateNode);
+      };
+      validateNode(parsed);
+      root = parsed as XmlNode;
+    } catch {
+      root = undefined;
+      issue(
+        'limited',
+        { kind: 'document', id: document.id },
+        'sourceTree',
+        '元定義のツリーを解析できません（現在の投影は引き続き検査します）',
+      );
     }
   }
-  for (const table of document.tables)
-    if (table.scripts.length)
-      add(
-        'limited',
-        { kind: 'table', id: table.id },
-        'scripts',
-        `テーブルのスクリプト ${table.scripts.length} 件の呼び出しは未解析です。`,
+  const sourceFunctions: XmlNode[] = [];
+  if (root) {
+    const collect = (node: XmlNode) => {
+      if (node.name === 'Function') sourceFunctions.push(node);
+      for (const item of node.children ?? []) collect(item);
+    };
+    collect(root);
+  }
+  const nativeChildren = (fn: ModelDocument['functions'][number], kind: string) => {
+    const matches = sourceFunctions.filter((node) =>
+      fn.sourceNodeId ? node.id === fn.sourceNodeId : node.attributes.ID === fn.id,
+    );
+    // Do not attribute a duplicate source owner to the first matching application ID.
+    return matches.length === 1 ? matches[0]!.children.filter((node) => node.name === kind) : [];
+  };
+  for (const menu of document.menus) {
+    const loc = { kind: 'menu', id: menu.id } as const;
+    menuEntries(menu).forEach((entry, i) =>
+      use('function', entry.functionId, loc, `options[${i + 1}]`),
+    );
+    for (const [key, target] of [
+      ['FunctionsToBeLoaded', 'function'],
+      ['CrossCheckersToBeLoaded', 'table'],
+    ] as const)
+      (menu.attributes?.[key] ?? '')
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((id, i) => use(target, id, loc, `${key}[${i + 1}]`));
+  }
+  for (const fn of document.functions) {
+    const loc = { kind: 'function', id: fn.id } as const;
+    table(fn.table, loc, 'table');
+    // PrimaryTable/HeaderTable/DetailTable are already projected to table/details.
+    // These additional native usage attributes have no canonical editor slots.
+    for (const key of ['BatchTable', 'StructureTable'] as const)
+      table(fn.attributes[key] ?? '', loc, key);
+    if (!fn.details.length) table(fn.attributes.DetailTable ?? '', loc, 'DetailTable');
+    for (const key of [
+      'DetailFunction',
+      'HeaderFunction',
+      'FunctionAfterInsert',
+      'BatchRecordFunction',
+    ] as const)
+      use('function', fn.attributes[key] ?? '', loc, key);
+    fn.headerKeys.forEach((id, i) => field(fn.table, id, loc, `headerKeys[${i + 1}]`));
+    const keyFields = fn.attributes.KeyFields ?? '';
+    if (keyFields) fieldList(keyFields, fn.table, loc, 'KeyFields');
+    else if (fn.type === 'XF100')
+      document.tables
+        .find((t) => t.id === fn.table)
+        ?.keys.find((key) => key.type === 'PK')
+        ?.fields.forEach((id, i) => field(fn.table, id, loc, `KeyFields(PK)[${i + 1}]`));
+    fieldList(fn.attributes.OrderBy ?? '', fn.table, loc, 'OrderBy');
+    for (const item of nativeChildren(fn, 'BatchField'))
+      fields(
+        [
+          {
+            source: item.attributes.DataSource ?? '',
+            options: item.attributes.FieldOptions ?? '',
+            caption: '',
+            visible: true,
+          },
+        ],
+        loc,
+        `sourceTree.BatchField[${item.id}]`,
+        fn.table,
       );
-  // Direct references, not graph reachability: a cycle or self-call counts as referenced,
-  // but never makes unrelated functions reachable from a menu.
+    buttons(
+      fn.buttons,
+      loc,
+      'function',
+      fn.attributes.DetailFunction,
+      fn.attributes.HeaderFunction,
+      fn.type === 'XF100' || fn.type === 'XF110',
+    );
+    fields(fn.columns, loc, 'columns', fn.table);
+    fields(fn.fields, loc, 'fields', fn.table);
+    fields(fn.filters, loc, 'filters', fn.table);
+    scripts(fn.scripts, loc, 'scripts');
+    for (const detail of fn.details) {
+      const at = `details[${detail.id}]`;
+      table(detail.table, loc, `${at}.table`);
+      detail.headerFields.forEach((id, i) =>
+        field(fn.table, id, loc, `${at}.headerFields[${i + 1}]`),
+      );
+      detail.keyFields.forEach((id, i) =>
+        field(detail.table, id, loc, `${at}.keyFields[${i + 1}]`),
+      );
+      const target = detail.attributes.DetailFunction ?? '';
+      if (headerRowMode(detail) === 'call')
+        use(
+          'function',
+          headerCallTarget(target, {}, false).functionId,
+          loc,
+          `${at}.DetailFunction`,
+        );
+      buttons(
+        detail.buttons,
+        loc,
+        at,
+        target === 'NONE' ? '' : target,
+        fn.attributes.HeaderFunction,
+        fn.type === 'XF300',
+        fn.type === 'XF300',
+      );
+      fields(detail.columns, loc, `${at}.columns`, detail.table);
+      fields(detail.filters, loc, `${at}.filters`, detail.table);
+      scripts(detail.scripts, loc, `${at}.scripts`);
+      fieldList(detail.attributes.OrderBy ?? '', detail.table, loc, `${at}.OrderBy`);
+    }
+    // XF390's Detail children are not projected by legacy import. Once a canonical
+    // detail is supplied it wins: never reintroduce stale source references.
+    if (fn.type === 'XF390' && fn.details.length === 0)
+      for (const native of nativeChildren(fn, 'Detail')) {
+        const at = `sourceTree.Detail[${native.id}]`;
+        table(native.attributes.Table ?? '', loc, `${at}.table`);
+        fieldList(native.attributes.HeaderKeyFields ?? '', fn.table, loc, `${at}.HeaderKeyFields`);
+        fieldList(
+          native.attributes.KeyFields ?? '',
+          native.attributes.Table ?? '',
+          loc,
+          `${at}.KeyFields`,
+        );
+        fieldList(
+          native.attributes.OrderBy ?? '',
+          native.attributes.Table ?? '',
+          loc,
+          `${at}.OrderBy`,
+        );
+        for (const kind of ['Column', 'Field', 'Filter', 'BatchField'] as const)
+          for (const item of native.children.filter((child) => child.name === kind))
+            fields(
+              [
+                {
+                  source: item.attributes.DataSource ?? '',
+                  options: item.attributes.FieldOptions ?? '',
+                  caption: '',
+                  visible: true,
+                },
+              ],
+              loc,
+              `${at}.${kind}[${item.id}]`,
+              native.attributes.Table ?? '',
+            );
+        buttons(
+          native.children
+            .filter((child) => child.name === 'Button')
+            .map((item) => ({
+              caption: item.attributes.Caption ?? '',
+              action: item.attributes.Action ?? '',
+            })),
+          loc,
+          at,
+        );
+        native.children
+          .filter((child) => child.name === 'Script')
+          .forEach((item) =>
+            script(
+              (item.attributes.Text ?? item.text ?? '').replaceAll('#EOL#', '\n'),
+              loc,
+              `${at}.Script[${item.id}]`,
+            ),
+          );
+      }
+  }
+  for (const entry of document.scripts)
+    script(entry.text, { kind: 'document', id: document.id }, `scripts[${entry.id}]`);
+  for (const t of document.tables) {
+    const loc = { kind: 'table', id: t.id } as const;
+    for (const f of t.fields) {
+      const fileType = f.attributes.FileTypeField;
+      if (fileType) field(t.id, fileType, loc, `fields[${f.id}].FileTypeField`);
+    }
+    for (const ref of t.references) {
+      table(ref.target, loc, `references[${ref.id}].target`);
+      ref.fields.forEach((id, i) => {
+        const [prefix, key] = id.split('.');
+        if (key) {
+          // WithKeyFields may use a join alias; only real table-qualified IDs are provable.
+          if (tables.has(prefix!))
+            field(prefix!, key, loc, `references[${ref.id}].fields[${i + 1}]`);
+        } else field(t.id, id, loc, `references[${ref.id}].fields[${i + 1}]`);
+      });
+      ref.targetFields.forEach((id, i) =>
+        field(ref.target, id, loc, `references[${ref.id}].targetFields[${i + 1}]`),
+      );
+      ref.displayFields.forEach((id, i) =>
+        field(ref.target, id, loc, `references[${ref.id}].displayFields[${i + 1}]`),
+      );
+    }
+    t.keys.forEach((key, i) =>
+      key.fields.forEach((id, j) =>
+        field(t.id, id, loc, `keys[${key.id ?? i + 1}].fields[${j + 1}]`),
+      ),
+    );
+    scripts(t.scripts, loc, 'scripts');
+  }
+  for (const relation of document.relationships) {
+    const loc = { kind: 'document', id: document.id } as const;
+    table(relation.from, loc, `relationships[${relation.id}].from`);
+    table(relation.to, loc, `relationships[${relation.id}].to`);
+  }
+  for (const key of ['NumberingTable', 'UserVariantsTable'] as const)
+    table(document.attributes[key] ?? '', { kind: 'document', id: document.id }, key);
+  // Source-only scripts (e.g. login script) have no canonical projection. Never rescan a
+  // projected table/function: an edited/deleted draft value must take precedence over XML.
+  if (root) {
+    const walk = (node: XmlNode, parent: string) => {
+      if (node.name === 'Script' && !['Table', 'Function', 'Detail'].includes(parent)) {
+        const text = (node.attributes.Text ?? node.text ?? '').replaceAll('#EOL#', '\n');
+        if (!document.scripts.some((s) => s.id === node.id))
+          script(
+            text,
+            { kind: 'document', id: document.id },
+            `sourceTree.${parent}.Script[${node.id}]`,
+          );
+      }
+      if (['Table', 'Function', 'Menu'].includes(node.name)) return;
+      for (const child of node.children ?? []) walk(child, node.name);
+    };
+    walk(root, '');
+  }
   for (const fn of document.functions)
-    if (!referenced.has(fn.id))
-      add(
+    if (!usages.some((u) => u.target === 'function' && u.id === fn.id))
+      issue(
         'advisory',
         { kind: 'function', id: fn.id },
         'function',
-        `宣言された参照が見つかりません: ${fn.id}（参考情報。削除可能という意味ではありません）`,
+        `明示的な参照が見つかりません: ${fn.id}（参考情報。削除可能という意味ではありません）`,
       );
-  add(
+  issue(
     'limited',
-    { kind: 'table', id: document.tables[0]?.id ?? '' },
+    { kind: 'document', id: document.id },
     'scope',
-    '検査範囲: 宣言済みのメニュー・機能属性・ボタン CALL・明細タブ・PROMPT_CALL のみ。スクリプト内の動的呼び出し、保持された原本 sourceTree、未投影の属性、到達可能性と実行結果は未解析です。',
+    '検査範囲: 編集中の投影と元定義の未投影スクリプト。動的呼び出し、SQL内の識別子、エイリアス、到達可能性と実行結果は静的に確定できません。',
   );
-  return results;
+  return { diagnostics, usages };
+}
+
+export function definitionDiagnostics(document: ModelDocument): DefinitionDiagnostic[] {
+  return definitionInspection(document).diagnostics;
+}
+export function definitionUsages(document: ModelDocument): DefinitionUsage[] {
+  return definitionInspection(document).usages;
 }

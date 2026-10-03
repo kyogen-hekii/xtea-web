@@ -1,4 +1,4 @@
-import { buttonDefinitions } from '@xtea/model';
+import { buttonDefinitions, definitionInspection } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vite-plus/test';
 import { importLegacyFiles, applicationFromLegacy } from './index';
@@ -60,7 +60,7 @@ test('imports native menu numeric Index, captions and HelpURL without changing t
     name: 'Menu',
     files: [
       file(`<?xml version="1.0"?><System Name="Menu">
-    <Menu ID="M" Name="Tools" HelpURL="https://example.org/help" Future="keep">
+    <Menu ID="M" Name="Tools" HelpURL="https://example.org/help" Future="keep" FunctionsToBeLoaded="A;B" CrossCheckersToBeLoaded="T">
       <Option FunctionID="B" Index="10" OptionName="Second" Future="yes"/>
       <Option FunctionID="A" Index="02" OptionName=""/>
       <Option FunctionID="missing" Index="20"/><Option Index="30" Future="orphan"/>
@@ -76,6 +76,7 @@ test('imports native menu numeric Index, captions and HelpURL without changing t
   expect(doc.menus[0]).toMatchObject({
     name: 'Tools',
     helpUrl: 'https://example.org/help',
+    attributes: { FunctionsToBeLoaded: 'A;B', CrossCheckersToBeLoaded: 'T', Future: 'keep' },
     functions: ['A', 'B', 'missing'],
     options: [
       { functionId: 'A', index: '02', optionName: '' },
@@ -85,6 +86,86 @@ test('imports native menu numeric Index, captions and HelpURL without changing t
     ],
   });
   expect(JSON.parse(doc.sourceTree)).toEqual(sources[0]!.tree);
+});
+
+test('E15 reads native unprojected BatchField and XF390 Detail with canonical precedence', () => {
+  const { bundle, sources } = importLegacyFiles({
+    name: 'Native categories',
+    files: [
+      file(`<?xml version="1.0"?><System Name="Native">
+    <Table ID="T" Name="T"><Field ID="CODE" Name="Code" Type="CHAR" Size="8"/><Key Type="PK" Fields="CODE"/></Table>
+    <Table ID="U" Name="U"><Field ID="CODE" Name="Code" Type="CHAR" Size="8"/></Table>
+    <Function ID="BATCH" Type="XF110" PrimaryTable="T"><BatchField DataSource="T.CODE" FieldOptions="PROMPT_CALL(TARGET)"/><BatchField DataSource="T.CODE" FieldOptions="PROMPT_CALL(MISSING_BATCH)"/></Function>
+    <Function ID="UPDATE" Type="XF310" HeaderTable="T" DetailTable="U"><Button Action="ADD"/><Button Action="CALL_TO_ADD(TARGET)"/><Button Action="CALL_TO_ADD(MISSING_ADD)"/></Function>
+    <Function ID="LIST" Type="XF100" PrimaryTable="T" KeyFields="CODE;UNKNOWN_KEY" OrderBy="T.CODE(A);T.UNKNOWN_ORDER(D)"><Filter DataSource="T.CODE" FieldOptions="PROMPT_CALL_TO_PUT(T.CODE;T.UNKNOWN_PUT),PROMPT_CALL_TO_GET_TO(T.CODE)"/></Function>
+    <Function ID="PRINT" Type="XF390" HeaderTable="T"><Detail Table="U" KeyFields="CODE;UNKNOWN_DETAIL"><Column DataSource="U.CODE" FieldOptions="PROMPT_CALL(TARGET)"/><Column DataSource="U.CODE" FieldOptions="PROMPT_CALL(MISSING_DETAIL)"/></Detail><Detail Table="MISSING_TABLE"/></Function>
+    <Function ID="TARGET" Type="XF000"/>
+  </System>`),
+    ],
+  });
+  const doc = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+  ).documents[0]!;
+  const { diagnostics, usages } = definitionInspection(doc);
+  expect(diagnostics.filter((d) => d.kind === 'missing').map((d) => d.message)).toEqual([
+    'function の参照先がありません: MISSING_BATCH',
+    'function の参照先がありません: MISSING_ADD',
+    'field の参照先がありません: T.UNKNOWN_KEY',
+    'field の参照先がありません: T.UNKNOWN_ORDER',
+    'field の参照先がありません: T.UNKNOWN_PUT',
+    'field の参照先がありません: U.UNKNOWN_DETAIL',
+    'function の参照先がありません: MISSING_DETAIL',
+    'table の参照先がありません: MISSING_TABLE',
+  ]);
+  expect(diagnostics.some((d) => d.kind === 'malformed' && d.location.id === 'UPDATE')).toBe(false);
+  expect(diagnostics.some((d) => d.kind === 'advisory' && d.location.id === 'TARGET')).toBe(false);
+  expect(usages.filter((u) => u.id === 'TARGET').map((u) => u.path)).toEqual([
+    expect.stringContaining('sourceTree.BatchField'),
+    'function.buttons[2]',
+    expect.stringContaining('sourceTree.Detail'),
+  ]);
+  expect(
+    usages.some(
+      (u) => u.target === 'table' && u.id === 'U' && u.path.includes('sourceTree.Detail'),
+    ),
+  ).toBe(true);
+  expect(
+    usages.some(
+      (u) => u.target === 'field' && u.id === 'T.CODE' && u.path.includes('PROMPT_CALL_TO_GET_TO'),
+    ),
+  ).toBe(true);
+  expect(
+    usages.some(
+      (u) => u.target === 'field' && u.id === 'T.CODE' && u.path.includes('PROMPT_CALL_TO_PUT'),
+    ),
+  ).toBe(true);
+  expect(
+    usages.some((u) => u.target === 'field' && u.id === 'T.CODE' && u.path.includes('OrderBy')),
+  ).toBe(true);
+  const edited = structuredClone(doc);
+  edited.functions.find((fn) => fn.id === 'PRINT')!.details = [
+    {
+      id: 'CURRENT',
+      name: '',
+      table: 'T',
+      headerFields: [],
+      keyFields: [],
+      columns: [],
+      filters: [],
+      buttons: [],
+      scripts: [],
+      attributes: {},
+    },
+  ];
+  edited.functions.find((fn) => fn.id === 'BATCH')!.id = 'RENAMED';
+  const projected = definitionInspection(edited);
+  expect(
+    projected.usages.some((u) => u.location.id === 'RENAMED' && u.path.includes('BatchField')),
+  ).toBe(true);
+  expect(
+    projected.usages.some((u) => u.location.id === 'PRINT' && u.path.includes('sourceTree.Detail')),
+  ).toBe(false);
 });
 
 test('editable definitions preserve complete unknown source trees through a JSON round trip', () => {

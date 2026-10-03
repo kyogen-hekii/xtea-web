@@ -12,6 +12,8 @@ import {
   type ModelDocument,
   type ModelFunction,
   type ScreenField,
+  type DiagnosticLocation,
+  type XmlNode,
 } from '@xtea/model';
 import { Icon } from './components';
 import { ScriptEditor } from './ScriptEditor';
@@ -38,6 +40,7 @@ export function DefinitionEditor({
   const [selected, setSelected] = useState(document.functions[0]?.id ?? '');
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const [inspectedTableId, setInspectedTableId] = useState('');
+  const [inspectDocument, setInspectDocument] = useState(false);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<{
     query: string;
@@ -104,8 +107,154 @@ export function DefinitionEditor({
   const fn = document.functions.find((item) => item.id === selected);
   const menus = document.menus;
   const inspectedTable = document.tables.find((table) => table.id === inspectedTableId);
-  function navigate(location: { kind: 'function' | 'menu' | 'table'; id: string }) {
-    if (location.kind === 'function') {
+  let retainedNative: XmlNode[] = [];
+  if (fn && document.sourceTree) {
+    try {
+      const root = JSON.parse(document.sourceTree) as XmlNode;
+      const matches: XmlNode[] = [];
+      const walk = (node: XmlNode) => {
+        if (
+          node.name === 'Function' &&
+          (fn.sourceNodeId ? node.id === fn.sourceNodeId : node.attributes.ID === fn.id)
+        )
+          matches.push(node);
+        for (const child of node.children ?? []) walk(child);
+      };
+      walk(root);
+      if (matches.length === 1)
+        retainedNative = matches[0]!.children.filter(
+          (child) =>
+            child.name === 'BatchField' ||
+            (fn.type === 'XF390' && fn.details.length === 0 && child.name === 'Detail'),
+        );
+    } catch {
+      /* The inspection reports invalid sourceTree separately. */
+    }
+  }
+  function navigate(location: DiagnosticLocation, path = '') {
+    if (
+      location.kind !== 'table' &&
+      location.kind !== 'document' &&
+      !(location.kind === 'function' ? document.functions : document.menus).some(
+        (entry) => entry.id === location.id,
+      )
+    )
+      return;
+    if (location.kind === 'function' && /(?:buttons|columns|fields|filters)\[\d+\]/.test(path)) {
+      window.setTimeout(() => {
+        const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
+        const list = /(buttons|columns|fields|filters)\[(\d+)\]/.exec(path);
+        const panel = detailId
+          ? [...window.document.querySelectorAll<HTMLElement>('.detail-editor-panel')].find(
+              (node) => node.dataset.detailId === detailId,
+            )
+          : window.document.getElementById('definition-function-editor');
+        const labels: Record<string, string> = detailId
+          ? {
+              buttons: '明細の操作と呼び出し',
+              columns: '明細の表示項目',
+              filters: '明細の検索項目',
+            }
+          : {
+              buttons: '操作と呼び出し',
+              columns: '一覧の表示項目',
+              fields: '入力・詳細の項目',
+              filters: '検索項目',
+            };
+        const section = [...(panel?.querySelectorAll<HTMLElement>('.screen-fields') ?? [])].find(
+          (node) => node.getAttribute('aria-label') === labels[list?.[1] ?? ''],
+        );
+        const row = section?.querySelectorAll<HTMLElement>(
+          list?.[1] === 'buttons' ? '.button-definition' : '.screen-field-row',
+        )[Number(list?.[2]) - 1];
+        const control = row?.querySelector<HTMLInputElement>(
+          list?.[1] === 'buttons'
+            ? 'label:nth-child(2) input'
+            : 'input[aria-label$="のオプション"]',
+        );
+        control?.scrollIntoView({ block: 'nearest' });
+        control?.focus();
+      }, 50);
+    }
+    if (
+      location.kind === 'function' &&
+      path.includes('details[') &&
+      !/(?:scripts|buttons|columns|fields|filters)\[/.test(path)
+    ) {
+      const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
+      window.setTimeout(() => {
+        const panel = [
+          ...window.document.querySelectorAll<HTMLElement>('.detail-editor-panel'),
+        ].find((node) => node.dataset.detailId === detailId);
+        const control = path.includes('.table')
+          ? panel?.querySelector<HTMLElement>('.two-inputs select')
+          : path.includes('.headerFields')
+            ? panel?.querySelector<HTMLElement>('input[aria-label="対応元の見出し項目"]')
+            : path.includes('.keyFields')
+              ? panel?.querySelector<HTMLElement>('input[aria-label="明細キー"]')
+              : undefined;
+        const node = control ?? panel;
+        node?.scrollIntoView({ block: 'nearest' });
+        node?.focus();
+      }, 50);
+    }
+    if (location.kind === 'function' && path.includes('scripts[')) {
+      const scriptId = /scripts\[([^\]]+)\]/.exec(path)?.[1];
+      const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
+      if (scriptId) {
+        const owner = detailId
+          ? ({
+              kind: 'script',
+              parent: 'detail',
+              parentId: detailId,
+              functionId: location.id,
+              id: scriptId,
+            } as const)
+          : ({ kind: 'script', parent: 'function', parentId: location.id, id: scriptId } as const);
+        window.setTimeout(() => {
+          const key = definitionSearchKey(owner, 'text');
+          const textarea = [
+            ...window.document.querySelectorAll<HTMLTextAreaElement>(
+              '[data-definition-search-key]',
+            ),
+          ].find((element) => element.dataset.definitionSearchKey === key);
+          textarea?.closest('details')?.setAttribute('open', '');
+          textarea?.focus();
+          textarea?.scrollIntoView({ block: 'nearest' });
+        }, 50);
+      }
+    }
+    if (
+      location.kind === 'function' &&
+      (path.startsWith('sourceTree.') ||
+        [
+          'BatchRecordFunction',
+          'BatchTable',
+          'StructureTable',
+          'KeyFields',
+          'OrderBy',
+          'DetailTable',
+        ].some((key) => path === key || path.startsWith(`${key}[`)))
+    ) {
+      window.setTimeout(() => {
+        const details = window.document.querySelector<HTMLDetailsElement>(
+          '#definition-function-editor details[data-definition-retained]',
+        );
+        if (!details) return;
+        details.open = true;
+        const text = details.querySelector<HTMLElement>(
+          path.startsWith('sourceTree.') ? '[data-native-children]' : '[data-native-attributes]',
+        );
+        text?.scrollIntoView({ block: 'nearest' });
+        text?.focus();
+      }, 50);
+    }
+    if (location.kind === 'document') {
+      setInspectDocument(true);
+      requestAnimationFrame(() =>
+        globalThis.document.getElementById('definition-document-inspector')?.focus(),
+      );
+    } else if (location.kind === 'function') {
       setQuery('');
       setSelected(location.id);
       requestAnimationFrame(() =>
@@ -123,9 +272,27 @@ export function DefinitionEditor({
       const card = [...globalThis.document.querySelectorAll<HTMLElement>('.menu-editor-card')].find(
         (item) => item.dataset.menuId === location.id,
       );
-      const input = card?.querySelector<HTMLInputElement>('input[data-menu-name]');
-      input?.scrollIntoView({ block: 'nearest' });
-      input?.focus();
+      const key = /^(FunctionsToBeLoaded|CrossCheckersToBeLoaded)/.exec(path)?.[1];
+      const option = /^options\[(\d+)\]/.exec(path)?.[1];
+      const control = key
+        ? [...(card?.querySelectorAll<HTMLInputElement>('input[data-menu-attribute]') ?? [])].find(
+            (input) => input.dataset.menuAttribute === key,
+          )
+        : undefined;
+      const destination =
+        control ??
+        (option
+          ? card?.querySelectorAll<HTMLElement>('.menu-entry-list li')[Number(option) - 1]
+          : undefined) ??
+        card?.querySelector<HTMLInputElement>('input[data-menu-name]');
+      destination?.scrollIntoView({ block: 'nearest' });
+      if (
+        destination instanceof HTMLElement &&
+        !destination.hasAttribute('tabindex') &&
+        destination.tagName === 'LI'
+      )
+        destination.tabIndex = -1;
+      destination?.focus();
     }
   }
   function replace(value: ModelFunction) {
@@ -235,6 +402,28 @@ export function DefinitionEditor({
         onChange={onChange}
       />
       <DefinitionDiagnostics document={document} onNavigate={navigate} />
+      {inspectDocument && (
+        <section
+          id="definition-document-inspector"
+          className="definition-table-inspector"
+          tabIndex={-1}
+          aria-label="現在の文書定義（読み取り専用）"
+        >
+          <h3>文書・共通ルール（読み取り専用）</h3>
+          <pre>
+            {JSON.stringify(
+              {
+                attributes: document.attributes,
+                scripts: document.scripts,
+                relationships: document.relationships,
+                sourceTree: document.sourceTree,
+              },
+              null,
+              2,
+            )}
+          </pre>
+        </section>
+      )}
       {inspectedTable && (
         <section
           id="definition-table-inspector"
@@ -538,9 +727,19 @@ export function DefinitionEditor({
               }}
               onChange={(scripts) => replace({ ...fn, scripts })}
             />
-            <details>
+            <details data-definition-retained>
               <summary>保持している元の設定</summary>
-              <pre>{JSON.stringify(fn.attributes, null, 2)}</pre>
+              <pre tabIndex={-1} data-native-attributes>
+                {JSON.stringify(fn.attributes, null, 2)}
+              </pre>
+              {retainedNative.length > 0 && (
+                <>
+                  <h4>元定義の未投影子要素（読み取り専用）</h4>
+                  <pre tabIndex={-1} data-native-children>
+                    {JSON.stringify(retainedNative, null, 2)}
+                  </pre>
+                </>
+              )}
             </details>
             <button
               className="text-button danger"
@@ -639,6 +838,8 @@ function DetailEditor({
           <section
             className="detail-editor-panel"
             key={detail.id}
+            data-detail-id={detail.id}
+            tabIndex={-1}
             aria-label={'明細定義 ' + (index + 1)}
           >
             <div className="two-inputs">
