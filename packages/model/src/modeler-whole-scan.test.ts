@@ -156,6 +156,7 @@ describe('M17 canonical scan', () => {
       {
         id: 'D',
         name: '東京',
+        relations: [],
         attributes: {},
         nodes: [{ table: 'T', x: 0, y: 0, visible: true, instance: '', attributes: {} }],
       },
@@ -227,6 +228,7 @@ describe('M17 canonical scan', () => {
       {
         id: 'DG',
         name: 'TOK',
+        relations: [],
         attributes: { Descriptions: 'TOK', DatamodelDescriptions: 'TOK', Keep: 'TOK' },
         nodes: [
           { table: 'T', x: 0, y: 0, visible: true, instance: 'TOK', attributes: { Keep: 'TOK' } },
