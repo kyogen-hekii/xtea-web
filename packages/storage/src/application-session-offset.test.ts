@@ -10,6 +10,7 @@ test('offset date-time accepts both clock representations, rolls over calendar d
     const doc = newDocument('runtime', 'offset-test', '日時');
     const state = newRuntimeSession(db, doc, 1);
     state.offDates = ['00;2028-02-29', 'work;2028-03-01'];
+    state.calendarConfigured = true;
     bindSession(db, state, doc);
     const api = sessionApi(db, doc);
     const call = (...args: unknown[]) => api.getOffsetDateTime!(...args);

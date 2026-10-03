@@ -193,11 +193,12 @@ test('date arithmetic handles leap days, negative offsets, local time and explic
     const document = newDocument('runtime', 'dates', '日付API');
     const state = newRuntimeSession(db, document, 1);
     state.offDates = ['00;2028-02-29', 'work;2028-03-01'];
+    state.calendarConfigured = true;
     bindSession(db, state, document);
     const api = sessionApi(db, document, () => new Date(2028, 1, 29, 23, 58, 59, 7));
     const call = (name: string, ...args: unknown[]) => api[name]!(...args);
     expect(call('getToday')).toBe('2028-02-29');
-    expect(call('getTimeStamp')).toBe('2028-02-29 23:58:59.007');
+    expect(call('getTimeStamp')).toBe('2028-02-29 23:58:59.7');
     expect(call('getOffsetDate', '2028-02-28', 1, 0)).toBe('2028-02-29');
     expect(call('getOffsetDate', '2028-02-28', 1, 1)).toBe('2028-03-01');
     expect(call('getOffsetDate', '2028-03-01', -1, 1)).toBe('2028-02-28');

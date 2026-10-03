@@ -5,6 +5,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { userVariantDescription } from './application-field-options';
+import { formatCivilDate } from './application-date-format';
 
 export type RuntimeSession = {
   id: string;
@@ -13,6 +14,7 @@ export type RuntimeSession = {
   startedAt: string;
   attributes: RecordValues;
   offDates: string[];
+  calendarConfigured: boolean;
 };
 const sessions = new WeakMap<DatabaseSync, RuntimeSession>();
 const documents = new WeakMap<DatabaseSync, ModelDocument>();
@@ -64,6 +66,7 @@ export function newRuntimeSession(
     startedAt: new Date().toISOString(),
     attributes: Object.create(null) as RecordValues,
     offDates: rows.map((row) => String(row.KBCALENDAR).trimEnd() + ';' + String(row.DTOFF)),
+    calendarConfigured: calendar !== undefined,
   };
 }
 
@@ -169,8 +172,14 @@ export function sessionApi(
       sequence: ((month - first + 12) % 12) + 1,
     };
   };
-  const isOffDate = (date: unknown, calendar: unknown = '00') =>
-    holidays.has(String(calendar) + ';' + String(date));
+  const requireCalendar = () => {
+    if (!state.calendarConfigured)
+      throw new Error('CalendarTableが設定されていません。休日計算にはカレンダーが必要です。');
+  };
+  const isOffDate = (date: unknown, calendar: unknown = '00') => {
+    requireCalendar();
+    return holidays.has(String(calendar) + ';' + String(date));
+  };
   const countMode = (input: unknown) => {
     const mode = whole(input, 1);
     if (mode < 0) throw new Error('日数計算の区分は0または1で指定してください。');
@@ -181,6 +190,7 @@ export function sessionApi(
       amount = whole(days),
       count = countMode(mode);
     if (!count) return iso(new Date(date.getTime() + amount * dayMs));
+    requireCalendar();
     let remaining = Math.abs(amount),
       steps = 0;
     while (remaining) {
@@ -190,9 +200,26 @@ export function sessionApi(
     }
     return iso(date);
   };
-  const localDate = () => {
-    const date = now();
-    return pad(date.getFullYear(), 4) + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+  const localDateOf = (date: Date) =>
+    pad(date.getFullYear(), 4) + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+  const localDate = () => localDateOf(now());
+  // The public numeric overloads interpret an int as HHmm, not elapsed minutes.
+  // String overloads for minutes-between require HH:mm; date-time offsets also
+  // accept short digit strings, exactly as the pinned Session.java overloads do.
+  const clockMinutes = (input: unknown, shortDigits = false): number | null => {
+    let hour: number, minute: number;
+    if (typeof input === 'number' && Number.isInteger(input) && input >= 0 && input <= 2359) {
+      hour = Math.floor(input / 100);
+      minute = input % 100;
+    } else if (typeof input === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(input)) {
+      hour = Number(input.slice(0, 2));
+      minute = Number(input.slice(3));
+    } else if (shortDigits && typeof input === 'string' && /^\d{1,4}$/.test(input)) {
+      const number = Number(input);
+      hour = Math.floor(number / 100);
+      minute = number % 100;
+    } else return null;
+    return hour < 24 && minute < 60 ? hour * 60 + minute : null;
   };
   const validTime = (input: unknown, format: unknown) => {
     const text = String(input);
@@ -266,27 +293,40 @@ export function sessionApi(
     getSystemVariantInteger: (id) => numericVariant(id, true),
     getSystemVariantFloat: (id) => numericVariant(id, false),
     getTaxAmount: taxAmount,
-    getToday: localDate,
-    getThisMonth: () => localDate().replaceAll('-', '').slice(0, 6),
-    getTimeStamp: () => {
-      const date = now();
-      return (
-        pad(date.getFullYear(), 4) +
-        '-' +
-        pad(date.getMonth() + 1) +
-        '-' +
-        pad(date.getDate()) +
-        ' ' +
-        pad(date.getHours()) +
-        ':' +
-        pad(date.getMinutes()) +
-        ':' +
-        pad(date.getSeconds()) +
-        '.' +
-        pad(date.getMilliseconds(), 3)
+    getToday: (...args) =>
+      args.length ? formatCivilDate(dateParts(localDate()), args[0]) : localDate(),
+    getTodayTime: (format) => {
+      const clock = now();
+      const date = dateParts(localDateOf(clock));
+      return formatCivilDate(date, format, clock);
+    },
+    formatDate: (input, ...args) => {
+      // Distribution 1.3.36 adds formatDate(String) and formatDate(String,String).
+      // An empty date returns an empty string; omitted format uses the document's DateFormat.
+      if (input === '') return '';
+      if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input))
+        throw new Error('日付の形式を確認してください。');
+      return formatCivilDate(
+        dateParts(input),
+        args.length ? args[0] : (document.attributes.DateFormat ?? ''),
       );
     },
+    getThisMonth: () => localDate().replaceAll('-', '').slice(0, 6),
+    getTimeStamp: () => {
+      const clock = now();
+      // Session.java:1436 uses the same XFUtility empty timed format as getTodayTime('').
+      return formatCivilDate(dateParts(localDateOf(clock)), '', clock);
+    },
     getOffsetDate: offsetDate,
+    getOffsetTime: (time, minutes) => {
+      if (typeof time !== 'number') throw new Error('時刻はHHmmの整数で指定してください。');
+      const start = clockMinutes(time);
+      if (start === null) throw new Error('時刻の範囲を確認してください。');
+      const total = start + offsetInteger(minutes, 366000 * 1440);
+      const days = Math.floor(total / 1440);
+      const remainder = total - days * 1440;
+      return days + ':' + pad(Math.floor(remainder / 60)) + ':' + pad(remainder % 60);
+    },
     getOffsetDateTime: (from, time, minutes, ...options) => {
       // Session.java 1634-1664 computes the time rollover first, then calls the
       // three-argument getOffsetDate: its kbCalendar argument is NOT forwarded.
@@ -295,20 +335,10 @@ export function sessionApi(
       if (!/^(?:\d{8}|\d{4}-\d{2}-\d{2}|\d{4}\/\d{2}\/\d{2})$/.test(raw))
         throw new Error('日時の日付形式を確認してください。');
       const date = dateParts(raw);
-      const text =
-        typeof time === 'number'
-          ? Number.isInteger(time) && time >= 0 && time <= 2359
-            ? String(time)
-            : ''
-          : typeof time === 'string'
-            ? time
-            : '';
-      const clock = /^\d{1,4}$/.test(text)
-        ? text.padStart(4, '0').replace(/^(\d{2})(\d{2})$/, '$1:$2')
-        : text;
-      if (!validTime(clock, 'HH:MM')) throw new Error('日時の時刻形式を確認してください。');
+      const start = clockMinutes(time, true);
+      if (start === null) throw new Error('日時の時刻形式を確認してください。');
       const amount = offsetInteger(minutes, 366000 * 1440);
-      const total = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)) + amount;
+      const total = start + amount;
       const days = Math.floor(total / 1440);
       const remainder = total - days * 1440;
       // Validate the count mode even if the offset does not cross a day.
@@ -323,6 +353,7 @@ export function sessionApi(
         count = countMode(mode);
       const days = whole((end.getTime() - start.getTime()) / dayMs);
       if (!count) return days;
+      requireCalendar();
       const date = new Date(Math.min(start.getTime(), end.getTime()));
       let total = 0;
       for (let i = 0; i < Math.abs(days); i++) {
@@ -382,10 +413,10 @@ export function sessionApi(
       return padded.slice(0, 2) + ':' + padded.slice(2);
     },
     getMinutesBetweenTimes: (from, thru) => {
-      if (!validTime(from, 'HH:MM') || !validTime(thru, 'HH:MM')) return null;
-      const minutes = (input: unknown) =>
-        Number(String(input).slice(0, 2)) * 60 + Number(String(input).slice(3));
-      return minutes(thru) - minutes(from);
+      if (typeof from !== typeof thru || !['string', 'number'].includes(typeof from)) return null;
+      const start = clockMinutes(from);
+      const end = clockMinutes(thru);
+      return start === null || end === null ? null : end - start;
     },
     getFYearOfDate: (date) => fiscal(date).year,
     getMSeqOfDate: (date) => fiscal(date).sequence,
