@@ -6,6 +6,7 @@ import { caseInsensitiveSpans } from './modeler-search';
 export type DefinitionSearchOwner =
   | { kind: 'function'; id: string }
   | { kind: 'detail'; functionId: string; id: string }
+  | { kind: 'menu'; id: string }
   | {
       kind: 'script';
       parent: 'function' | 'detail' | 'table';
@@ -31,9 +32,9 @@ export type DefinitionSearchMatch = Omit<DefinitionSearchText, 'text'> & {
   snapshot: string;
 };
 export const definitionSearchScope =
-  '現在の実行定義の編集可能な本文のみ: 機能名・固定検索条件・入力時の案内、明細名・並び順・固定検索条件、機能/明細のルール名・イベント・実行段階・スクリプト。モデルを設計ではテーブルのルールも検索できます。';
+  '現在の実行定義の編集可能な本文のみ: メニュー名・ヘルプURL、機能名・固定検索条件・入力時の案内、明細名・並び順・固定検索条件、機能/明細のルール名・イベント・実行段階・スクリプト。モデルを設計ではテーブルのルールも検索できます。';
 export const definitionSearchLimits =
-  '対象外: ID・選択欄・一覧項目/ボタン・メニュー、未投影の旧XML/未知属性、他の定義。ログイン/共通スクリプトは編集画面がないため対象外。置換・しおり・フィールド定義の走査は未対応。';
+  '対象外: ID・選択欄・一覧項目/ボタン・メニューのオプション名/先読み設定、未投影の旧XML/未知属性、他の定義。ログイン/共通スクリプトは編集画面がないため対象外。置換・フィールド定義の走査は未対応。しおりは機能とテーブルのみ対応（メニューは未対応）。';
 
 function unique<T extends { id: string }>(items: readonly T[]): T[] {
   const counts = new Map<string, number>();
@@ -91,6 +92,13 @@ export function definitionSearchTexts(
         `${document.tables.indexOf(table)}`,
       );
     return entries;
+  }
+  for (const menu of unique(document.menus)) {
+    const order = `${document.menus.indexOf(menu)}`;
+    const owner: DefinitionSearchOwner = { kind: 'menu', id: menu.id };
+    const label = `メニュー ${menu.name} (${menu.id})`;
+    add(owner, label, 'name', menu.name, order);
+    add(owner, label, 'helpUrl', menu.helpUrl ?? '', order);
   }
   for (const fn of unique(document.functions)) {
     const order = `${document.functions.indexOf(fn)}`;

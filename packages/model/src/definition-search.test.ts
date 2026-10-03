@@ -63,6 +63,66 @@ describe('bounded execution definition search', () => {
     ).toHaveLength(2);
     expect(definitionSearch({ ...doc, kind: 'design' }, '東京')).toEqual([]);
   });
+  it('indexes only editable menu values in the live runtime draft with stable ID addresses', () => {
+    const doc = fixture();
+    doc.menus = [
+      { id: 'M1', name: '共通 İ東京', helpUrl: 'javascript:東京', functions: [] },
+      { id: 'M2', name: '共通 İ東京', helpUrl: 'https://example.org/東京', functions: [] },
+    ];
+    doc.sourceTree = '<Menu Name="sourceOnly" OptionName="hidden"/>';
+    const hits = definitionSearch(doc, '東京').filter((hit) => hit.owner.kind === 'menu');
+    expect(hits.map((hit) => [hit.owner, hit.attribute, hit.matched])).toEqual([
+      [{ kind: 'menu', id: 'M1' }, 'name', '東京'],
+      [{ kind: 'menu', id: 'M1' }, 'helpUrl', '東京'],
+      [{ kind: 'menu', id: 'M2' }, 'name', '東京'],
+      [{ kind: 'menu', id: 'M2' }, 'helpUrl', '東京'],
+    ]);
+    expect(definitionSearch(doc, 'sourceOnly')).toEqual([]);
+    expect(definitionSearch(doc, 'hidden')).toEqual([]);
+    expect(definitionSearch(doc, '東京', 'tables').some((hit) => hit.owner.kind === 'menu')).toBe(
+      false,
+    );
+    expect(definitionSearch({ ...doc, kind: 'design' }, '東京')).toEqual([]);
+    expect(
+      definitionSearch(doc, 'i\u0307')
+        .filter((hit) => hit.owner.kind === 'menu')
+        .map((hit) => [hit.start, hit.end, hit.matched]),
+    ).toEqual([
+      [3, 4, 'İ'],
+      [3, 4, 'İ'],
+    ]);
+    const hit = hits[0]!;
+    expect(resolveDefinitionSearchMatch(doc, '東京', hit)).toBe(true);
+    expect(
+      resolveDefinitionSearchMatch({ ...doc, menus: [...doc.menus].reverse() }, '東京', hit),
+    ).toBe(false);
+    expect(resolveDefinitionSearchMatch({ ...doc, menus: doc.menus.slice(1) }, '東京', hit)).toBe(
+      false,
+    );
+    expect(resolveDefinitionSearchMatch({ ...doc, id: 'other' }, '東京', hit)).toBe(false);
+    expect(
+      resolveDefinitionSearchMatch(
+        { ...doc, menus: [{ ...doc.menus[0]!, name: '共通 東京+' }, doc.menus[1]!] },
+        '東京',
+        hit,
+      ),
+    ).toBe(false);
+    expect(resolveDefinitionSearchMatch(doc, 'other', hit)).toBe(false);
+    const urlHit = hits[1]!;
+    expect(
+      resolveDefinitionSearchMatch(
+        { ...doc, menus: [{ ...doc.menus[0]!, helpUrl: 'https://東京' }, doc.menus[1]!] },
+        '東京',
+        urlHit,
+      ),
+    ).toBe(false);
+    expect(
+      definitionSearch(
+        { ...doc, menus: [doc.menus[0]!, { ...doc.menus[1]!, id: 'M1' }] },
+        '東京',
+      ).some((item) => item.owner.kind === 'menu'),
+    ).toBe(false);
+  });
   it('maps folded scalar positions to original UTF-16 in scripts', () => {
     const doc = fixture();
     const textHits = definitionSearch(doc, '東京').filter(

@@ -38,17 +38,29 @@ export function DefinitionEditor({
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [query, setQuery] = useState('');
-  const [target, setTarget] = useState<{ query: string; match: DefinitionSearchMatch }>();
+  const [target, setTarget] = useState<{
+    query: string;
+    match: DefinitionSearchMatch;
+    revision: number;
+  }>();
   useEffect(() => {
     if (!target) return;
     // A click is a one-shot request, never a persistent focus binding to the draft.
     const consume = () => setTarget((current) => (current === target ? undefined : current));
-    if (busy || !resolveDefinitionSearchMatch(document, target.query, target.match)) {
+    if (
+      busy ||
+      target.revision !== externalRevision ||
+      !resolveDefinitionSearchMatch(document, target.query, target.match)
+    ) {
       consume();
       return;
     }
     const timer = window.setTimeout(() => {
-      if (resolveDefinitionSearchMatch(document, target.query, target.match)) {
+      if (
+        !busy &&
+        target.revision === externalRevision &&
+        resolveDefinitionSearchMatch(document, target.query, target.match)
+      ) {
         const key = definitionSearchKey(target.match.owner, target.match.attribute);
         const control = Array.from(
           window.document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
@@ -56,7 +68,9 @@ export function DefinitionEditor({
           ),
         ).find(
           (element) =>
-            element.dataset.definitionSearchKey === key && element.value === target.match.snapshot,
+            !element.disabled &&
+            element.dataset.definitionSearchKey === key &&
+            element.value === target.match.snapshot,
         );
         if (control) {
           control.closest('details')?.setAttribute('open', '');
@@ -68,20 +82,22 @@ export function DefinitionEditor({
       consume();
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [document, target, busy]);
+  }, [document, target, busy, externalRevision]);
   function searchNavigate(searchQuery: string, match: DefinitionSearchMatch) {
     if (busy || !resolveDefinitionSearchMatch(document, searchQuery, match)) return;
-    setTarget({ query: searchQuery, match });
+    setTarget({ query: searchQuery, match, revision: externalRevision });
     const owner = match.owner;
     setQuery('');
     setSelected(
-      owner.kind === 'function'
-        ? owner.id
-        : owner.kind === 'detail'
-          ? owner.functionId
-          : owner.parent === 'table'
-            ? ''
-            : (owner.functionId ?? owner.parentId),
+      owner.kind === 'menu'
+        ? ''
+        : owner.kind === 'function'
+          ? owner.id
+          : owner.kind === 'detail'
+            ? owner.functionId
+            : owner.parent === 'table'
+              ? ''
+              : (owner.functionId ?? owner.parentId),
     );
   }
   const fn = document.functions.find((item) => item.id === selected);

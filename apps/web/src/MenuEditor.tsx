@@ -1,4 +1,5 @@
 import {
+  definitionSearchKey,
   menuEntries,
   moveMenuEntry,
   safeMenuHelpUrl,
@@ -43,13 +44,17 @@ export function MenuEditor({
       >
         メニューを追加
       </button>
-      {menus.map((menu) => (
-        <div className="menu-editor-card" key={menu.id} data-menu-id={menu.id}>
+      {menus.map((menu, index) => (
+        <div className="menu-editor-card" key={`${menu.id}:${index}`} data-menu-id={menu.id}>
           <label>
             メニュー名{' '}
             <input
               aria-label={`${menu.id} メニュー名`}
               data-menu-name
+              data-definition-search-key={definitionSearchKey(
+                { kind: 'menu', id: menu.id },
+                'name',
+              )}
               value={menu.name}
               disabled={busy}
               onChange={(event) => replace({ ...menu, name: event.target.value })}
@@ -59,6 +64,10 @@ export function MenuEditor({
             オンライン業務マニュアル URL{' '}
             <input
               aria-label={`${menu.id} ヘルプURL`}
+              data-definition-search-key={definitionSearchKey(
+                { kind: 'menu', id: menu.id },
+                'helpUrl',
+              )}
               value={menu.helpUrl ?? ''}
               disabled={busy}
               onChange={(event) => replace({ ...menu, helpUrl: event.target.value })}

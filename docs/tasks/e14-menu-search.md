@@ -1,0 +1,15 @@
+# E14 menu search — bounded read-only slice
+
+Status: **partial**. Extends [E14 definition search](e14-search.md) and [E05 menu editing](e05-menu.md); does not complete native Editor scan or change the inventory ledger.
+
+## Source and scope
+
+Pinned public XeadEditor 1.3.34 source at commit `ee19a27609b2749110ec39b62d4540693347fe09`, read-only copy in main `.scratch/inventory-sources/XeadEditor-ee19a27609b2749110ec39b62d4540693347fe09/src/xeadEditor/DialogScan.java`, lines 480–495: native menu scan includes `Menu@Name`, `Menu@CrossCheckersToBeLoaded`, `Menu@HelpURL`, and `Menu/Option@OptionName`. The latter two *other* fields have no matching editable Web controls and are **not** searched here. This older public source does not establish parity with the Editor 1.3.36 distribution. No native binary behavior was verified; browser focus and UTF-16 selection are Web behavior, not a claim of native behavior.
+
+In **画面・ルールを設計**, the current in-memory runtime draft's projected menus expose editable `name` and `helpUrl` (including unsafe URLs as *text*) through the shared `definitionSearch` index. Imported Web JSON and newly created menus use the same path. No saving, applying, link opening, replacement, sourceTree scanning, or persistence changes occur on search. Values in `sourceTree` may be stale; unknown/unprojected legacy XML and option attributes are excluded. IDs identify results but are not searchable text. Design-only documents and the Modeler table-search area exclude menus. Case-insensitive per-scalar matching returns offsets in the original UTF-16 string, including Unicode case-fold expansions.
+
+Results address a unique menu ID plus attribute, original value snapshot, menu order and document ID. Duplicate names remain separate; ambiguous duplicate IDs do not yield menu results. Navigation revalidates the current query, draft, address, value and span, rejects busy saves and disabled controls, guards external document revisions, and consumes a request once. Draft edits, deletion, menu reorder or document switches invalidate old results rather than focusing another item. Search results do not become subscriptions to later edits. No menu bookmark was added: existing bookmarks cover functions and tables only.
+
+`packages/model/src/definition-search.test.ts` covers projected attributes, duplicate names/IDs, Unicode spans, draft staleness (edits, deletion, reorder and document changes), source exclusion, and existing function/script coverage. `tests/e2e/definition-menu-search.spec.ts` exercises focused editable controls and original Unicode selection for newly created/imported menus, safe and unsafe URL text without links, draft preservation, duplicated IDs, stale edit/document switches and delayed save. Menu reorder/deletion cannot currently be initiated through the Web menu editor; their stale-result guards are covered at model level, not claimed as E2E or native verification.
+
+Remaining E14: scan of other editable attributes, menu preload/CrossCheckers and option names once editable, native XML import comparison, replacement and field scan, compatibility verification against Editor 1.3.36. Ledger remains partial.
