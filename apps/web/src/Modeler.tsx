@@ -67,6 +67,7 @@ import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { ModelerSearch } from './ModelerSearch';
 import { ModelerNameReplace } from './ModelerNameReplace';
+import { ModelerWholeScan } from './ModelerWholeScan';
 import { DefinitionSearch } from './DefinitionSearch';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
@@ -694,6 +695,37 @@ export function Modeler({
         focusEditor={() => window.document.querySelector('.modeler-inspector .table-editor input')}
       />
       <ModelerSearch document={document} onNavigate={navigate} />
+      <ModelerWholeScan
+        key={`${document.id}:${externalRevision}`}
+        document={document}
+        busy={!!busy}
+        externalRevision={externalRevision}
+        onChange={onChange}
+        selectedTableId={selected}
+        onNavigateOwner={(address) => {
+          if (
+            ['tables', 'fields', 'keys', 'tableScripts', 'references'].includes(address.collection)
+          ) {
+            setSystemOpen(false);
+            setDomainsOpen(false);
+            setGroup('');
+            setSearch('');
+            setSelected(address.ids[0]);
+            if (address.collection === 'fields')
+              window.setTimeout(() => {
+                const field = Array.from(
+                  window.document.querySelectorAll('.field-definition'),
+                ).find((node) =>
+                  Array.from(node.querySelectorAll('input[aria-label]')).some(
+                    (input) => input.getAttribute('aria-label') === address.ids[1] + ' の項目名',
+                  ),
+                );
+                field?.setAttribute('open', '');
+                field?.scrollIntoView({ block: 'nearest' });
+              }, 50);
+          }
+        }}
+      />
       <ModelerNameReplace
         document={document}
         externalRevision={externalRevision}

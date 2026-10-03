@@ -1,0 +1,557 @@
+import { modelDocumentSchema, type ModelDocument } from './application';
+import { caseInsensitiveSpans, type SearchSpan } from './modeler-search';
+import { maintenanceLogsOf } from './model-maintenance';
+import { systemContentOf } from './system-content';
+
+/** Addresses are ID chains, not positions. Identity and reference fields are never scan-editable. */
+export type ScanAddress = { collection: string; ids: string[]; attribute: string; native: string };
+export type ScanEntry = { address: ScanAddress; label: string; text: string };
+export type ScanHit = ScanEntry & SearchSpan & { matched: string; documentId: string };
+export type ScanSelection = { address: ScanAddress; start: number; end: number; matched: string };
+export type ScanPreview = {
+  documentId: string;
+  snapshot: string;
+  query: string;
+  replacement: string;
+  sensitive: boolean;
+  changes: { address: ScanAddress; before: string; after: string; occurrences: number }[];
+  selected: ScanSelection[];
+};
+
+// DialogScan.java jButtonStartScan_actionPerformed: every scanAttribute call, including
+// nested types. Names absent from the current projection are represented by sourceTree
+// only and are explicitly not claimed as editable (see docs/tasks/M17.md).
+export const nativeScanAttributes: Record<string, readonly string[]> = {
+  System: ['Name', 'Descriptions'],
+  Department: ['SortKey', 'Name', 'Descriptions'],
+  TaskType: ['SortKey', 'Name', 'Descriptions'],
+  TableType: ['SortKey', 'Name', 'Descriptions'],
+  DataType: ['SortKey', 'Name', 'Descriptions'],
+  FunctionType: ['SortKey', 'Name', 'Descriptions'],
+  Terms: ['SortKey', 'Header', 'Descriptions'],
+  MaintenanceLog: ['SortKey', 'Headder', 'Descriptions'],
+  SubjectArea: ['SortKey', 'Name', 'Descriptions'],
+  DataflowNode: ['Name', 'NameExt', 'Descriptions'],
+  DataflowLine: ['Name', 'NameExt'],
+  Role: ['SortKey', 'Name', 'Descriptions'],
+  Task: ['SortKey', 'Name', 'Event', 'Descriptions'],
+  TaskAction: ['ExecuteIf', 'Label', 'Descriptions'],
+  TaskFunctionIO: ['Operations'],
+  Subsystem: ['Name', 'Descriptions', 'DatamodelDescriptions'],
+  SubsystemTable: ['Instance'],
+  Table: ['Name', 'SortKey', 'Alias', 'SynchFile', 'Descriptions'],
+  TableField: ['Name', 'Alias', 'Descriptions', 'Default'],
+  Relationship: ['ExistWhen1', 'ExistWhen2'],
+  Function: ['SortKey', 'Name', 'Summary', 'Parameters', 'Return', 'DocFile', 'Descriptions'],
+  FunctionUsedByThis: ['LaunchEvent'],
+  IOPanel: ['SortKey', 'Name', 'Descriptions', 'ImageText'],
+  IOPanelField: ['Name', 'Label', 'Descriptions'],
+  IOWebPage: ['SortKey', 'Name', 'Descriptions', 'FileName'],
+  IOWebPageField: ['Name', 'Label', 'Descriptions'],
+  IOSpool: ['SortKey', 'Name', 'Descriptions', 'ImageText'],
+  IOSpoolField: ['Name', 'Label', 'Descriptions'],
+  IOTable: ['SortKey', 'NameExtension', 'Descriptions'],
+  IOTableField: ['Descriptions'],
+};
+/** One catalogue for initial scope and visible controls; web-only projections are not native scan kinds. */
+export const modelerScanScopes = [
+  ...Object.keys(nativeScanAttributes),
+  'WebScript',
+  'WebDetail',
+  'WebGroup',
+] as const;
+
+type Node = Record<string, unknown>;
+const key = (address: ScanAddress) => JSON.stringify(address);
+function unique<T extends { id: string }>(values: readonly T[]): T[] {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value.id, (counts.get(value.id) ?? 0) + 1);
+  return values.filter((value) => counts.get(value.id) === 1);
+}
+
+/** Stable, unambiguous canonical node identities, including nodes with no scanned text. */
+export function scanBookmarkOwners(document: ModelDocument): ScanAddress[] {
+  const owners = new Map<string, ScanAddress>();
+  const put = (address: ScanAddress) => {
+    const id = JSON.stringify([address.collection, address.ids]);
+    if (!owners.has(id)) owners.set(id, address);
+  };
+  for (const entry of scanEntries(document)) put(entry.address);
+  // Native keys need their own stable ID. Web-created PKs have one; legacy or
+  // runtime keys without an ID cannot safely follow reorders or deletions.
+  for (const table of unique(document.tables)) {
+    for (const key of unique(
+      table.keys.filter((item): item is typeof item & { id: string } => !!item.id),
+    ))
+      put({ collection: 'keys', ids: [table.id, key.id], attribute: '', native: 'TableKey' });
+    for (const reference of unique(table.references))
+      put({
+        collection: 'references',
+        ids: [table.id, reference.id],
+        attribute: '',
+        native: 'Reference',
+      });
+  }
+  for (const relation of unique(document.relationships))
+    put({ collection: 'relationships', ids: [relation.id], attribute: '', native: 'Relationship' });
+  for (const menu of unique(document.menus))
+    put({ collection: 'menus', ids: [menu.id], attribute: '', native: 'Menu' });
+  return [...owners.values()];
+}
+
+/** Enumerate only canonical values with a verified, reversible path to a draft editor. */
+export function scanEntries(document: ModelDocument): ScanEntry[] {
+  const entries: ScanEntry[] = [];
+  const add = (
+    collection: string,
+    ids: string[],
+    label: string,
+    node: Node,
+    fields: Record<string, string>,
+    native: string,
+  ) => {
+    for (const [attribute, source] of Object.entries(fields)) {
+      const text = source.startsWith('@')
+        ? (node.attributes as Record<string, string> | undefined)?.[source.slice(1)]
+        : node[source];
+      if (typeof text === 'string')
+        entries.push({
+          address: {
+            collection,
+            ids,
+            attribute: source.startsWith('@') ? source : attribute,
+            native,
+          },
+          label,
+          text,
+        });
+    }
+  };
+  add(
+    'system',
+    [],
+    'System',
+    { name: document.name, ...systemContentOf(document) },
+    {
+      name: 'name',
+      description: 'description',
+      version: 'version',
+      refFiles: 'refFiles',
+      docFileFormat: 'docFileFormat',
+    },
+    'System',
+  );
+  for (const term of unique(systemContentOf(document).terms))
+    add(
+      'terms',
+      [term.id],
+      `Terms ${term.header} (${term.id})`,
+      term,
+      {
+        header: 'header',
+        description: 'description',
+        sortKey: 'sortKey',
+        htmlFileName: 'htmlFileName',
+      },
+      'Terms',
+    );
+  try {
+    for (const log of unique(maintenanceLogsOf(document)))
+      add(
+        'maintenanceLogs',
+        [log.id],
+        `MaintenanceLog ${log.headder} (${log.id})`,
+        log,
+        { headder: 'headder', description: 'description', sortKey: 'sortKey' },
+        'MaintenanceLog',
+      );
+  } catch {
+    /* Corrupt retained tree has no safe address. */
+  }
+  for (const domain of unique(document.domains?.entries ?? []))
+    add(
+      'domains',
+      [domain.id],
+      `DataType ${domain.name} (${domain.id})`,
+      domain,
+      {
+        name: 'name',
+        sqlExpression: 'sqlExpression',
+        sortKey: '@SortKey',
+        description: '@Descriptions',
+      },
+      'DataType',
+    );
+  for (const table of unique(document.tables)) {
+    add(
+      'tables',
+      [table.id],
+      `Table ${table.name} (${table.id})`,
+      table,
+      {
+        name: 'name',
+        description: 'description',
+        sortKey: '@SortKey',
+        alias: '@Alias',
+        synchFile: '@SynchFile',
+      },
+      'Table',
+    );
+    for (const field of unique(table.fields))
+      add(
+        'fields',
+        [table.id, field.id],
+        `TableField ${table.id}/${field.id}`,
+        field,
+        { name: 'name', description: 'description', alias: '@Alias', default: '@Default' },
+        'TableField',
+      );
+    for (const script of unique(table.scripts))
+      add(
+        'tableScripts',
+        [table.id, script.id],
+        `Table script ${table.id}/${script.id}`,
+        script,
+        { name: 'name', event: 'event', phase: 'phase', text: 'text' },
+        'WebScript',
+      );
+  }
+  for (const relationship of unique(document.relationships))
+    add(
+      'relationships',
+      [relationship.id],
+      `Relationship ${relationship.id}`,
+      relationship,
+      { existWhen1: '@ExistWhen1', existWhen2: '@ExistWhen2' },
+      'Relationship',
+    );
+  for (const fn of unique(document.functions)) {
+    add(
+      'functions',
+      [fn.id],
+      `Function ${fn.name} (${fn.id})`,
+      fn,
+      {
+        name: 'name',
+        description: 'description',
+        sortKey: '@SortKey',
+        summary: '@Summary',
+        parameters: '@Parameters',
+        return: '@Return',
+        docFile: '@DocFile',
+      },
+      'Function',
+    );
+    for (const script of unique(fn.scripts))
+      add(
+        'functionScripts',
+        [fn.id, script.id],
+        `Function script ${fn.id}/${script.id}`,
+        script,
+        { name: 'name', event: 'event', phase: 'phase', text: 'text' },
+        'WebScript',
+      );
+    for (const detail of unique(fn.details)) {
+      add(
+        'details',
+        [fn.id, detail.id],
+        `Function detail ${fn.id}/${detail.id}`,
+        detail,
+        { name: 'name', description: '@Descriptions' },
+        'WebDetail',
+      );
+      for (const script of unique(detail.scripts))
+        add(
+          'detailScripts',
+          [fn.id, detail.id, script.id],
+          `Detail script ${fn.id}/${detail.id}/${script.id}`,
+          script,
+          { name: 'name', event: 'event', phase: 'phase', text: 'text' },
+          'WebScript',
+        );
+    }
+  }
+  for (const script of unique(document.scripts))
+    add(
+      'scripts',
+      [script.id],
+      `Script ${script.id}`,
+      script,
+      { name: 'name', event: 'event', phase: 'phase', text: 'text' },
+      'WebScript',
+    );
+  for (const diagram of unique(document.diagrams)) {
+    add(
+      'diagrams',
+      [diagram.id],
+      `Subsystem ${diagram.name} (${diagram.id})`,
+      diagram,
+      {
+        name: 'name',
+        description: '@Descriptions',
+        datamodelDescriptions: '@DatamodelDescriptions',
+      },
+      'Subsystem',
+    );
+    // Diagram instances are addressed by table ID only when unique within their diagram.
+    const counts = new Map<string, number>();
+    for (const node of diagram.nodes) counts.set(node.table, (counts.get(node.table) ?? 0) + 1);
+    for (const node of diagram.nodes.filter((n) => counts.get(n.table) === 1))
+      add(
+        'diagramNodes',
+        [diagram.id, node.table],
+        `SubsystemTable ${diagram.id}/${node.table}`,
+        node,
+        { instance: 'instance' },
+        'SubsystemTable',
+      );
+  }
+  for (const group of unique(document.groups))
+    add(
+      'groups',
+      [group.id],
+      `Subsystem ${group.name} (${group.id})`,
+      group,
+      { name: 'name' },
+      'WebGroup',
+    );
+  return entries;
+}
+
+export function scanHits(
+  document: ModelDocument,
+  query: string,
+  sensitive = false,
+  scope?: readonly string[],
+): ScanHit[] {
+  if (!query) return [];
+  return scanEntries(document)
+    .filter((entry) => !scope || scope.includes(entry.address.native))
+    .flatMap((entry) => {
+      const spans = sensitive
+        ? literalSpans(entry.text, query)
+        : caseInsensitiveSpans(entry.text.replaceAll('ς', 'σ'), query.replaceAll('ς', 'σ'));
+      return spans.map((span) => ({
+        ...entry,
+        ...span,
+        matched: entry.text.slice(span.start, span.end),
+        documentId: document.id,
+      }));
+    });
+}
+function literalSpans(text: string, query: string): SearchSpan[] {
+  const spans: SearchSpan[] = [];
+  for (let pos = 0; (pos = text.indexOf(query, pos)) >= 0; pos += query.length)
+    spans.push({ start: pos, end: pos + query.length });
+  return spans;
+}
+export function resolveScanHit(
+  document: ModelDocument,
+  query: string,
+  hit: ScanHit,
+  sensitive = false,
+): boolean {
+  return (
+    document.id === hit.documentId &&
+    scanHits(document, query, sensitive).some(
+      (current) =>
+        key(current.address) === key(hit.address) &&
+        current.start === hit.start &&
+        current.end === hit.end &&
+        current.matched === hit.matched,
+    )
+  );
+}
+
+function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefined {
+  const [a, b, c] = address.ids;
+  const one = <T extends { id: string }>(items: readonly T[], id: string | undefined) =>
+    items.filter((item) => item.id === id).length === 1
+      ? items.find((item) => item.id === id)
+      : undefined;
+  const table = one(document.tables, a);
+  const fn = one(document.functions, a);
+  const detail = fn && one(fn.details, b);
+  const diagram = one(document.diagrams, a);
+  switch (address.collection) {
+    case 'system':
+      return document as Node;
+    case 'terms':
+      return one(systemContentOf(document).terms, a) as Node | undefined;
+    case 'maintenanceLogs':
+      try {
+        return one(maintenanceLogsOf(document), a) as Node | undefined;
+      } catch {
+        return;
+      }
+    case 'domains':
+      return one(document.domains?.entries ?? [], a) as Node | undefined;
+    case 'tables':
+      return table as Node | undefined;
+    case 'fields':
+      return table && (one(table.fields, b) as Node | undefined);
+    case 'tableScripts':
+      return table && (one(table.scripts, b) as Node | undefined);
+    case 'relationships':
+      return one(document.relationships, a) as Node | undefined;
+    case 'functions':
+      return fn as Node | undefined;
+    case 'functionScripts':
+      return fn && (one(fn.scripts, b) as Node | undefined);
+    case 'details':
+      return detail as Node | undefined;
+    case 'detailScripts':
+      return detail && (one(detail.scripts, c) as Node | undefined);
+    case 'scripts':
+      return one(document.scripts, a) as Node | undefined;
+    case 'diagrams':
+      return diagram as Node | undefined;
+    case 'diagramNodes':
+      return diagram?.nodes.filter((node) => node.table === b).length === 1
+        ? (diagram.nodes.find((node) => node.table === b) as Node)
+        : undefined;
+    case 'groups':
+      return one(document.groups, a) as Node | undefined;
+    case 'keys':
+      return (
+        table &&
+        (one(
+          table.keys.filter((item): item is typeof item & { id: string } => !!item.id),
+          b,
+        ) as Node | undefined)
+      );
+    case 'references':
+      return table && (one(table.references, b) as Node | undefined);
+    case 'menus':
+      return one(document.menus, a) as Node | undefined;
+  }
+}
+/** Only addresses currently enumerated by the canonical scan can be edited. */
+export function editScanText(
+  document: ModelDocument,
+  address: ScanAddress,
+  value: string,
+): ModelDocument | null {
+  const entry = scanEntries(document).find((item) => key(item.address) === key(address));
+  if (!entry) return null;
+  const next = structuredClone(document);
+  let node = nodeFor(next, address);
+  if (!node) return null;
+  if (address.collection === 'system' && address.attribute !== 'name')
+    node = next.system ?? (next.system = systemContentOf(next));
+  if (address.collection === 'terms' && !next.system) {
+    next.system = systemContentOf(next);
+    node = nodeFor(next, address);
+  }
+  if (address.collection === 'maintenanceLogs' && !next.maintenanceLogs) {
+    next.maintenanceLogs = maintenanceLogsOf(next);
+    node = nodeFor(next, address);
+  }
+  if (!node) return null;
+  if (address.attribute === 'name' && (!value.trim() || value.length > 240)) return null;
+  if (address.attribute.startsWith('@')) {
+    const attr = address.attribute.slice(1);
+    const attributes = node.attributes as Record<string, string> | undefined;
+    if (!attributes || !(attr in attributes)) return null;
+    attributes[attr] = value;
+  } else node[address.attribute] = value;
+  return modelDocumentSchema.safeParse(next).success ? next : null;
+}
+export function previewScanReplacement(
+  document: ModelDocument,
+  query: string,
+  replacement: string,
+  selected: readonly ScanSelection[],
+  sensitive = false,
+): ScanPreview | null {
+  if (!query || !selected.length) return null;
+  const hits = scanHits(document, query, sensitive);
+  const grouped = new Map<string, { address: ScanAddress; before: string; spans: SearchSpan[] }>();
+  const seen = new Set<string>();
+  for (const selection of selected) {
+    const identity = key(selection.address) + ':' + selection.start + ':' + selection.end;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const hit = hits.find(
+      (row) =>
+        key(row.address) === key(selection.address) &&
+        row.start === selection.start &&
+        row.end === selection.end &&
+        row.matched === selection.matched,
+    );
+    if (!hit) return null;
+    const group = grouped.get(key(hit.address)) ?? {
+      address: hit.address,
+      before: hit.text,
+      spans: [],
+    };
+    group.spans.push({ start: hit.start, end: hit.end });
+    grouped.set(key(hit.address), group);
+  }
+  let next = document;
+  const changes: ScanPreview['changes'] = [];
+  for (const group of grouped.values()) {
+    const spans = group.spans.sort((a, b) => a.start - b.start || a.end - b.end);
+    let after = '',
+      from = 0;
+    for (const span of spans) {
+      if (span.start < from) return null;
+      after += group.before.slice(from, span.start) + replacement;
+      from = span.end;
+    }
+    after += group.before.slice(from);
+    const updated = editScanText(next, group.address, after);
+    if (!updated) return null;
+    next = updated;
+    changes.push({
+      address: group.address,
+      before: group.before,
+      after,
+      occurrences: spans.length,
+    });
+  }
+  return {
+    documentId: document.id,
+    snapshot: JSON.stringify(document),
+    query,
+    replacement,
+    sensitive,
+    changes,
+    selected: [...selected],
+  };
+}
+export function applyScanReplacement(
+  document: ModelDocument,
+  preview: ScanPreview,
+  query: string,
+  replacement: string,
+  sensitive = false,
+): ModelDocument | null {
+  if (
+    document.id !== preview.documentId ||
+    JSON.stringify(document) !== preview.snapshot ||
+    query !== preview.query ||
+    replacement !== preview.replacement ||
+    sensitive !== preview.sensitive ||
+    !preview.changes.length
+  )
+    return null;
+  const verified = previewScanReplacement(
+    document,
+    query,
+    replacement,
+    preview.selected,
+    sensitive,
+  );
+  if (!verified || JSON.stringify(verified.changes) !== JSON.stringify(preview.changes))
+    return null;
+  let next = document;
+  for (const change of preview.changes) {
+    const current = scanEntries(next).find((entry) => key(entry.address) === key(change.address));
+    if (!current || current.text !== change.before) return null;
+    const updated = editScanText(next, change.address, change.after);
+    if (!updated) return null;
+    next = updated;
+  }
+  return next;
+}

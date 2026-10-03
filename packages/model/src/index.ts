@@ -13,6 +13,7 @@ export * from './diagram-operations';
 export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-search';
+export * from './modeler-whole-scan';
 export * from './modeler-name-replace';
 export * from './definition-search';
 export * from './definition-name-replace';

@@ -28,7 +28,10 @@ export function ModelerSearch({
         placeholder="日本語・改行も検索できます"
       />
       <p className="muted">{modelerSearchScope}</p>
-      <p className="muted">{modelerSearchLimits}</p>
+      <p className="muted">
+        この簡易検索の範囲: {modelerSearchLimits}{' '}
+        下の「設計全体のスキャン・置換」では、投影済みの本文・ノードに対して選択置換と一時しおりを使用できます。
+      </p>
       {query && (
         <p role="status">
           {matches.length

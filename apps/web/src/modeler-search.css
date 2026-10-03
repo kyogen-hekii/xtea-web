@@ -43,6 +43,19 @@
 .modeler-text-results button:focus-visible {
   background: #eaf3ef;
 }
+.modeler-scan-editor textarea,
+.modeler-text-search input:not([type='checkbox']),
+.modeler-text-search select {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.modeler-scan-editor textarea {
+  width: 100%;
+}
+.modeler-text-search code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .modeler-search-snippet {
   display: block;
   white-space: normal;
