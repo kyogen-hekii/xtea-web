@@ -20,6 +20,7 @@ import { MenuEditor } from './MenuEditor';
 import { DefinitionDiagnostics } from './DefinitionDiagnostics';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { DefinitionSearch } from './DefinitionSearch';
+import { DefinitionNameReplace } from './DefinitionNameReplace';
 
 export function DefinitionEditor({
   document,
@@ -226,6 +227,12 @@ export function DefinitionEditor({
         document={document}
         onNavigate={searchNavigate}
         onQueryChange={() => setTarget(undefined)}
+      />
+      <DefinitionNameReplace
+        document={document}
+        externalRevision={externalRevision}
+        busy={busy}
+        onChange={onChange}
       />
       <DefinitionDiagnostics document={document} onNavigate={navigate} />
       {inspectedTable && (

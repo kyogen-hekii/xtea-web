@@ -12,6 +12,7 @@ export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-search';
 export * from './definition-search';
+export * from './definition-name-replace';
 export * from './model-relations';
 
 export const projectIdSchema = z.uuid();
