@@ -30,6 +30,32 @@ const runId = new Date().toISOString().replace(/[:.]/g, '-');
 const summaryPath = join(logDir, `${runId}.jsonl`);
 const plan = () => (existsSync(runPlan) ? JSON.parse(readFileSync(runPlan, 'utf8')) : {});
 
+// Keep Windows from idle-sleeping while batches run, without touching power settings (they revert on
+// their own). A helper holds ES_CONTINUOUS|ES_SYSTEM_REQUIRED and exits when this process does.
+// Closing the lid or pressing the power button still sleeps the machine.
+function keepAwake() {
+  if (process.platform !== 'win32') return;
+  const script = [
+    `Add-Type -Namespace XteaPower -Name Api -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'`,
+    // 2147483649 = ES_CONTINUOUS|ES_SYSTEM_REQUIRED; a 0x80000001 literal is a negative Int32 in PowerShell 5.1.
+    '[XteaPower.Api]::SetThreadExecutionState([uint32]2147483649) | Out-Null',
+    `while (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue) { Start-Sleep 30 }`,
+  ].join('; ');
+  const helper = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-EncodedCommand',
+      Buffer.from(script, 'utf16le').toString('base64'),
+    ],
+    { stdio: 'ignore', windowsHide: true },
+  );
+  helper.unref(); // the helper must not keep this process alive after the last batch
+  process.on('exit', () => helper.kill());
+  return helper;
+}
+
 function stopReason() {
   if (existsSync(stopFile)) return `STOP file present (${stopFile})`;
   if (git('status', '--porcelain', '--untracked-files=no')) return 'main has uncommitted changes';
@@ -72,6 +98,8 @@ console.log(
   `xtea batches: up to ${batches}, coordinator ${model}, skill args: ${skillArgs.join(' ') || '(defaults)'}`,
 );
 console.log(`stop gracefully after the current batch: create ${stopFile}`);
+const awake = keepAwake();
+if (awake) console.log(`keeping the PC awake while batches run (helper PID ${awake.pid})`);
 for (let n = 1; n <= batches; n++) {
   const blocked = stopReason();
   if (blocked) {

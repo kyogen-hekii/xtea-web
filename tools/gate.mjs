@@ -10,7 +10,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { relative, resolve } from 'node:path';
+import { createSlots } from './gate-slots.mjs';
+import { join, relative, resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
@@ -52,6 +53,19 @@ const SELECTORS = (
 const outDir = resolve(root, '.scratch/gate');
 mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, sha.slice(0, 12));
+
+// Unit and E2E steps take one of XTEA_GATE_SLOTS (default 2) machine-wide slots; see gate-slots.mjs.
+const mainRoot = resolve(
+  git('worktree', 'list', '--porcelain')
+    .split('\n')[0]
+    .replace(/^worktree /, ''),
+);
+const { withSlot } = createSlots({
+  dir: join(mainRoot, '.scratch', 'gate-slots'),
+  slots: Math.max(1, Number(process.env.XTEA_GATE_SLOTS) || 2),
+  owner: { root },
+});
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
 
 function capture(cmd, args, timeoutMs) {
   return new Promise((done) => {
@@ -279,7 +293,7 @@ const steps = [];
 let e2e = null;
 steps.push(await run('check', 'npm run check'));
 if (tier !== 'docs') {
-  steps.push(await unitStep());
+  steps.push(await withSlot('unit', unitStep));
   steps.push(await run('build', 'npm run build'));
   e2e = await selectE2E();
   const chosen = e2e.all ? [] : Object.keys(e2e.picked);
@@ -292,7 +306,9 @@ if (tier !== 'docs') {
       XTEA_E2E_PORT: String(await freePort()),
       XTEA_BROWSER_CHANNEL: process.env.XTEA_BROWSER_CHANNEL ?? 'msedge',
     };
-    steps.push(await run('e2e', ['npx playwright test', ...chosen].join(' '), env));
+    steps.push(
+      await withSlot('e2e', () => run('e2e', ['npx playwright test', ...chosen].join(' '), env)),
+    );
   }
 }
 log.end();
