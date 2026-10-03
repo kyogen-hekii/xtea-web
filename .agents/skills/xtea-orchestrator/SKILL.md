@@ -1,6 +1,6 @@
 ---
 name: xtea-orchestrator
-description: Coordinate implementation, issue handoff, independent review, and bounded parallel work in the xtea-web repository from the current interactive pi session.
+description: Coordinate implementation, issue handoff, independent review, and parallel work in the xtea-web repository from the current interactive pi session.
 ---
 
 # X-TEA Web orchestration
@@ -13,12 +13,12 @@ Invoke explicitly in pi with `/skill:xtea-orchestrator`. It can also be selected
 
 Defaults below. Arguments after the command override them for this invocation only (pi appends them as `User: <args>`), for example `/skill:xtea-orchestrator worker=openai-codex/gpt-6-sol:high workers=4`.
 
-| key          | default                        | meaning                                                     |
-| ------------ | ------------------------------ | ----------------------------------------------------------- |
-| `worker`     | `zai/glm-5.3-flash:max`        | implementation model:effort                                 |
-| `workers`    | `3`                            | parallel implementation workers, and issues per batch (1–4) |
-| `reviewer`   | `openai-codex/gpt-6-astra:low` | independent review model:effort                             |
-| `escalation` | `openai-codex/gpt-6-sol:high`  | handoff for a reproduced blocker                            |
+| key          | default                        | meaning                                                           |
+| ------------ | ------------------------------ | ----------------------------------------------------------------- |
+| `worker`     | `zai/glm-5.3-flash:max`        | implementation model:effort                                       |
+| `workers`    | `3`                            | parallel implementation workers, and ledger items per batch (1–4) |
+| `reviewer`   | `openai-codex/gpt-6-astra:low` | independent review model:effort                                   |
+| `escalation` | `openai-codex/gpt-6-sol:high`  | handoff for a reproduced blocker                                  |
 
 `tools/orchestrate-batches.mjs` repeats batches by starting a fresh pi session per batch with `unattended=true batch=<n>/<total>`. When unattended, nobody reads questions or queued messages: never ask the user; when a product decision or dependency blocks an issue, park it with the evidence and a recommended option and continue with the rest; run exactly one batch; always leave `run-plan.json` `completed` (also when every issue was parked) and end with the short report. Do not re-select an issue parked in an earlier batch unless its blocker has been resolved.
 
@@ -28,26 +28,41 @@ Split each `model:effort` at the last colon into the wrapper's `--model` and `--
 
 Work from `workspace/xtea-web` (main). Read `AGENTS.md`, inspect git/worktree state, the relevant issue documents and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
 
-The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Prioritize unblocked dependencies and work with precise source-backed acceptance criteria. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
+The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Prioritize unblocked items that others depend on, and `partial` items whose remaining criteria can all be finished now; see "Unit of work" below. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
 
 A run plan is active only while not `state: completed`. Mark it completed when its batch reaches the boundary below; a completed plan is history and does not veto the next invocation. A direct user request to pause, stop, or limit scope overrides continuation.
 
+## Unit of work: one whole ledger item
+
+Each worker owns one item of `docs/inventory/capabilities.json` and takes it to `implemented`: every acceptance criterion, not a thin slice. Sub-features of one item (for example search, replace and bookmarks) belong in the same task, not in separate batches.
+
+- Before dispatch, turn the item's `acceptance` and `remaining` into a numbered criteria checklist backed by the original help and source, and write it into `docs/tasks/<ID>.md`. The worker implements and tests every criterion.
+- Split an item only when a criterion is blocked by a concrete dependency or product decision. Record that criterion as blocked with the reason and finish the rest. Do not defer criteria merely to keep a task small.
+- Do not start a sub-feature of an item that is already partly done in a way that leaves it partial again; finish the item's remaining criteria instead.
+- Dispatch prompts name the item and its checklist. Avoid "bounded slice" framing and long defer lists; list only the blocked criteria as out of scope.
+
 ## Batch boundary
 
-Default batch: up to `workers` independent issues. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
+Default batch: `workers` different ledger items. Choose fewer only when fewer items are unblocked; items may touch the same shared files, because integration is sequential. Avoid only two items that change the same behavior. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
 
 ## The loop for each issue
 
 1. **Dispatch.** Create `../../worktrees/xtea-web/<id>-<slug>` on `task/<id>-<slug>` from current main, then run `node <main>/tools/worktree-deps.mjs` from inside it. Never junction the whole `node_modules` to main: `@xtea/*` would resolve to main's packages, and typecheck, build and E2E would test main instead of the worktree. Define owned paths, expected behavior, source evidence, and acceptance. Send it through `delegate-pi` (below).
 2. **Implement and gate.** The worker commits and runs `npm run gate -- --spec tests/e2e/<its spec>.spec.ts` in its worktree after each round of changes. The gate picks its tier from the diff against main: `docs` (only docs/Markdown: check), `quick` (check, affected unit tests, build, and related E2E specs: the changed or named specs plus what the luna/jev selector judges affected), or `full`. It writes `.scratch/gate/<sha>.json`. The worker is done only when the gate passes on a clean tree; it returns the SHA and the gate JSON path. Do not ask workers to narrate test provenance; the JSON is the evidence.
 3. **Review.** A separate `reviewer` session reads the diff at that fixed SHA plus the gate JSON. Ask it to classify findings:
-   - Blocking: incorrect behavior, data loss, mismatch with source evidence, the claimed behavior lacks a test, or an `AGENTS.md` architecture violation.
+   - Blocking: a checklist criterion not implemented or not tested, incorrect behavior, data loss, mismatch with source evidence, or an `AGENTS.md` architecture violation.
    - Non-blocking: wording in records or comments, style, nice-to-haves. List these as follow-ups; they do not trigger another fix/re-review round.
 
    Allow at most two review rounds. If blocking findings remain after round two, decide yourself: fix directly, hand off to the `escalation` model, or park the issue with the reason.
 
 4. **Integrate (no separate user approval needed).** In `../../worktrees/xtea-web/integration/<batch>` on `integrate/<batch>` from current main, `git merge --squash task/<id>-<slug>` for each accepted issue in turn, resolve conflicts, and commit `feat(<area>): <behavior> (<ID>)` with the reviewed SHA and review report path in the body. Run `npm run gate -- --full` once on the integration tip; only a passing `full` verdict allows the fast-forward. A later docs-only record commit needs just the `docs` tier. On pass, `git -C <main> merge --ff-only integrate/<batch>`. On failure, find the culprit by running the failing specs against each squash commit, fix merge-caused breakage yourself, send anything else back to the owning worker with the gate log, and do not fast-forward.
-5. **Record.** One short `docs/review/reports/<ID>-<sha>.md`: scope, reviewed SHA, integration commit, gate counts from the JSON, blocking findings and their fixes, and remaining items as bullets. Change ledger status only under the ledger's own rules: integrated ≠ verified against the original. Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`; for a parked issue set `phase: "blocked"` with `blocker`, so later batches skip it.
+5. **Record.** One short `docs/review/reports/<ID>-<sha>.md`: checklist with each criterion's state, reviewed SHA, integration commit, gate counts from the JSON, and blocking findings and their fixes. Then update the item in `capabilities.json` (the coordinator owns this; workers never edit it):
+   - Every criterion integrated and tested: `status: "implemented"`, add the implementation and test paths, keep `compatibility: "unverified"`, and set `remaining` to what is left for comparison with the original (it must not be empty).
+   - Some criteria blocked: `status: "partial"` and `remaining` listing exactly the blocked criteria and reasons.
+   - `verified` is reserved for original comparison including failure cases; integration alone never sets it.
+
+   Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`; for a parked issue set `phase: "blocked"` with `blocker`, so later batches skip it.
+
 6. **Clean up.** After the fast-forward, remove the task and integration worktrees only with `node tools/worktree-remove.mjs <path>...` from main, and keep the branches. Never run `git worktree remove` or a recursive delete on a worktree directly: Git for Windows descends into junctions (dependency links, shared caches) and deletes main's files. The script unlinks every link first.
 
 The user's approval is still required for deployment or restarting the 4317 instance, pushing to any remote, rewriting main history, and modifying original X-TEA sources.
@@ -58,8 +73,8 @@ Run up to `workers` implementation workers at once, each in its own worktree; re
 
 ## Delegate and review
 
-Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a session. From the assigned worktree, send a bounded prompt through stdin to `node <repo>/.agents/skills/delegate-pi/scripts/delegate-pi.mjs write --model <worker model> --effort <worker effort> --state-dir <absolute-worktree-root>/.orchestration/delegations`. Use `read` with the `reviewer` model and effort for review, against a fixed commit. Capture the UUID and exact worktree from the JSONL records, and pass `--resume UUID` to continue the same child session: reuse a worker for fixes to its task and a reviewer for re-review. Keep the calls visible in this pi session; do not use periodic LLM polling.
+Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a session. From the assigned worktree, send the item prompt (item, criteria checklist, owned paths, gate command) through stdin to `node <repo>/.agents/skills/delegate-pi/scripts/delegate-pi.mjs write --model <worker model> --effort <worker effort> --state-dir <absolute-worktree-root>/.orchestration/delegations`. Use `read` with the `reviewer` model and effort for review, against a fixed commit. Capture the UUID and exact worktree from the JSONL records, and pass `--resume UUID` to continue the same child session: reuse a worker for fixes to its task and a reviewer for re-review. Keep the calls visible in this pi session; do not use periodic LLM polling.
 
 ## Reporting
 
-Report each issue as: worktree, worker/reviewer session, gate result, review verdict, integration commit (or park reason), and next candidates. Keep it short. Distinguish integrated from verified against the original.
+Report each item as: worktree, worker/reviewer session, gate result, review verdict, integration commit (or park reason), and ledger status after the batch. End with the ledger totals (`implemented`/`partial`/`none` of 142) and the next candidates. Keep it short. Distinguish implemented from verified against the original.
