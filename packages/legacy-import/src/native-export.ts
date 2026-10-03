@@ -1,0 +1,274 @@
+import {
+  modelDocumentSchema,
+  nativeDefinitionsOf,
+  nativeDefinitionsSchema,
+  nativeDefinitionDescriptors,
+  nativeDataTypeDescriptor,
+  projectNativeDefinitions,
+  isNativeXmlText,
+  type ModelDocument,
+  type XmlNode,
+} from '@xtea/model';
+
+/** Replace managed child slots only. Unknown siblings and mixed text retain their positions. */
+function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
+  const old = parent.children;
+  let cursor = 0;
+  parent.children = old.flatMap((child) =>
+    managed.has(child.id) ? (cursor < desired.length ? [desired[cursor++]!] : []) : [child],
+  );
+  parent.children.push(...desired.slice(cursor));
+  if (parent.content) {
+    cursor = 0;
+    parent.content = parent.content.flatMap((part) =>
+      typeof part !== 'string' && 'nodeId' in part && managed.has(part.nodeId)
+        ? cursor < desired.length
+          ? [{ nodeId: desired[cursor++]!.id }]
+          : []
+        : [part],
+    );
+    parent.content.push(...desired.slice(cursor).map((child) => ({ nodeId: child.id })));
+  }
+}
+
+/**
+ * Native foundation export: overlay descriptor-backed definitions and DataType canonical
+ * values on immutable provenance. Other native nodes remain exactly as imported.
+ * This is deliberately a library API, not a claim of whole-Modeler export support.
+ */
+export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
+  const document = modelDocumentSchema.parse(input);
+  if (document.kind !== 'design') throw new Error('Native definitions require a design document');
+  const root: XmlNode = document.sourceTree
+    ? (JSON.parse(document.sourceTree) as XmlNode)
+    : {
+        id: '$system',
+        name: 'System',
+        path: '/System[1]',
+        attributes: { ...document.attributes, Name: document.name },
+        text: '',
+        children: [],
+      };
+  const nodes = new Map<string, XmlNode>();
+  const index = (node: XmlNode, depth = 0) => {
+    if (
+      depth > 64 ||
+      !node ||
+      typeof node.id !== 'string' ||
+      typeof node.name !== 'string' ||
+      !node.attributes ||
+      !Array.isArray(node.children) ||
+      typeof node.text !== 'string' ||
+      nodes.has(node.id)
+    )
+      throw new Error('Invalid or ambiguous native source tree');
+    nodes.set(node.id, node);
+    if (!node.content && node.children.length && node.text.trim())
+      throw new Error('Reimport this older source to recover mixed-content ordering');
+    for (const child of node.children) index(child, depth + 1);
+  };
+  index(root);
+  if (root.name !== 'System') throw new Error('Expected native System root');
+  const original = projectNativeDefinitions(root);
+  const sourceDefinitions = new Map(original.entries.map((entry) => [entry.sourceId!, entry]));
+  const importedIdentities = new Set(original.entries.map((entry) => entry.id));
+  const canonical = nativeDefinitionsSchema.parse(nativeDefinitionsOf(document));
+  const managed = new Set(original.entries.map((entry) => entry.sourceId!));
+  const built = new Map<string, XmlNode>();
+  const destinations = new Map<XmlNode, XmlNode[]>();
+  const desired = (parent: XmlNode, child: XmlNode) => {
+    const list = destinations.get(parent) ?? [];
+    list.push(child);
+    destinations.set(parent, list);
+  };
+  for (const entry of canonical.entries) {
+    if (!entry.sourceId && importedIdentities.has(entry.id))
+      throw new Error('Missing native source identity for imported definition');
+    const spec = nativeDefinitionDescriptors[entry.kind];
+    const source = entry.sourceId ? sourceDefinitions.get(entry.sourceId) : undefined;
+    if (entry.sourceId && (!source || source.kind !== entry.kind || source.id !== entry.id))
+      throw new Error('Native source identity does not match canonical definition');
+    const node: XmlNode = entry.sourceId
+      ? nodes.get(entry.sourceId)!
+      : {
+          id: `web:${entry.id}`,
+          name: entry.kind,
+          path: '',
+          attributes: {},
+          text: '',
+          children: [],
+        };
+    if (!entry.sourceId && nodes.has(node.id)) throw new Error('Native export identity collision');
+    // Only known attributes are canonical. Unknown attributes stay on the source node.
+    const attributes: Record<string, string | undefined> = entry.attributes;
+    for (const name of spec.attributes) {
+      if (attributes[name] === undefined) delete node.attributes[name];
+      else node.attributes[name] = attributes[name];
+    }
+    built.set(entry.id, node);
+    managed.add(node.id);
+  }
+  const functionParent = (parentId: string): XmlNode => {
+    if (parentId.startsWith('source-function:')) {
+      const node = nodes.get(parentId.slice('source-function:'.length));
+      if (!node || node.name !== 'Function' || !root.children.includes(node))
+        throw new Error('Missing native Function parent');
+      return node;
+    }
+    const id = parentId.slice('function:'.length);
+    const definitions = document.functions.filter((fn) => fn.id === id);
+    if (definitions.length !== 1) throw new Error('Missing or ambiguous canonical Function parent');
+    const existing = root.children.filter(
+      (node) => node.name === 'Function' && node.attributes.ID === id,
+    );
+    if (existing.length > 1) throw new Error('Ambiguous native Function parent');
+    if (existing[0]) return existing[0];
+    const fn = definitions[0]!;
+    const node: XmlNode = {
+      id: `function:${id}`,
+      name: 'Function',
+      path: '',
+      attributes: { ...fn.attributes, ID: id, Name: fn.name },
+      text: '',
+      children: [],
+    };
+    root.children.push(node);
+    root.content?.push({ nodeId: node.id });
+    return node;
+  };
+  for (const entry of canonical.entries) {
+    const parent =
+      entry.parentId === '$system'
+        ? root
+        : (built.get(entry.parentId) ?? functionParent(entry.parentId));
+    desired(parent, built.get(entry.id)!);
+  }
+  // Deleted children must be removed even where no surviving canonical children remain.
+  for (const node of new Set([...nodes.values(), ...built.values(), ...destinations.keys()])) {
+    if (node.children.some((child) => managed.has(child.id)) || destinations.has(node))
+      reconcile(node, managed, destinations.get(node) ?? []);
+  }
+  overlayDomains(document, root);
+  const validateText = (node: XmlNode) => {
+    const texts = [node.text, ...Object.values(node.attributes)];
+    for (const part of node.content ?? []) {
+      if (typeof part === 'string') texts.push(part);
+      else if ('comment' in part) texts.push(part.comment);
+      else if ('instruction' in part) texts.push(part.instruction.target, part.instruction.body);
+    }
+    if (texts.some((text) => !isNativeXmlText(text))) throw new Error('Invalid XML character');
+    for (const child of node.children) validateText(child);
+  };
+  validateText(root);
+  return root;
+}
+
+function overlayDomains(document: ModelDocument, root: XmlNode) {
+  if (!document.domains) return;
+  const original = root.children.filter((node) => node.name === 'DataType');
+  const used = new Set<string>();
+  const desired = document.domains.entries.map((domain): XmlNode => {
+    const candidates = original.filter((node) =>
+      domain.sourceId ? node.id === domain.sourceId : node.attributes.ID === domain.id,
+    );
+    if (candidates.length > 1 || (domain.sourceId && candidates.length !== 1))
+      throw new Error('Ambiguous DataType source');
+    const source = candidates[0];
+    if (source && used.has(source.id)) throw new Error('Duplicate DataType source');
+    if (source) used.add(source.id);
+    const node: XmlNode = source ?? {
+      id: `domain:${domain.id}`,
+      name: 'DataType',
+      path: '',
+      attributes: {},
+      text: '',
+      children: [],
+    };
+    const before = { ...node.attributes };
+    // Native metadata is authoritative in attributes; typed domain properties own
+    // their bound fields. Compare normalized values to avoid rewriting 010 into 10.
+    for (const name of nativeDataTypeDescriptor.attributes) {
+      if (Object.hasOwn(domain.attributes, name)) node.attributes[name] = domain.attributes[name]!;
+      else delete node.attributes[name];
+    }
+    const bindings: [string, string, string][] = [
+      ['ID', domain.id, domain.id],
+      ['Name', domain.name, before.Name ?? ''],
+      [
+        'BasicType',
+        domain.type,
+        before.BasicType === 'DATETIME' ? 'TIMESTAMP' : before.BasicType || 'VARCHAR',
+      ],
+      [
+        'Length',
+        String(domain.size),
+        String(
+          Number.isFinite(Number(before.Length)) && before.Length !== undefined
+            ? Number(before.Length)
+            : 100,
+        ),
+      ],
+      [
+        'Decimal',
+        String(domain.scale),
+        String(
+          Number.isFinite(Number(before.Decimal)) && before.Decimal !== undefined
+            ? Number(before.Decimal)
+            : 0,
+        ),
+      ],
+      ['SQLExpression', domain.sqlExpression, before.SQLExpression ?? ''],
+    ];
+    for (const [name, value, baseline] of bindings)
+      if (!source || value !== baseline) node.attributes[name] = value;
+    return node;
+  });
+  reconcile(root, new Set(original.map((node) => node.id)), desired);
+}
+
+const escapeText = (text: string) =>
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('\r', '&#13;');
+const escapeAttribute = (text: string) =>
+  escapeText(text).replaceAll('"', '&quot;').replaceAll('\n', '&#10;').replaceAll('\t', '&#9;');
+function serialize(node: XmlNode): string {
+  // XML 1.0 NameStartChar / NameChar, including unknown non-ASCII extension names.
+  const name =
+    // eslint-disable-next-line no-misleading-character-class -- XML NameChar permits combining code points independently.
+    /^[:A-Z_a-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}][:A-Z_a-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}\-.0-9\u00B7\u0300-\u036F\u203F-\u2040]*$/u;
+  if (!name.test(node.name) || Object.keys(node.attributes).some((key) => !name.test(key)))
+    throw new Error('Invalid native XML name');
+  const attributes = Object.entries(node.attributes)
+    .map(([key, value]) => ` ${key}="${escapeAttribute(value)}"`)
+    .join('');
+  const children = new Map(node.children.map((child) => [child.id, child]));
+  const body = node.content
+    ? node.content
+        .map((part) => {
+          if (typeof part === 'string') return escapeText(part);
+          if ('nodeId' in part) {
+            const child = children.get(part.nodeId);
+            if (!child) throw new Error('Invalid native mixed-content reference');
+            return serialize(child);
+          }
+          if ('comment' in part) {
+            if (part.comment.includes('--')) throw new Error('Invalid XML comment');
+            return `<!--${part.comment}-->`;
+          }
+          if (!name.test(part.instruction.target) || part.instruction.body.includes('?>'))
+            throw new Error('Invalid XML instruction');
+          return `<?${part.instruction.target} ${part.instruction.body}?>`;
+        })
+        .join('')
+    : escapeText(node.text) + node.children.map(serialize).join('');
+  return `<${node.name}${attributes}>${body}</${node.name}>`;
+}
+
+export function exportNativeDefinitionsXml(document: ModelDocument): string {
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(exportNativeDefinitionTree(document))
+  );
+}

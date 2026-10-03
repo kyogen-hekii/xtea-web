@@ -1,5 +1,6 @@
 import {
   applicationSchema,
+  projectNativeDefinitions,
   decodeLegacyEol,
   nativeDiagramPosition,
   nativeTerminalIndex,
@@ -131,6 +132,9 @@ export function applicationFromLegacy(
         name: document.systemName,
         sourceHash: document.sha256,
         sourceTree: tree ? JSON.stringify(tree) : '',
+        ...(document.kind === 'design'
+          ? { nativeDefinitions: projectNativeDefinitions(tree) }
+          : {}),
         // M02: System節。元属性（Descriptions/Version/RefFiles/DocFileFormat）と
         // System/Terms（用語とルール）を文書ごとに投影する。#EOL#の改行はここだけで復号し、
         // 未知の属性はsourceTreeとattributesに残す。
@@ -199,7 +203,8 @@ export function applicationFromLegacy(
               domains: {
                 format: 1 as const,
                 entries: child(tree, 'DataType').map((node) => ({
-                  id: node.attributes.ID ?? '',
+                  id: node.attributes.ID || `native:${node.id}`,
+                  sourceId: node.id,
                   name: node.attributes.Name ?? '',
                   type:
                     node.attributes.BasicType === 'DATETIME'

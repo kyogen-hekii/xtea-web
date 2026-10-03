@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
@@ -42,6 +43,7 @@ export const modelFieldSchema = z
 export const modelDomainSchema = z
   .object({
     id,
+    sourceId: z.string().max(256).optional(),
     name: z.string().max(240),
     type: z.string().max(80),
     size: z.number().int().min(0).max(1_000_000),
@@ -292,6 +294,7 @@ export const modelDocumentSchema = z
       )
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
+    nativeDefinitions: nativeDefinitionsSchema.optional(),
     scripts: z.array(modelScriptSchema),
     // M02: System節（説明・版・参照元ファイル・外部資料Path様式・用語とルール）。
     // 旧い保存形式では節ごと欠落するため任意で、意味情報の版はsystemContentSchema.formatで持つ。
@@ -477,6 +480,7 @@ export function newDocument(
     name,
     diagrams: [],
     sourceTree: '',
+    nativeDefinitions: { format: 1, entries: [] },
     sourceHash: '',
     tables: [],
     domains: { format: 1, entries: [] },

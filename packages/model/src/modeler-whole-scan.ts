@@ -2,6 +2,11 @@ import { modelDocumentSchema, type ModelDocument } from './application';
 import { caseInsensitiveSpans, type SearchSpan } from './modeler-search';
 import { maintenanceLogsOf } from './model-maintenance';
 import { systemContentOf } from './system-content';
+import {
+  nativeDefinitionsOf,
+  nativeDefinitionScanAttributes,
+  isNativeXmlText,
+} from './native-definitions';
 
 /** Addresses are ID chains, not positions. Identity and reference fields are never scan-editable. */
 export type ScanAddress = { collection: string; ids: string[]; attribute: string; native: string };
@@ -19,8 +24,7 @@ export type ScanPreview = {
 };
 
 // DialogScan.java jButtonStartScan_actionPerformed: every scanAttribute call, including
-// nested types. Names absent from the current projection are represented by sourceTree
-// only and are explicitly not claimed as editable (see docs/tasks/M17.md).
+// nested types. Native definitions use descriptor-backed canonical attributes.
 export const nativeScanAttributes: Record<string, readonly string[]> = {
   System: ['Name', 'Descriptions'],
   Department: ['SortKey', 'Name', 'Descriptions'],
@@ -77,6 +81,12 @@ export function scanBookmarkOwners(document: ModelDocument): ScanAddress[] {
     if (!owners.has(id)) owners.set(id, address);
   };
   for (const entry of scanEntries(document)) put(entry.address);
+  try {
+    for (const entry of nativeDefinitionsOf(document).entries)
+      put({ collection: 'nativeDefinitions', ids: [entry.id], attribute: '', native: entry.kind });
+  } catch {
+    /* Invalid old provenance has no safe address. */
+  }
   // Native keys need their own stable ID. Web-created PKs have one; legacy or
   // runtime keys without an ID cannot safely follow reorders or deletions.
   for (const table of unique(document.tables)) {
@@ -168,7 +178,12 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
   } catch {
     /* Corrupt retained tree has no safe address. */
   }
-  for (const domain of unique(document.domains?.entries ?? []))
+  for (const domain of unique(
+    (document.domains?.entries ?? []).map((item) => ({
+      ...item,
+      id: item.sourceId ? `source:${item.sourceId}` : item.id,
+    })),
+  ))
     add(
       'domains',
       [domain.id],
@@ -315,6 +330,21 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
       { name: 'name' },
       'WebGroup',
     );
+  try {
+    for (const entry of nativeDefinitionsOf(document).entries) {
+      const attributes: Record<string, string | undefined> = entry.attributes;
+      add(
+        'nativeDefinitions',
+        [entry.id],
+        `${entry.kind} ${attributes.Name ?? entry.id}`,
+        entry,
+        Object.fromEntries(nativeDefinitionScanAttributes(entry).map((name) => [name, `@${name}`])),
+        entry.kind,
+      );
+    }
+  } catch {
+    /* Invalid old provenance has no safe address. */
+  }
   return entries;
 }
 
@@ -374,6 +404,8 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
   const detail = fn && one(fn.details, b);
   const diagram = one(document.diagrams, a);
   switch (address.collection) {
+    case 'nativeDefinitions':
+      return one(nativeDefinitionsOf(document).entries, a) as Node | undefined;
     case 'system':
       return document as Node;
     case 'terms':
@@ -384,8 +416,12 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
       } catch {
         return;
       }
-    case 'domains':
-      return one(document.domains?.entries ?? [], a) as Node | undefined;
+    case 'domains': {
+      const domains = (document.domains?.entries ?? []).filter(
+        (item) => (item.sourceId ? `source:${item.sourceId}` : item.id) === a,
+      );
+      return domains.length === 1 ? (domains[0] as Node) : undefined;
+    }
     case 'tables':
       return table as Node | undefined;
     case 'fields':
@@ -432,9 +468,12 @@ export function editScanText(
   address: ScanAddress,
   value: string,
 ): ModelDocument | null {
+  if (!isNativeXmlText(value)) return null;
   const entry = scanEntries(document).find((item) => key(item.address) === key(address));
   if (!entry) return null;
   const next = structuredClone(document);
+  if (address.collection === 'nativeDefinitions' && !next.nativeDefinitions)
+    next.nativeDefinitions = nativeDefinitionsOf(next);
   let node = nodeFor(next, address);
   if (!node) return null;
   if (address.collection === 'system' && address.attribute !== 'name')

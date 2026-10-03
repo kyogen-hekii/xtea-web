@@ -11,6 +11,7 @@ import {
 import { decodeXml, parseXml, LegacyImportError } from './xml';
 export { LegacyImportError } from './xml';
 export { applicationFromLegacy } from './application';
+export { exportNativeDefinitionTree, exportNativeDefinitionsXml } from './native-export';
 
 export type ImportedSource = { document: LegacyDocument; bytes: Buffer; tree: XmlNode };
 const children = (node: XmlNode, name: string) =>

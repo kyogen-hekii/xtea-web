@@ -2,6 +2,16 @@ import type { ModelDocument, ModelScript } from './application';
 import { functionFixedWhere } from './application';
 import { caseInsensitiveSpans } from './modeler-search';
 
+// Shared canonical address/replace API for definition scanners. Native Modeler
+// definitions keep their own kinds; they are never relabelled as runtime Detail.
+export {
+  scanEntries as definitionScanEntries,
+  scanHits as definitionScanHits,
+  editScanText as editDefinitionScanText,
+  previewScanReplacement as previewDefinitionScanReplacement,
+  applyScanReplacement as applyDefinitionScanReplacement,
+} from './modeler-whole-scan';
+
 /** Only controls reachable in the current Web editors are indexed. IDs are addresses, not text. */
 export type DefinitionSearchOwner =
   | { kind: 'function'; id: string }

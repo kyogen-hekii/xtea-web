@@ -1,5 +1,6 @@
 import { z } from 'zod';
 export * from './legacy';
+export * from './native-definitions';
 export * from './legacy-data';
 export * from './application';
 export * from './menu';

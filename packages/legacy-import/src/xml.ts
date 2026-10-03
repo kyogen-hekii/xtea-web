@@ -61,17 +61,27 @@ export function parseXml(text: string): XmlNode {
       attributes: { ...tag.attributes },
       text: '',
       children: [],
+      content: [],
     };
-    if (parent) parent.children.push(node);
-    else root = node;
+    if (parent) {
+      parent.children.push(node);
+      parent.content!.push({ nodeId: node.id });
+    } else root = node;
     stack.push(node);
   });
   const textHandler = (value: string) => {
     const node = stack.at(-1);
-    if (node) node.text += value;
+    if (node) {
+      node.text += value;
+      const last = node.content!.at(-1);
+      if (typeof last === 'string') node.content![node.content!.length - 1] = last + value;
+      else node.content!.push(value);
+    }
   };
   parser.on('text', textHandler);
   parser.on('cdata', textHandler);
+  parser.on('comment', (comment) => stack.at(-1)?.content?.push({ comment }));
+  parser.on('processinginstruction', (instruction) => stack.at(-1)?.content?.push({ instruction }));
   parser.on('closetag', () => {
     stack.pop();
   });

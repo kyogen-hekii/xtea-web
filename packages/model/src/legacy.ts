@@ -28,6 +28,13 @@ export type XmlNode = {
   attributes: Record<string, string>;
   text: string;
   children: XmlNode[];
+  /** Ordered mixed content; absent on documents imported before native export support. */
+  content?: (
+    | string
+    | { nodeId: string }
+    | { comment: string }
+    | { instruction: { target: string; body: string } }
+  )[];
 };
 const fieldSchema = originSchema.extend({
   id: z.string(),
