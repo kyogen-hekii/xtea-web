@@ -162,6 +162,7 @@ export function Modeler({
   const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
+  const [domainCreateFor, setDomainCreateFor] = useState<{ table: string; field: string }>();
   const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
     query: string;
@@ -250,7 +251,10 @@ export function Modeler({
       match.owner.kind === 'maintenance'
     )
       setSystemOpen(true);
-    if (match.owner.kind === 'domain') setDomainsOpen(true);
+    if (match.owner.kind === 'domain') {
+      setDomainCreateFor(undefined);
+      setDomainsOpen(true);
+    }
     if (match.owner.kind === 'table' || match.owner.kind === 'field') {
       setSystemOpen(false);
       setDomainsOpen(false);
@@ -571,6 +575,10 @@ export function Modeler({
               documentKind={document.kind}
               document={document}
               onDocumentChange={onChange}
+              onCreateDomain={(table, field) => {
+                setDomainCreateFor({ table, field });
+                setDomainsOpen(true);
+              }}
               relationships={document.relationships}
               busy={busy}
               onChange={replace}
@@ -632,7 +640,25 @@ export function Modeler({
         <ModelerDomains
           document={document}
           onChange={onChange}
-          onClose={() => setDomainsOpen(false)}
+          onClose={() => {
+            setDomainsOpen(false);
+            setDomainCreateFor(undefined);
+          }}
+          onNavigateField={(table, field) => {
+            setDomainsOpen(false);
+            setDomainCreateFor(undefined);
+            setGroup('');
+            setSearch('');
+            setSelected(table);
+            window.setTimeout(() => {
+              const details = Array.from(
+                window.document.querySelectorAll('.field-definition'),
+              ).find((node) => node.querySelector('code')?.textContent === field);
+              details?.setAttribute('open', '');
+              details?.scrollIntoView({ block: 'nearest' });
+            }, 50);
+          }}
+          createFor={domainCreateFor}
           busy={busy}
           searchTarget={searchTarget?.owner.kind === 'domain' ? searchTarget : undefined}
         />
@@ -959,6 +985,7 @@ function TableEditor({
   documentKind,
   document,
   onDocumentChange,
+  onCreateDomain,
   relationships,
   busy,
   onChange,
@@ -968,6 +995,7 @@ function TableEditor({
   documentKind: ModelDocument['kind'];
   document: ModelDocument;
   onDocumentChange: (document: ModelDocument) => void;
+  onCreateDomain: (table: string, field: string) => void;
   relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
@@ -1083,6 +1111,7 @@ function TableEditor({
                 fieldId={field.id}
                 busy={!!busy}
                 onChange={onDocumentChange}
+                onCreate={onCreateDomain}
               />
               <label>
                 型

@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import {
   assignFieldDomain,
   deleteDomain,
+  domainChangeIssues,
   domainUses,
   previewDomainChange,
+  previewBulkDomainAssignment,
   type ModelDocument,
   type ModelDomain,
   type ModelerSearchMatch,
-  validateApplication,
 } from '@xtea/model';
 import { Modal } from './components';
 
@@ -17,17 +18,42 @@ export function ModelerDomains({
   onClose,
   busy,
   searchTarget,
+  onNavigateField,
+  createFor,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
   searchTarget?: ModelerSearchMatch;
+  onNavigateField?: (table: string, field: string) => void;
+  createFor?: { table: string; field: string };
 }) {
-  const [draft, setDraft] = useState<ModelDomain | null>(null);
+  function newDraft(): ModelDomain {
+    let n = 1;
+    while (document.domains?.entries.some((entry) => entry.id === 'DOMAIN_' + n)) n++;
+    return {
+      id: 'DOMAIN_' + n,
+      name: '',
+      type: 'String',
+      size: 100,
+      scale: 0,
+      sqlExpression: '',
+      attributes: {},
+    };
+  }
+  // Opening from a field starts the creation flow directly, unlike dictionary browsing.
+  const [draft, setDraft] = useState<ModelDomain | null>(() => (createFor ? newDraft() : null));
   const [mode, setMode] = useState<'create' | 'edit'>('create');
   const [pending, setPending] = useState<ReturnType<typeof previewDomainChange> | null>(null);
   const [error, setError] = useState('');
+  const [bulkFrom, setBulkFrom] = useState('');
+  const [bulkTo, setBulkTo] = useState('');
+  const [selectedUses, setSelectedUses] = useState<string[]>([]);
+  const [bulkPending, setBulkPending] = useState<ReturnType<
+    typeof previewBulkDomainAssignment
+  > | null>(null);
+  const key = (table: string, field: string) => JSON.stringify([table, field]);
   const entries = document.domains?.entries ?? [];
   useEffect(() => {
     if (searchTarget?.owner.kind !== 'domain') return;
@@ -41,16 +67,24 @@ export function ModelerDomains({
     // Navigation changes only; editing the draft must not reset it.
   }, [searchTarget, document.id]);
   const priorErrors = new Set(
-    validateApplication({ formatVersion: 2, documents: [document], mappings: [] })
+    domainChangeIssues(document)
       .filter((issue) => issue.severity === 'error')
       .map((issue) => issue.target + ':' + issue.message),
   );
   // A pending preview belongs to exactly one draft snapshot; never confirm it over a newer PUT response.
-  useEffect(() => setPending(null), [document]);
+  useEffect(() => {
+    setPending(null);
+    setBulkPending(null);
+  }, [document]);
   function preview() {
     if (!draft || busy) return;
     try {
-      const result = previewDomainChange(document, draft, mode);
+      const result = previewDomainChange(
+        document,
+        draft,
+        mode,
+        createFor && mode === 'create' ? createFor : undefined,
+      );
       setPending(result);
       setError('');
     } catch (e) {
@@ -65,25 +99,18 @@ export function ModelerDomains({
         </p>
         <button
           className="button secondary small"
-          disabled={busy || !!pending}
+          disabled={busy || !!pending || !!bulkPending}
           onClick={() => {
-            let n = 1;
-            while (entries.some((entry) => entry.id === 'DOMAIN_' + n)) n++;
             setMode('create');
             setError('');
-            setDraft({
-              id: 'DOMAIN_' + n,
-              name: '',
-              type: 'String',
-              size: 100,
-              scale: 0,
-              sqlExpression: '',
-              attributes: {},
-            });
+            setDraft(newDraft());
           }}
         >
           データタイプを追加
         </button>
+        {!entries.length && (
+          <p>データタイプはまだありません。追加してから項目に割り当ててください。</p>
+        )}
         <ul>
           {entries.map((entry) => (
             <li key={entry.id}>
@@ -98,9 +125,18 @@ export function ModelerDomains({
               >
                 {entry.name || entry.id} ({entry.id})
               </button>{' '}
-              {domainUses(document, entry.id)
-                .map((use) => use.table + '.' + use.field)
-                .join(', ') || '未使用'}
+              {domainUses(document, entry.id).length
+                ? domainUses(document, entry.id).map((use) => (
+                    <button
+                      key={key(use.table, use.field)}
+                      className="text-button"
+                      disabled={busy || !!pending || !!bulkPending}
+                      onClick={() => onNavigateField?.(use.table, use.field)}
+                    >
+                      {use.table}.{use.field}
+                    </button>
+                  ))
+                : '未使用'}
               <button
                 className="text-button danger"
                 disabled={busy || !!pending || !!domainUses(document, entry.id).length}
@@ -111,6 +147,121 @@ export function ModelerDomains({
             </li>
           ))}
         </ul>
+        <section aria-label="データタイプ一括割当">
+          <h3>選択項目のデータタイプ一括変更</h3>
+          <label>
+            移動元{' '}
+            <select
+              aria-label="移動元データタイプ"
+              disabled={busy || !!bulkPending}
+              value={bulkFrom}
+              onChange={(e) => {
+                setBulkFrom(e.target.value);
+                setSelectedUses([]);
+              }}
+            >
+              <option value="">選択してください</option>
+              {entries.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name || d.id} ({d.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            移動先{' '}
+            <select
+              aria-label="移動先データタイプ"
+              disabled={busy || !!bulkPending}
+              value={bulkTo}
+              onChange={(e) => setBulkTo(e.target.value)}
+            >
+              <option value="">選択してください</option>
+              {entries.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name || d.id} ({d.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          {domainUses(document, bulkFrom).map((use) => (
+            <label key={key(use.table, use.field)}>
+              <input
+                type="checkbox"
+                disabled={busy || !!bulkPending}
+                checked={selectedUses.includes(key(use.table, use.field))}
+                onChange={(e) =>
+                  setSelectedUses(
+                    e.target.checked
+                      ? [...selectedUses, key(use.table, use.field)]
+                      : selectedUses.filter((s) => s !== key(use.table, use.field)),
+                  )
+                }
+              />
+              {use.table}.{use.field}
+            </label>
+          ))}
+          <button
+            className="button secondary"
+            disabled={busy || !!pending || !!bulkPending || !selectedUses.length || !bulkTo}
+            onClick={() => {
+              try {
+                setBulkPending(
+                  previewBulkDomainAssignment(
+                    document,
+                    bulkFrom,
+                    bulkTo,
+                    selectedUses.map((s) => {
+                      const [table, field] = JSON.parse(s) as [string, string];
+                      return { table, field };
+                    }),
+                  ),
+                );
+                setError('');
+              } catch (e) {
+                setError(String(e));
+              }
+            }}
+          >
+            一括変更を確認
+          </button>
+          {bulkPending && (
+            <div role="dialog" aria-label="一括変更の確認">
+              <p>
+                {bulkPending.uses.length} 項目:{' '}
+                {bulkPending.uses.map((u) => u.table + '.' + u.field).join(', ')}
+              </p>
+              {bulkPending.issues.map((issue, i) => (
+                <p key={i} role="alert">
+                  {issue.target}: {issue.message}
+                </p>
+              ))}
+              <button
+                className="button primary"
+                disabled={
+                  busy ||
+                  bulkPending.issues.some(
+                    (i) => i.severity === 'error' && !priorErrors.has(i.target + ':' + i.message),
+                  )
+                }
+                onClick={() => {
+                  onChange(bulkPending.document);
+                  setBulkPending(null);
+                  setSelectedUses([]);
+                }}
+              >
+                一括変更を確定
+              </button>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => setBulkPending(null)}
+              >
+                一括変更を取消
+              </button>
+            </div>
+          )}
+        </section>
         {draft && (
           <div>
             <h3>{mode === 'edit' ? '編集' : '新規'}</h3>
@@ -221,6 +372,7 @@ export function ModelerDomains({
                 onChange(pending.document);
                 setDraft(null);
                 setPending(null);
+                if (createFor && mode === 'create') onClose();
               }}
             >
               変更を確定
@@ -241,54 +393,66 @@ export function FieldDomainSelector({
   fieldId,
   busy,
   onChange,
+  onCreate,
 }: {
   document: ModelDocument;
   tableId: string;
   fieldId: string;
   busy: boolean;
   onChange: (next: ModelDocument) => void;
+  onCreate?: (table: string, field: string) => void;
 }) {
   const field = document.tables
     .find((table) => table.id === tableId)
     ?.fields.find((item) => item.id === fieldId);
   if (!field || document.kind !== 'design') return null;
   return (
-    <label>
-      共有データタイプ
-      <select
-        aria-label={fieldId + ' の共有データタイプ'}
+    <div>
+      <label>
+        共有データタイプ
+        <select
+          aria-label={fieldId + ' の共有データタイプ'}
+          disabled={busy}
+          value={field.domainId ?? ''}
+          onChange={(event) => {
+            if (event.target.value)
+              onChange(assignFieldDomain(document, tableId, fieldId, event.target.value));
+            else
+              onChange({
+                ...document,
+                tables: document.tables.map((table) =>
+                  table.id !== tableId
+                    ? table
+                    : {
+                        ...table,
+                        fields: table.fields.map((item) =>
+                          item.id !== fieldId ? item : { ...item, domainId: undefined },
+                        ),
+                      },
+                ),
+              });
+          }}
+        >
+          <option value="">個別指定</option>
+          {field.domainId &&
+            !document.domains?.entries.some((item) => item.id === field.domainId) && (
+              <option value={field.domainId}>不明: {field.domainId}</option>
+            )}
+          {(document.domains?.entries ?? []).map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name || item.id} ({item.id})
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        className="button secondary small"
         disabled={busy}
-        value={field.domainId ?? ''}
-        onChange={(event) => {
-          if (event.target.value)
-            onChange(assignFieldDomain(document, tableId, fieldId, event.target.value));
-          else
-            onChange({
-              ...document,
-              tables: document.tables.map((table) =>
-                table.id !== tableId
-                  ? table
-                  : {
-                      ...table,
-                      fields: table.fields.map((item) =>
-                        item.id !== fieldId ? item : { ...item, domainId: undefined },
-                      ),
-                    },
-              ),
-            });
-        }}
+        onClick={() => onCreate?.(tableId, fieldId)}
       >
-        <option value="">個別指定</option>
-        {field.domainId &&
-          !document.domains?.entries.some((item) => item.id === field.domainId) && (
-            <option value={field.domainId}>不明: {field.domainId}</option>
-          )}
-        {(document.domains?.entries ?? []).map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name || item.id} ({item.id})
-          </option>
-        ))}
-      </select>
-    </label>
+        項目からデータタイプを作成
+      </button>
+    </div>
   );
 }

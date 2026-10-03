@@ -54,3 +54,46 @@ test('domain changes save and reload on the design draft without DB apply; confl
   expect(() => store.saveApplication(id, saved.revision, definition)).toThrow();
   expect(store.application(id).revision).toBe(next.revision);
 });
+
+test('pre-dictionary source-only design round trips with its original tree and can add a dictionary', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-source-only-domain-')));
+  const id = store.create({ name: 'old model' }).id;
+  const doc = newDocument('design', 'old', 'old');
+  const raw =
+    '<System Custom="keep"><DataType ID="old" Unknown="retain"/><Table ID="T"><TableField ID="F" DataTypeID="old"/></Table></System>';
+  doc.sourceTree = raw;
+  const table = newTable('T', 'older table');
+  table.fields = [{ ...newField('F', 'older field'), attributes: { Unknown: 'preserved' } }];
+  doc.tables = [table];
+  delete doc.domains; // version before optional shared dictionary was introduced
+  const original = store.application(id);
+  const saved = store.saveApplication(id, original.revision, {
+    formatVersion: 2,
+    documents: [doc],
+    mappings: [],
+  });
+  expect(saved.definition.documents[0]!.domains).toBeUndefined();
+  expect(store.application(id).definition.documents[0]!.sourceTree).toBe(raw);
+  const created = previewDomainChange(
+    saved.definition.documents[0]!,
+    {
+      id: 'new',
+      name: 'new',
+      type: 'String',
+      size: 10,
+      scale: 0,
+      sqlExpression: 'VARCHAR(10)',
+      attributes: { Extra: 'retained' },
+    },
+    'create',
+  ).document;
+  store.saveApplication(id, saved.revision, { ...saved.definition, documents: [created] });
+  expect(store.application(id).definition.documents[0]).toMatchObject({
+    sourceTree: raw,
+    domains: { entries: [{ id: 'new', attributes: { Extra: 'retained' } }] },
+    tables: [{ fields: [{ id: 'F', attributes: { Unknown: 'preserved' } }] }],
+  });
+  expect(
+    store.application(id).definition.documents[0]!.tables[0]!.fields[0]!.domainId,
+  ).toBeUndefined();
+});
