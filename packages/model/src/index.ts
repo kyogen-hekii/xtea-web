@@ -11,6 +11,7 @@ export * from './diagram-width';
 export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-search';
+export * from './modeler-name-replace';
 export * from './definition-search';
 export * from './definition-name-replace';
 export * from './model-relations';

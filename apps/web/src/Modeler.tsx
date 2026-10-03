@@ -58,6 +58,7 @@ import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { ModelerSearch } from './ModelerSearch';
+import { ModelerNameReplace } from './ModelerNameReplace';
 import { DefinitionSearch } from './DefinitionSearch';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
@@ -440,6 +441,12 @@ export function Modeler({
         focusEditor={() => window.document.querySelector('.modeler-inspector .table-editor input')}
       />
       <ModelerSearch document={document} onNavigate={navigate} />
+      <ModelerNameReplace
+        document={document}
+        externalRevision={externalRevision}
+        busy={busy}
+        onChange={onChange}
+      />
       {document.kind === 'runtime' && (
         <DefinitionSearch
           document={document}
