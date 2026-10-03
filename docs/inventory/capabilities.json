@@ -284,22 +284,28 @@
       "id": "M12",
       "area": "Modeler",
       "title": "ER図の配置・幅・線端点・複数移動",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "図を操作してアプリケーション別の位置と幅を保存する",
-      "remaining": "端点・一括移動・関係非表示等の全操作",
+      "remaining": "原版GUIとの位置/幅/端点/一括移動/取消/非表示・復元/自動調整の正常・異常系比較、native XML export roundtrip、Windows/Mac操作比較は未検証。実装・試験はdocs/review/reports/M12-94ceaa7.md。",
       "sources": [
         "modeler/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/Modeler.tsx",
+        "packages/model/src/diagram-operations.ts",
+        "packages/legacy-import/src/application.ts",
+        "docs/review/reports/M12-94ceaa7.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/legacy-import/src/diagram-operations.test.ts",
+          "packages/legacy-import/src/diagram-width.test.ts",
+          "tests/e2e/modeler-diagram-operations.spec.ts",
+          "tests/e2e/modeler-width.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全実装条件は統合・試験済み。独立2回目レビューでblocking解消。証拠 .orchestration/batches/batch-2-whole-items/22e35a0e178f.json (full PASS)。原版互換比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -388,19 +394,26 @@
       "status": "partial",
       "workPackage": "P10",
       "acceptance": "全要素の本文を検索置換し参照位置へ移動できる",
-      "remaining": "現状の一覧検索から全文置換・しおりへ拡張",
+      "remaining": "未投影native要素の型付きcanonical定義と往復変換がブロック: M03辞書、M18–M20 SubjectArea/Dataflow、M22–M24 Role/Task/Action、M26 FunctionUsedByThis、M06/M25/M27–M30 Subsystem/Function/IO階層、M07–M11の欠落属性・IDなしキー/重複instanceの安定識別、M01往復契約。これらの全文走査/置換/移動/しおりは未実装。属性別境界はdocs/tasks/M17.md、投影済み範囲の統合証拠はdocs/review/reports/M17-0d9e2bd.md。",
       "sources": [
         "modeler/help/MainMenu.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/Modeler.tsx",
+        "apps/web/src/ModelerWholeScan.tsx",
+        "packages/model/src/modeler-whole-scan.ts",
+        "docs/review/reports/M17-0d9e2bd.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/model/src/modeler-whole-scan.test.ts",
+          "tests/e2e/modeler-whole-scan.spec.ts",
+          "tests/e2e/modeler-search.spec.ts",
+          "tests/e2e/modeler-name-replace.spec.ts",
+          "tests/e2e/definition-bookmarks.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "投影済み範囲は独立レビュー・統合済み。全M17はnative投影/安定ID依存でpartial。証拠 .orchestration/batches/batch-2-whole-items/22e35a0e178f.json (full PASS)。原版互換は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -1178,7 +1191,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "不変IDを守りながら検索置換し該当箇所へ移動する",
-      "remaining": "現状は限定検索。全定義の置換等は未対応",
+      "remaining": "全定義置換等は未完了。候補de7bdc3は2回目レビュー後に保留、未統合: RV-07括弧内VALUES/CAPTIONをVIRTUAL/HIDDENと誤認、RV-01 XF310列の重複投影不整合、RV-05 CALL→EXIT拒否、RV-06兄弟削除によるbookmark識別変化。docs/review/reports/E14-de7bdc3.md参照。E04/E05/E11 native投影、E09/E18構文adapterも依存。",
       "sources": [
         "driver/help/MainMenu.HTML"
       ],
@@ -1198,20 +1211,30 @@
       "id": "E15",
       "area": "Editor",
       "title": "未使用・壊れた呼出・使途の検査",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "参照されない機能や不明IDを一覧し定義へ移動する",
-      "remaining": "全定義の静的検査",
+      "remaining": "原版GUIの全静的検査カテゴリ/失敗入力/移動結果およびWindows/Macの互換比較は未検証。計算ID/任意SQLなど静的に確定できない使用は未確定診断として残す。実装証拠docs/review/reports/E15-1d3956a.md（最終2指摘は調整担当修正・gate済み、独立再レビューなし）。",
       "sources": [
         "driver/help/MainMenu.HTML",
         "driver/help/Table.HTML",
         "driver/help/FunctionList.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/definition-diagnostics.ts",
+        "apps/web/src/DefinitionDiagnostics.tsx",
+        "apps/web/src/DefinitionEditor.tsx",
+        "packages/legacy-import/src/application.ts",
+        "docs/review/reports/E15-1d3956a.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/model/src/definition-diagnostics.test.ts",
+          "packages/legacy-import/src/import.test.ts",
+          "tests/e2e/definition-diagnostics.spec.ts"
+        ],
+        "note": "全静的検査実装条件は統合・試験済み。最終RV-05/06は調整担当が修正、独立再レビューなし。証拠 .orchestration/batches/batch-2-whole-items/22e35a0e178f.json (full PASS)。原版互換は未検証。"
       },
       "compatibility": "unverified"
     },
