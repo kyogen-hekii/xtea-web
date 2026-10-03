@@ -79,24 +79,30 @@
       "id": "M04",
       "area": "Modeler",
       "title": "ドメイン型・桁・小数・DDL型",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "共通ドメインの変更を全フィールドへ反映し関係を再検査する",
-      "remaining": "共有ドメインとSQLExpression・一括型変更",
+      "remaining": "配布版での全境界・失敗系とMac実機の比較。空辞書の許容差を含む原版互換性は未検証。DDL出力は別項目M35。",
       "sources": [
         "modeler/help/System.HTML",
         "modeler/help/TableField.HTML",
         "modeler/help/MainMenu.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/Modeler.tsx",
+        "apps/web/src/ModelerDomains.tsx",
+        "packages/model/src/modeler-domains.ts",
+        "docs/tasks/M04.md",
+        "docs/review/reports/M04-eba64bd.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/model/src/modeler-domains.test.ts",
+          "packages/storage/src/application-modeler-domains.test.ts",
+          "tests/e2e/modeler-domains.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全実装条件の対応はdocs/tasks/M04.mdと独立レビュー記録。統合full gate ca71732aa7d4.json参照。原版全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
@@ -104,18 +110,29 @@
       "id": "M05",
       "area": "Modeler",
       "title": "保守履歴の記録",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "変更対象・記録文を保存し履歴として再読込する",
-      "remaining": "設計上の保守履歴",
+      "remaining": "配布版の操作履歴・生成文と失敗系の実測比較、Mac実機比較。M16のUndo実装との接続は同項目の将来回帰対象。",
       "sources": [
         "modeler/help/System.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "apps/web/src/ApplicationStudio.tsx",
+        "apps/web/src/ModelerMaintenance.tsx",
+        "packages/model/src/maintenance-summary.ts",
+        "packages/model/src/model-maintenance.ts",
+        "docs/tasks/M05.md",
+        "docs/review/reports/M05-d1096ef.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/model/src/maintenance-summary.test.ts",
+          "packages/storage/src/application-modeler-maintenance.test.ts",
+          "tests/e2e/modeler-maintenance.spec.ts"
+        ],
+        "note": "全実装条件はM05タスク参照。独立レビュー2回後のRV-03/04は統括が修正・自己検証（独立再レビューではない）。統合full gate ca71732aa7d4.json参照。原版全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
@@ -2773,24 +2790,31 @@
       "id": "S17",
       "area": "スクリプト・共通API",
       "title": "日付・時刻・休日・会計期間",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P09",
       "acceptance": "境界・閏日・休日・会計月を原版と同じ規則で扱う",
-      "remaining": "getOffsetDateTime・formatDate・全書式",
+      "remaining": "配布版の全境界・異常入力・歴史日付・暦設定との実測比較とMac実機比較。明記した入力制限や安全上の差は完全互換を意味しない。",
       "sources": [
         "driver/help/Session.HTML",
         "driver/help/EditCodes.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-session.ts",
-        "docs/session-runtime.md"
+        "packages/storage/src/application-date-format.ts",
+        "docs/session-runtime.md",
+        "docs/tasks/S17.md",
+        "docs/review/reports/S17-5f165c6.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application-session.test.ts"
+          "packages/storage/src/application-session.test.ts",
+          "packages/storage/src/application-session-offset.test.ts",
+          "packages/storage/src/application-session-date-formats.test.ts",
+          "tests/e2e/session-date-formats.spec.ts",
+          "tests/e2e/session-offset.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全実装条件の対応はdocs/tasks/S17.mdと独立レビュー記録。統合full gate ca71732aa7d4.json参照。原版全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
