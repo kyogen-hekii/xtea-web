@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   applicationSchema,
+  appendMaintenanceChanges,
   newDocument,
+  type MaintenanceAction,
   validateApplication,
   type ApplicationState,
   type ApplicationDefinition,
@@ -32,6 +34,10 @@ export function ApplicationStudio({
 }) {
   const [state, setState] = useState<ApplicationState>();
   const [draft, setDraft] = useState<ApplicationDefinition>();
+  // Ordinary edit operations survive tab switches and rejected saves; only a successful
+  // persistence response starts a new native-style maintenance interval.
+  const draftRef = useRef<ApplicationDefinition | undefined>(undefined);
+  const journal = useRef(new Map<string, MaintenanceAction[]>());
   const [documentId, setDocumentId] = useState('');
   // 読込・取込・文書切替など、下書きがユーザー編集以外で置き換えられた回数。
   // 定義編集UIはこの値の変化で、編集中の一時状態を保存済みの値で初期化し直す。
@@ -61,6 +67,8 @@ export function ApplicationStudio({
       .then((data) => {
         if (!active) return;
         setState(data);
+        draftRef.current = data.definition;
+        journal.current.clear();
         setDraft(data.definition);
         setDocumentId(data.definition.documents[0]?.id ?? '');
         noteExternalChange();
@@ -102,6 +110,8 @@ export function ApplicationStudio({
         await route.$put({ param, json: { revision: state.revision, definition: draft } }),
       );
       setState(result);
+      draftRef.current = result.definition;
+      journal.current.clear();
       setDraft(result.definition);
       setMessage('設計を保存しました。実行中の定義への反映は「実行に適用」から行えます。');
       return result;
@@ -113,13 +123,22 @@ export function ApplicationStudio({
     }
   }
   function update(value: ModelDocument) {
-    setDraft(
-      (draft) =>
-        draft && {
-          ...draft,
-          documents: draft.documents.map((item) => (item.id === value.id ? value : item)),
-        },
+    const previous = draftRef.current;
+    if (!previous || busy) return;
+    journal.current.set(
+      value.id,
+      appendMaintenanceChanges(
+        journal.current.get(value.id) ?? [],
+        previous.documents.find((item) => item.id === value.id),
+        value,
+      ),
     );
+    const next = {
+      ...previous,
+      documents: previous.documents.map((item) => (item.id === value.id ? value : item)),
+    };
+    draftRef.current = next;
+    setDraft(next);
     setMessage('');
   }
   function addDocument(kind: ModelDocument['kind']) {
@@ -129,7 +148,10 @@ export function ApplicationStudio({
       crypto.randomUUID(),
       kind === 'design' ? '新しい設計モデル' : '新しい実行定義',
     );
-    setDraft({ ...draft, documents: [...draft.documents, created] });
+    journal.current.set(created.id, appendMaintenanceChanges([], undefined, created));
+    const next = { ...draft, documents: [...draft.documents, created] };
+    draftRef.current = next;
+    setDraft(next);
     setDocumentId(created.id);
     noteExternalChange();
   }
@@ -191,6 +213,17 @@ export function ApplicationStudio({
       const imported = applicationSchema.parse(JSON.parse(await file.text()));
       if (dirty && !window.confirm('保存していない編集を、ファイルの定義で置き換えますか？'))
         return;
+      journal.current.clear();
+      for (const doc of imported.documents)
+        journal.current.set(
+          doc.id,
+          appendMaintenanceChanges(
+            [],
+            state?.definition.documents.find((item) => item.id === doc.id),
+            doc,
+          ),
+        );
+      draftRef.current = imported;
       setDraft(imported);
       setDocumentId(imported.documents[0]?.id ?? '');
       noteExternalChange();
@@ -318,6 +351,7 @@ export function ApplicationStudio({
               <Modeler
                 key={`${project.id}:${document.id}`}
                 document={document}
+                maintenanceActions={journal.current.get(document.id) ?? []}
                 externalRevision={externalRevision}
                 onChange={update}
                 busy={busy}

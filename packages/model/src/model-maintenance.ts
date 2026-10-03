@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { decodeLegacyEol, sortSystemTerms } from './system-content';
+import { maintenanceTimestamp } from './maintenance-summary';
 
 const text = z.string().max(2_000_000);
 /** ID is an internal, stable identity; attributes.ID retains the original native value. */
@@ -61,6 +62,8 @@ export function newMaintenanceLog(
   logs: readonly MaintenanceLog[],
   version: string,
   identity: string,
+  overview = '',
+  now = new Date(),
 ): MaintenanceLog {
   const ids = new Set(logs.map((log) => log.id));
   if (ids.has(identity)) throw new Error('Duplicate maintenance identity');
@@ -85,10 +88,28 @@ export function newMaintenanceLog(
   if (!Number.isSafeInteger(next)) throw new Error('No available native maintenance ID');
   return maintenanceLogSchema.parse({
     id: identity,
-    sortKey: '',
+    sortKey: maintenanceTimestamp(now),
     headder: version,
-    description: '',
+    description: overview,
     attributes: { ID: String(next) },
+  });
+}
+
+/** Copy keeps the source attributes (including unknowns), but allocates an independent native
+ * and Web identity. Like native paste, its content may subsequently be edited separately. */
+export function copyMaintenanceLog(
+  logs: readonly MaintenanceLog[],
+  id: string,
+  identity: string,
+): MaintenanceLog {
+  const original = logs.find((log) => log.id === id);
+  if (!original || logs.filter((log) => log.id === id).length !== 1)
+    throw new Error('Maintenance identity is missing or ambiguous');
+  const allocated = newMaintenanceLog(logs, original.headder, identity);
+  return maintenanceLogSchema.parse({
+    ...original,
+    id: identity,
+    attributes: { ...original.attributes, ID: allocated.attributes.ID },
   });
 }
 

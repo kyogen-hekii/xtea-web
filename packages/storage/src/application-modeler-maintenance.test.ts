@@ -5,11 +5,46 @@ import { join } from 'node:path';
 import {
   newDocument,
   newMaintenanceLog,
+  appendMaintenanceChanges,
+  maintenanceOverview,
   updateMaintenanceLog,
   deleteMaintenanceLog,
   type ApplicationDefinition,
 } from '@xtea/model';
 import { ProjectStore } from './index';
+
+test('generated overview persists without apply and conflict does not advance saved baseline', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-maintenance-interval-')));
+  const id = store.create({ name: '変更区間' }).id;
+  const saved = store.application(id);
+  const doc = newDocument('design', 'design', '設計');
+  doc.system!.version = '2.0';
+  const journal = appendMaintenanceChanges([], undefined, doc);
+  const overview = maintenanceOverview(journal);
+  doc.maintenanceLogs = [
+    newMaintenanceLog([], doc.system!.version, 'first', overview, new Date(2026, 0, 2, 3, 4, 5)),
+  ];
+  const definition: ApplicationDefinition = { formatVersion: 2, documents: [doc], mappings: [] };
+  expect(() => store.saveApplication(id, saved.revision + 1, definition)).toThrow();
+  expect(maintenanceOverview(journal)).toBe(overview);
+  const result = store.saveApplication(id, saved.revision, definition);
+  expect(result.activeRevision).toBeNull();
+  const reloaded = store.application(id);
+  expect(reloaded.definition.documents[0]!.maintenanceLogs![0]).toMatchObject({
+    description: overview,
+    headder: '2.0',
+    sortKey: '20260102_030405',
+  });
+  expect(
+    maintenanceOverview(
+      appendMaintenanceChanges(
+        [],
+        reloaded.definition.documents[0],
+        reloaded.definition.documents[0]!,
+      ),
+    ),
+  ).toBe('');
+});
 
 test('manually maintained design history survives save/reload without DB apply, preserving unrelated definitions', () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-maintenance-')));

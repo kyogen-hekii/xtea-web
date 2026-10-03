@@ -45,6 +45,7 @@ import {
   type DefinitionSearchMatch,
   type ModelerSearchMatch,
   type ModelDocument,
+  type MaintenanceAction,
   type ModelKeyComponent,
   type ModelTable,
   type SystemContent,
@@ -148,11 +149,13 @@ function DiagramWidthEditor({
 
 export function Modeler({
   document,
+  maintenanceActions,
   externalRevision,
   onChange,
   busy = false,
 }: {
   document: ModelDocument;
+  maintenanceActions: readonly MaintenanceAction[];
   externalRevision: number;
   onChange: (document: ModelDocument) => void;
   /** 保存（PUT）の応答待機中。応答がdraftを置き換えるため、待機中の新たな並替は受け付けない。 */
@@ -666,6 +669,7 @@ export function Modeler({
       {systemOpen && (
         <SystemEditor
           document={document}
+          maintenanceActions={maintenanceActions}
           busy={busy}
           onChange={onChange}
           onClose={() => setSystemOpen(false)}
@@ -683,12 +687,14 @@ export function Modeler({
 }
 function SystemEditor({
   document,
+  maintenanceActions,
   busy,
   onChange,
   onClose,
   searchTarget,
 }: {
   document: ModelDocument;
+  maintenanceActions: readonly MaintenanceAction[];
   busy?: boolean;
   onChange: (document: ModelDocument) => void;
   onClose: () => void;
@@ -937,6 +943,7 @@ function SystemEditor({
         )}
         <ModelerMaintenance
           document={document}
+          maintenanceActions={maintenanceActions}
           busy={!!busy}
           onChange={onChange}
           searchTarget={searchTarget?.owner.kind === 'maintenance' ? searchTarget : undefined}

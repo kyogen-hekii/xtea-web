@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  copyMaintenanceLog,
   deleteMaintenanceLog,
+  maintenanceOverview,
   maintenanceLogsOf,
   maintenanceLogSchema,
   type ModelerSearchMatch,
@@ -9,17 +11,20 @@ import {
   updateMaintenanceLog,
   systemContentOf,
   type ModelDocument,
+  type MaintenanceAction,
   type MaintenanceLog,
 } from '@xtea/model';
 
-/** Only manual design history: no claim of automatic node-change summaries. */
+/** Native history starts with a snapshot overview, then remains freely editable. */
 export function ModelerMaintenance({
   document,
+  maintenanceActions,
   busy,
   onChange,
   searchTarget,
 }: {
   document: ModelDocument;
+  maintenanceActions: readonly MaintenanceAction[];
   busy: boolean;
   onChange: (document: ModelDocument) => void;
   searchTarget?: ModelerSearchMatch;
@@ -66,7 +71,7 @@ export function ModelerMaintenance({
   return (
     <section className="system-editor" aria-label="保守履歴">
       <div className="section-heading">
-        <h3>保守履歴（手動記入）</h3>
+        <h3>保守履歴</h3>
         <button
           className="button secondary small"
           disabled={locked || logs.length >= 2000}
@@ -76,6 +81,7 @@ export function ModelerMaintenance({
                 logs,
                 systemContentOf(document).version,
                 crypto.randomUUID(),
+                maintenanceOverview(maintenanceActions),
               );
               commit(sortMaintenanceLogs([...logs, log]));
               setSelectedId(log.id);
@@ -87,7 +93,9 @@ export function ModelerMaintenance({
           履歴を追加
         </button>
       </div>
-      <p className="muted">変更内容は自動生成されません。手動で記入してください。</p>
+      <p className="muted">
+        保存以降の追加・変更・削除操作を対象別に初期入力します。詳細や補足は自由に追記できます。履歴のみの変更は概要に含めません。
+      </p>
       {(invalid || error) && <p role="alert">{invalid || error}</p>}
       <table aria-label="保守履歴一覧" className="system-terms">
         <thead>
@@ -153,6 +161,21 @@ export function ModelerMaintenance({
               onChange={(e) => edit({ ...selected, description: e.target.value })}
             />
           </label>
+          <button
+            className="button secondary small"
+            disabled={locked || logs.length >= 2000}
+            onClick={() => {
+              try {
+                const copy = copyMaintenanceLog(logs, selected.id, crypto.randomUUID());
+                commit(sortMaintenanceLogs([...logs, copy]));
+                setSelectedId(copy.id);
+              } catch {
+                setError('複写できません。既存の履歴は保持されています。');
+              }
+            }}
+          >
+            履歴を複写
+          </button>
           <button
             className="text-button danger"
             disabled={locked}
