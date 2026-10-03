@@ -20,7 +20,7 @@ Defaults below. Arguments after the command override them for this invocation on
 | `reviewer`   | `openai-codex/gpt-6-astra:low` | independent review model:effort                                   |
 | `escalation` | `openai-codex/gpt-6-sol:high`  | handoff for a reproduced blocker                                  |
 
-`tools/orchestrate-batches.mjs` repeats batches by starting a fresh pi session per batch with `unattended=true batch=<n>/<total>`. When unattended, nobody reads questions or queued messages: never ask the user; when a product decision or dependency blocks an issue, park it with the evidence and a recommended option and continue with the rest; run exactly one batch; always leave `run-plan.json` `completed` (also when every issue was parked) and end with the short report. Do not re-select an issue parked in an earlier batch unless its blocker has been resolved.
+`tools/orchestrate-batches.mjs` repeats batches by starting a fresh pi session per batch with `unattended=true batch=<n>/<total>`. When unattended, nobody reads questions or queued messages: never ask the user; when a product decision or dependency blocks an issue, park it with the evidence and a recommended option and continue with the rest; run exactly one batch; always leave `run-plan.json` `completed` (also when every issue was parked) and end with the short report. Do not re-select an issue parked in an earlier batch for an external dependency or product decision unless that blocker is resolved; resume items parked for fixable findings (step 3).
 
 Split each `model:effort` at the last colon into the wrapper's `--model` and `--effort`. The coordinator is this pi session's own model, chosen when pi starts (for example `pi --model openai-codex/gpt-6-astra:medium`); the skill cannot change it. State the effective settings when you announce the batch. `workers` is capped at 4 because the machine has 8 threads and every gate runs a build, Vitest forks, and a browser.
 
@@ -53,7 +53,9 @@ Default batch: `workers` different ledger items. Choose fewer only when fewer it
    - Blocking: a checklist criterion not implemented or not tested, incorrect behavior, data loss, mismatch with source evidence, or an `AGENTS.md` architecture violation.
    - Non-blocking: wording in records or comments, style, nice-to-haves. List these as follow-ups; they do not trigger another fix/re-review round.
 
-   Allow at most two review rounds. If blocking findings remain after round two, decide yourself: fix directly, hand off to the `escalation` model, or park the issue with the reason.
+   Allow two review rounds with the original worker. If fixable blocking findings remain after round two, do not park: hand the fixes to a fresh `escalation` session (or fix them yourself), then run one more review round. Park only for an external dependency or a product decision that the code cannot settle, never because a bug survived two rounds.
+
+   Items parked earlier for fixable findings are resumed, not restarted: reuse their candidate branch and worktree, fix the recorded findings through an `escalation` session, and review again. As of 2026-10-03 this applies to E09, R05 and E14; R17-keys stays parked on the U17 dependency.
 
 4. **Integrate (no separate user approval needed).** In `../../worktrees/xtea-web/integration/<batch>` on `integrate/<batch>` from current main, `git merge --squash task/<id>-<slug>` for each accepted issue in turn, resolve conflicts, and commit `feat(<area>): <behavior> (<ID>)` with the reviewed SHA and review report path in the body. Run `npm run gate -- --full` once on the integration tip; only a passing `full` verdict allows the fast-forward. A later docs-only record commit needs just the `docs` tier. On pass, `git -C <main> merge --ff-only integrate/<batch>`. On failure, find the culprit by running the failing specs against each squash commit, fix merge-caused breakage yourself, send anything else back to the owning worker with the gate log, and do not fast-forward.
 5. **Record.** One short `docs/review/reports/<ID>-<sha>.md`: checklist with each criterion's state, reviewed SHA, integration commit, gate counts from the JSON, and blocking findings and their fixes. Then update the item in `capabilities.json` (the coordinator owns this; workers never edit it):
@@ -61,7 +63,7 @@ Default batch: `workers` different ledger items. Choose fewer only when fewer it
    - Some criteria blocked: `status: "partial"` and `remaining` listing exactly the blocked criteria and reasons.
    - `verified` is reserved for original comparison including failure cases; integration alone never sets it.
 
-   Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`; for a parked issue set `phase: "blocked"` with `blocker`, so later batches skip it.
+   Set `phase: "integrated"` with `decided_at` and `evidence` in `.orchestration/dashboard/assignments.json`; for a parked issue set `phase: "blocked"` with `blocker` (external dependency or product decision only), so later batches skip it until it is resolved.
 
 6. **Clean up.** After the fast-forward, remove the task and integration worktrees only with `node tools/worktree-remove.mjs <path>...` from main, and keep the branches. Never run `git worktree remove` or a recursive delete on a worktree directly: Git for Windows descends into junctions (dependency links, shared caches) and deletes main's files. The script unlinks every link first.
 
