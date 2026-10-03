@@ -253,6 +253,22 @@ export const modelDocumentSchema = z
           .object({
             id,
             name: z.string().max(240),
+            /** Imported subsystems list only their own native SubsystemRelationship elements. */
+            nativeRelationsExplicit: z.boolean().optional(),
+            /** Native SubsystemRelationship instances, local to this subsystem. */
+            relations: z
+              .array(
+                z
+                  .object({
+                    relationship: id,
+                    visible: z.boolean(),
+                    sourceIndex: z.number().int().min(-1).max(40),
+                    targetIndex: z.number().int().min(-1).max(40),
+                    attributes,
+                  })
+                  .strict(),
+              )
+              .default([]),
             nodes: z.array(
               z
                 .object({

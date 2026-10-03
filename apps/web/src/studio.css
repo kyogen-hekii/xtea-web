@@ -304,6 +304,21 @@
   width: 8px;
   height: 8px;
 }
+.diagram-relation-editor {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #dce5e1;
+}
+.diagram-relation-editor label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.diagram-relation-editor input[type='range'] {
+  width: 100%;
+}
 .diagram-width-editor {
   display: flex;
   align-items: center;

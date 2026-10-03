@@ -1,6 +1,8 @@
 import {
   applicationSchema,
   decodeLegacyEol,
+  nativeDiagramPosition,
+  nativeTerminalIndex,
   sortSystemTerms,
   sortMaintenanceLogs,
   type MaintenanceLog,
@@ -161,26 +163,35 @@ export function applicationFromLegacy(
             attributes: node.attributes,
           })),
         ),
-        diagrams: child(tree, 'Subsystem')
-          .filter((subsystem) => child(subsystem, 'SubsystemTable').length > 0)
-          .map((subsystem) => ({
-            id: subsystem.attributes.ID ?? subsystem.id,
-            name: subsystem.attributes.Name ?? '',
-            attributes: subsystem.attributes,
-            nodes: child(subsystem, 'SubsystemTable').map((item) => {
-              const xy = (item.attributes.BoxPosition ?? '').split(',');
-              return {
-                table: item.attributes.TableID ?? '',
-                x: number(xy[0], 0) * 1.5,
-                y: number(xy[1], 0) * 2,
-                visible: item.attributes.ShowOnModel !== 'false',
-                // Keep native ExtDivLoc in this instance's attributes, including malformed
-                // values; the width adapter supplies a safe display fallback without rewriting XML.
-                instance: item.attributes.Instance ?? '',
-                attributes: item.attributes,
-              };
-            }),
-          })),
+        diagrams: child(tree, 'Subsystem').map((subsystem) => ({
+          id: subsystem.attributes.ID ?? subsystem.id,
+          name: subsystem.attributes.Name ?? '',
+          attributes: subsystem.attributes,
+          nativeRelationsExplicit: true,
+          relations: child(subsystem, 'SubsystemRelationship').map((item) => {
+            const index = (raw: string | undefined) => nativeTerminalIndex(raw) ?? -1;
+            return {
+              relationship: item.attributes.RelationshipID ?? '',
+              visible: item.attributes.ShowOnModel !== 'false',
+              sourceIndex: index(item.attributes.TerminalIndex1),
+              targetIndex: index(item.attributes.TerminalIndex2),
+              attributes: item.attributes,
+            };
+          }),
+          nodes: child(subsystem, 'SubsystemTable').map((item) => {
+            const position = nativeDiagramPosition(item.attributes.BoxPosition);
+            return {
+              table: item.attributes.TableID ?? '',
+              x: position?.x ?? 0,
+              y: position?.y ?? 0,
+              visible: item.attributes.ShowOnModel !== 'false',
+              // Keep native ExtDivLoc in this instance's attributes, including malformed
+              // values; the width adapter supplies a safe display fallback without rewriting XML.
+              instance: item.attributes.Instance ?? '',
+              attributes: item.attributes,
+            };
+          }),
+        })),
         // DataType nodes are document-local identities. Keep the native attributes verbatim,
         // including SQLExpression and unknown attributes; never coalesce same-typed entries.
         ...(document.kind === 'design' && child(tree, 'DataType').length

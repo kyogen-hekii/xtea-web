@@ -9,6 +9,7 @@ export * from './model-maintenance';
 export * from './maintenance-summary';
 export * from './modeler-field-order';
 export * from './diagram-width';
+export * from './diagram-operations';
 export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-search';

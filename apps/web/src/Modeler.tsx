@@ -35,6 +35,13 @@ import {
   systemSourceLinks,
   renderedDiagramWidth,
   setDiagramTableWidth,
+  moveDiagramTables,
+  shiftDiagramTables,
+  autoArrangeDiagram,
+  diagramRelation,
+  effectiveDiagramTerminals,
+  diagramMetadataDiagnostics,
+  setDiagramRelation,
   validDiagramWidth,
   MIN_DIAGRAM_WIDTH,
   MAX_DIAGRAM_WIDTH,
@@ -73,6 +80,43 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
     >
       <Handle type="target" position={Position.Left} id="table" />
       <Handle type="source" position={Position.Right} id="keys" />
+      {Array.from({ length: 42 }, (_, offset) => offset - 1).map((index) => {
+        const side =
+          index === -1 || (index >= 18 && index <= 22)
+            ? Position.Left
+            : index >= 23
+              ? Position.Top
+              : Position.Bottom;
+        const fraction =
+          index === -1
+            ? 50
+            : side === Position.Left
+              ? (22 - index) * 20
+              : side === Position.Top
+                ? ((index - 23) / 17) * 100
+                : ((17 - index) / 17) * 100;
+        // Keep the M10 table connection target as the only .react-flow__handle-left.
+        // Top-classed handles can still be positioned on the native left edge.
+        const style =
+          side === Position.Left ? { top: `${fraction}%`, left: '0%' } : { left: `${fraction}%` };
+        const handleSide = side === Position.Left ? Position.Top : side;
+        return (
+          <span key={index}>
+            <Handle
+              type="source"
+              position={handleSide}
+              id={`terminal-${index}`}
+              style={{ ...style, opacity: 0, pointerEvents: 'none' }}
+            />
+            <Handle
+              type="target"
+              position={handleSide}
+              id={`terminal-${index}`}
+              style={{ ...style, opacity: 0, pointerEvents: 'none' }}
+            />
+          </span>
+        );
+      })}
       <div className="model-table-name">
         <strong>{table.name || table.id}</strong>
         <code>{table.code || table.id}</code>
@@ -269,6 +313,31 @@ export function Modeler({
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
+  const [selectedTables, setSelectedTables] = useState<string[]>([]);
+  const [selectedRelations, setSelectedRelations] = useState<string[]>([]);
+  const [endpointDraft, setEndpointDraft] = useState<Record<string, number>>({});
+  const [transientPositions, setTransientPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >({});
+  const [diagramUndo, setDiagramUndo] = useState<{
+    id: string;
+    before: ModelDocument['diagrams'][number];
+    after: ModelDocument['diagrams'][number];
+  }>();
+  useEffect(() => {
+    setSelectedTables([]);
+    setSelectedRelations([]);
+    setEndpointDraft({});
+    setTransientPositions({});
+    setDiagramUndo(undefined);
+  }, [document.id, group]);
+  function commitDiagram(next: ModelDocument) {
+    if (busy || !diagram || next === document) return;
+    const after = next.diagrams.find((item) => item.id === diagram.id);
+    if (!after || after === diagram) return;
+    setDiagramUndo({ id: diagram.id, before: diagram, after });
+    onChange(next);
+  }
   const tables = document.tables.filter(
     (table) =>
       (!group ||
@@ -283,8 +352,11 @@ export function Modeler({
   const nodes: TableNode[] = tables.map((table) => ({
     id: table.id,
     type: 'table',
-    position: diagram?.nodes.find((node) => node.table === table.id) ?? table.position,
-    selected: selected === table.id,
+    position:
+      transientPositions[table.id] ??
+      diagram?.nodes.find((node) => node.table === table.id) ??
+      table.position,
+    selected: selectedTables.includes(table.id),
     data: {
       table,
       width: diagram
@@ -303,6 +375,13 @@ export function Modeler({
             target: relation.to,
             label: relationLabel(relation.type),
             data: { kind: 'relationship' },
+            selected: selectedRelations.includes(relation.id),
+            ...(diagram
+              ? {
+                  sourceHandle: `terminal-${effectiveDiagramTerminals(diagram, relation.id, relation.from, relation.to).sourceIndex}`,
+                  targetHandle: `terminal-${effectiveDiagramTerminals(diagram, relation.id, relation.from, relation.to).targetIndex}`,
+                }
+              : {}),
           }))
         : document.tables.flatMap((table) =>
             table.references.map((reference) => ({
@@ -317,14 +396,17 @@ export function Modeler({
         .filter(
           (edge) =>
             tables.some((table) => table.id === edge.source) &&
-            tables.some((table) => table.id === edge.target),
+            tables.some((table) => table.id === edge.target) &&
+            (!diagram ||
+              edge.data.kind !== 'relationship' ||
+              (diagramRelation(diagram, edge.id)?.visible ?? !diagram.nativeRelationsExplicit)),
         )
         .map((edge) => ({
           ...edge,
           type: 'smoothstep',
           style: { stroke: '#398d86', strokeWidth: 1.5 },
         })),
-    [document, tables],
+    [document, tables, selectedRelations, diagram],
   );
   function replace(table: ModelTable) {
     onChange({
@@ -340,6 +422,7 @@ export function Modeler({
     // 原典と同じく、テーブル作成は最初のキーとしてPKを自動追加する（ID=1、一覧順は空で"*TOP"）。
     table.keys = [{ type: 'PK', fields: ['ID'], id: '1', sortKey: '' }];
     table.group = group;
+    setDiagramUndo(undefined);
     onChange({
       ...document,
       tables: [...document.tables, table],
@@ -382,6 +465,7 @@ export function Modeler({
         <select
           aria-label="アプリケーションで絞り込む"
           value={group}
+          disabled={busy}
           onChange={(event) => setGroup(event.target.value)}
         >
           <option value="">すべてのアプリケーション</option>
@@ -393,32 +477,194 @@ export function Modeler({
         </select>
         <button
           className="button secondary"
+          disabled={busy}
+          onClick={() => {
+            let index = document.diagrams.length + 1;
+            while (
+              document.diagrams.some((item) => item.id === `DIAGRAM_${index}`) ||
+              document.groups.some((item) => item.id === `DIAGRAM_${index}`)
+            )
+              index++;
+            const id = `DIAGRAM_${index}`;
+            onChange({
+              ...document,
+              groups: [...document.groups, { id, name: `図 ${index}` }],
+              diagrams: [
+                ...document.diagrams,
+                { id, name: `図 ${index}`, attributes: {}, nodes: [], relations: [] },
+              ],
+            });
+            setGroup(id);
+          }}
+        >
+          図を追加
+        </button>
+        {diagram && (
+          <label>
+            この図にテーブルを配置{' '}
+            <select
+              aria-label="この図にテーブルを配置"
+              value=""
+              disabled={busy}
+              onChange={(event) => {
+                const table = document.tables.find((item) => item.id === event.target.value);
+                if (!table) return;
+                commitDiagram({
+                  ...document,
+                  diagrams: document.diagrams.map((item) =>
+                    item.id === diagram.id
+                      ? {
+                          ...item,
+                          nodes: [
+                            ...item.nodes,
+                            {
+                              table: table.id,
+                              x: 48 + item.nodes.length * 80,
+                              y: 48 + item.nodes.length * 80,
+                              visible: true,
+                              instance: '',
+                              attributes: {},
+                            },
+                          ],
+                        }
+                      : item,
+                  ),
+                });
+              }}
+            >
+              <option value="">テーブルを選択</option>
+              {document.tables
+                .filter((table) => !diagram.nodes.some((node) => node.table === table.id))
+                .map((table) => (
+                  <option value={table.id} key={table.id}>
+                    {table.name || table.id}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        <button
+          className="button secondary"
+          disabled={busy || !!diagram}
           onClick={() =>
             onChange({
               ...document,
-              tables: diagram
-                ? document.tables
-                : document.tables.map((table, index) => ({
-                    ...table,
-                    position: { x: (index % 3) * 660, y: Math.floor(index / 3) * 150 },
-                  })),
-              diagrams: document.diagrams.map((item) =>
-                item.id === diagram?.id
-                  ? {
-                      ...item,
-                      nodes: item.nodes.map((node, index) => ({
-                        ...node,
-                        x: (index % 2) * 1100,
-                        y: Math.floor(index / 2) * 180,
-                      })),
-                    }
-                  : item,
-              ),
+              tables: document.tables.map((table, index) => ({
+                ...table,
+                position: { x: (index % 3) * 660, y: Math.floor(index / 3) * 150 },
+              })),
             })
           }
         >
-          整列する
+          一覧のテーブルを整列する
         </button>
+        {diagram && (
+          <>
+            <button
+              className="button secondary"
+              disabled={busy || !diagram.nodes.length}
+              onClick={() => commitDiagram(autoArrangeDiagram(document, diagram.id))}
+            >
+              位置と幅を自動調整
+            </button>
+            <button
+              className="button secondary"
+              disabled={
+                busy ||
+                !diagramUndo ||
+                diagramUndo.id !== diagram.id ||
+                diagramUndo.after !== diagram
+              }
+              onClick={() => {
+                if (diagramUndo?.id === diagram.id && diagramUndo.after === diagram) {
+                  onChange({
+                    ...document,
+                    diagrams: document.diagrams.map((item) =>
+                      item.id === diagram.id ? diagramUndo.before : item,
+                    ),
+                  });
+                  setDiagramUndo(undefined);
+                }
+              }}
+            >
+              図の操作を元に戻す
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy || !diagram.nodes.length}
+              onClick={() =>
+                setSelectedTables(
+                  diagram.nodes.filter((node) => node.visible).map((node) => node.table),
+                )
+              }
+            >
+              全テーブルを選択
+            </button>
+            {(
+              [
+                ['左', -24, 0],
+                ['右', 24, 0],
+                ['上', 0, -24],
+                ['下', 0, 24],
+              ] as const
+            ).map(([label, dx, dy]) => (
+              <button
+                key={label}
+                className="button secondary"
+                disabled={busy || !selectedTables.length}
+                onClick={() =>
+                  commitDiagram(
+                    shiftDiagramTables(document, diagram.id, new Set(selectedTables), dx, dy),
+                  )
+                }
+              >
+                選択を{label}へ移動
+              </button>
+            ))}
+            <button
+              className="button secondary"
+              disabled={busy || !selectedRelations.length}
+              onClick={() => {
+                let next = document;
+                for (const id of selectedRelations)
+                  next = setDiagramRelation(next, diagram.id, id, { visible: false });
+                commitDiagram(next);
+                setSelectedRelations([]);
+              }}
+            >
+              選択した関連を非表示
+            </button>
+            <label>
+              関連を復元・追加{' '}
+              <select
+                aria-label="非表示の関連を復元"
+                disabled={busy}
+                value=""
+                onChange={(event) => {
+                  commitDiagram(
+                    setDiagramRelation(document, diagram.id, event.target.value, { visible: true }),
+                  );
+                }}
+              >
+                <option value="">非表示の関連を選択</option>
+                {document.relationships
+                  .filter(
+                    (relation) =>
+                      diagram.nodes.some((node) => node.table === relation.from && node.visible) &&
+                      diagram.nodes.some((node) => node.table === relation.to && node.visible) &&
+                      (diagramRelation(diagram, relation.id)?.visible === false ||
+                        (diagram.nativeRelationsExplicit &&
+                          !diagramRelation(diagram, relation.id))),
+                  )
+                  .map((relation) => (
+                    <option value={relation.id} key={relation.id}>
+                      {relation.id}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </>
+        )}
         {/* 保存中（busy）は応答が下書きを置き換えるため、開く操作自体を無効化する（RV-01）。 */}
         <button className="button secondary" disabled={busy} onClick={() => setSystemOpen(true)}>
           <Icon name="edit" />
@@ -473,6 +719,12 @@ export function Modeler({
           }}
         />
       )}
+      {diagram && diagramMetadataDiagnostics(diagram).length > 0 && (
+        <div role="status" className="muted">
+          読み込んだ図の配置メタデータが不正です (表示には安全な初期値を使用):{' '}
+          {diagramMetadataDiagnostics(diagram).join(' / ')}
+        </div>
+      )}
       <div className="modeler-panels">
         <div className="modeler-canvas" aria-label="ER図">
           <ReactFlow
@@ -483,32 +735,16 @@ export function Modeler({
             fitView
             minZoom={0.12}
             maxZoom={1.7}
+            nodesDraggable={!busy}
+            elementsSelectable={!busy}
+            selectionOnDrag
+            multiSelectionKeyCode="Shift"
             onNodeClick={(_, node) => setSelected(node.id)}
-            onNodesChange={(changes) => {
+            onNodeDragStop={(_, node, dragged) => {
               if (busy) return;
-              const moved = changes.flatMap((change) =>
-                change.type === 'position' && change.position
-                  ? [[change.id, change.position] as const]
-                  : [],
-              );
-              if (!moved.length) return;
-              const positions = new Map(moved);
-              if (diagram)
-                onChange({
-                  ...document,
-                  diagrams: document.diagrams.map((item) =>
-                    item.id === diagram.id
-                      ? {
-                          ...item,
-                          nodes: item.nodes.map((node) =>
-                            positions.has(node.table)
-                              ? { ...node, ...positions.get(node.table)! }
-                              : node,
-                          ),
-                        }
-                      : item,
-                  ),
-                });
+              const moved = dragged.length ? dragged : [node];
+              const positions = new Map(moved.map((entry) => [entry.id, entry.position]));
+              if (diagram) commitDiagram(moveDiagramTables(document, diagram.id, positions));
               else
                 onChange({
                   ...document,
@@ -517,6 +753,41 @@ export function Modeler({
                       ? { ...table, position: positions.get(table.id)! }
                       : table,
                   ),
+                });
+              setTransientPositions({});
+            }}
+            onEdgeClick={(event, edge) => {
+              if (busy) return;
+              setSelectedRelations((previous) =>
+                event.shiftKey
+                  ? previous.includes(edge.id)
+                    ? previous.filter((id) => id !== edge.id)
+                    : [...previous, edge.id]
+                  : [edge.id],
+              );
+            }}
+            onNodesChange={(changes) => {
+              if (busy) return;
+              const selections = changes.filter((change) => change.type === 'select');
+              if (selections.length)
+                setSelectedTables((previous) => {
+                  const next = new Set(previous);
+                  for (const change of selections) {
+                    if (change.selected) next.add(change.id);
+                    else next.delete(change.id);
+                  }
+                  return [...next];
+                });
+              const moved = changes.filter(
+                (change) => change.type === 'position' && change.position,
+              );
+              if (moved.length)
+                setTransientPositions((previous) => {
+                  const next = { ...previous };
+                  for (const change of moved)
+                    if (change.type === 'position' && change.position)
+                      next[change.id] = change.position;
+                  return next;
                 });
             }}
             onConnect={(connection) => {
@@ -551,6 +822,100 @@ export function Modeler({
         </div>
         <aside className="modeler-inspector">
           {diagram &&
+            selectedRelations.length === 1 &&
+            (() => {
+              const relation = document.relationships.find(
+                (item) => item.id === selectedRelations[0],
+              );
+              if (!relation) return null;
+              const placement = diagramRelation(diagram, relation.id);
+              return (
+                <div className="diagram-relation-editor">
+                  <strong>関連 {relation.id} の接続位置</strong>
+                  {(['sourceIndex', 'targetIndex'] as const).map((key) => (
+                    <label key={key}>
+                      {key === 'sourceIndex' ? '始点' : '終点'} (
+                      {key === 'sourceIndex' ? relation.from : relation.to})
+                      <input
+                        type="range"
+                        min={-1}
+                        max={40}
+                        step={1}
+                        aria-label={
+                          key === 'sourceIndex'
+                            ? '始点をドラッグして移動'
+                            : '終点をドラッグして移動'
+                        }
+                        value={endpointDraft[relation.id + key] ?? placement?.[key] ?? -1}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setEndpointDraft((current) => ({
+                            ...current,
+                            [relation.id + key]: Number(event.target.value),
+                          }))
+                        }
+                        onPointerUp={(event) => {
+                          if (busy) return;
+                          const value = Number(event.currentTarget.value);
+                          commitDiagram(
+                            setDiagramRelation(document, diagram.id, relation.id, { [key]: value }),
+                          );
+                          setEndpointDraft((current) => {
+                            const next = { ...current };
+                            delete next[relation.id + key];
+                            return next;
+                          });
+                        }}
+                        onKeyUp={(event) => {
+                          if (
+                            busy ||
+                            ![
+                              'ArrowLeft',
+                              'ArrowRight',
+                              'ArrowUp',
+                              'ArrowDown',
+                              'Home',
+                              'End',
+                            ].includes(event.key)
+                          )
+                            return;
+                          commitDiagram(
+                            setDiagramRelation(document, diagram.id, relation.id, {
+                              [key]: Number(event.currentTarget.value),
+                            }),
+                          );
+                          setEndpointDraft((current) => {
+                            const next = { ...current };
+                            delete next[relation.id + key];
+                            return next;
+                          });
+                        }}
+                      />
+                      <select
+                        aria-label={key === 'sourceIndex' ? '関連の始点位置' : '関連の終点位置'}
+                        value={placement?.[key] ?? -1}
+                        disabled={busy}
+                        onChange={(event) =>
+                          commitDiagram(
+                            setDiagramRelation(document, diagram.id, relation.id, {
+                              [key]: Number(event.target.value),
+                            }),
+                          )
+                        }
+                      >
+                        <option value={-1}>自動</option>
+                        {Array.from({ length: 41 }, (_, index) => (
+                          <option key={index} value={index}>
+                            {index} {index <= 17 ? '下' : index <= 22 ? '左' : '上'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              );
+            })()}
+          {diagram &&
             selected &&
             diagram.nodes.some((node) => node.table === selected && node.visible) && (
               <DiagramWidthEditor
@@ -567,7 +932,8 @@ export function Modeler({
                 )}
                 busy={busy}
                 onCommit={(width) => {
-                  if (!busy) onChange(setDiagramTableWidth(document, diagram.id, selected, width));
+                  if (!busy)
+                    commitDiagram(setDiagramTableWidth(document, diagram.id, selected, width));
                 }}
               />
             )}
@@ -591,6 +957,7 @@ export function Modeler({
                     'このテーブル定義を削除しますか？ 既存データはこの操作では削除されません。',
                   )
                 ) {
+                  setDiagramUndo(undefined);
                   onChange({
                     ...document,
                     tables: document.tables.filter((table) => table.id !== selected),
@@ -626,7 +993,15 @@ export function Modeler({
             from={connecting.from}
             to={connecting.to}
             busy={busy}
-            onChange={onChange}
+            onChange={(next) => {
+              const created = next.relationships.find(
+                (relation) => !document.relationships.some((current) => current.id === relation.id),
+              );
+              if (created && diagram) {
+                // Native creation makes a SubsystemRelationship in the active diagram only.
+                onChange(setDiagramRelation(next, diagram.id, created.id, { visible: true }));
+              } else onChange(next);
+            }}
             onClose={() => setConnecting(undefined)}
           />
         ) : (
