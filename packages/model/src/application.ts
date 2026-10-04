@@ -211,6 +211,9 @@ export const modelDocumentSchema = z
       .strict()
       .optional(),
     functions: z.array(modelFunctionSchema).max(5000),
+    /** Versioned Function owner identity: imported owners carry sourceNodeId; Web owners do not.
+     * Absence denotes a pre-provenance saved document requiring one-time migration. */
+    designFunctionIdentityVersion: z.literal(1).optional(),
     relationships: z.array(
       z
         .object({
@@ -514,6 +517,7 @@ export function newDocument(
     tables: [],
     domains: { format: 1, entries: [] },
     functions: [],
+    designFunctionIdentityVersion: 1,
     relationships: [],
     menus: [],
     groups: [],

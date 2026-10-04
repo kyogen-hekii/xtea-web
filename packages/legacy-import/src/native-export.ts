@@ -7,6 +7,7 @@ import {
   nativeDataTypeDescriptor,
   projectNativeDefinitions,
   isNativeXmlText,
+  resolveDesignFunctionProvenance,
   type ModelDocument,
   type XmlNode,
 } from '@xtea/model';
@@ -38,7 +39,9 @@ function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
  * This is deliberately a library API, not a claim of whole-Modeler export support.
  */
 export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
-  const document = hydrateSubsystemDocument(modelDocumentSchema.parse(input));
+  const document = resolveDesignFunctionProvenance(
+    hydrateSubsystemDocument(modelDocumentSchema.parse(input)),
+  );
   if (document.kind !== 'design') throw new Error('Native definitions require a design document');
   const root: XmlNode = document.sourceTree
     ? (JSON.parse(document.sourceTree) as XmlNode)
@@ -119,11 +122,13 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     const id = parentId.slice('function:'.length);
     const definitions = document.functions.filter((fn) => fn.id === id);
     if (definitions.length !== 1) throw new Error('Missing or ambiguous canonical Function parent');
-    const existing = root.children.filter(
-      (node) => node.name === 'Function' && node.attributes.ID === id,
-    );
-    if (existing.length > 1) throw new Error('Ambiguous native Function parent');
-    if (existing[0]) return existing[0];
+    // A native owner with the same old business ID can be deleted or renamed while
+    // a new Web Function takes that ID. Only reuse the Web owner's own node here.
+    const existing = root.children.find((node) => node.id === `function:${id}`);
+    if (existing) {
+      if (existing.name !== 'Function') throw new Error('Native export identity collision');
+      return existing;
+    }
     const fn = definitions[0]!;
     const node: XmlNode = {
       id: `function:${id}`,
@@ -150,6 +155,52 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
       reconcile(node, managed, destinations.get(node) ?? []);
   }
   overlayDomains(document, root);
+  // Function metadata is canonical for both imported and browser-created designs. Preserve
+  // unknown attributes and all non-managed child nodes on surviving native functions.
+  const projected = new Set(document.functions.map((fn) => fn.sourceNodeId).filter(Boolean));
+  const originalFunctions = new Set(
+    document.sourceTree
+      ? (JSON.parse(document.sourceTree) as XmlNode).children
+          .filter((node) => node.name === 'Function')
+          .map((node) => node.id)
+      : [],
+  );
+  const deleted = new Set([...originalFunctions].filter((id) => !projected.has(id)));
+  root.children = root.children.filter((node) => !deleted.has(node.id));
+  if (root.content)
+    root.content = root.content.filter(
+      (part) => typeof part === 'string' || !('nodeId' in part) || !deleted.has(part.nodeId),
+    );
+  for (const fn of document.functions) {
+    const candidates = root.children.filter(
+      (node) =>
+        node.name === 'Function' &&
+        (fn.sourceNodeId ? node.id === fn.sourceNodeId : node.attributes.ID === fn.id),
+    );
+    if (candidates.length > 1 || (fn.sourceNodeId && candidates.length !== 1))
+      throw new Error('Missing or ambiguous native Function owner');
+    const node = candidates[0] ?? {
+      id: `web-Function:${fn.id}`,
+      name: 'Function',
+      path: '',
+      text: '',
+      children: [],
+      attributes: {},
+    };
+    if (!candidates.length) {
+      root.children.push(node);
+      root.content?.push({ nodeId: node.id });
+    }
+    node.attributes.ID = fn.id;
+    node.attributes.Name = fn.name;
+    // Do not synthesize empty native attributes in an unchanged imported document.
+    // Explicit edits carry these keys in canonical attributes (including intentional clears).
+    if (Object.hasOwn(fn.attributes, 'Descriptions'))
+      node.attributes.Descriptions = fn.description.replaceAll('\n', '#EOL#');
+    for (const attribute of ['FunctionTypeID', 'DocFile'] as const)
+      if (Object.hasOwn(fn.attributes, attribute))
+        node.attributes[attribute] = fn.attributes[attribute]!;
+  }
   overlaySubsystems(document, root);
   // Classification references on projected Table/Function owners are canonical too.
   // Never select a native node by a duplicate business ID.

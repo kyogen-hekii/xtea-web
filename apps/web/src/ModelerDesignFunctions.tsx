@@ -1,0 +1,233 @@
+import { useState } from 'react';
+import {
+  classificationEntries,
+  copyDesignFunction,
+  deleteDesignFunction,
+  designDocumentEntries,
+  designFunctionValues,
+  saveDesignFunction,
+  type DesignFunctionValues,
+  type ModelDocument,
+} from '@xtea/model';
+import { Modal } from './components';
+
+const empty = (): DesignFunctionValues => ({
+  ID: '',
+  Name: '',
+  FunctionTypeID: '',
+  Descriptions: '',
+  DocFile: '',
+});
+export function ModelerDesignFunctions({
+  document,
+  onChange,
+  onClose,
+  busy,
+}: {
+  document: ModelDocument;
+  onChange: (next: ModelDocument) => void;
+  onClose: () => void;
+  busy: boolean;
+}) {
+  const [selected, select] = useState<number>();
+  const [draft, setDraft] = useState<DesignFunctionValues>();
+  const [error, setError] = useState('');
+  const [copyId, setCopyId] = useState('');
+  const current = selected === undefined ? undefined : document.functions[selected];
+  const types = classificationEntries(document, 'FunctionType');
+  const known = types.some((entry) => entry.attributes.ID === draft?.FunctionTypeID);
+  function run(action: () => ModelDocument, clear = false) {
+    if (busy) return;
+    try {
+      onChange(action());
+      setError('');
+      if (clear) {
+        setDraft(undefined);
+        select(undefined);
+        setCopyId('');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  function choose(index: number) {
+    select(index);
+    setDraft(designFunctionValues(document.functions[index]!));
+    setError('');
+    setCopyId('');
+  }
+  const documents = draft ? designDocumentEntries(draft.DocFile) : [];
+  return (
+    <Modal title="設計機能" onClose={onClose}>
+      <div className="system-editor" aria-label="設計機能インスペクター">
+        <p className="muted">
+          設計機能の分類は Driver の実行タイプとは別です。入出力・起動関係はここでは変更しません。
+        </p>
+        <label>
+          機能一覧{' '}
+          <select
+            aria-label="設計機能を選択"
+            value={selected ?? ''}
+            disabled={busy}
+            onChange={(event) =>
+              event.target.value
+                ? choose(Number(event.target.value))
+                : (select(undefined), setDraft(undefined))
+            }
+          >
+            <option value="">機能を選択</option>
+            {document.functions.map((fn, index) => (
+              <option key={fn.sourceNodeId ?? `web:${index}`} value={index}>
+                {fn.id} — {fn.name} {fn.group ? `(${fn.group})` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() => {
+            select(undefined);
+            setDraft(empty());
+            setError('');
+          }}
+        >
+          機能を追加
+        </button>
+        {draft && (
+          <div className="system-editor">
+            <label>
+              ID{' '}
+              <input
+                aria-label="設計機能 ID"
+                value={draft.ID}
+                disabled={busy}
+                onChange={(e) => setDraft({ ...draft, ID: e.target.value })}
+              />
+            </label>
+            <label>
+              機能名{' '}
+              <input
+                aria-label="設計機能名"
+                value={draft.Name}
+                disabled={busy}
+                onChange={(e) => setDraft({ ...draft, Name: e.target.value })}
+              />
+            </label>
+            <label>
+              機能タイプ{' '}
+              <select
+                aria-label="設計機能タイプ"
+                value={draft.FunctionTypeID}
+                disabled={busy}
+                onChange={(e) => setDraft({ ...draft, FunctionTypeID: e.target.value })}
+              >
+                <option value="">未分類</option>
+                {draft.FunctionTypeID && !known && (
+                  <option value={draft.FunctionTypeID}>未定義: {draft.FunctionTypeID}</option>
+                )}
+                {types.map((entry) => (
+                  <option key={entry.id} value={entry.attributes.ID}>
+                    {entry.attributes.Name || entry.attributes.ID} ({entry.attributes.ID})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              説明{' '}
+              <textarea
+                aria-label="設計機能の説明"
+                value={draft.Descriptions}
+                disabled={busy}
+                onChange={(e) => setDraft({ ...draft, Descriptions: e.target.value })}
+              />
+            </label>
+            <label>
+              外部資料（パス / URL）{' '}
+              <input
+                aria-label="設計機能の外部資料"
+                value={draft.DocFile}
+                disabled={busy}
+                onChange={(e) => setDraft({ ...draft, DocFile: e.target.value })}
+              />
+            </label>
+            {documents.map((entry, index) =>
+              entry.url ? (
+                <a key={index} href={entry.url} target="_blank" rel="noopener noreferrer">
+                  {documents.length === 1
+                    ? '資料を開く'
+                    : `資料を開く ${index + 1}/${documents.length}`}
+                </a>
+              ) : (
+                <small key={index}>
+                  {entry.path} —
+                  Web閲覧不可（相対パス、&lt;CURRENT&gt;、ローカルファイルまたは安全でないURL）。
+                </small>
+              ),
+            )}
+            <div className="studio-toolbar">
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={() => {
+                  if (busy) return;
+                  try {
+                    const next = saveDesignFunction(document, draft, selected);
+                    if (selected === undefined) select(document.functions.length);
+                    onChange(next);
+                    setError('');
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e));
+                  }
+                }}
+              >
+                保存
+              </button>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => {
+                  setDraft(undefined);
+                  select(undefined);
+                  setError('');
+                }}
+              >
+                キャンセル
+              </button>
+              {current && (
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() => run(() => deleteDesignFunction(document, selected!), true)}
+                >
+                  削除
+                </button>
+              )}
+            </div>
+            {current && (
+              <label>
+                コピー先ID{' '}
+                <input
+                  aria-label="設計機能のコピー先 ID"
+                  value={copyId}
+                  disabled={busy}
+                  onChange={(e) => setCopyId(e.target.value)}
+                />
+              </label>
+            )}
+            {current && (
+              <button
+                className="button secondary"
+                disabled={busy || !copyId}
+                onClick={() => run(() => copyDesignFunction(document, selected!, copyId), true)}
+              >
+                コピー
+              </button>
+            )}
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </Modal>
+  );
+}

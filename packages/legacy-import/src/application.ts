@@ -132,6 +132,7 @@ export function applicationFromLegacy(
         name: document.systemName,
         sourceHash: document.sha256,
         sourceTree: tree ? JSON.stringify(tree) : '',
+        ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
         ...(document.kind === 'design'
           ? { nativeDefinitions: projectNativeDefinitions(tree) }
           : {}),
@@ -404,7 +405,8 @@ export function applicationFromLegacy(
                       },
                     ]
                   : [],
-            description: fn.description,
+            description:
+              document.kind === 'design' ? decodeLegacyEol(fn.description) : fn.description,
             columns: fields(node, 'Column'),
             fields: fields(node, 'Field'),
             filters: fields(node, 'Filter'),

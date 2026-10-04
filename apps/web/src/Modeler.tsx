@@ -64,6 +64,7 @@ import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerClassifications } from './ModelerClassifications';
 import { ModelerRoles } from './ModelerRoles';
+import { ModelerDesignFunctions } from './ModelerDesignFunctions';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
@@ -216,6 +217,7 @@ export function Modeler({
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
+  const [designFunctionsOpen, setDesignFunctionsOpen] = useState(false);
   const [domainCreateFor, setDomainCreateFor] = useState<{ table: string; field: string }>();
   const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
@@ -696,6 +698,13 @@ export function Modeler({
             <button
               className="button secondary"
               disabled={busy}
+              onClick={() => setDesignFunctionsOpen(true)}
+            >
+              設計機能
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy}
               onClick={() => setDomainsOpen(true)}
             >
               共有データタイプ
@@ -1080,6 +1089,15 @@ export function Modeler({
           busy={busy}
           onChange={onChange}
           onClose={() => setRolesOpen(false)}
+        />
+      )}
+      {designFunctionsOpen && (
+        <ModelerDesignFunctions
+          key={`${document.id}:${externalRevision}`}
+          document={document}
+          onChange={onChange}
+          busy={busy}
+          onClose={() => setDesignFunctionsOpen(false)}
         />
       )}
       {classificationsOpen && (
