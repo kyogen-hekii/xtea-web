@@ -151,22 +151,29 @@
       "id": "M06",
       "area": "Modeler",
       "title": "アプリケーション・DBの構成",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "サブシステムを追加編集しテーブル・機能を所属させる",
-      "remaining": "階層編集、外部利用数・結合度表示",
+      "remaining": "配布原版との正常・失敗系、保存復旧とWindows/Mac比較は未検証。重複SubsystemTableの計数はヘルプに基づくdistinct契約と固定Javaとの差をdocs/tasks/M06.mdに記録。",
       "sources": [
         "modeler/help/Subsystem.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/Modeler.tsx",
+        "apps/web/src/ModelerSubsystems.tsx",
+        "packages/model/src/modeler-subsystems.ts",
+        "packages/legacy-import/src/native-export.ts",
+        "docs/review/reports/M06-456415d.md"
       ],
       "verification": {
-        "status": "partial-tests",
+        "status": "implemented-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/model/src/modeler-subsystems.test.ts",
+          "packages/legacy-import/src/modeler-subsystems.test.ts",
+          "packages/storage/src/application-modeler-subsystems.test.ts",
+          "tests/e2e/modeler-subsystems.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全5条件を統合・独立レビュー済み。full gate 15136a43c177.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -509,18 +516,25 @@
       "id": "M22",
       "area": "Modeler",
       "title": "職種・担当業務・イベント",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P11",
       "acceptance": "部門・権限・業務種別・開始条件を関連づける",
-      "remaining": "職種と業務の定義編集",
+      "remaining": "配布原版のRole/Task編集・参照拒否・順序・説明・イベント保存との比較、版差とWindows/Mac復旧確認は未検証。",
       "sources": [
         "modeler/help/Role.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "apps/web/src/ModelerRoles.tsx",
+        "packages/model/src/modeler-roles.ts",
+        "docs/review/reports/M22-f2128dd.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "implemented-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/modeler-roles.test.ts",
+          "tests/e2e/modeler-roles.spec.ts"
+        ],
+        "note": "全5条件を統合・独立レビュー済み。full gate 15136a43c177.json。authorityは原典のRole関連付けでありruntime権限を新設しない。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -570,19 +584,23 @@
       "status": "partial",
       "workPackage": "P11",
       "acceptance": "機能ID・型・説明・外部資料を保存する",
-      "remaining": "設計専用の機能分類・外部資料",
+      "remaining": "条件3のcontent-relative/<CURRENT>資料閲覧はscoped attachment/content resolver未実装でblocked。apps/server/src/app.tsの原XML/node APIには添付解決がない。認可・パストラバーサル保護付き共通APIが必要。metadata保存・分類・CRUD・安全な複数HTTP(S)資料は統合済み。",
       "sources": [
         "modeler/help/Function.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/ModelerDesignFunctions.tsx",
+        "packages/model/src/modeler-design-functions.ts",
+        "packages/legacy-import/src/native-export.ts",
+        "docs/review/reports/M25-5baaf7e.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/legacy-import/src/modeler-design-functions.test.ts",
+          "tests/e2e/modeler-design-functions.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "条件1/2/4/5と条件3のmetadata・安全なHTTP(S)閲覧を統合・独立レビュー済み。full gate 15136a43c177.json。scoped attachment依存を残すためpartial、原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -937,23 +955,28 @@
       "id": "E04",
       "area": "Editor",
       "title": "システム・サブシステムの編集",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "名前・説明・所属・関係と定義順を保存する",
-      "remaining": "システム属性全体と構成編集",
+      "remaining": "配布原版の全設定・構成編集・拒否・保存復旧との比較、完全なxeaf再構成出力とWindows/Mac確認は未検証。設定保存はJDBC/SMTP/VM等のruntime adapter完成を意味しない。",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Subsystem.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/DefinitionEditor.tsx",
+        "apps/web/src/EditorSystemInspector.tsx",
+        "packages/model/src/editor-system.ts",
+        "docs/review/reports/E04-816b07a.md"
       ],
       "verification": {
-        "status": "partial-tests",
+        "status": "implemented-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/model/src/editor-system.test.ts",
+          "packages/legacy-import/src/editor-system.test.ts",
+          "tests/e2e/editor-system.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全5条件を統合・独立レビュー済み。full gate 15136a43c177.json。設定保持とruntime実装を区別し、原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
