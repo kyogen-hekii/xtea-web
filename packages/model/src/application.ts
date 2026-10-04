@@ -351,6 +351,10 @@ export const executeQuerySchema = z.object({
   direction: z.enum(['asc', 'desc']).default('asc'),
   filters: z.string().max(20000).optional(),
   parameters: z.string().max(20000).optional(),
+  more: z
+    .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
+    .optional(),
+  refresh: z.uuid().optional(),
 });
 export type ExecuteQuery = z.input<typeof executeQuerySchema>;
 export function optionTokens(options: string): string[] {
@@ -367,6 +371,15 @@ export function optionTokens(options: string): string[] {
   }
   tokens.push(options.slice(start).trim());
   return tokens.filter(Boolean);
+}
+/** XF100.java execute(): absent editable visible filters always list; otherwise only T opts in. */
+export function xf100ListsOnOpen(fn: ModelFunction): boolean {
+  return (
+    !fn.filters.some(
+      (filter) =>
+        !optionTokens(filter.options).some((token) => ['HIDDEN', 'NON_EDITABLE'].includes(token)),
+    ) || fn.attributes.InitialListing === 'T'
+  );
 }
 export function filterInitialValue(options: string): string {
   const value =
@@ -469,6 +482,9 @@ export type AppPage = {
   limit: number;
   filterDefaults?: RecordValues;
   fieldChoices?: FieldChoiceMap;
+  /** Source rows consumed by this read (not the number passing evaluated filters). */
+  readCount?: number;
+  hasMore?: boolean;
 };
 
 export function newDocument(

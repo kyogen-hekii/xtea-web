@@ -25,6 +25,9 @@ import { StorageError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
+  applicationFilterMetadata,
+  currentApplicationRevision,
+  orderApplicationRows,
   referenceOptions,
   RecordInvocation,
   HeaderInvocation,
@@ -32,6 +35,7 @@ import {
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 import { CheckList } from './application-check-list';
+import { RuleExecution } from './application-rule-execution';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -60,6 +64,15 @@ export class ScriptExecution {
   private offered = new Map<string, AppRecord>();
   private offeredOrder = new Map<string, number>();
   private selectionQuery = '';
+  private selectionPage?: ReturnType<typeof applicationList>;
+  /** XF100 count=0 reads all source rows once; browser pagination slices this retained result. */
+  private selectionAllPage?: ReturnType<typeof applicationList>;
+  private selectionAllRefresh?: string;
+  private selectionLastQuery?: Parameters<typeof applicationList>[2];
+  private selectionReadCount = 0;
+  private selectionReadKey = '';
+  private selectionRules?: RuleExecution;
+  private suppressAutoOnNextRead = false;
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
   private boundaries: Boundary[] = [];
@@ -118,6 +131,7 @@ export class ScriptExecution {
     const pending = this.state.pending;
     if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
       throw new StorageError('この検索要求は終了しています。', 409);
+    const selectionDialog = pending.dialog;
     const session = structuredClone(this.session);
     const changes = () =>
       Number(this.db.prepare('SELECT total_changes() AS n').get()!.n) - numberingChanges(this.db);
@@ -128,15 +142,79 @@ export class ScriptExecution {
       query.filters ?? '',
       query.sort ?? '',
       query.direction ?? 'asc',
+      query.refresh ?? null,
     ]);
-    if (!multiple || this.selectionQuery !== queryKey) {
+    const continuation = query.more === true && !pending.dialog.referenceId;
+    // Identical requests are redraw/retry, not another source block. A new refresh
+    // token still starts a new search even when all other conditions match.
+    if (this.selectionPage && isDeepStrictEqual(query, this.selectionLastQuery))
+      return this.selectionPage;
+    if (continuation) {
+      if (
+        !this.selectionPage ||
+        this.selectionReadKey !== queryKey ||
+        query.offset !== this.selectionReadCount ||
+        !this.selectionPage.hasMore
+      )
+        throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+    }
+    // A decline is a decision on the current read-more offer, never a new search.
+    // Check it before full-list pagination or the ordinary query path can read at a stale offset.
+    if (query.more === false && !selectionDialog.referenceId) {
+      if (
+        !this.selectionPage?.hasMore ||
+        this.selectionReadKey !== queryKey ||
+        query.offset !== this.selectionReadCount
+      )
+        throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+      const page = { ...this.selectionPage, hasMore: false };
+      this.selectionPage = page;
+      this.selectionLastQuery = query;
+      selectionDialog.page = page;
+      selectionDialog.lastQuery = query;
+      this.autoProcessSingleRow(stepId, selectionDialog, page);
+      return page;
+    }
+    if (
+      !continuation &&
+      this.selectionAllPage &&
+      this.selectionReadKey === queryKey &&
+      this.selectionAllRefresh === query.refresh
+    ) {
+      const offset = query.offset ?? 0;
+      const page = {
+        ...this.selectionAllPage,
+        records: this.selectionAllPage.records.slice(offset, offset + 50),
+        offset,
+        limit: 50,
+      };
+      if (!multiple) {
+        this.offered.clear();
+        this.offeredOrder.clear();
+      }
+      for (const [index, row] of page.records.entries()) {
+        const key = this.rowKey(row.key);
+        this.offered.set(key, structuredClone(row));
+        this.offeredOrder.set(key, offset + index);
+      }
+      selectionDialog.page = page;
+      selectionDialog.lastQuery = query;
+      this.selectionPage = page;
+      this.selectionLastQuery = query;
+      return page;
+    }
+    if ((!multiple && !continuation) || this.selectionQuery !== queryKey) {
       this.offered.clear();
       this.offeredOrder.clear();
     }
     this.selectionQuery = queryKey;
+    const freshRules =
+      !continuation && !selectionDialog.referenceId
+        ? new RuleExecution(this.db, this.document, selectionDialog.functionId)
+        : undefined;
     this.db.exec('SAVEPOINT xtea_selection');
     try {
-      const page = pending.dialog.referenceId
+      const read = pending.dialog.referenceId
         ? {
             ...referenceOptions(
               this.db,
@@ -147,35 +225,132 @@ export class ScriptExecution {
             ),
             limit: 50,
           }
-        : applicationList(this.db, pending.dialog.functionId, {
-            ...query,
-            parameters: JSON.stringify(pending.dialog.parameters),
-          });
-      // A read rule may modify a row cached on an earlier page. Discard older offers in that case.
-      if (changes() !== before) {
+        : applicationList(
+            this.db,
+            pending.dialog.functionId,
+            {
+              ...query,
+              parameters: JSON.stringify(pending.dialog.parameters),
+            },
+            freshRules ?? this.selectionRules,
+            true,
+          );
+      const all =
+        !selectionDialog.referenceId && read.readCount !== undefined && read.hasMore === undefined
+          ? read
+          : undefined;
+      const page = all ? { ...all, records: all.records.slice(0, 50), offset: 0, limit: 50 } : read;
+      const combined = continuation
+        ? {
+            ...page,
+            records: orderApplicationRows(
+              this.db,
+              selectionDialog.functionId,
+              { ...query, parameters: JSON.stringify(selectionDialog.parameters) },
+              [...this.selectionPage!.records, ...page.records],
+            ),
+            offset: 0,
+            readCount: this.selectionReadCount + (page.readCount ?? page.records.length),
+          }
+        : page;
+      // A later read rule may write an earlier row. Keep it visible in the accumulated
+      // listing, but do not offer its stale revision for selection without a fresh read.
+      const readWrote = changes() !== before;
+      if (readWrote) {
         this.offered.clear();
         this.offeredOrder.clear();
       }
       if (
+        selectionDialog.referenceId &&
         this.offered.size +
           page.records.filter((row) => !this.offered.has(this.rowKey(row.key))).length >
-        1000
+          1000
       )
         throw new StorageError('候補が1000件を超えています。検索条件を絞り込んでください。', 422);
-      for (const [index, row] of page.records.entries()) {
+      const newKeys = new Set(page.records.map((row) => this.rowKey(row.key)));
+      for (const [index, row] of combined.records.entries()) {
         const key = this.rowKey(row.key);
+        // Global computed sorting can interleave new rows before old rows. A later
+        // block's writes invalidate old offers whose storage revision changed. Check
+        // every retained row on every block, including blocks without writes, so an
+        // invalidated offer cannot revive in a later continuation.
+        if (
+          continuation &&
+          !newKeys.has(key) &&
+          currentApplicationRevision(this.db, selectionDialog.functionId, row.key) !== row.revision
+        )
+          continue;
         this.offered.set(key, structuredClone(row));
-        this.offeredOrder.set(key, page.offset + index);
+        this.offeredOrder.set(key, combined.offset + index);
       }
       this.db.exec('RELEASE xtea_selection');
+      if (freshRules) {
+        this.selectionRules?.close();
+        this.selectionRules = freshRules;
+      }
       if (changes() !== before) this.dirty = true;
-      return page;
+      // A GET of the suspended run must not re-execute read rules just to redraw the last page.
+      pending.dialog.page = combined;
+      pending.dialog.lastQuery = query;
+      this.selectionPage = combined;
+      this.selectionLastQuery = query;
+      this.selectionAllPage = all;
+      this.selectionAllRefresh = all ? query.refresh : undefined;
+      this.selectionReadCount = combined.readCount ?? page.records.length;
+      this.selectionReadKey = queryKey;
+      if (!combined.hasMore) this.autoProcessSingleRow(stepId, selectionDialog, combined);
+      return combined;
     } catch (error) {
       this.db.exec('ROLLBACK TO xtea_selection; RELEASE xtea_selection');
+      freshRules?.close();
+      if (continuation) {
+        // The DB savepoint can roll back writes, but not the JS VM's global state.
+        this.selectionRules?.close();
+        this.selectionRules = undefined;
+        this.selectionPage = undefined;
+        this.selectionReadCount = 0;
+        this.offered.clear();
+        selectionDialog.page = undefined;
+      }
       recoverNumbering(this.db);
       Object.assign(this.session, session);
       throw error;
     }
+  }
+
+  private closeSelectionRules() {
+    this.selectionRules?.close();
+    this.selectionRules = undefined;
+  }
+
+  private autoProcessSingleRow(
+    stepId: string,
+    dialog: Extract<ScriptDialog, { kind: 'selection' }>,
+    page: ReturnType<typeof applicationList>,
+  ) {
+    const fn = this.document.functions.find((item) => item.id === dialog.functionId);
+    if (this.suppressAutoOnNextRead) {
+      this.suppressAutoOnNextRead = false;
+      return;
+    }
+    if (
+      fn?.attributes.ProcessRowIfOnlyOne !== 'T' ||
+      dialog.referenceId ||
+      page.records.length !== 1
+    )
+      return;
+    const row = page.records[0]!;
+    if (dialog.multiple) {
+      dialog.selected = [{ key: row.key, revision: row.revision }];
+      return;
+    }
+    // Consume the offered step once on the server, never in a React render or reload.
+    void this.reply({
+      stepId,
+      cancel: false,
+      values: {},
+      selection: { key: row.key, revision: row.revision },
+    }).catch(() => undefined);
   }
 
   constructor(
@@ -301,11 +476,15 @@ export class ScriptExecution {
           throw new StorageError('候補を再検索して行を選び直してください。', 409);
         if (dialog.referenceId) Object.assign(values, row.values);
         else {
-          const { fn, table } = promptTarget(this.document, {
-            functionId: dialog.functionId,
-            put: [],
-            get: [],
-          });
+          const { fn, table } = promptTarget(
+            this.document,
+            {
+              functionId: dialog.functionId,
+              put: [],
+              get: [],
+            },
+            true,
+          );
           Object.assign(values, selectionReturn(fn, table, row, dialog.parameters));
         }
       }
@@ -757,6 +936,7 @@ export class ScriptExecution {
       };
     } finally {
       clearTimeout(this.timer);
+      this.selectionRules?.close();
       this.db.close();
       this.finish();
       this.emit();
@@ -865,40 +1045,146 @@ export class ScriptExecution {
       let selected: NonNullable<ExecutionReply['selections']> = [];
       let message = '';
       let repeated = false;
-      for (;;) {
-        const reply = await this.dialog(
-          {
-            kind: 'selection',
-            multiple,
-            allowNull: fn.buttons.some((button) => button.action === 'NULL'),
-            selected,
-            functionId,
-            parameters: filters,
-            title: fn.name,
-            message,
-            options: [],
-            fields: [],
-          },
-          repeated,
-        );
-        if (reply.cancel) {
-          this.commit();
-          return { parameters, returnMap: returned };
+      // A detail child can open another XF100 prompt. Suspend, rather than close, the outer
+      // listing frame so its offers, VM and last page survive the nested call/return.
+      const outer = {
+        offered: this.offered,
+        offeredOrder: this.offeredOrder,
+        selectionQuery: this.selectionQuery,
+        selectionRules: this.selectionRules,
+        selectionPage: this.selectionPage,
+        selectionAllPage: this.selectionAllPage,
+        selectionAllRefresh: this.selectionAllRefresh,
+        selectionLastQuery: this.selectionLastQuery,
+        selectionReadCount: this.selectionReadCount,
+        selectionReadKey: this.selectionReadKey,
+        suppressAutoOnNextRead: this.suppressAutoOnNextRead,
+      };
+      this.offered = new Map();
+      this.offeredOrder = new Map();
+      this.selectionQuery = '';
+      this.selectionRules = undefined;
+      this.selectionPage = undefined;
+      this.selectionAllPage = undefined;
+      this.selectionAllRefresh = undefined;
+      this.selectionLastQuery = undefined;
+      this.selectionReadCount = 0;
+      this.selectionReadKey = '';
+      this.suppressAutoOnNextRead = false;
+      try {
+        for (;;) {
+          const reply = await this.dialog(
+            {
+              kind: 'selection',
+              multiple,
+              allowNull: fn.buttons.some((button) => button.action === 'NULL'),
+              selected,
+              page: this.selectionPage,
+              lastQuery: this.selectionLastQuery,
+              metadata: applicationFilterMetadata(this.db, functionId, JSON.stringify(filters)),
+              functionId,
+              parameters: filters,
+              title: fn.name,
+              message,
+              options: [],
+              fields: [],
+            },
+            repeated,
+          );
+          if (reply.cancel) {
+            this.commit();
+            return { parameters, returnMap: returned };
+          }
+          if (fn.attributes.DetailFunction && reply.selection && reply.action !== 'returnNull') {
+            const attempt = this.boundary();
+            const failedBefore = this.failedChild;
+            const parentOffers = this.offered;
+            const parentOrder = this.offeredOrder;
+            const parentQuery = this.selectionQuery;
+            this.offered = new Map();
+            this.offeredOrder = new Map();
+            let child;
+            try {
+              child = await this.invoke(
+                fn.attributes.DetailFunction,
+                { ...parameters, ...reply.values },
+                depth + 1,
+              );
+              this.guard();
+              if (this.failedChild !== failedBefore || child.returnMap.RETURN_CODE === '99')
+                throw new Error(
+                  String(child.returnMap.RETURN_MESSAGE ?? '子の処理が失敗しました。'),
+                );
+              this.endBoundary(attempt);
+            } catch (error) {
+              this.endBoundary(attempt, true);
+              if (this.stopped) throw error;
+              this.failedChild = failedBefore;
+              message =
+                '子の処理を終了しました: ' +
+                (error instanceof Error ? error.message : String(error));
+              this.state.logs.push(message);
+              repeated = true;
+              continue;
+            } finally {
+              this.offered = parentOffers;
+              this.offeredOrder = parentOrder;
+              this.selectionQuery = parentQuery;
+            }
+            const route = child.returnMap.RETURN_TO;
+            if (route && String(route) !== functionId) {
+              this.commit();
+              return { parameters, returnMap: child.returnMap };
+            }
+            message = String(child.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
+            // Native XF100 relists only for create/update/delete return codes. A normal
+            // return retains the offered page and the browser must not auto-read it again.
+            // A write relists once, but never auto-CALLs the same child recursively.
+            if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) {
+              this.selectionPage = undefined;
+              this.selectionAllPage = undefined;
+              this.selectionAllRefresh = undefined;
+              this.closeSelectionRules();
+              this.selectionReadCount = 0;
+              this.selectionReadKey = '';
+              this.offered.clear();
+              this.offeredOrder.clear();
+              // Keep the filters/order, but a post-save relist starts at the first source row
+              // in a new generation, not at the old continuation offset.
+              const previousQuery = this.selectionLastQuery as
+                | Parameters<typeof applicationList>[2]
+                | undefined;
+              if (previousQuery)
+                this.selectionLastQuery = {
+                  ...previousQuery,
+                  offset: 0,
+                  more: undefined,
+                  refresh: randomUUID(),
+                };
+              // Relist even when InitialListing otherwise defers the first search.
+              this.suppressAutoOnNextRead = true;
+              repeated = false;
+            } else repeated = true;
+            continue;
+          }
+          returned = { ...returned, ...reply.values };
+          if (!multiple || reply.action === 'returnNull') {
+            this.commit();
+            return { parameters, returnMap: returned };
+          }
+          selected = reply.selections!;
+          const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
+          if (target === functionId) delete returned.RETURN_TO;
+          else if (target) {
+            this.commit();
+            return { parameters, returnMap: returned };
+          }
+          message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
+          repeated = true;
         }
-        returned = { ...returned, ...reply.values };
-        if (!multiple || reply.action === 'returnNull') {
-          this.commit();
-          return { parameters, returnMap: returned };
-        }
-        selected = reply.selections!;
-        const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
-        if (target === functionId) delete returned.RETURN_TO;
-        else if (target) {
-          this.commit();
-          return { parameters, returnMap: returned };
-        }
-        message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
-        repeated = true;
+      } finally {
+        this.closeSelectionRules();
+        Object.assign(this, outer);
       }
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);

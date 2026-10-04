@@ -31,6 +31,9 @@ export type RuntimeQuery = {
   direction?: 'asc' | 'desc';
   filters?: string;
   parameters?: string;
+  more?: boolean;
+  /** Explicit user refresh nonce; repeating the same nonce is an idempotent replay. */
+  refresh?: string;
 };
 export type EvaluatedQuery = {
   columns: { source: string; name: string; field: ModelField }[];

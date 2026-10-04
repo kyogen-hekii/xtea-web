@@ -34,6 +34,7 @@ test('imported definitions use generic forms, reference selection, copying, conf
   await page.getByLabel('参照先を検索', { exact: true }).fill('テスト');
   await page.getByRole('button', { name: /00001 \/ テスト担当/ }).click();
   await page.getByRole('button', { name: '保存する', exact: true }).click();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'Web管理部', exact: true })).toBeVisible();
   await page
     .getByRole('row')
@@ -89,6 +90,7 @@ test('imported definitions use generic forms, reference selection, copying, conf
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await expect(page.getByRole('heading', { name: '変更した一覧', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('columnheader', { name: '組織名', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

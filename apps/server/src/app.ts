@@ -303,14 +303,18 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           ),
         ),
     )
-    .get('/api/projects/:id/execute/:functionId/field-options', (c) =>
-      c.json(
-        store.applicationFieldOptions(
-          c.req.param('id'),
-          c.req.param('functionId'),
-          c.get('runtimeClient'),
+    .get(
+      '/api/projects/:id/execute/:functionId/field-options',
+      zValidator('query', z.object({ parameters: z.string().max(20000).optional() })),
+      (c) =>
+        c.json(
+          store.applicationFieldOptions(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.get('runtimeClient'),
+            c.req.valid('query').parameters,
+          ),
         ),
-      ),
     )
     .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) =>
       c.json(

@@ -31,6 +31,7 @@ import {
   type ExecutionState,
   type ModelDocument,
   type ApplicationState,
+  type AppPage,
 } from '@xtea/model';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import {
@@ -79,6 +80,15 @@ export {
 
 export class ProjectStore {
   private readonly sessions = new Map<string, RuntimeSession>();
+  /** Only explicit direct XF100 reads (refresh nonce) retain the all-row snapshot for paging. */
+  private readonly listingCache = new Map<
+    string,
+    { project: string; page: AppPage; expires: number }
+  >();
+  private invalidateListingCache(project: string) {
+    for (const [key, entry] of this.listingCache)
+      if (entry.project === project) this.listingCache.delete(key);
+  }
   private readonly checkLists = new Map<string, { sessionId: string; dialog: CheckList }>();
   private readonly localClient = randomUUID();
   private readonly runningProjects = new Set<string>();
@@ -342,9 +352,11 @@ export class ProjectStore {
     });
   }
   applyApplication(id: string, revision: number, document: string) {
-    return this.withApplication(id, (db, initial) =>
+    const result = this.withApplication(id, (db, initial) =>
       applyApplication(db, initial, revision, document, this.directory(id)),
     );
+    this.invalidateListingCache(id);
+    return result;
   }
   private withRuntime<T>(
     id: string,
@@ -441,7 +453,7 @@ export class ProjectStore {
       throw new StorageError('実行定義が変更されています。再読み込みしてください。', 409);
     if (
       !active.document.functions.some(
-        (fn) => fn.id === functionId && ['XF000', 'XF200', 'XF300'].includes(fn.type),
+        (fn) => fn.id === functionId && ['XF000', 'XF100', 'XF200', 'XF300'].includes(fn.type),
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);
@@ -457,7 +469,10 @@ export class ProjectStore {
       session,
       functionId,
       input.parameters,
-      (state) => this.sessions.set(sessionKey, state),
+      (state) => {
+        this.sessions.set(sessionKey, state);
+        this.invalidateListingCache(id);
+      },
       () => {
         this.runningProjects.delete(id);
         const entry = this.executions.get(execution.state.id);
@@ -512,13 +527,54 @@ export class ProjectStore {
     query: Parameters<typeof applicationList>[2],
     client?: string,
   ) {
+    if (query.refresh && !this.runningProjects.has(id)) {
+      const active = this.activeApplication(id, client);
+      const fn = active.document.functions.find((item) => item.id === functionId);
+      if (
+        fn?.type === 'XF100' &&
+        (!fn.attributes.InitialReadCount || fn.attributes.InitialReadCount === '0')
+      ) {
+        const key = JSON.stringify([
+          id,
+          client ?? this.localClient,
+          active.session.id,
+          active.revision,
+          functionId,
+          query.refresh,
+          query.search ?? '',
+          query.filters ?? '',
+          query.sort ?? '',
+          query.direction ?? 'asc',
+          query.parameters ?? '',
+        ]);
+        let entry = this.listingCache.get(key);
+        if (!entry || entry.expires <= Date.now()) {
+          const page = this.withRuntime(id, client, (db) =>
+            applicationList(db, functionId, { ...query, offset: 0 }, undefined, true),
+          );
+          entry = { project: id, page, expires: Date.now() + 300000 };
+          if (this.listingCache.size >= 8)
+            this.listingCache.delete(this.listingCache.keys().next().value!);
+          this.listingCache.set(key, entry);
+        }
+        const offset = query.offset ?? 0;
+        return {
+          ...entry.page,
+          records: entry.page.records.slice(offset, offset + 50),
+          offset,
+          limit: 50,
+        };
+      }
+    }
     return this.withRuntime(id, client, (db) => applicationList(db, functionId, query));
   }
   applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));
   }
-  applicationFieldOptions(id: string, functionId: string, client?: string) {
-    return this.withRuntime(id, client, (db) => applicationFieldOptions(db, functionId));
+  applicationFieldOptions(id: string, functionId: string, client?: string, parameters = '') {
+    return this.withRuntime(id, client, (db) =>
+      applicationFieldOptions(db, functionId, parameters),
+    );
   }
   applicationAggregate(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationAggregate(db, functionId, key));
@@ -529,7 +585,11 @@ export class ProjectStore {
     input: AggregateWrite,
     client?: string,
   ) {
-    return this.withRuntime(id, client, (db) => writeApplicationAggregate(db, functionId, input));
+    const result = this.withRuntime(id, client, (db) =>
+      writeApplicationAggregate(db, functionId, input),
+    );
+    this.invalidateListingCache(id);
+    return result;
   }
   applicationDetail(
     id: string,
@@ -550,9 +610,11 @@ export class ProjectStore {
     input: RecordWrite,
     client?: string,
   ) {
-    return this.withRuntime(id, client, (db) =>
+    const result = this.withRuntime(id, client, (db) =>
       writeApplicationRecord(db, functionId, operation, input),
     );
+    this.invalidateListingCache(id);
+    return result;
   }
   applicationReference(
     id: string,

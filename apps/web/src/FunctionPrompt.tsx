@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   fieldChoiceLabel,
@@ -7,6 +7,7 @@ import {
   promptParameters,
   promptResult,
   selectionReturn,
+  xf100ListsOnOpen,
   nullSelectionReturn,
   sourceField,
   type AppPage,
@@ -22,6 +23,7 @@ import {
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
+import { useFieldChoices } from './FieldChoices';
 
 const PromptDepth = createContext(0);
 
@@ -120,6 +122,9 @@ export function FunctionPrompt({
   onClose,
   onReturn,
   loadPage,
+  initialPage,
+  initialQuery,
+  initialMetadata,
   onSelect,
   onSelectRows,
   onReturnNull,
@@ -136,6 +141,9 @@ export function FunctionPrompt({
   onClose: () => void;
   onReturn: (returned: RecordValues) => void;
   loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
+  initialPage?: AppPage;
+  initialQuery?: ExecuteQuery;
+  initialMetadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices'> & { diagnostic?: string };
   onSelect?: (record: AppRecord) => Promise<void>;
   onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
   onReturnNull?: () => void;
@@ -144,28 +152,51 @@ export function FunctionPrompt({
   busy?: boolean;
   externalError?: string;
 }) {
-  const [page, setPage] = useState<AppPage>();
-  const [search, setSearch] = useState('');
-  const [filters, setFilters] = useState<RecordValues>({});
-  const [offset, setOffset] = useState(0);
-  const [sort, setSort] = useState('');
-  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
+  const parameterKey = JSON.stringify(parameters);
+  const prepared = useFieldChoices(id, fn.id, 0, !loadPage, parameters);
+  const metadata = initialMetadata ?? prepared.value?.filterMetadata;
+  const [page, setPage] = useState<AppPage | undefined>(initialPage);
+  const [searched, setSearched] = useState(!!initialPage || !!initialQuery || xf100ListsOnOpen(fn));
+  const [searchRequest, setSearchRequest] = useState(initialQuery?.refresh ?? crypto.randomUUID());
+  const restored = useRef(!!initialPage);
+  const [search, setSearch] = useState(initialQuery?.search ?? '');
+  const [filters, setFilters] = useState<RecordValues>(() => {
+    try {
+      const value: unknown = JSON.parse(initialQuery?.filters ?? '{}');
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as RecordValues)
+        : {};
+    } catch {
+      return {};
+    }
+  });
+  const [offset, setOffset] = useState(Number(initialQuery?.offset ?? 0));
+  const [sort, setSort] = useState(initialQuery?.sort ?? '');
+  const [direction, setDirection] = useState<'asc' | 'desc'>(initialQuery?.direction ?? 'asc');
   const [error, setError] = useState('');
   const [selectedRows, setSelectedRows] = useState(selected);
+  const [declinedMore, setDeclinedMore] = useState(false);
   const rowKey = (key: RecordValues) =>
     JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
   useEffect(() => {
+    if (restored.current) {
+      restored.current = false;
+      return;
+    }
+    if (!searched) return;
     let live = true;
     setPage(undefined);
+    setDeclinedMore(false);
     setError('');
     const timer = setTimeout(() => {
       const query = {
         search,
+        refresh: searchRequest,
         offset: String(offset),
         ...(sort ? { sort } : {}),
         direction,
         filters: JSON.stringify(filters),
-        parameters: JSON.stringify(parameters),
+        parameters: parameterKey,
       };
       void (
         loadPage
@@ -178,7 +209,18 @@ export function FunctionPrompt({
               .then(readResponse)
       )
         .then((value) => {
-          if (live) setPage(value);
+          if (live) {
+            setPage(value);
+            if (
+              onSelectRows &&
+              fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+              !value.hasMore &&
+              value.records.length === 1
+            )
+              setSelectedRows([
+                { key: value.records[0]!.key, revision: value.records[0]!.revision },
+              ]);
+          }
         })
         .catch((error) => {
           if (live) setError(errorMessage(error));
@@ -188,7 +230,19 @@ export function FunctionPrompt({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, search, filters, offset, sort, direction, parameters, loadPage]);
+  }, [
+    id,
+    fn.id,
+    search,
+    filters,
+    offset,
+    sort,
+    direction,
+    parameterKey,
+    loadPage,
+    searched,
+    searchRequest,
+  ]);
   const columns = fn.columns.filter((column) => column.visible);
   const close = () => {
     if (loadPage) onClose();
@@ -224,14 +278,32 @@ export function FunctionPrompt({
             }}
           />
         </label>
+        {!searched && (
+          <button type="button" className="button secondary" onClick={() => setSearched(true)}>
+            検索
+          </button>
+        )}
+        {searched && (
+          <button
+            type="button"
+            className="button secondary small"
+            onClick={() => {
+              setOffset(0);
+              setSelectedRows([]);
+              setSearchRequest(crypto.randomUUID());
+            }}
+          >
+            再検索
+          </button>
+        )}
         <MetadataFilters
           id={id}
           document={document}
           table={table}
           fields={fn.filters}
           values={filters}
-          defaults={page?.filterDefaults}
-          choices={page?.fieldChoices}
+          defaults={page?.filterDefaults ?? metadata?.filterDefaults}
+          choices={page?.fieldChoices ?? metadata?.fieldChoices}
           onChange={(values) => {
             setFilters(values);
             setOffset(0);
@@ -239,8 +311,11 @@ export function FunctionPrompt({
           }}
         />
         {error && <Notice>{error}</Notice>}
+        {prepared.error && <Notice>{prepared.error}</Notice>}
+        {metadata?.diagnostic && !page && <Notice>{metadata.diagnostic}</Notice>}
         {externalError && <Notice>{externalError}</Notice>}
-        {!page && !error && <Loading />}
+        {!page && !error && searched && <Loading />}
+        {!searched && <p role="status">検索を押すまで一覧は読み込みません。</p>}
         {page && (
           <>
             <div className="table-wrap">
@@ -331,6 +406,69 @@ export function FunctionPrompt({
               </table>
               {!page.records.length && <p className="table-empty">候補がありません。</p>}
             </div>
+            {page.hasMore && !declinedMore && (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={async () => {
+                  const more = window.confirm('続きを読む（現在の行を保持）しますか？');
+                  if (!more) {
+                    setDeclinedMore(true);
+                    if (!loadPage) return;
+                  }
+                  try {
+                    const query = {
+                      search,
+                      sort,
+                      direction,
+                      refresh: searchRequest,
+                      filters: JSON.stringify(filters),
+                      parameters: parameterKey,
+                      offset: page.readCount ?? 0,
+                      more,
+                    };
+                    const next = loadPage
+                      ? await loadPage(query)
+                      : await api.api.projects[':id'].execute[':functionId'].records
+                          .$get({
+                            param: { id, functionId: fn.id },
+                            query: {
+                              ...query,
+                              offset: String(query.offset),
+                              more: more ? 'true' : 'false',
+                            },
+                          })
+                          .then(readResponse);
+                    if (
+                      onSelectRows &&
+                      fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+                      !next.hasMore &&
+                      next.records.length === 1
+                    )
+                      setSelectedRows([
+                        { key: next.records[0]!.key, revision: next.records[0]!.revision },
+                      ]);
+                    setPage(
+                      loadPage
+                        ? next
+                        : more
+                          ? {
+                              ...next,
+                              records: [...page.records, ...next.records],
+                              readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
+                              offset: 0,
+                            }
+                          : { ...page, hasMore: false },
+                    );
+                  } catch (error) {
+                    setError(errorMessage(error));
+                  }
+                }}
+              >
+                続きを読む
+              </button>
+            )}
             <div className="pagination">
               <span>
                 {page.total}件中 {page.total ? page.offset + 1 : 0}–
@@ -347,7 +485,7 @@ export function FunctionPrompt({
               <button
                 type="button"
                 className="button secondary small"
-                disabled={offset + page.limit >= page.total}
+                disabled={page.hasMore !== undefined || offset + page.limit >= page.total}
                 onClick={() => setOffset(offset + page.limit)}
               >
                 次へ

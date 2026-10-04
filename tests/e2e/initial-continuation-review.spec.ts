@@ -1,0 +1,262 @@
+import { test, expect } from '@playwright/test';
+import { newField, newFunction } from '@xtea/model';
+import { initialListingFixture } from '../fixtures/initial-listing';
+
+async function create(
+  page: import('@playwright/test').Page,
+  f: ReturnType<typeof initialListingFixture>,
+) {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: f.document.id } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  return { project, base };
+}
+
+test('direct zero-count pagination retains all read effects until an explicit refresh', async ({
+  page,
+}) => {
+  const f = initialListingFixture('BrowserDirectAll', 52);
+  f.observer.scripts = [
+    {
+      id: 'count',
+      name: 'count',
+      event: 'AR',
+      phase: 'BR()',
+      attributes: {},
+      text: `if (Number(${f.table.id}_ID.value) === 1)
+      session.setAttribute('ReadTimes',String(Number(session.getAttribute('ReadTimes')||0)+1));`,
+    },
+  ];
+  const { project, base } = await create(page, f);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: f.selection.name })
+    .getByRole('button', { name: '閉じて戻る', exact: true })
+    .click();
+  await page.getByRole('button', { name: new RegExp(f.observer.id) }).click();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(page.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '次へ', exact: true }).click();
+  await expect(page.getByRole('cell', { name: 'row52' })).toBeVisible();
+  expect(
+    (await (await page.request.get(base + '/execute')).json()).session.attributes.ReadTimes,
+  ).toBe('1');
+  await page.getByRole('button', { name: '再読み込み' }).click();
+  await expect(page.getByRole('cell', { name: 'row52' })).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes.ReadTimes,
+    )
+    .toBe('2');
+});
+
+test('direct read blocks retain one VM and globally sort evaluated rows', async ({ page }) => {
+  const f = initialListingFixture('BrowserGlobalSort', 3);
+  f.table.fields.push({ ...newField('RANK', 'rule rank'), type: 'INTEGER', virtual: true });
+  f.selection.columns.push({
+    source: f.table.id + '.RANK',
+    caption: 'rank',
+    options: '',
+    visible: true,
+  });
+  f.selection.filters = [];
+  f.selection.attributes.InitialReadCount = '1';
+  f.selection.attributes.OrderBy = f.table.id + '.RANK(A)';
+  f.selection.scripts = [
+    {
+      id: 'state',
+      name: 'state',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `globalThis.xteaReads=(globalThis.xteaReads||0)+1;
+      ${f.table.id}_RANK.value=({1:30,2:10,3:20})[Number(${f.table.id}_ID.value)];
+      if(globalThis.xteaReads===2) ${f.table.id}_LABEL.value='VM-2';`,
+    },
+  ];
+  const { project } = await create(page, f);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: f.selection.name })
+    .getByRole('button', { name: '閉じて戻る', exact: true })
+    .click();
+  await page.getByRole('button', { name: new RegExp(f.selection.id) }).click();
+  const listing = page.getByRole('dialog', { name: f.selection.name });
+  await expect(listing.getByRole('cell', { name: 'row1' })).toBeVisible();
+  page.once('dialog', (prompt) => void prompt.accept());
+  await listing.getByRole('button', { name: '続きを読む' }).click();
+  await expect(listing.getByRole('cell', { name: 'VM-2' })).toBeVisible();
+  page.once('dialog', (prompt) => void prompt.accept());
+  await listing.getByRole('button', { name: '続きを読む' }).click();
+  await expect(listing.locator('tbody tr')).toHaveCount(3);
+  const rows = await listing.locator('tbody tr').allTextContents();
+  expect(rows.map((row) => row.match(/VM-2|row[13]/)?.[0])).toEqual(['VM-2', 'row3', 'row1']);
+});
+
+test('normal one-row CALL returns to its existing page without an automatic requery or second child', async ({
+  page,
+}) => {
+  const f = initialListingFixture('BrowserCallStable', 1);
+  f.selection.buttons = [];
+  f.selection.attributes.InitialListing = 'T';
+  f.selection.attributes.ProcessRowIfOnlyOne = 'T';
+  f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+    "instance.parmMap.put('RETURN_TO',instance.getFunctionID());",
+    '',
+  );
+  const child = newFunction('BrowserCallStable_Child', f.table, 'XF000');
+  child.table = '';
+  child.scripts = [
+    {
+      id: 'return',
+      name: 'return',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `var calls=Number(session.getAttribute('ChildCalls')||0)+1;
+      session.setAttribute('ChildCalls',String(calls));
+      instance.returnMap.put('RETURN_MESSAGE','child ' + calls);`,
+    },
+  ];
+  f.document.functions.push(child);
+  f.selection.attributes.DetailFunction = child.id;
+  const { project, base } = await create(page, f);
+  let queries = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/query')) queries++;
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  let listing = page.getByRole('dialog', { name: f.selection.name });
+  await expect(listing.getByText('child 1')).toBeVisible();
+  await expect(listing.getByRole('cell', { name: 'row1' })).toBeVisible();
+  expect(queries).toBe(1);
+  await page.reload();
+  listing = page.getByRole('dialog', { name: f.selection.name });
+  await expect(listing.getByText('child 1')).toBeVisible();
+  expect(queries).toBe(1);
+  await listing.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes.ChildCalls,
+    )
+    .toBe('1');
+});
+
+test('post-write auto-CALL relists once with retained deferred filters and does not recurse', async ({
+  page,
+}) => {
+  const f = initialListingFixture('BrowserSaveRelist', 1);
+  f.selection.buttons = [];
+  f.selection.attributes.ProcessRowIfOnlyOne = 'T';
+  f.selection.scripts = [];
+  f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+    "instance.parmMap.put('RETURN_TO',instance.getFunctionID());",
+    '',
+  );
+  const child = newFunction('BrowserSaveRelist_Child', f.table, 'XF000');
+  child.table = '';
+  child.scripts = [
+    {
+      id: 'save',
+      name: 'save',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `session.setAttribute('ChildCalls',String(Number(session.getAttribute('ChildCalls')||0)+1));
+      var change=instance.createTableOperator('Update','${f.table.id}');
+      change.addKeyValue('ID',1);change.setValueOf('LABEL','row1 updated');change.execute();
+      instance.commit();instance.returnMap.put('RETURN_CODE','20');`,
+    },
+  ];
+  f.document.functions.push(child);
+  f.selection.attributes.DetailFunction = child.id;
+  const { project, base } = await create(page, f);
+  let queries = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/query')) queries++;
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const listing = page.getByRole('dialog', { name: f.selection.name });
+  await listing.getByRole('textbox', { name: '検索条件 対象名' }).fill('row1');
+  await listing.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(listing.getByRole('cell', { name: 'row1 updated' })).toBeVisible();
+  expect(queries).toBe(2);
+  await page.reload();
+  await expect(
+    page
+      .getByRole('dialog', { name: f.selection.name })
+      .getByRole('cell', { name: 'row1 updated' }),
+  ).toBeVisible();
+  expect(queries).toBe(2);
+  await page
+    .getByRole('dialog', { name: f.selection.name })
+    .getByRole('button', { name: '閉じて戻る', exact: true })
+    .click();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes.ChildCalls,
+    )
+    .toBe('1');
+});
+
+test('zero/all reads past the old page limit; explicit same-filter refresh reruns read effects, reload does not', async ({
+  page,
+}) => {
+  const f = initialListingFixture('BrowserAllRefresh', 52);
+  f.selection.attributes.InitialReadCount = '0';
+  f.selection.attributes.InitialListing = 'T';
+  f.selection.scripts[0]!.text += `
+    if (Number(${f.table.id}_ID.value) === 1)
+      session.setAttribute('ListReads',String(Number(session.getAttribute('ListReads')||0)+1));
+    if (Number(${f.table.id}_ID.value) === 52) session.setAttribute('LastVisited','row52');`;
+  const { project, base } = await create(page, f);
+  let queries = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/query')) queries++;
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  let listing = page.getByRole('dialog', { name: f.selection.name });
+  await expect(listing.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
+  await expect(listing.getByRole('cell', { name: 'row52' })).toHaveCount(0);
+  expect(queries).toBe(1);
+  await listing.getByRole('button', { name: '次へ', exact: true }).click();
+  await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
+  expect(queries).toBe(2);
+  await page.reload();
+  listing = page.getByRole('dialog', { name: f.selection.name });
+  await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
+  expect(queries).toBe(2);
+  await listing.getByRole('button', { name: '再検索' }).click();
+  await expect(listing.getByRole('cell', { name: 'read' })).toBeVisible();
+  expect(queries).toBe(3);
+  await listing.getByRole('button', { name: '次へ', exact: true }).click();
+  await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
+  expect(queries).toBe(4);
+  await listing.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  const session = (await (await page.request.get(base + '/execute')).json()).session.attributes;
+  expect(session.ListReads).toBe('2');
+  expect(session.LastVisited).toBe('row52');
+});

@@ -131,7 +131,10 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
     await route.continue();
   });
   await page.getByRole('button', { name: /BrowserChoices_List/ }).click();
-  await expect(page.getByRole('combobox', { name: '検索条件 確認済み' })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: '検索条件 確認済み' })).toBeEnabled();
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  // Metadata remains usable even while the separate, explicitly requested list read is pending.
+  await expect(page.getByRole('combobox', { name: '検索条件 確認済み' })).toBeEnabled();
   releaseChoices();
   await expect(page.getByLabel('検索条件 確認済み').locator('option:checked')).toHaveText(
     '指定なし',

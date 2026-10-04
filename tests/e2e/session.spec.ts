@@ -27,6 +27,7 @@ test('session startup supplies the displayed date filter and ending a session re
   await page.goto('/#/projects/' + project.id + '/run');
   const filter = page.getByRole('textbox', { name: '検索条件 開始日' });
   await expect(filter).toHaveValue('2028-02-29');
+  await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'うるう日の予定', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: '初期条件より前', exact: true })).toHaveCount(0);
   await filter.fill('2028-02-28');

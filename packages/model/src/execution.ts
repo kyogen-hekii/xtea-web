@@ -132,6 +132,11 @@ export type ScriptDialog =
       multiple?: boolean;
       allowNull?: boolean;
       selected?: { key: RecordValues; revision: string }[];
+      /** Last explicitly loaded page, retained with the suspended invocation across browser reloads. */
+      page?: AppPage;
+      lastQuery?: ExecuteQuery;
+      /** Prepared without listing rows or executing list read rules. */
+      metadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices'> & { diagnostic?: string };
       title: string;
       message: string;
       options: string[];

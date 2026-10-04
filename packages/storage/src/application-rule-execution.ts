@@ -192,6 +192,8 @@ export class RuleExecution {
     previousScope?: RecordValues,
   ) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    // The API budget belongs to a row's rule evaluation, not the lifetime of a listing.
+    this.operations = 0;
     this.bind(table, values, scope, previous);
     // BR may have bound empty fields before the DB read. Only the DB load resets their old value.
     const snapshot =

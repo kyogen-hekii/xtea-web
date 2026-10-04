@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   AppPage,
-  AppRecord,
   ExecuteQuery,
   ExecutionState,
   ModelDocument,
@@ -158,8 +157,23 @@ export function ScriptLauncher({
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '候補を読み込めませんでした。');
+      const queriedSelection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
+      if (
+        queriedSelection &&
+        document.functions.find((item) => item.id === queriedSelection.functionId)?.attributes
+          .ProcessRowIfOnlyOne === 'T' &&
+        !data.hasMore &&
+        data.records?.length === 1 &&
+        !selection?.multiple
+      ) {
+        // The server consumed this step during the read; retrieve the next dialog/result.
+        const next = await request('/runs/' + state?.id, 'GET');
+        receive(next);
+      }
       return data;
     },
+    // receive is stable for the life of this mounted launcher; the selection step gates replay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [base, state?.id, pending?.stepId],
   );
   const queryHeader = useCallback(
@@ -292,6 +306,9 @@ export function ScriptLauncher({
           table={selectionTable}
           parameters={selection.parameters}
           loadPage={loadSelection}
+          initialPage={selection.page}
+          initialQuery={selection.lastQuery}
+          initialMetadata={selection.metadata}
           busy={busy}
           externalError={error}
           onClose={() => {

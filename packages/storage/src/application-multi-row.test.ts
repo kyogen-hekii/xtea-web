@@ -168,8 +168,9 @@ test('MENU return preserves its target and commits the selected list before the 
   expect(f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').total).toBe(3);
 });
 
-test('read-rule writes on a later page invalidate earlier cached selections', async () => {
+test('read-rule writes in a later read block invalidate earlier cached selections', async () => {
   const f = setup('Writes', 65, 'caller', (m) => {
+    m.selection.attributes.InitialReadCount = '50';
     m.selection.scripts = [
       {
         id: 'change',
@@ -187,7 +188,7 @@ test('read-rule writes on a later page invalidate earlier cached selections', as
   });
   const state = await f.start();
   const first = f.query(state);
-  f.query(state, { offset: '50' });
+  f.query(state, { offset: 50, more: true });
   expect(() =>
     f.reply(state, { action: 'returnRows', selections: select([first.records[0]!]) }),
   ).toThrow('選び直して');

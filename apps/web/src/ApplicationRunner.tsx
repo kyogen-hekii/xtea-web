@@ -4,6 +4,7 @@ import {
   menuEntries,
   safeMenuHelpUrl,
   sourceField,
+  xf100ListsOnOpen,
   type AppPage,
   type ModelDocument,
   type ModelFunction,
@@ -16,6 +17,7 @@ import { HeaderDetailRunner } from './HeaderDetailRunner';
 import { MetadataFilters } from './MetadataFilters';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
+import { useFieldChoices } from './FieldChoices';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 
 export function ApplicationRunner({
@@ -216,7 +218,11 @@ export function ApplicationRunner({
                   ← 前の画面に戻る
                 </button>
               )}
-              {fn.type === 'XF000' || active.execution?.functionId === fn.id ? (
+              {fn.type === 'XF000' ||
+              (fn.type === 'XF100' &&
+                (fn.attributes.ProcessRowIfOnlyOne === 'T' ||
+                  (!!fn.attributes.InitialReadCount && fn.attributes.InitialReadCount !== '0'))) ||
+              active.execution?.functionId === fn.id ? (
                 <ScriptLauncher
                   key={fn.id}
                   id={id}
@@ -224,8 +230,16 @@ export function ApplicationRunner({
                   document={active.document}
                   definitionRevision={active.revision}
                   parameters={parameters}
+                  autoStart={
+                    fn.type === 'XF100' &&
+                    (active.execution?.functionId !== fn.id ||
+                      !['running', 'waiting'].includes(active.execution.status))
+                  }
                   initialState={
-                    active.execution?.functionId === fn.id ? active.execution : undefined
+                    active.execution?.functionId === fn.id &&
+                    ['running', 'waiting'].includes(active.execution.status)
+                      ? active.execution
+                      : undefined
                   }
                 />
               ) : ['XF300', 'XF310'].includes(fn.type) ? (
@@ -291,6 +305,9 @@ function FunctionRunner({
   const [sort, setSort] = useState('');
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const [refresh, setRefresh] = useState(0);
+  const [readToken, setReadToken] = useState(() => crypto.randomUUID());
+  const [declinedMore, setDeclinedMore] = useState(false);
+  const [searched, setSearched] = useState(fn.type !== 'XF100' || xf100ListsOnOpen(fn));
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<
     | {
@@ -304,17 +321,20 @@ function FunctionRunner({
   const [message, setMessage] = useState('');
   const table = document.tables.find((item) => item.id === fn.table);
   const supported = ['XF100', 'XF200'].includes(fn.type);
+  const prepared = useFieldChoices(id, fn.id, 0, fn.type === 'XF100' && !searched);
   useEffect(() => {
-    if (!supported || editing) return;
+    if (!supported || editing || !searched) return;
     let live = true;
     setError('');
     setPage(undefined);
+    setDeclinedMore(false);
     const timer = window.setTimeout(() => {
       void api.api.projects[':id'].execute[':functionId'].records
         .$get({
           param: { id, functionId: fn.id },
           query: {
             search,
+            refresh: readToken,
             offset: String(offset),
             ...(sort ? { sort } : {}),
             direction,
@@ -333,7 +353,20 @@ function FunctionRunner({
       live = false;
       clearTimeout(timer);
     };
-  }, [id, fn.id, supported, search, offset, sort, direction, refresh, filterValues, editing]);
+  }, [
+    id,
+    fn.id,
+    supported,
+    search,
+    offset,
+    sort,
+    direction,
+    refresh,
+    readToken,
+    filterValues,
+    editing,
+    searched,
+  ]);
   if (!supported)
     return (
       <div className="empty-state">
@@ -383,13 +416,21 @@ function FunctionRunner({
             value={search}
             onChange={(event) => {
               setSearch(event.target.value);
+              setReadToken(crypto.randomUUID());
               setOffset(0);
             }}
           />
         </label>
-        <button className="button subtle" onClick={() => setRefresh((value) => value + 1)}>
+        <button
+          className="button subtle"
+          onClick={() => {
+            setSearched(true);
+            setReadToken(crypto.randomUUID());
+            setRefresh((value) => value + 1);
+          }}
+        >
           <Icon name="refresh" />
-          再読み込み
+          {searched ? '再読み込み' : '検索'}
         </button>
       </div>
       <MetadataFilters
@@ -398,13 +439,18 @@ function FunctionRunner({
         table={table}
         fields={fn.filters}
         values={filterValues}
-        defaults={page?.filterDefaults}
-        choices={page?.fieldChoices}
+        defaults={page?.filterDefaults ?? prepared.value?.filterMetadata?.filterDefaults}
+        choices={page?.fieldChoices ?? prepared.value?.filterMetadata?.fieldChoices}
         onChange={(values) => {
           setFilterValues(values);
+          setReadToken(crypto.randomUUID());
           setOffset(0);
         }}
       />
+      {prepared.error && <Notice>{prepared.error}</Notice>}
+      {prepared.value?.filterMetadata?.diagnostic && !page && (
+        <Notice>{prepared.value.filterMetadata.diagnostic}</Notice>
+      )}
       {calls.length > 0 && (
         <div className="definition-tools">
           {calls.map((button, index) => (
@@ -428,6 +474,8 @@ function FunctionRunner({
       )}
       {error ? (
         <Notice>{error}</Notice>
+      ) : !searched ? (
+        <p role="status">検索を押すまで一覧は読み込みません。</p>
       ) : !page ? (
         <Loading />
       ) : (
@@ -442,6 +490,8 @@ function FunctionRunner({
                         className="text-button"
                         onClick={() => {
                           setSort(column.source);
+                          setReadToken(crypto.randomUUID());
+                          setOffset(0);
                           setDirection(
                             sort === column.source && direction === 'asc' ? 'desc' : 'asc',
                           );
@@ -510,6 +560,43 @@ function FunctionRunner({
             </table>
             {page.records.length === 0 && <div className="table-empty">データがありません。</div>}
           </div>
+          {page.hasMore && !declinedMore && (
+            <button
+              type="button"
+              className="button secondary"
+              onClick={async () => {
+                if (!window.confirm('続きを読む（現在の行を保持）しますか？')) {
+                  setDeclinedMore(true);
+                  return;
+                }
+                try {
+                  const next = await api.api.projects[':id'].execute[':functionId'].records
+                    .$get({
+                      param: { id, functionId: fn.id },
+                      query: {
+                        search,
+                        offset: String(page.readCount ?? 0),
+                        sort,
+                        direction,
+                        filters: JSON.stringify(filterValues),
+                        more: 'true',
+                      },
+                    })
+                    .then(readResponse);
+                  setPage({
+                    ...next,
+                    records: [...page.records, ...next.records],
+                    offset: 0,
+                    readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
+                  });
+                } catch (error) {
+                  setError(errorMessage(error));
+                }
+              }}
+            >
+              続きを読む
+            </button>
+          )}
           <div className="pagination">
             <span>
               {page.total}件中 {page.total ? page.offset + 1 : 0}–
@@ -524,7 +611,7 @@ function FunctionRunner({
             </button>
             <button
               className="button secondary small"
-              disabled={offset + 50 >= page.total}
+              disabled={page.hasMore !== undefined || offset + 50 >= page.total}
               onClick={() => setOffset(offset + 50)}
             >
               次へ
@@ -544,6 +631,7 @@ function FunctionRunner({
           onClose={() => setEditing(undefined)}
           onSaved={() => {
             setEditing(undefined);
+            setReadToken(crypto.randomUUID());
             setRefresh((value) => value + 1);
             setMessage('データを保存しました。');
           }}

@@ -91,6 +91,7 @@ test('a script opens a searchable function, resumes from the selected row and up
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: '対象の選択' });
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('row').filter({ hasText: '対象2' })).toHaveCount(1);
   await expect(dialog.getByRole('row').filter({ hasText: '対象1' })).toHaveCount(0);
   await expect(dialog).toContainText('それまでに行った変更が確定します');
@@ -103,6 +104,7 @@ test('a script opens a searchable function, resumes from the selected row and up
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await page.reload();
   dialog = page.getByRole('dialog', { name: '対象の選択' });
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('row').filter({ hasText: '対象2' })).toHaveCount(1);
   await dialog.getByLabel('候補を検索').fill('該当なし');
   await expect(dialog.getByText('候補がありません。')).toBeVisible();

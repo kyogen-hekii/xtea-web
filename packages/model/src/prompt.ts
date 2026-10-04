@@ -52,8 +52,8 @@ export function promptTarget(document: ModelDocument, call: PromptCall, allowMul
   if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
   if (fn.type !== 'XF100') throw new Error('このプロンプトの機能タイプは未対応です: ' + fn.type);
   if (
-    fn.attributes.DetailFunction ||
-    (!allowMultiple && fn.buttons.some((button) => button.action === 'RETURN_ROWS'))
+    !allowMultiple &&
+    (fn.attributes.DetailFunction || fn.buttons.some((button) => button.action === 'RETURN_ROWS'))
   )
     throw new Error('詳細呼び出し・複数行返信を含むプロンプトは未対応です。');
   const table = document.tables.find((item) => item.id === fn.table);

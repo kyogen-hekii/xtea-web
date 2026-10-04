@@ -1,12 +1,24 @@
 import { useEffect, useState, type SelectHTMLAttributes } from 'react';
-import type { FieldChoices, FieldChoiceMap } from '@xtea/model';
+import type { FieldChoices, FieldChoiceMap, RecordValues } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 
-export function useFieldChoices(id: string, functionId: string, refresh = 0, enabled = true) {
+export function useFieldChoices(
+  id: string,
+  functionId: string,
+  refresh = 0,
+  enabled = true,
+  parameters?: RecordValues,
+) {
+  const parameterKey = parameters === undefined ? '' : JSON.stringify(parameters);
   const [value, setValue] = useState<{
     revision: number;
     header: FieldChoiceMap;
     details: Record<string, FieldChoiceMap>;
+    filterMetadata?: {
+      filterDefaults?: RecordValues;
+      fieldChoices?: FieldChoiceMap;
+      diagnostic?: string;
+    };
   }>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -15,10 +27,13 @@ export function useFieldChoices(id: string, functionId: string, refresh = 0, ena
     setValue(undefined);
     setError('');
     void api.api.projects[':id'].execute[':functionId']['field-options']
-      .$get({ param: { id, functionId } })
+      .$get({
+        param: { id, functionId },
+        query: parameterKey ? { parameters: parameterKey } : {},
+      })
       .then(readResponse)
       .then((result) => {
-        if (live) setValue(result);
+        if ('revision' in result && live) setValue(result);
       })
       .catch((error) => {
         if (live) setError(errorMessage(error));
@@ -26,7 +41,7 @@ export function useFieldChoices(id: string, functionId: string, refresh = 0, ena
     return () => {
       live = false;
     };
-  }, [id, functionId, refresh, enabled]);
+  }, [id, functionId, refresh, enabled, parameterKey]);
   return { value, error };
 }
 

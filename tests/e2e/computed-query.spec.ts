@@ -55,6 +55,7 @@ test('computed conditions filter the imported-style list and reset to the defini
   await page.getByRole('button', { name: /計算結果の検索.*WEB_COMPUTED/ }).click();
   const filter = page.getByRole('textbox', { name: '検索条件 状態', exact: true });
   await expect(filter).toHaveValue('対象');
+  await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: '作業29', exact: true })).toHaveCount(0);
   await filter.fill('対象外');

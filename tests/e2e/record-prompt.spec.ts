@@ -64,6 +64,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   await dialog.getByLabel('費用', { exact: true }).fill('999999999999999999.99');
   await dialog.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
   const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
   expect(
     (

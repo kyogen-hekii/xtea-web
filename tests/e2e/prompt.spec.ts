@@ -11,10 +11,11 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
     await page.request.post('/api/projects', { data: { name: '機能呼び出しの確認' } })
   ).json();
   const base = '/api/projects/' + project.id;
+  const definition = promptFixture('WEB');
   expect(
     (
       await page.request.put(base + '/application', {
-        data: { revision: 0, definition: promptFixture('WEB') },
+        data: { revision: 0, definition },
       })
     ).ok(),
   ).toBe(true);
@@ -42,8 +43,10 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
       ).ok(),
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '検索', exact: true }).click();
   await page.getByRole('button', { name: '選択コードを検索して選択', exact: true }).click();
   const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
   await expect(prompt.getByLabel('検索条件 対象年度')).toHaveValue('2026');
   await expect(prompt.getByLabel('検索条件 対象年度')).toBeDisabled();
@@ -57,6 +60,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   await expect(page.locator('.function-runtime tbody tr')).toHaveCount(1);
   await page.getByRole('button', { name: '選択コードを検索して選択', exact: true }).click();
   await prompt.getByLabel('検索条件 候補名').fill('A');
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
   await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(page.getByLabel('検索条件 選択コード')).toHaveValue('B');
@@ -68,10 +72,12 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   await form.getByLabel('作業番号', { exact: true }).fill('1');
   await form.getByLabel('作業名', { exact: true }).fill('未保存の名前');
   await form.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
   await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(form.getByLabel('作業名', { exact: true })).toHaveValue('未保存の名前');
   await form.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt
     .getByRole('row')
     .filter({ has: page.getByRole('cell', { name: 'A計画', exact: true }) })
@@ -87,6 +93,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   await page.getByRole('button', { name: /プロジェクトの詳細.*WEB_INQUIRY/ }).click();
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
   await page.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt
     .getByRole('row')
     .filter({ has: page.getByRole('cell', { name: 'A計画', exact: true }) })
@@ -100,6 +107,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   const row = page.getByRole('region', { name: '明細行 1', exact: true });
   await row.getByLabel('作業名', { exact: true }).fill('未保存の編集');
   await row.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt
     .getByRole('row')
     .filter({ has: page.getByRole('cell', { name: 'B計画', exact: true }) })
@@ -109,6 +117,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
   await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('未保存の編集');
   await row.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt
     .getByRole('row')
     .filter({ has: page.getByRole('cell', { name: 'A計画', exact: true }) })

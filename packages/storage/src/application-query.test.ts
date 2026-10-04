@@ -103,6 +103,33 @@ test('OR groups and mixed physical/computed search retain all branches without e
   expect(store.applicationList(id, 'QUERY_COMPUTED', {}).total).toBe(102);
 }, 30000);
 
+test('XF100 read blocks advance by source rows even when evaluated conditions discard every displayed row', () => {
+  const { store, id } = setup('EVALBLOCK', 4);
+  const application = store.application(id);
+  const document = application.definition.documents[0]!;
+  document.functions.find((fn) => fn.id === 'EVALBLOCK_COMPUTED')!.attributes.InitialReadCount =
+    '1';
+  store.saveApplication(id, application.revision, application.definition);
+  store.applyApplication(id, application.revision + 1, document.id);
+  const first = store.applicationList(id, 'EVALBLOCK_COMPUTED', {});
+  const second = store.applicationList(id, 'EVALBLOCK_COMPUTED', { offset: 1, more: true });
+  expect(first.readCount).toBe(1);
+  expect(first.records).toHaveLength(0);
+  expect(first.hasMore).toBe(true);
+  expect(second.readCount).toBe(1);
+  expect(second.records).toHaveLength(0);
+});
+
+test('XF310 batch update still rejects more than 1000 rows independently of XF100 reads', () => {
+  const { store, id } = setup('BATCHLIMIT', 1001);
+  expect(() =>
+    store.applicationAggregate(id, 'BATCHLIMIT_BATCH', {
+      TENANT: '2026',
+      CODE: 'A',
+    }),
+  ).toThrow('一括編集は1000行');
+});
+
 test('computed decimal filters and sorting retain twenty-digit precision and signed zero equality', () => {
   const { store, id } = setup('MONEY', 6);
   const query = { filters: '{"0":""}', sort: 'MONEY_TASK.EXACT' };
@@ -124,9 +151,11 @@ test('computed decimal filters and sorting retain twenty-digit precision and sig
   );
 });
 
-test('candidate overflow fails explicitly; physical and parent predicates reduce the complete candidate set', () => {
+test('XF100 reads all computed candidates beyond 1000 while detail predicates retain their bounds', () => {
   const { store, id } = setup('BOUND', 501);
-  expect(() => store.applicationList(id, 'BOUND_COMPUTED', {})).toThrow('候補1000行');
+  const all = store.applicationList(id, 'BOUND_COMPUTED', {});
+  expect(all.readCount).toBe(1002);
+  expect(all.total).toBe(944);
   expect(store.applicationList(id, 'BOUND_COMPUTED', { filters: '{"2":"500"}' }).total).toBe(4);
   expect(
     store.applicationDetail(
@@ -137,4 +166,4 @@ test('candidate overflow fails explicitly; physical and parent predicates reduce
       { filters: '{"2":"500"}' },
     ).total,
   ).toBe(2);
-});
+}, 60000);

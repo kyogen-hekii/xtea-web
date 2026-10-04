@@ -85,11 +85,54 @@ function context(db: DatabaseSync, functionId: string) {
     fail('この機能に存在しない項目が指定されています。設計を確認してください。');
   return { ...active, fn, table };
 }
-export function applicationFieldOptions(db: DatabaseSync, functionId: string) {
+export function applicationFilterMetadata(db: DatabaseSync, functionId: string, parameters = '') {
+  const { document, fn, table } = context(db, functionId);
+  if (fn.type !== 'XF100') fail('一覧以外の検索条件は準備できません。');
+  // Compile the same validated filters used by applicationList, but never SELECT candidate rows
+  // or run BR/AR rules. KUBUN choices read only their configured choice table.
+  return {
+    ...filterPreparation(db, document, table, fn, parameters),
+    fieldChoices: screenChoices(db, document, table, fn),
+  };
+}
+function filterPreparation(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  parameters: string,
+) {
+  try {
+    return { filterDefaults: compileQuery(db, document, table, fn, { parameters }).filterDefaults };
+  } catch (error) {
+    // An editable unresolved default is recoverable in the held selector. Keep the diagnostic
+    // visible but do not substitute an empty value, nor bypass locked/hidden filter validation.
+    if (
+      error instanceof StorageError &&
+      error.message.includes('利用者の選択・認証') &&
+      fn.filters.some(
+        (filter) =>
+          filter.options.includes('USER_ATTRIBUTE:') &&
+          !/(?:^|,)(?:NON_EDITABLE|NO_EDIT|HIDDEN)(?:,|$)/.test(filter.options),
+      ) &&
+      !fn.filters.some(
+        (filter) =>
+          filter.options.includes('USER_ATTRIBUTE:') &&
+          /(?:^|,)(?:NON_EDITABLE|NO_EDIT|HIDDEN)(?:,|$)/.test(filter.options),
+      )
+    )
+      return { filterDefaults: {} as Record<string, string>, diagnostic: error.message };
+    throw error;
+  }
+}
+export function applicationFieldOptions(db: DatabaseSync, functionId: string, parameters = '') {
   const { document, fn, table, revision } = context(db, functionId);
+  const filterMetadata =
+    fn.type === 'XF100' ? applicationFilterMetadata(db, functionId, parameters) : undefined;
   return {
     revision,
-    header: screenChoices(db, document, table, fn),
+    ...(filterMetadata ? { filterMetadata } : {}),
+    header: filterMetadata?.fieldChoices ?? screenChoices(db, document, table, fn),
     details: Object.fromEntries(
       fn.details.map((detail) => {
         const target = document.tables.find((table) => table.id === detail.table);
@@ -148,6 +191,21 @@ function record(
     values,
   };
 }
+/** Check a retained XF100 offer against current storage without rerunning its read rules. */
+export function currentApplicationRevision(
+  db: DatabaseSync,
+  functionId: string,
+  key: RecordValues,
+): string | undefined {
+  const { document, table, fn } = context(db, functionId);
+  try {
+    return revision(db, document, table, rawRecord(db, document, table, key, fn));
+  } catch (error) {
+    if (error instanceof StorageError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
 function rawRecord(
   db: DatabaseSync,
   document: ModelDocument,
@@ -282,9 +340,12 @@ export function applicationList(
   db: DatabaseSync,
   functionId: string,
   query: RuntimeQuery,
+  retainedRules?: RuleExecution,
+  fullList = false,
 ): AppPage {
   const { document, fn, table } = context(db, functionId);
-  return withRules(db, document, fn, (rules) =>
+  const count = fn.type === 'XF100' ? listingReadCount(fn) : 0;
+  const read = (rules: RuleExecution) =>
     listRecords(
       db,
       rules,
@@ -295,8 +356,30 @@ export function applicationList(
       undefined,
       undefined,
       ['XF300', 'XF310'].includes(fn.type),
-    ),
-  );
+      fn.type === 'XF100' ? count || -1 : 50,
+      fullList,
+    );
+  return retainedRules ? read(retainedRules) : withRules(db, document, fn, read);
+}
+
+/** Sort all retained evaluated rows once, after each native read block, without running read rules. */
+export function orderApplicationRows(
+  db: DatabaseSync,
+  functionId: string,
+  query: RuntimeQuery,
+  records: AppRecord[],
+): AppRecord[] {
+  const { document, fn, table } = context(db, functionId);
+  const evaluated = compileQuery(db, document, table, fn, query).evaluated;
+  return evaluated ? selectEvaluated(records, evaluated, 0, -1).records : records;
+}
+function listingReadCount(fn: ModelFunction) {
+  const raw = fn.attributes.InitialReadCount ?? '';
+  if (raw === '') return 0;
+  if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw)))
+    fail('InitialReadCountは0以上の整数で指定してください。');
+  // Explicit positive values are native source-row block sizes; zero reads all rows.
+  return Number(raw);
 }
 function listRecords(...args: Parameters<typeof listRecordSteps>): AppPage {
   return runRuleSteps(args[1], listRecordSteps(...args));
@@ -312,6 +395,7 @@ function* listRecordSteps(
   ambient?: RecordValues,
   preview = false,
   limit = 50,
+  fullList = false,
 ): RuleSteps<AppPage> {
   const {
     from: physical,
@@ -324,9 +408,10 @@ function* listRecordSteps(
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
   );
-  if (limit === 1000 && total > limit)
+  if (fn.type !== 'XF100' && limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
-  if (evaluated && total > 1000)
+  const block = fn.type === 'XF100' && listingReadCount(fn) > 0;
+  if (evaluated && fn.type !== 'XF100' && total > 1000)
     fail(
       '計算・参照項目の検索は候補1000行までです。物理項目の条件で絞り込んでください。結果を省略せず、処理を中止しました。',
     );
@@ -338,13 +423,18 @@ function* listRecordSteps(
   statement.setReadBigInts(true);
   const records: AppRecord[] = [];
   const deadline = Date.now() + 10_000;
-  // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
-  for (const row of statement.all(
+  // A bounded XF100 block counts primary-source rows, including those rejected after AR.
+  // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
+  const sourceRows = statement.iterate(
     ...params,
-    evaluated ? 1000 : limit,
-    evaluated ? 0 : (query.offset ?? 0),
-  )) {
-    if (evaluated && !rules.interactive && Date.now() > deadline)
+    evaluated && fn.type !== 'XF100' ? 1000 : limit,
+    (evaluated && fn.type !== 'XF100') || (fn.type === 'XF100' && !block) ? 0 : (query.offset ?? 0),
+  );
+  let readCount = 0;
+  // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
+  for (const row of sourceRows) {
+    readCount++;
+    if (evaluated && fn.type !== 'XF100' && !rules.interactive && Date.now() > deadline)
       fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
     const item = record(db, document, table, row);
     const values = preview
@@ -368,13 +458,32 @@ function* listRecordSteps(
     });
   }
   const choices = screenChoices(db, document, table, fn);
+  const continuation =
+    fn.type === 'XF100'
+      ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
+      : {};
+  if (fn.type === 'XF100' && !block) {
+    const selected = evaluated ? selectEvaluated(records, evaluated, 0, -1) : { records, total };
+    const offset = fullList ? 0 : (query.offset ?? 0);
+    return {
+      ...selected,
+      records: fullList ? selected.records : selected.records.slice(offset, offset + 50),
+      offset,
+      limit: fullList ? selected.records.length : 50,
+      filterDefaults,
+      fieldChoices: choices,
+      ...continuation,
+    };
+  }
   if (evaluated)
     return {
-      ...selectEvaluated(records, evaluated, query.offset ?? 0, limit),
+      ...selectEvaluated(records, evaluated, fn.type === 'XF100' ? 0 : (query.offset ?? 0), limit),
+      ...(block ? { total } : {}),
       offset: query.offset ?? 0,
       limit,
       filterDefaults,
       fieldChoices: choices,
+      ...continuation,
     };
   return {
     records,
@@ -383,6 +492,7 @@ function* listRecordSteps(
     limit,
     filterDefaults,
     fieldChoices: choices,
+    ...continuation,
   };
 }
 export function applicationRecord(db: DatabaseSync, functionId: string, key: RecordValues) {
@@ -1236,7 +1346,12 @@ export class HeaderInvocation {
         document,
         table,
         scoped,
-        { ...query, offset: Number(query.offset ?? 0), parameters: JSON.stringify(filters) },
+        {
+          ...query,
+          more: query.more === true || query.more === 'true',
+          offset: Number(query.offset ?? 0),
+          parameters: JSON.stringify(filters),
+        },
         detailCondition(headerTable, table, detail, this.header.values),
         this.header.values,
       ),
