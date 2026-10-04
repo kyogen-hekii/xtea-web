@@ -22,6 +22,8 @@ import { MenuEditor } from './MenuEditor';
 import { DefinitionDiagnostics } from './DefinitionDiagnostics';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { DefinitionSearch } from './DefinitionSearch';
+import { DefinitionScan } from './DefinitionScan';
+import { EditorBookmarks } from './EditorBookmarks';
 import { DefinitionNameReplace } from './DefinitionNameReplace';
 
 export function DefinitionEditor({
@@ -42,6 +44,7 @@ export function DefinitionEditor({
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [inspectDocument, setInspectDocument] = useState(false);
   const [query, setQuery] = useState('');
+  const [bookmarkOwner, setBookmarkOwner] = useState<string>();
   const [target, setTarget] = useState<{
     query: string;
     match: DefinitionSearchMatch;
@@ -394,6 +397,22 @@ export function DefinitionEditor({
         document={document}
         onNavigate={searchNavigate}
         onQueryChange={() => setTarget(undefined)}
+      />
+      <EditorBookmarks
+        document={document}
+        externalRevision={externalRevision}
+        busy={busy}
+        onNavigate={(owner) => {
+          setBookmarkOwner(owner);
+          if (owner.startsWith('function:')) setSelected(owner.slice(9).split('/')[0]!);
+        }}
+      />
+      <DefinitionScan
+        document={document}
+        externalRevision={externalRevision}
+        busy={busy}
+        onChange={onChange}
+        navigateOwner={bookmarkOwner}
       />
       <DefinitionNameReplace
         document={document}

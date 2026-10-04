@@ -16,7 +16,7 @@ import {
   editScanText,
   previewScanReplacement,
   applyScanReplacement,
-  definitionScanEntries,
+  nativeDefinitionScanEntries,
   definitionScanHits,
   editDefinitionScanText,
   type XmlNode,
@@ -82,7 +82,7 @@ test('descriptor inventory matches native scan attributes and explicit parent/ch
   const document = imported(fixture);
   expect(new Set(document.nativeDefinitions!.entries.map((entry) => entry.kind)).size).toBe(20);
   expect(nativeDefinitionsSchema.safeParse(document.nativeDefinitions).success).toBe(true);
-  expect(definitionScanEntries(document)).toEqual(scanEntries(document));
+  expect(nativeDefinitionScanEntries(document)).toEqual(scanEntries(document));
   expect(definitionScanHits(document, 'needle')).toEqual(scanHits(document, 'needle'));
   const first = definitionScanHits(document, 'needle')[0]!;
   expect(editDefinitionScanText(document, first.address, 'changed')).toEqual(

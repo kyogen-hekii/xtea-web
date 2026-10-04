@@ -4,14 +4,14 @@ import {
   editScanText,
   modelerScanScopes,
   previewScanReplacement,
-  resolveScanHit,
+  resolveModelerScanHit,
   scanBookmarkOwners,
   scanEntries,
   scanHits,
   type ModelDocument,
   type ScanAddress,
-  type ScanHit,
-  type ScanPreview,
+  type ModelerScanHit as ScanHit,
+  type ModelerScanPreview as ScanPreview,
   type ScanSelection,
 } from '@xtea/model';
 import './modeler-search.css';
@@ -141,7 +141,11 @@ export function ModelerWholeScan({
       setDeletedSlots((old) => [...new Set([...old, ...missing])]);
   }, [owners, slots, deletedSlots, active]); // eslint-disable-line react-hooks/exhaustive-deps
   function open(address: ScanAddress, hit?: ScanHit) {
-    if (busy || !usable(address) || (hit && !resolveScanHit(document, query, hit, sensitive))) {
+    if (
+      busy ||
+      !usable(address) ||
+      (hit && !resolveModelerScanHit(document, query, hit, sensitive))
+    ) {
       setNotice('対象は変更または削除されました。再検索してください。');
       return;
     }

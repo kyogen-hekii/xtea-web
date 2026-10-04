@@ -14,9 +14,25 @@ export * from './diagram-operations';
 export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-search';
-export * from './modeler-whole-scan';
+export {
+  modelerScanScopes,
+  nativeScanAttributes,
+  scanBookmarkOwners,
+  scanEntries,
+  scanHits,
+  editScanText,
+  previewScanReplacement,
+  applyScanReplacement,
+  resolveScanHit as resolveModelerScanHit,
+  type ScanAddress,
+  type ScanSelection,
+  type ScanEntry as ModelerScanEntry,
+  type ScanHit as ModelerScanHit,
+  type ScanPreview as ModelerScanPreview,
+} from './modeler-whole-scan';
 export * from './modeler-name-replace';
 export * from './definition-search';
+export * from './definition-scan';
 export * from './definition-name-replace';
 export * from './model-relations';
 

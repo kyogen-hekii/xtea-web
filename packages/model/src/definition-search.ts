@@ -5,7 +5,7 @@ import { caseInsensitiveSpans } from './modeler-search';
 // Shared canonical address/replace API for definition scanners. Native Modeler
 // definitions keep their own kinds; they are never relabelled as runtime Detail.
 export {
-  scanEntries as definitionScanEntries,
+  scanEntries as nativeDefinitionScanEntries,
   scanHits as definitionScanHits,
   editScanText as editDefinitionScanText,
   previewScanReplacement as previewDefinitionScanReplacement,
