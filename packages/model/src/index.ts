@@ -13,6 +13,7 @@ export * from './diagram-width';
 export * from './diagram-operations';
 export * from './modeler-key';
 export * from './modeler-domains';
+export * from './modeler-classifications';
 export * from './modeler-search';
 export {
   modelerScanScopes,

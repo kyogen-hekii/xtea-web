@@ -236,6 +236,32 @@ export const nativeDefinitionsSchema = z
     const sources = new Set<string>();
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
     entries.forEach((entry, index) => {
+      if (
+        ['Department', 'TaskType', 'TableType', 'FunctionType'].includes(entry.kind) &&
+        !entry.sourceId
+      ) {
+        const nativeId = (entry.attributes as Record<string, string | undefined>).ID;
+        if (nativeId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(nativeId))
+          ctx.addIssue({
+            code: 'custom',
+            path: ['entries', index, 'attributes', 'ID'],
+            message: 'Invalid classification ID',
+          });
+        if (
+          nativeId &&
+          entries.some(
+            (other, i) =>
+              i !== index &&
+              other.kind === entry.kind &&
+              (other.attributes as Record<string, string | undefined>).ID === nativeId,
+          )
+        )
+          ctx.addIssue({
+            code: 'custom',
+            path: ['entries', index, 'attributes', 'ID'],
+            message: 'Duplicate classification ID',
+          });
+      }
       const error = (message: string) =>
         ctx.addIssue({ code: 'custom', path: ['entries', index], message });
       if (ids.has(entry.id)) error('Duplicate native definition identity');

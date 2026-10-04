@@ -62,6 +62,7 @@ import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
+import { ModelerClassifications } from './ModelerClassifications';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
@@ -210,6 +211,7 @@ export function Modeler({
   const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
+  const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [domainCreateFor, setDomainCreateFor] = useState<{ table: string; field: string }>();
   const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
@@ -672,9 +674,22 @@ export function Modeler({
           システム定義
         </button>
         {document.kind === 'design' && (
-          <button className="button secondary" disabled={busy} onClick={() => setDomainsOpen(true)}>
-            共有データタイプ
-          </button>
+          <>
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => setClassificationsOpen(true)}
+            >
+              分類辞書
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => setDomainsOpen(true)}
+            >
+              共有データタイプ
+            </button>
+          </>
         )}
         <span className="muted">{tables.length} テーブル</span>
       </div>
@@ -1047,6 +1062,20 @@ export function Modeler({
             onClose={() => setConnecting(undefined)}
           />
         ))}
+      {classificationsOpen && (
+        <ModelerClassifications
+          key={`${document.id}:${externalRevision}`}
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setClassificationsOpen(false)}
+          onNavigateTable={(id) => {
+            setGroup('');
+            setSearch('');
+            setSelected(id);
+          }}
+        />
+      )}
       {domainsOpen && (
         <ModelerDomains
           document={document}

@@ -149,6 +149,40 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
       reconcile(node, managed, destinations.get(node) ?? []);
   }
   overlayDomains(document, root);
+  // Classification references on projected Table/Function owners are canonical too.
+  // Never select a native node by a duplicate business ID.
+  for (const [kind, owners, attribute] of [
+    ['Table', document.tables, 'TableTypeID'],
+    ['Function', document.functions, 'FunctionTypeID'],
+  ] as const) {
+    for (const owner of owners) {
+      const sourceId = 'sourceNodeId' in owner ? owner.sourceNodeId : undefined;
+      const candidates = root.children.filter(
+        (node) =>
+          node.name === kind && (sourceId ? node.id === sourceId : node.attributes.ID === owner.id),
+      );
+      if (candidates.length > 1) throw new Error('Ambiguous native classification owner');
+      if (candidates.length === 1) {
+        const node = candidates[0]!;
+        if (Object.hasOwn(owner.attributes, attribute))
+          node.attributes[attribute] = owner.attributes[attribute]!;
+        else delete node.attributes[attribute];
+      } else if (sourceId && document.sourceTree)
+        throw new Error('Missing native classification owner');
+      else if (Object.hasOwn(owner.attributes, attribute)) {
+        const node: XmlNode = {
+          id: `web-${kind}:${owner.id}`,
+          name: kind,
+          path: '',
+          text: '',
+          children: [],
+          attributes: { ...owner.attributes, ID: owner.id, Name: owner.name },
+        };
+        root.children.push(node);
+        root.content?.push({ nodeId: node.id });
+      }
+    }
+  }
   const validateText = (node: XmlNode) => {
     const texts = [node.text, ...Object.values(node.attributes)];
     for (const part of node.content ?? []) {

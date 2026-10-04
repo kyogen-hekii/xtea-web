@@ -128,6 +128,8 @@ export type ModelKey = z.infer<typeof modelKeySchema>;
 export const modelTableSchema = z
   .object({
     id,
+    /** Native source identity, independent of possibly duplicated business ID. */
+    sourceNodeId: z.string().max(256).optional(),
     name: z.string().max(240),
     code: z.string().max(128),
     group: z.string().max(128),

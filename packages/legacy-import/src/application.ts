@@ -246,6 +246,7 @@ export function applicationFromLegacy(
           );
           return {
             id: table.id,
+            sourceNodeId: node.id,
             name: table.name,
             code: table.code,
             group: table.subsystemId,
