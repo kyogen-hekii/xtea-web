@@ -973,6 +973,7 @@ export function Modeler({
             <TableEditor
               key={selected}
               table={document.tables.find((table) => table.id === selected)!}
+              externalRevision={externalRevision}
               documentKind={document.kind}
               document={document}
               onDocumentChange={onChange}
@@ -1076,6 +1077,7 @@ export function Modeler({
       {systemOpen && (
         <SystemEditor
           document={document}
+          externalRevision={externalRevision}
           maintenanceActions={maintenanceActions}
           busy={busy}
           onChange={onChange}
@@ -1094,6 +1096,7 @@ export function Modeler({
 }
 function SystemEditor({
   document,
+  externalRevision,
   maintenanceActions,
   busy,
   onChange,
@@ -1101,6 +1104,7 @@ function SystemEditor({
   searchTarget,
 }: {
   document: ModelDocument;
+  externalRevision: number;
   maintenanceActions: readonly MaintenanceAction[];
   busy?: boolean;
   onChange: (document: ModelDocument) => void;
@@ -1225,6 +1229,36 @@ function SystemEditor({
           参照元ファイルはこの定義を参照するコンテンツファイル名（;区切り）。外部資料Path様式は
           &lt;CURRENT&gt;（定義と同じ場所）に機能ID・機能名を組み合わせた資料パスの様式（;区切り）。
         </p>
+        <h3>ログインスクリプト・共用関数</h3>
+        {(['LoginScript', 'ScriptFunctions'] as const).map((kind) => {
+          const existing = document.scripts.find(
+            (script) => script.id === kind || script.event === kind,
+          );
+          const scripts = existing ? [existing] : [];
+          return (
+            <section key={kind} aria-label={kind}>
+              <h4>{kind === 'LoginScript' ? 'ログインスクリプト' : '共用関数'}</h4>
+              <ScriptEditor
+                scripts={scripts}
+                document={document}
+                shared
+                syntax={{
+                  disabled: busy,
+                  contextKey: JSON.stringify([externalRevision, document.id, kind]),
+                }}
+                onChange={(next) =>
+                  onChange({
+                    ...document,
+                    scripts: [
+                      ...document.scripts.filter((script) => script !== existing),
+                      ...next.map((script) => ({ ...script, id: kind, event: kind })),
+                    ],
+                  })
+                }
+              />
+            </section>
+          );
+        })}
         <div className="section-heading">
           <h3>用語とルール</h3>
           <button className="button secondary small" onClick={addTerm} disabled={busy}>
@@ -1396,6 +1430,7 @@ function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
 }
 function TableEditor({
   table,
+  externalRevision,
   documentKind,
   document,
   onDocumentChange,
@@ -1406,6 +1441,7 @@ function TableEditor({
   onDelete,
 }: {
   table: ModelTable;
+  externalRevision: number;
   documentKind: ModelDocument['kind'];
   document: ModelDocument;
   onDocumentChange: (document: ModelDocument) => void;
@@ -1767,6 +1803,12 @@ function TableEditor({
       <h3>テーブルのルール</h3>
       <ScriptEditor
         scripts={table.scripts}
+        document={document}
+        scope={table}
+        syntax={{
+          disabled: busy,
+          contextKey: JSON.stringify([externalRevision, document.id, table.id]),
+        }}
         searchOwner={
           documentKind === 'runtime' ? { parent: 'table', parentId: table.id } : undefined
         }

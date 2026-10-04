@@ -1,0 +1,50 @@
+.script-edit-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+.script-edit-tools select,
+.script-edit-tools input {
+  max-width: 22rem;
+}
+.script-definition .code-editor {
+  min-height: 12rem;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  tab-size: 4;
+}
+.script-completions {
+  max-height: 12rem;
+  overflow: auto;
+  border: 1px solid #888;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.script-completions button {
+  text-align: left;
+  padding: 0.3rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
+}
+.script-completions button:hover,
+.script-completions button:focus {
+  background: #d9e7eb;
+  color: #152c35;
+}
+.script-definition.script-fullscreen {
+  position: fixed;
+  inset: 1rem;
+  z-index: 100;
+  overflow: auto;
+  background: var(--surface, #fff);
+  padding: 1.25rem;
+  border: 1px solid #888;
+  box-shadow: 0 0 0 100vmax #0009;
+}
+.script-definition.script-fullscreen .code-editor {
+  height: min(60vh, 45rem);
+  width: 100%;
+}

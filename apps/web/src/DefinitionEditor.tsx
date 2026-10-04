@@ -738,6 +738,8 @@ export function DefinitionEditor({
             <h3>機能のルール</h3>
             <ScriptEditor
               scripts={fn.scripts}
+              document={document}
+              scope={document.tables.find((table) => table.id === fn.table)}
               searchOwner={{ parent: 'function', parentId: fn.id }}
               launcher={fn.type === 'XF000'}
               syntax={{
@@ -1008,6 +1010,8 @@ function DetailEditor({
             />
             <ScriptEditor
               scripts={detail.scripts}
+              document={document}
+              scope={table}
               searchOwner={{ parent: 'detail', parentId: detail.id, functionId: fn.id }}
               syntax={{
                 disabled: busy,
