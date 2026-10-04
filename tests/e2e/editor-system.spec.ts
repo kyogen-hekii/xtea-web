@@ -308,3 +308,62 @@ test('imported xeaf edits through the same inspector without changing unknown na
     Future: 'root',
   });
 });
+
+test('legacy control-table IDs remain distinct while duplicated Editor entry points share canonical values', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Control identities' } })
+  ).json();
+  const route = `/api/projects/${project.id}/application`;
+  const state = await (await page.request.get(route)).json();
+  const runtime = state.definition.documents.find(
+    (doc: { kind: string }) => doc.kind === 'runtime',
+  );
+  runtime.tables.push(newTable('FIRST', 'First'), newTable('SECOND', 'Second'));
+  runtime.attributes.VariantsTable = 'independent-legacy-control';
+  await page.goto(`/#/projects/${project.id}/editor`);
+  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+    name: 'definition.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(state.definition)),
+  });
+  const inspector = page.getByRole('region', { name: 'システム・サブシステムの定義' });
+  const numbering = page.getByLabel('採番制御テーブル', { exact: true });
+  const variants = page.getByLabel('区分テーブル', { exact: true });
+  await expect(numbering).toHaveCount(1);
+  await expect(variants).toHaveCount(1);
+  await expect(inspector.locator('[data-system-attribute="VariantsTable"]')).toHaveValue(
+    'independent-legacy-control',
+  );
+  await page.getByText('採番の設定', { exact: true }).click();
+  await numbering.selectOption('FIRST');
+  await page.getByText('区分の設定', { exact: true }).click();
+  await variants.selectOption('FIRST');
+  await expect(inspector.locator('[data-system-attribute="NumberingTable"]')).toHaveValue('FIRST');
+  await expect(inspector.locator('[data-system-attribute="UserVariantsTable"]')).toHaveValue(
+    'FIRST',
+  );
+  await expect(inspector.locator('[data-system-attribute="VariantsTable"]')).toHaveValue(
+    'independent-legacy-control',
+  );
+  await inspector.getByText('システム制御テーブル', { exact: true }).click();
+  await inspector.locator('[data-system-attribute="NumberingTable"]').fill('SECOND');
+  await inspector.locator('[data-system-attribute="UserVariantsTable"]').fill('SECOND');
+  await inspector.getByRole('button', { name: '設定を下書きに反映' }).click();
+  await expect(numbering).toHaveValue('SECOND');
+  await expect(variants).toHaveValue('SECOND');
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(numbering).toHaveValue('SECOND');
+  await expect(variants).toHaveValue('SECOND');
+  const saved = (await (await page.request.get(route)).json()).definition.documents.find(
+    (doc: { kind: string }) => doc.kind === 'runtime',
+  );
+  expect(saved.attributes).toMatchObject({
+    NumberingTable: 'SECOND',
+    UserVariantsTable: 'SECOND',
+    VariantsTable: 'independent-legacy-control',
+  });
+});

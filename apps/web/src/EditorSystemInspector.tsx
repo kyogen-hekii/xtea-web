@@ -20,10 +20,10 @@ const labels: Record<string, string> = {
   DatabasePassword: 'メインDB パスワード',
   AppServerName: 'DBメソッドURL',
   DBCP: 'メインDB DBCP',
-  VariantsTable: '区分テーブル',
+  VariantsTable: 'システム制御：区分テーブル（VariantsTable）',
   UserTable: 'ユーザテーブル',
   UserFilterValueTable: 'ユーザフィルター値テーブル',
-  NumberingTable: '採番制御テーブル',
+  NumberingTable: 'システム定義：採番制御テーブル（NumberingTable）',
   UserVariantsTable: 'ユーザ区分テーブル',
   SessionTable: 'セッションテーブル',
   SessionDetailTable: 'セッション明細テーブル',
@@ -118,6 +118,10 @@ export function EditorSystemInspector({
       <p className="muted">
         設定は下書きに反映し、Studioの「設計を保存」で永続化します。JDBC接続、Java
         VM、SMTP送信、PDF印刷、ファイル出力等の旧DriverアダプターはWeb未対応です。値を保存しても実行されません。パスワードは保存定義に含まれる平文です。共有・書き出し時に注意してください。
+      </p>
+      <p className="muted">
+        採番制御テーブルとユーザ区分テーブルは上部の「採番の設定」「区分の設定」と同じ定義値を編集します。
+        旧システム制御の VariantsTable はユーザ区分テーブルとは別の設定です。
       </p>
       {!!unknown.length && (
         <details>
