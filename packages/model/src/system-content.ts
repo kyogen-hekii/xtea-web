@@ -79,6 +79,12 @@ export function decodeLegacyEol(text: string): string {
   return text.replaceAll('#EOL#', '\n');
 }
 
+/** Modeler.java 30120–30135: textarea line breaks become the native description token.
+ * Event expressions use literal <EOL> and must not pass through this adapter. */
+export function encodeLegacyEol(text: string): string {
+  return text.replaceAll('\n', '#EOL#');
+}
+
 /**
  * 原典のXeadElement.compareToと同じ一覧順: SortKeyのUTF-16コード単位昇順
  * （Modeler.java L19691-19694のString.compareTo）。欠落（空文字）は先頭、

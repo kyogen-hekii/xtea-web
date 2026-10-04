@@ -63,6 +63,7 @@ import { ScriptEditor } from './ScriptEditor';
 import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerClassifications } from './ModelerClassifications';
+import { ModelerRoles } from './ModelerRoles';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
@@ -212,6 +213,7 @@ export function Modeler({
   const [systemOpen, setSystemOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [classificationsOpen, setClassificationsOpen] = useState(false);
+  const [rolesOpen, setRolesOpen] = useState(false);
   const [domainCreateFor, setDomainCreateFor] = useState<{ table: string; field: string }>();
   const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
@@ -682,6 +684,9 @@ export function Modeler({
             >
               分類辞書
             </button>
+            <button className="button secondary" disabled={busy} onClick={() => setRolesOpen(true)}>
+              職種別担当業務
+            </button>
             <button
               className="button secondary"
               disabled={busy}
@@ -1062,6 +1067,15 @@ export function Modeler({
             onClose={() => setConnecting(undefined)}
           />
         ))}
+      {rolesOpen && (
+        <ModelerRoles
+          key={`${document.id}:${externalRevision}`}
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setRolesOpen(false)}
+        />
+      )}
       {classificationsOpen && (
         <ModelerClassifications
           key={`${document.id}:${externalRevision}`}
