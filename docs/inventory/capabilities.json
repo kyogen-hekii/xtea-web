@@ -60,17 +60,28 @@
       "id": "M03",
       "area": "Modeler",
       "title": "部門・業務種別・テーブル種別・機能種別",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P10",
       "acceptance": "分類を追加変更し参照元へ反映、使用中削除を検査する",
-      "remaining": "分類辞書全体",
+      "remaining": "条件3のRole/Task所有者画面への移動・直接編集はM22、設計Function所有者画面はM25のinspector実装待ち。辞書編集・割当・参照保護は統合済み。重複Table IDの移動は誤遷移せず拒否する。",
       "sources": [
         "modeler/help/System.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/modeler-classifications.ts",
+        "apps/web/src/ModelerClassifications.tsx",
+        "packages/legacy-import/src/native-export.ts",
+        "docs/tasks/M03.md",
+        "docs/review/reports/M03-57dd67c.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/modeler-classifications.test.ts",
+          "packages/storage/src/application-classifications.test.ts",
+          "tests/e2e/modeler-classifications.spec.ts",
+          "tests/e2e/modeler-classifications-identity.spec.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -1049,23 +1060,31 @@
       "id": "E09",
       "area": "Editor",
       "title": "スクリプト編集・検査・名称表示",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "コードを編集して位置付き構文エラーを表示する",
-      "remaining": "構文検査・名称モード・全文編集補助",
+      "remaining": "配布版GUI・Mac実機での全境界・失敗系比較と実行方言互換性は未検証。不確かなslash以降の整形・名称翻訳は内容保護のため保守的に中断する。",
       "sources": [
         "driver/help/Table.HTML",
         "driver/help/System.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/DefinitionEditor.tsx",
+        "apps/web/src/ScriptEditor.tsx",
+        "apps/web/src/script-editing.ts",
+        "apps/web/src/script-completion.ts",
+        "docs/tasks/E09.md",
+        "docs/review/reports/E09-de6e5cc.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "apps/web/src/script-editing.test.ts",
+          "apps/web/src/script-completion.test.ts",
+          "tests/e2e/script-editor.spec.ts",
+          "tests/e2e/script-syntax.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全5条件の実装受入・独立レビューはdocs/review/reports/E09-de6e5cc.md。統合full gate db59499cc8a6.json PASS。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
@@ -1191,17 +1210,28 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "不変IDを守りながら検索置換し該当箇所へ移動する",
-      "remaining": "全定義置換等は未完了。候補de7bdc3は2回目レビュー後に保留、未統合: RV-07括弧内VALUES/CAPTIONをVIRTUAL/HIDDENと誤認、RV-01 XF310列の重複投影不整合、RV-05 CALL→EXIT拒否、RV-06兄弟削除によるbookmark識別変化。docs/review/reports/E14-de7bdc3.md参照。E04/E05/E11 native投影、E09/E18構文adapterも依存。",
+      "remaining": "条件1/2/4: E04のSubsystem Descriptions投影、E05の重複・空FunctionID menu option安定identity、E11のXF110 BatchField・XF200 Tab/TabField・XF290 Phrase・XF390 HeaderPhrase/Detail投影待ち。条件3: native script方言・SQLの完全なparse-only互換adapter待ち（E09の編集完了とは別、E18関連）。canonical検索・置換・しおりは統合済み。",
       "sources": [
         "driver/help/MainMenu.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/DefinitionEditor.tsx",
+        "apps/web/src/DefinitionScan.tsx",
+        "apps/web/src/EditorBookmarks.tsx",
+        "packages/model/src/definition-scan.ts",
+        "docs/tasks/E14.md",
+        "docs/review/reports/E14-c26fb11.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/model/src/definition-scan.test.ts",
+          "packages/model/src/definition-scan-regression.test.ts",
+          "packages/legacy-import/src/definition-scan-integration.test.ts",
+          "apps/web/src/editor-bookmark-targets.test.ts",
+          "tests/e2e/definition-scan.spec.ts",
+          "tests/e2e/definition-scan-review.spec.ts",
+          "tests/e2e/definition-scan-roundtrip.spec.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
@@ -1494,10 +1524,10 @@
       "id": "R05",
       "area": "実行画面・呼出",
       "title": "XF100の初期読込・単独行・追加読込",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "初期抑制と読み増し・単独行処理を定義どおりに行う",
-      "remaining": "InitialReadCount・ProcessRowIfOnlyOne等",
+      "remaining": "配布版GUI・Macで初期抑制、全件/追加読取、単行CALL/RETURN、取消・再送・障害時の全境界比較は未検証。公開ソースと配布版の差、ブラウザー復元時の副作用抑止差を比較する。",
       "sources": [
         "driver/help/Function100.HTML"
       ],
@@ -1509,18 +1539,30 @@
         "docs/return-routing-runtime.md",
         "docs/inventory/driver-return-routing-reference.json",
         "apps/web/src/ExecutionReturnContext.ts",
-        "packages/model/src/prompt.ts"
+        "packages/model/src/prompt.ts",
+        "apps/web/src/FunctionPrompt.tsx",
+        "apps/web/src/DefinitionEditor.tsx",
+        "docs/tasks/R05.md",
+        "docs/review/reports/R05-9a10095.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-initial-listing.test.ts",
+          "packages/storage/src/application-list-continuation.test.ts",
+          "packages/legacy-import/src/initial-listing.test.ts",
+          "tests/e2e/initial-listing.spec.ts",
+          "tests/e2e/initial-listing-recovery.spec.ts",
+          "tests/e2e/initial-read-count.spec.ts",
+          "tests/e2e/initial-single-row.spec.ts",
+          "tests/e2e/initial-continuation-review.spec.ts",
           "packages/storage/src/application-multi-row.test.ts",
           "tests/e2e/multi-row.spec.ts",
           "packages/storage/src/application-return-routing.test.ts",
           "tests/e2e/return-routing.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。"
+        "note": "全6条件の実装受入・独立レビューはdocs/review/reports/R05-9a10095.md。統合full gate db59499cc8a6.json PASS。従来のRETURN_ROWS原版6ケース・RETURN_TO/NULLボタン原版16ケースの比較は関連証拠であり、今回の全条件・全型・Mac互換性の証明ではない。"
       },
       "compatibility": "unverified"
     },

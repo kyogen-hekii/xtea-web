@@ -1,4 +1,6 @@
-# R05 — XF100 InitialListing (bounded slice)
+# R05 — XF100 InitialListing (historical bounded slice)
+
+Historical candidate notes below, superseded by [the whole-item checklist](R05.md) and [integrated review](../review/reports/R05-9a10095.md). InitialReadCount, ProcessRowIfOnlyOne and direct held XF100 launch are now implemented; the deferrals/routing limits below describe the earlier candidate, not current support. Unresolved editable USER_ATTRIBUTE defaults now preserve diagnostic/manual-value recovery; the authenticated provider remains separate.
 
 Sources: `docs/inventory/sources.json` pins Driver help `driver/help/Function100.HTML` 1.3.36 (CP932), and public Driver `XF100.java` 1.3.34 at `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`. The source inventory and `docs/full-feature-contract.md` remain authoritative; no capability ledger status changes here.
 
