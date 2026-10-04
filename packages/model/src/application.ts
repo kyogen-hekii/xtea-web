@@ -254,7 +254,18 @@ export const modelDocumentSchema = z
         })
         .strict(),
     ),
-    groups: z.array(z.object({ id, name: z.string().max(240) }).strict()),
+    groups: z.array(
+      z
+        .object({
+          id,
+          name: z.string().max(240),
+          description: z.string().max(20000).optional(),
+          sortKey: z.string().max(64).optional(),
+          sourceNodeId: z.string().max(256).optional(),
+          attributes: attributes.optional(),
+        })
+        .strict(),
+    ),
     diagrams: z
       .array(
         z

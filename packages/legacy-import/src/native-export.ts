@@ -1,5 +1,6 @@
 import {
   modelDocumentSchema,
+  hydrateSubsystemDocument,
   nativeDefinitionsOf,
   nativeDefinitionsSchema,
   nativeDefinitionDescriptors,
@@ -37,7 +38,7 @@ function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
  * This is deliberately a library API, not a claim of whole-Modeler export support.
  */
 export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
-  const document = modelDocumentSchema.parse(input);
+  const document = hydrateSubsystemDocument(modelDocumentSchema.parse(input));
   if (document.kind !== 'design') throw new Error('Native definitions require a design document');
   const root: XmlNode = document.sourceTree
     ? (JSON.parse(document.sourceTree) as XmlNode)
@@ -149,6 +150,7 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
       reconcile(node, managed, destinations.get(node) ?? []);
   }
   overlayDomains(document, root);
+  overlaySubsystems(document, root);
   // Classification references on projected Table/Function owners are canonical too.
   // Never select a native node by a duplicate business ID.
   for (const [kind, owners, attribute] of [
@@ -195,6 +197,113 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
   };
   validateText(root);
   return root;
+}
+
+function overlaySubsystems(document: ModelDocument, root: XmlNode) {
+  const original = root.children.filter((node) => node.name === 'Subsystem');
+  const used = new Set<string>();
+  const desired = document.groups.map((group): XmlNode => {
+    const candidates = original.filter((node) =>
+      group.sourceNodeId ? node.id === group.sourceNodeId : node.attributes.ID === group.id,
+    );
+    if (candidates.length > 1 || (group.sourceNodeId && candidates.length !== 1))
+      throw new Error('Ambiguous Subsystem source');
+    const source = candidates[0];
+    if (source && used.has(source.id)) throw new Error('Duplicate Subsystem source');
+    if (source) used.add(source.id);
+    const node: XmlNode = source ?? {
+      id: `subsystem:${group.id}`,
+      name: 'Subsystem',
+      path: '',
+      attributes: {},
+      text: '',
+      children: [],
+    };
+    const before = { ...node.attributes };
+    node.attributes = { ...node.attributes, ...group.attributes };
+    const bindings = {
+      ID: group.id,
+      Name: group.name,
+      SortKey: group.sortKey ?? '',
+      Descriptions: (group.description ?? '').replaceAll('\n', '#EOL#'),
+    };
+    for (const [key, value] of Object.entries(bindings))
+      if (!source || value !== (before[key] ?? '')) node.attributes[key] = value;
+    const diagram = document.diagrams.find((item) => item.id === group.id);
+    if (diagram) {
+      const originals = node.children.filter((child) => child.name === 'SubsystemTable');
+      const taken = new Set<string>();
+      const instances = diagram.nodes.map((instance, index) => {
+        const source =
+          originals.find(
+            (child) =>
+              !taken.has(child.id) &&
+              child.attributes.TableID === instance.table &&
+              Object.entries(instance.attributes).every(
+                ([key, value]) => child.attributes[key] === value,
+              ),
+          ) ??
+          originals.find(
+            (child) => !taken.has(child.id) && child.attributes.TableID === instance.table,
+          );
+        if (source) taken.add(source.id);
+        const child = source ?? {
+          id: `subsystem-table:${group.id}:${index}`,
+          name: 'SubsystemTable',
+          path: '',
+          attributes: {},
+          text: '',
+          children: [],
+        };
+        child.attributes = { ...child.attributes, ...instance.attributes, TableID: instance.table };
+        return child;
+      });
+      reconcile(node, new Set(originals.map((child) => child.id)), instances);
+      const oldRelations = node.children.filter((child) => child.name === 'SubsystemRelationship');
+      const usedRelations = new Set<string>();
+      const relations = diagram.relations.map((relation, index): XmlNode => {
+        const source = oldRelations.find(
+          (child) =>
+            !usedRelations.has(child.id) &&
+            child.attributes.RelationshipID === relation.relationship,
+        );
+        if (source) usedRelations.add(source.id);
+        const child: XmlNode = source ?? {
+          id: `subsystem-relationship:${group.id}:${index}`,
+          name: 'SubsystemRelationship',
+          path: '',
+          attributes: {},
+          text: '',
+          children: [],
+        };
+        child.attributes = {
+          ...child.attributes,
+          ...relation.attributes,
+          RelationshipID: relation.relationship,
+        };
+        return child;
+      });
+      reconcile(node, new Set(oldRelations.map((child) => child.id)), relations);
+    }
+    return node;
+  });
+  reconcile(root, new Set(original.map((node) => node.id)), desired);
+  for (const [kind, owners] of [
+    ['Table', document.tables],
+    ['Function', document.functions],
+  ] as const) {
+    for (const owner of owners) {
+      const candidates = root.children.filter(
+        (node) =>
+          node.name === kind &&
+          (owner.sourceNodeId ? node.id === owner.sourceNodeId : node.attributes.ID === owner.id),
+      );
+      if (candidates.length > 1 || (owner.sourceNodeId && candidates.length !== 1))
+        throw new Error('Ambiguous Subsystem owner');
+      if (candidates[0] && (candidates[0].attributes.SubsystemID ?? '') !== owner.group)
+        candidates[0].attributes.SubsystemID = owner.group;
+    }
+  }
 }
 
 function overlayDomains(document: ModelDocument, root: XmlNode) {

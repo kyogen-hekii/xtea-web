@@ -465,7 +465,17 @@ export function applicationFromLegacy(
             ...(node.attributes.HelpURL === undefined ? {} : { helpUrl: node.attributes.HelpURL }),
           };
         }),
-        groups: document.subsystems.map((group) => ({ id: group.id, name: group.name })),
+        groups: document.subsystems.map((group) => {
+          const node = sourceNode(nodeById, group, 'サブシステム');
+          return {
+            id: group.id,
+            name: group.name,
+            description: decodeLegacyEol(node.attributes.Descriptions ?? ''),
+            sortKey: node.attributes.SortKey ?? '',
+            sourceNodeId: node.id,
+            attributes: node.attributes,
+          };
+        }),
       };
     }),
   });

@@ -15,6 +15,7 @@ export * from './modeler-key';
 export * from './modeler-domains';
 export * from './modeler-classifications';
 export * from './modeler-roles';
+export * from './modeler-subsystems';
 export * from './modeler-search';
 export {
   modelerScanScopes,

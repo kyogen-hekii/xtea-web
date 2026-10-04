@@ -70,6 +70,7 @@ import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { ModelerSearch } from './ModelerSearch';
 import { ModelerNameReplace } from './ModelerNameReplace';
 import { ModelerWholeScan } from './ModelerWholeScan';
+import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
@@ -211,6 +212,7 @@ export function Modeler({
   const [selected, setSelected] = useState<string>();
   const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
+  const [subsystemsOpen, setSubsystemsOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
@@ -460,6 +462,10 @@ export function Modeler({
           テーブルを追加
         </button>
       </div>
+      <button className="button secondary" onClick={() => setSubsystemsOpen((open) => !open)}>
+        アプリケーション構成
+      </button>
+      {subsystemsOpen && <ModelerSubsystems document={document} onChange={onChange} busy={busy} />}
       <div className="modeler-tools">
         <input
           aria-label="モデルを検索"

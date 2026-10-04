@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import {
   applicationSchema,
+  hydrateSubsystemDocument,
   validateApplication,
   primaryKey,
   dataColumnSchema,
@@ -33,7 +34,7 @@ export function applicationState(
     ? db.prepare('SELECT * FROM xtea_application WHERE id = 1').get()
     : undefined;
   const revision = Number(state?.draft ?? 0);
-  const definition = state
+  const parsed = state
     ? applicationSchema.parse(
         JSON.parse(
           String(
@@ -44,6 +45,9 @@ export function applicationState(
         ),
       )
     : initial;
+  // Legacy revisions stored groups as {id,name}; project source attributes on read,
+  // and persist the enriched canonical shape only when the next revision is saved.
+  const definition = { ...parsed, documents: parsed.documents.map(hydrateSubsystemDocument) };
   return {
     revision,
     definition,
@@ -119,7 +123,8 @@ export function saveApplication(
   expected: number,
   definition: ApplicationDefinition,
 ): ApplicationState {
-  const parsed = applicationSchema.parse(definition);
+  const validated = applicationSchema.parse(definition);
+  const parsed = { ...validated, documents: validated.documents.map(hydrateSubsystemDocument) };
   return transaction(db, () => {
     const current = applicationState(db, initial);
     if (current.revision !== expected)
