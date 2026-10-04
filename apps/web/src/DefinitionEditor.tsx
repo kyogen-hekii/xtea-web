@@ -9,6 +9,7 @@ import {
   newDetail,
   primaryKey,
   functionFixedWhere,
+  type MaintenanceAction,
   type ModelDocument,
   type ModelFunction,
   type ScreenField,
@@ -25,16 +26,20 @@ import { DefinitionSearch } from './DefinitionSearch';
 import { DefinitionScan } from './DefinitionScan';
 import { EditorBookmarks } from './EditorBookmarks';
 import { DefinitionNameReplace } from './DefinitionNameReplace';
+import { EditorSystemInspector } from './EditorSystemInspector';
+import { ModelerMaintenance } from './ModelerMaintenance';
 
 export function DefinitionEditor({
   document,
   externalRevision,
+  maintenanceActions,
   busy = false,
   onChange,
 }: {
   document: ModelDocument;
   /** 読込・取込・文書切替など、編集以外で定義が置き換えられた回数。 */
   externalRevision: number;
+  maintenanceActions: readonly MaintenanceAction[];
   /** 保存・適用など、Studio全体の処理中。スクリプトの構文検査は待たせる。 */
   busy?: boolean;
   onChange: (document: ModelDocument) => void;
@@ -95,6 +100,14 @@ export function DefinitionEditor({
     setTarget({ query: searchQuery, match, revision: externalRevision });
     const owner = match.owner;
     setQuery('');
+    if (owner.kind === 'system' || owner.kind === 'subsystem') {
+      requestAnimationFrame(() =>
+        window.document
+          .getElementById('editor-system-inspector')
+          ?.scrollIntoView({ block: 'nearest' }),
+      );
+      return;
+    }
     setSelected(
       owner.kind === 'menu'
         ? ''
@@ -843,6 +856,13 @@ export function DefinitionEditor({
           </div>
         )}
       </div>
+      <EditorSystemInspector document={document} busy={busy} onChange={onChange} />
+      <ModelerMaintenance
+        document={document}
+        maintenanceActions={maintenanceActions}
+        busy={busy}
+        onChange={onChange}
+      />
     </section>
   );
 }

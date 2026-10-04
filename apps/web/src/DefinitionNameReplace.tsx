@@ -37,7 +37,7 @@ export function DefinitionNameReplace({
     <section className="modeler-text-search" aria-label="実行定義の名前を置換">
       <h3>名前の置換（下書きのみ）</h3>
       <p className="muted">
-        現在の実行定義の機能名・メニュー名だけを、大文字小文字を区別せず文字列として置換します。ID・スクリプト・SQL・URL・他の属性・元のXML・他の定義は変更しません。保存と実行への適用は別操作です。
+        現在の実行定義のシステム名・サブシステム名・機能名・メニュー名だけを、大文字小文字を区別せず文字列として置換します。ID・スクリプト・SQL・URL・他の属性・元のXML・他の定義は変更しません。保存と実行への適用は別操作です。
       </p>
       <label>
         検索文字列
@@ -101,7 +101,17 @@ export function DefinitionNameReplace({
                 {pending.preview.changes.map((row) => (
                   <li key={`${row.owner.kind}:${row.owner.id}`}>
                     <strong>
-                      {row.owner.kind === 'function' ? '機能' : 'メニュー'} {row.owner.id}
+                      {
+                        (
+                          {
+                            system: 'システム',
+                            subsystem: 'サブシステム',
+                            function: '機能',
+                            menu: 'メニュー',
+                          } as const
+                        )[row.owner.kind]
+                      }{' '}
+                      {row.owner.id}
                     </strong>{' '}
                     ({row.occurrences} 箇所)
                     <div>

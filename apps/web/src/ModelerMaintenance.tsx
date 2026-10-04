@@ -79,7 +79,9 @@ export function ModelerMaintenance({
             try {
               const log = newMaintenanceLog(
                 logs,
-                systemContentOf(document).version,
+                document.kind === 'runtime'
+                  ? (document.attributes.Version ?? systemContentOf(document).version)
+                  : systemContentOf(document).version,
                 crypto.randomUUID(),
                 maintenanceOverview(maintenanceActions),
               );

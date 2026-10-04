@@ -1,6 +1,7 @@
 import {
   applicationSchema,
   projectNativeDefinitions,
+  editorSystemFromTree,
   decodeLegacyEol,
   nativeDiagramPosition,
   nativeTerminalIndex,
@@ -133,6 +134,7 @@ export function applicationFromLegacy(
         sourceHash: document.sha256,
         sourceTree: tree ? JSON.stringify(tree) : '',
         ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
+        editorSystem: editorSystemFromTree(tree),
         ...(document.kind === 'design'
           ? { nativeDefinitions: projectNativeDefinitions(tree) }
           : {}),

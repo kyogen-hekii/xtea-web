@@ -3,6 +3,7 @@ import { nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
+import { editorSystemSchema } from './editor-system';
 import { menuEntries, safeMenuHelpUrl } from './menu';
 
 /**
@@ -310,6 +311,7 @@ export const modelDocumentSchema = z
       )
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
+    editorSystem: editorSystemSchema.optional(),
     nativeDefinitions: nativeDefinitionsSchema.optional(),
     scripts: z.array(modelScriptSchema),
     // M02: System節（説明・版・参照元ファイル・外部資料Path様式・用語とルール）。
@@ -512,6 +514,7 @@ export function newDocument(
     name,
     diagrams: [],
     sourceTree: '',
+    editorSystem: { format: 1, subDBs: [], printFonts: [] },
     nativeDefinitions: { format: 1, entries: [] },
     sourceHash: '',
     tables: [],

@@ -1,5 +1,6 @@
 import type { ModelDocument } from './application';
 import { systemContentOf } from './system-content';
+import { editorSystemOf } from './editor-system';
 
 /** Native undo manager records Add/Modify/Remove per target and deduplicates identical
  * target+action text, NOT final values (Modeler.java 29670–29727, 29810–29872).
@@ -19,7 +20,27 @@ function targets(doc: ModelDocument): Map<string, Target> {
   };
   const system = systemContentOf(doc);
   const { terms, ...systemFields } = system;
-  add('システム', 'system', doc.name, { name: doc.name, ...systemFields });
+  add('システム', 'system', doc.name, {
+    name: doc.name,
+    ...systemFields,
+    // Runtime System@Remarks/settings are distinct from Modeler's System@Descriptions.
+    // Compare values only; the journal's public labels never contain credentials.
+    ...(doc.kind === 'runtime' ? { attributes: doc.attributes } : {}),
+  });
+  if (doc.kind === 'runtime') {
+    // SubDB/PrintFont live beside System in the original XML; editing a child
+    // must yield its own history entry, not only a System-wide change.
+    let children: ReturnType<typeof editorSystemOf> | undefined;
+    try {
+      children = editorSystemOf(doc);
+    } catch {
+      /* Invalid old source is diagnosed elsewhere. */
+    }
+    for (const child of children?.subDBs ?? [])
+      add('サブDB', child.id, child.attributes.ID ?? child.id, child.attributes);
+    for (const child of children?.printFonts ?? [])
+      add('印刷フォント', child.id, child.attributes.FontName ?? child.id, child.attributes);
+  }
   for (const term of terms) add('用語', term.id, term.header, term);
   for (const domain of doc.domains?.entries ?? [])
     add('共有データタイプ', domain.id, domain.name, domain);

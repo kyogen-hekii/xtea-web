@@ -9,7 +9,7 @@
 .script-edit-tools input {
   max-width: 22rem;
 }
-.script-definition .code-editor {
+:is(.script-definition, .system-script-definition) .code-editor {
   min-height: 12rem;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   tab-size: 4;
@@ -34,7 +34,7 @@
   background: #d9e7eb;
   color: #152c35;
 }
-.script-definition.script-fullscreen {
+:is(.script-definition, .system-script-definition).script-fullscreen {
   position: fixed;
   inset: 1rem;
   z-index: 100;
@@ -44,7 +44,7 @@
   border: 1px solid #888;
   box-shadow: 0 0 0 100vmax #0009;
 }
-.script-definition.script-fullscreen .code-editor {
+:is(.script-definition, .system-script-definition).script-fullscreen .code-editor {
   height: min(60vh, 45rem);
   width: 100%;
 }

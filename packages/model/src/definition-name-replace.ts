@@ -2,7 +2,7 @@ import type { ModelDocument } from './application';
 import { caseInsensitiveSpans } from './modeler-search';
 
 export type NameReplacement = {
-  owner: { kind: 'function' | 'menu'; id: string };
+  owner: { kind: 'function' | 'menu' | 'system' | 'subsystem'; id: string };
   order: number;
   before: string;
   after: string;
@@ -25,8 +25,15 @@ export function previewDefinitionNameReplacement(
 ): NameReplacementPreview | null {
   if (document.kind !== 'runtime' || !query) return null;
   const changes: NameReplacement[] = [];
-  for (const kind of ['function', 'menu'] as const) {
-    const owners = kind === 'function' ? document.functions : document.menus;
+  for (const kind of ['system', 'subsystem', 'function', 'menu'] as const) {
+    const owners =
+      kind === 'system'
+        ? [document]
+        : kind === 'subsystem'
+          ? document.groups
+          : kind === 'function'
+            ? document.functions
+            : document.menus;
     const counts = new Map<string, number>();
     for (const owner of owners) counts.set(owner.id, (counts.get(owner.id) ?? 0) + 1);
     owners.forEach((owner, order) => {
@@ -93,8 +100,29 @@ export function applyDefinitionNameReplacement(
       .filter((row) => row.owner.kind === 'menu')
       .map((row) => [row.owner.id, row.after]),
   );
+  const system = preview.changes.find((row) => row.owner.kind === 'system');
+  const groups = new Map(
+    preview.changes
+      .filter((row) => row.owner.kind === 'subsystem')
+      .map((row) => [row.owner.id, row.after]),
+  );
   return {
     ...document,
+    ...(system
+      ? { name: system.after, attributes: { ...document.attributes, Name: system.after } }
+      : {}),
+    groups: document.groups.map((group) =>
+      groups.has(group.id) ? { ...group, name: groups.get(group.id)! } : group,
+    ),
+    diagrams: document.diagrams.map((diagram) =>
+      groups.has(diagram.id)
+        ? {
+            ...diagram,
+            name: groups.get(diagram.id)!,
+            attributes: { ...diagram.attributes, Name: groups.get(diagram.id)! },
+          }
+        : diagram,
+    ),
     functions: document.functions.map((fn) =>
       functions.has(fn.id) ? { ...fn, name: functions.get(fn.id)! } : fn,
     ),

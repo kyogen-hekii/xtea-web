@@ -361,6 +361,7 @@ export function ApplicationStudio({
                 key={`${project.id}:${document.id}`}
                 document={document}
                 externalRevision={externalRevision}
+                maintenanceActions={journal.current.get(document.id) ?? []}
                 busy={busy}
                 onChange={update}
               />

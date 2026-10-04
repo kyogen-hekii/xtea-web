@@ -25,6 +25,7 @@ export function ScriptEditor({
   onChange,
   shared = false,
   launcher = false,
+  labelPrefix = '',
   syntax,
   searchOwner,
   document,
@@ -34,6 +35,8 @@ export function ScriptEditor({
   onChange: (scripts: ModelScript[]) => void;
   shared?: boolean;
   launcher?: boolean;
+  /** Separate System scripts from function/detail rules in accessible-name queries. */
+  labelPrefix?: string;
   searchOwner?: { parent: 'function' | 'detail' | 'table'; parentId: string; functionId?: string };
   syntax?: Context;
   document?: ModelDocument;
@@ -68,6 +71,7 @@ export function ScriptEditor({
           onChange={(patch) => change(index, patch)}
           onDelete={() => onChange(scripts.filter((_, i) => i !== index))}
           shared={shared}
+          labelPrefix={labelPrefix}
         />
       ))}
       <button
@@ -107,6 +111,7 @@ function ScriptPanel({
   onChange,
   onDelete,
   shared,
+  labelPrefix,
 }: {
   script: ModelScript;
   identity: string;
@@ -119,6 +124,7 @@ function ScriptPanel({
   onChange: (patch: Partial<ModelScript>) => void;
   onDelete: () => void;
   shared: boolean;
+  labelPrefix: string;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const checkButton = useRef<HTMLButtonElement | null>(null);
@@ -285,7 +291,12 @@ function ScriptPanel({
   const display =
     nameMode && document ? displayScriptNames(script.text, document, scope) : script.text;
   return (
-    <details className={'script-definition' + (expanded ? ' script-fullscreen' : '')}>
+    <details
+      className={
+        (labelPrefix ? 'system-script-definition' : 'script-definition') +
+        (expanded ? ' script-fullscreen' : '')
+      }
+    >
       <summary>
         {script.name || '名称未設定'}{' '}
         <code>
@@ -296,6 +307,7 @@ function ScriptPanel({
         ルール名
         <input
           data-definition-search-key={metadataKey('name')}
+          aria-label={labelPrefix ? `${labelPrefix}ルール名` : undefined}
           value={script.name}
           disabled={disabled}
           onChange={(event) => onChange({ name: event.target.value })}
@@ -305,7 +317,7 @@ function ScriptPanel({
         <label>
           イベント
           <input
-            aria-label="ルールのイベント"
+            aria-label={`${labelPrefix}ルールのイベント`}
             data-definition-search-key={metadataKey('event')}
             placeholder={shared ? 'ScriptFunctions' : 'BC;BU'}
             value={script.event}
@@ -316,7 +328,7 @@ function ScriptPanel({
         <label>
           実行段階
           <input
-            aria-label="ルールの実行段階"
+            aria-label={`${labelPrefix}ルールの実行段階`}
             data-definition-search-key={metadataKey('phase')}
             placeholder="BR() / AR()"
             value={script.phase}
@@ -486,7 +498,7 @@ function ScriptPanel({
         スクリプト
         <textarea
           data-definition-search-key={searchKey}
-          aria-label="スクリプト"
+          aria-label={`${labelPrefix}スクリプト`}
           className="code-editor"
           spellCheck={false}
           ref={textarea}
