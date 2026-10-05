@@ -222,6 +222,14 @@ export function functionTaskUses(document: ModelDocument, index: number) {
         entry,
         action,
         targetStatus: resolveFunctionTarget(document, fn.id).status,
+        ioStatus:
+          ioId === '0'
+            ? 'function'
+            : matches.length === 1
+              ? 'found'
+              : matches.length
+                ? 'ambiguous'
+                : 'missing',
         task: task?.kind === 'Task' ? task : undefined,
         role: roleMatches.length === 1 ? roleMatches[0] : undefined,
         association,

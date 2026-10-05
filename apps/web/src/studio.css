@@ -1085,6 +1085,24 @@
   width: 100%;
 }
 
+/* Procedure tools expose metadata without forcing a wide inspector or flattening line breaks. */
+.modeler-procedure-links {
+  min-width: 0;
+  max-width: 100%;
+}
+.modeler-procedure-links .procedure-description,
+.modeler-procedure-links .procedure-metadata dd,
+.modeler-procedure-links li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.modeler-procedure-links .procedure-metadata dd {
+  margin-inline-start: 1rem;
+}
+.modeler-procedure-links select {
+  max-width: 100%;
+}
+
 /* M02 システム定義（説明・版・用語とルール・外部資料） */
 .system-editor {
   display: grid;

@@ -21,12 +21,16 @@ export function ModelerRoles({
   onClose,
   busy,
   initialSelection,
+  initialActionId,
+  onNavigateFunction,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
   initialSelection?: { kind: RoleTaskKind; id: string };
+  initialActionId?: string;
+  onNavigateFunction: (index: number, ioId?: string) => void;
 }) {
   const [roleId, setRoleId] = useState<string>();
   const [selected, setSelected] = useState<{ kind: RoleTaskKind; id?: string }>();
@@ -364,6 +368,8 @@ export function ModelerRoles({
               onChange={onChange}
               clipboard={protocolClipboard}
               onClipboard={setProtocolClipboard}
+              initialActionId={initialActionId}
+              onNavigateFunction={onNavigateFunction}
             />
           )}
         {error && <p role="alert">{error}</p>}

@@ -47,7 +47,7 @@ export function ModelerFunctionLinks({
   index: number;
   onChange: (next: ModelDocument) => void;
   navigate: (index: number) => void;
-  navigateTask: (taskId: string) => void;
+  navigateTask: (taskId: string, actionId?: string) => void;
   busy: boolean;
 }) {
   const [target, setTarget] = useState('');
@@ -181,15 +181,27 @@ export function ModelerFunctionLinks({
       <h3>この機能を利用する業務（表示専用）</h3>
       <ul aria-label="利用業務一覧">
         {functionTaskUses(document, index).map(
-          ({ entry, action, task, role, association, targetStatus }) => (
+          ({ entry, action, task, role, association, targetStatus, ioStatus }) => (
             <li key={entry.id}>
-              {task && role && targetStatus === 'found' ? (
-                <button className="button secondary small" onClick={() => navigateTask(task.id)}>
+              {task &&
+              role &&
+              targetStatus === 'found' &&
+              (ioStatus === 'found' || ioStatus === 'function') ? (
+                <button
+                  className="button secondary small"
+                  onClick={() => navigateTask(task.id, action?.id)}
+                >
                   {task.attributes.Name || task.attributes.ID} ({task.attributes.ID})
                 </button>
               ) : (
                 <span>
-                  {targetStatus === 'ambiguous' ? '機能IDが曖昧' : '業務または職種が不明・曖昧'}
+                  {targetStatus === 'ambiguous'
+                    ? '機能IDが曖昧'
+                    : ioStatus === 'ambiguous'
+                      ? '入出力IDが曖昧'
+                      : ioStatus === 'missing'
+                        ? '入出力IDが不明'
+                        : '業務または職種が不明・曖昧'}
                 </span>
               )}
               {' · '}

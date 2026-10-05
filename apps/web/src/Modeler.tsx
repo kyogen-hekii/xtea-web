@@ -219,6 +219,8 @@ export function Modeler({
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<{ kind: 'Role' | 'Task'; id: string }>();
+  const [actionTarget, setActionTarget] = useState<string>();
+  const [ioTarget, setIOTarget] = useState<string>();
   const [designFunctionsOpen, setDesignFunctionsOpen] = useState(false);
   const [functionTarget, setFunctionTarget] = useState<number>();
   const [domainCreateFor, setDomainCreateFor] = useState<{ table: string; field: string }>();
@@ -700,6 +702,7 @@ export function Modeler({
               disabled={busy}
               onClick={() => {
                 setRoleTarget(undefined);
+                setActionTarget(undefined);
                 setRolesOpen(true);
               }}
             >
@@ -710,6 +713,7 @@ export function Modeler({
               disabled={busy}
               onClick={() => {
                 setFunctionTarget(undefined);
+                setIOTarget(undefined);
                 setDesignFunctionsOpen(true);
               }}
             >
@@ -1101,10 +1105,18 @@ export function Modeler({
           document={document}
           busy={busy}
           initialSelection={roleTarget}
+          initialActionId={actionTarget}
+          onNavigateFunction={(index, ioId) => {
+            setRolesOpen(false);
+            setFunctionTarget(index);
+            setIOTarget(ioId);
+            setDesignFunctionsOpen(true);
+          }}
           onChange={onChange}
           onClose={() => {
             setRolesOpen(false);
             setRoleTarget(undefined);
+            setActionTarget(undefined);
           }}
         />
       )}
@@ -1113,12 +1125,14 @@ export function Modeler({
           key={`${document.id}:${externalRevision}:${functionTarget ?? ''}`}
           document={document}
           initialIndex={functionTarget}
+          initialIOId={ioTarget}
           onChange={onChange}
           busy={busy}
           onClose={() => setDesignFunctionsOpen(false)}
-          onNavigateTask={(id) => {
+          onNavigateTask={(id, actionId) => {
             setDesignFunctionsOpen(false);
             setRoleTarget({ kind: 'Task', id });
+            setActionTarget(actionId);
             setRolesOpen(true);
           }}
         />
@@ -1138,6 +1152,7 @@ export function Modeler({
               setSelected(target.id);
             } else if (target.kind === 'function') {
               setFunctionTarget(target.index);
+              setIOTarget(undefined);
               setDesignFunctionsOpen(true);
             } else {
               setRoleTarget({ kind: target.kind === 'role' ? 'Role' : 'Task', id: target.id });

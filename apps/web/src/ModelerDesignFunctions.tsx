@@ -6,6 +6,9 @@ import {
   designDocumentEntries,
   designFunctionValues,
   saveDesignFunction,
+  procedureIOs,
+  procedureIOName,
+  decodeLegacyEol,
   type DesignFunctionValues,
   type ModelDocument,
 } from '@xtea/model';
@@ -25,6 +28,7 @@ export function ModelerDesignFunctions({
   onClose,
   busy,
   initialIndex,
+  initialIOId,
   onNavigateTask,
 }: {
   document: ModelDocument;
@@ -32,7 +36,8 @@ export function ModelerDesignFunctions({
   onClose: () => void;
   busy: boolean;
   initialIndex?: number;
-  onNavigateTask?: (taskId: string) => void;
+  initialIOId?: string;
+  onNavigateTask?: (taskId: string, actionId?: string) => void;
 }) {
   const [selected, select] = useState<number | undefined>(initialIndex);
   const [draft, setDraft] = useState<DesignFunctionValues | undefined>(() =>
@@ -42,6 +47,7 @@ export function ModelerDesignFunctions({
   );
   const [error, setError] = useState('');
   const [copyId, setCopyId] = useState('');
+  const [ioId, setIOId] = useState(initialIOId ?? '');
   const current = selected === undefined ? undefined : document.functions[selected];
   const types = classificationEntries(document, 'FunctionType');
   const known = types.some((entry) => entry.attributes.ID === draft?.FunctionTypeID);
@@ -64,6 +70,7 @@ export function ModelerDesignFunctions({
     setDraft(designFunctionValues(document.functions[index]!));
     setError('');
     setCopyId('');
+    setIOId('');
   }
   const documents = draft ? designDocumentEntries(draft.DocFile) : [];
   return (
@@ -235,6 +242,39 @@ export function ModelerDesignFunctions({
             )}
           </div>
         )}
+        {current && selected !== undefined && document.kind === 'design' && (
+          <section aria-label="機能の入出力一覧">
+            <h3>入出力一覧</h3>
+            <select
+              aria-label="入出力を選択"
+              value={ioId}
+              onChange={(event) => setIOId(event.target.value)}
+            >
+              <option value="">入出力を選択</option>
+              {procedureIOs(document, selected).map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.kind} {procedureIOName(entry)} ({entry.attributes.ID})
+                </option>
+              ))}
+            </select>
+            {ioId &&
+              (() => {
+                const io = procedureIOs(document, selected).find((entry) => entry.id === ioId);
+                if (!io) return <p role="status">入出力が見つかりません</p>;
+                return (
+                  <div aria-label="選択した入出力の詳細">
+                    <p>
+                      {io.kind} · ID: {io.attributes.ID} · SortKey:{' '}
+                      {io.attributes.SortKey || 'なし'}
+                    </p>
+                    <p className="procedure-description">
+                      {decodeLegacyEol(io.attributes.Descriptions ?? '') || '説明なし'}
+                    </p>
+                  </div>
+                );
+              })()}
+          </section>
+        )}
         {current && selected !== undefined && (
           <ModelerFunctionLinks
             key={current.sourceNodeId ?? `web:${selected}`}
@@ -243,7 +283,7 @@ export function ModelerDesignFunctions({
             busy={busy}
             onChange={onChange}
             navigate={choose}
-            navigateTask={(id) => onNavigateTask?.(id)}
+            navigateTask={(id, actionId) => onNavigateTask?.(id, actionId)}
           />
         )}
         {error && <p role="alert">{error}</p>}

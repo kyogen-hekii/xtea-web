@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ModelerProcedureLinks } from './ModelerProcedureLinks';
 import {
   addProtocolAction,
   deleteProtocolAction,
@@ -19,6 +20,8 @@ export function ModelerProtocol({
   onChange,
   clipboard,
   onClipboard,
+  initialActionId,
+  onNavigateFunction,
 }: {
   document: ModelDocument;
   taskId: string;
@@ -26,16 +29,29 @@ export function ModelerProtocol({
   onChange: (next: ModelDocument) => void;
   clipboard?: ProtocolClipboard;
   onClipboard: (clipboard: ProtocolClipboard) => void;
+  initialActionId?: string;
+  onNavigateFunction: (index: number, ioId?: string) => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<{ Label: string; ExecuteIf: string; Descriptions: string }>();
   const [error, setError] = useState('');
-  useEffect(() => {
-    setSelected(undefined);
-    setDraft(undefined);
-    setError('');
-  }, [taskId]);
   const protocol = protocolOf(document, taskId);
+  useEffect(() => {
+    const initial = protocol.rows.find((item) => item.action.id === initialActionId)?.action;
+    setSelected(initial?.id);
+    setDraft(
+      initial
+        ? {
+            Label: initial.attributes.Label ?? '',
+            ExecuteIf: initial.attributes.ExecuteIf ?? '',
+            Descriptions: protocolDescription(initial),
+          }
+        : undefined,
+    );
+    setError('');
+    // A newly mounted inspector initializes navigation once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskId, initialActionId]);
   const row = protocol.rows.find((item) => item.action.id === selected);
   function choose(id: string) {
     const entry = protocol.rows.find((item) => item.action.id === id)!.action;
@@ -213,10 +229,17 @@ export function ModelerProtocol({
             アクションを取消
           </button>
           {row.associationCount > 0 && (
-            <p role="status">
-              機能・入出力関連 {row.associationCount} 件（編集は別画面で提供予定）
-            </p>
+            <p role="status">機能・入出力関連 {row.associationCount} 件</p>
           )}
+          <ModelerProcedureLinks
+            document={document}
+            taskId={taskId}
+            actionId={row.action.id}
+            busy={busy}
+            locked={locked}
+            onChange={onChange}
+            onNavigateFunction={onNavigateFunction}
+          />
         </div>
       )}
       {error && <p role="alert">{error}</p>}
