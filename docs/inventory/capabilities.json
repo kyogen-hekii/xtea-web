@@ -2461,13 +2461,18 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
-      "remaining": "型別のイベント行列と全対象・Hold",
+      "remaining": "実行所有者待ち: XF110の行選択/一括継続(R20)、XF290/XF390帳票(R21)、XF310 native行編集・対話/見出し削除経路(R22)。既存aggregateを含むイベント行列・Hold・段階選択は統合済み。原版全経路・版差・Mac比較は未検証。証拠: docs/review/reports/S02-b944b8bb.md。",
       "sources": [
         "driver/help/Table.HTML",
         "driver/help/Function110.HTML",
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S02-b944b8bb.md",
+        "docs/inventory/rule-events-matrix.md",
+        "packages/storage/src/application-rule-events.ts",
+        "packages/storage/src/application-rule-events.test.ts",
+        "tests/e2e/rule-events.spec.ts",
         "packages/storage/src/application-rules.ts",
         "docs/rule-execution-runtime.md",
         "packages/storage/src/application-rule-execution.ts",
@@ -2509,11 +2514,16 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "通常単票・候補選択・ルールからの子呼出/対話をまたいで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "XF110実行所有者(R20)が未実装のため機能寿命を接続できない。既存XF100/200/300/310・Evaluatorの型/旧値/再bind/再読込は統合済み。原版全条件、BYTEA/日時書式、Java数値演算とMac比較は未検証。証拠: docs/review/reports/S03-b1f1d164.md。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S03-b1f1d164.md",
+        "docs/field-values-runtime.md",
+        "packages/storage/src/application-field-environment.ts",
+        "packages/storage/src/application-field-values.test.ts",
+        "tests/e2e/field-values.spec.ts",
         "packages/storage/src/application-rules.ts",
         "docs/rule-execution-runtime.md",
         "packages/storage/src/application-rule-execution.ts",
@@ -2551,11 +2561,17 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "通常単票・候補選択・ルールからの子呼出/対話をまたいで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "XF110実行所有者(R20)待ち。既存画面の表示/保存制約、XF310保持フレーム・新規行BC・訂正再試行のofferは統合済み。原版GUI全組合せ・特殊部品・プロセス再起動復元・計算条件による並行明細集合変更の比較は未検証。証拠: docs/review/reports/S04-6d9ace47.md。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S04-6d9ace47.md",
+        "docs/field-state-runtime.md",
+        "apps/web/src/FieldPresentation.tsx",
+        "apps/web/src/AggregateEditor.tsx",
+        "packages/storage/src/header-detail.test.ts",
+        "tests/e2e/field-state.spec.ts",
         "packages/storage/src/application-rules.ts",
         "docs/field-options-runtime.md",
         "apps/web/src/FieldChoices.tsx",
@@ -2666,11 +2682,17 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "キーと値から変更し親取引に参加する",
-      "remaining": "操作名形式のInsert/Update/Delete・件数・親取引参加は対応。生SQL・式・サブDB・原版全比較は未対応",
+      "remaining": "サブDB書込みはS08と共通の接続/共有取引/復旧設計決定待ち。ローカルSQL・式・件数・親取引参加・資源制限は統合済み。DB固有方言、原版バイナリ/Windows・Mac全比較は未検証。証拠: docs/review/reports/S07-0af349ac.md。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S07-0af349ac.md",
+        "packages/storage/src/application-operator-write-sql.ts",
+        "packages/storage/src/application-table-operator-write.test.ts",
+        "packages/storage/src/application-table-operator-write-review.test.ts",
+        "packages/storage/src/application-table-operator-import.test.ts",
+        "tests/e2e/table-operator-write.spec.ts",
         "packages/storage/src/application-table-operator.ts",
         "docs/table-operator-runtime.md"
       ],
