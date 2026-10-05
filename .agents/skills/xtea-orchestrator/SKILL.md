@@ -11,26 +11,37 @@ Invoke explicitly in pi with `/skill:xtea-orchestrator`. It can also be selected
 
 ## Run settings
 
-Defaults below. Arguments after the command override them for this invocation only (pi appends them as `User: <args>`), for example `/skill:xtea-orchestrator worker=openai-codex/gpt-6-sol:high workers=4`.
+Defaults below. Arguments after the command override them for this invocation only (pi appends them as `User: <args>`), for example `/skill:xtea-orchestrator workers=2 reviewer=openai-codex/gpt-6-sol:high`.
 
 | key          | default                        | meaning                                                           |
 | ------------ | ------------------------------ | ----------------------------------------------------------------- |
-| `worker`     | `zai/glm-5.3-flash:max`        | implementation model:effort                                       |
-| `workers`    | `3`                            | parallel implementation workers, and ledger items per batch (1–4) |
+| `worker`     | `openai-codex/gpt-6-sol:high`  | implementation model:effort                                       |
+| `workers`    | `4`                            | parallel implementation workers, and ledger items per batch (1–4) |
 | `reviewer`   | `openai-codex/gpt-6-astra:low` | independent review model:effort                                   |
 | `escalation` | `openai-codex/gpt-6-sol:high`  | handoff for a reproduced blocker                                  |
 
 `tools/orchestrate-batches.mjs` repeats batches by starting a fresh pi session per batch with `unattended=true batch=<n>/<total>`. When unattended, nobody reads questions or queued messages: never ask the user; when a product decision or dependency blocks an issue, park it with the evidence and a recommended option and continue with the rest; run exactly one batch; always leave `run-plan.json` `completed` (also when every issue was parked) and end with the short report. Do not re-select an issue parked in an earlier batch for an external dependency or product decision unless that blocker is resolved; resume items parked for fixable findings (step 3).
 
-Split each `model:effort` at the last colon into the wrapper's `--model` and `--effort`. The coordinator is this pi session's own model, chosen when pi starts (for example `pi --model openai-codex/gpt-6-astra:medium`); the skill cannot change it. State the effective settings when you announce the batch. `workers` is capped at 4 because the machine has 8 threads and every gate runs a build, Vitest forks, and a browser.
+Split each `model:effort` at the last colon into the wrapper's `--model` and `--effort`. The coordinator is this pi session's own model, chosen when pi starts (for example `pi --model openai-codex/gpt-6-astra:medium`); the skill cannot change it. State the effective settings when you announce the batch. `workers` is capped at 4 because every gate runs a build, Vitest forks, and a browser; heavy gate steps also queue for machine-wide slots. The defaults need only the openai-codex provider.
 
 ## Begin a batch
 
 Work from `workspace/xtea-web` (main). Read `AGENTS.md`, inspect git/worktree state, the relevant issue documents and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
 
-The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Prioritize unblocked items that others depend on, and `partial` items whose remaining criteria can all be finished now; see "Unit of work" below. Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
+The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Follow "Priority: M1 first" below, and within it prefer unblocked items that others depend on and `partial` items whose remaining criteria can all be finished now; see "Unit of work". Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
 
 A run plan is active only while not `state: completed`. Mark it completed when its batch reaches the boundary below; a completed plan is history and does not veto the next invocation. A direct user request to pause, stop, or limit scope overrides continuation.
+
+## Priority: M1 first
+
+Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list 69 capability items; until every one of them is `implemented` or parked on an external blocker, select only those items:
+
+1. Work through the groups in order: G01 DB API, numbering and rules → G02 calls, input, list and form → G03 batch list and header/detail updates → G04 Editor editing and diagnostics → G05 ER and model editing → G06 form PDF, Excel and assets → G07 backup and restore. G00 (original comparison definitions) and G08 (integrated acceptance) come last, because they verify the others.
+2. Fill a batch from the earliest unfinished group first; take items from the next group only when the earlier group has no unblocked, unassigned item left.
+3. Choose an item outside M1 only when no M1 item is selectable, and say so in the run plan.
+4. Report M1 progress (implemented of 69, and per group) in every batch report.
+
+The 73 items outside M1 wait until M1 is done; the user will decide later which of them to keep.
 
 ## Unit of work: one whole ledger item
 

@@ -5,11 +5,11 @@ description: Delegate a bounded coding implementation, investigation, or indepen
 
 # Delegate to pi
 
-Use the wrapper for a self-contained worker task. Provide objective, owned paths, constraints, acceptance criteria, and needed context through stdin. Run from the worker's assigned worktree. Normal workers must not delegate recursively. A task expressly assigning coordination may authorize specific child workers. Use at most the coordinator's `workers` setting (default three, never more than four) of parallel workers in distinct worktrees for this project; the coordinator integrates their changes.
+Use the wrapper for a self-contained worker task. Provide objective, owned paths, constraints, acceptance criteria, and needed context through stdin. Run from the worker's assigned worktree. Normal workers must not delegate recursively. A task expressly assigning coordination may authorize specific child workers. Use at most the coordinator's `workers` setting (default four, never more than four) of parallel workers in distinct worktrees for this project; the coordinator integrates their changes.
 
 Choose `read` for review/investigation or `write` for implementation. Read mode allows only `read,grep,find,ls`; it cannot run tests or shell commands. This is a tool restriction, **not an OS filesystem sandbox**. Write mode additionally allows `powershell` on Windows (`bash` elsewhere), `edit`, and `write`. The wrapper disables extension, skill, template, and theme discovery in both modes; repository context files remain enabled. Ask the coordinator to run checks unavailable to a read reviewer.
 
-New sessions require exact `--model provider/model` (or exact model ID) and `--effort off|minimal|low|medium|high|xhigh|max`. Follow project role assignments. For xtea-web, use the `worker`, `reviewer`, and `escalation` run settings of the xtea-orchestrator skill (defaults `zai/glm-5.3-flash` `max`, where pi 0.86.0 maps xhigh to max; GPT-6-Astra `low`; GPT-6-Sol `high`). Do not invent provider prefixes or silently substitute models. These roles do not authorize additional workers or recursive delegation.
+New sessions require exact `--model provider/model` (or exact model ID) and `--effort off|minimal|low|medium|high|xhigh|max`. Follow project role assignments. For xtea-web, use the `worker`, `reviewer`, and `escalation` run settings of the xtea-orchestrator skill (defaults GPT-6-Sol `high` workers, GPT-6-Astra `low` review, GPT-6-Sol `high` escalation). Do not invent provider prefixes or silently substitute models. These roles do not authorize additional workers or recursive delegation.
 
 PowerShell example, from the assigned worktree (replace the model ID with its configured exact ID):
 

@@ -4,7 +4,8 @@
 // Stops after --batches, or before the next batch when .orchestration/STOP exists, main is dirty, or the
 // last batch exited non-zero, left its run plan unfinished, or integrated nothing.
 // Usage, from main:
-//   node tools/orchestrate-batches.mjs --batches 10 -- worker=openai-codex/gpt-6-sol:high workers=4
+//   node tools/orchestrate-batches.mjs --batches 10            (skill defaults: four gpt-6-sol high workers)
+//   node tools/orchestrate-batches.mjs --batches 2 -- workers=2  (override skill run settings)
 //   (--model sets the coordinator, default openai-codex/gpt-6-astra:medium)
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
