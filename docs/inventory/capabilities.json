@@ -182,22 +182,29 @@
       "id": "M07",
       "area": "Modeler",
       "title": "テーブルの追加・複写・削除・分類",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "依存要素のある削除を検査し、複写後の内部IDを分離する",
-      "remaining": "全属性と依存検査・複写",
+      "remaining": "配布原版の全属性・複写・参照拒否・保存復旧とWindows/Mac比較は未検証。外部同期実行はM38、詳細な項目/キー編集の残件はM08/M09。",
       "sources": [
         "modeler/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
+        "apps/web/src/Modeler.tsx",
+        "packages/model/src/modeler-tables.ts",
+        "packages/legacy-import/src/native-export.ts",
+        "docs/review/reports/M07-5705844.md"
       ],
       "verification": {
-        "status": "partial-tests",
+        "status": "implementation-tested",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/legacy-import/src/modeler-tables.test.ts",
+          "packages/legacy-import/src/modeler-tables-review.test.ts",
+          "packages/storage/src/application-modeler-tables.test.ts",
+          "packages/storage/src/application-modeler-table-io.test.ts",
+          "tests/e2e/modeler-tables.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "docs/tasks/M07.mdの全条件を実装・独立レビュー後に統合。full gate 6e5c1dab05f8成功。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -572,19 +579,28 @@
       "id": "M24",
       "area": "Modeler",
       "title": "業務手順から機能・入出力を参照",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P11",
       "acceptance": "手順の操作説明と使用画面を結びつけ追跡する",
-      "remaining": "手順と機能の双方向リンク",
+      "remaining": "配布原版の関連追加・置換・順序・操作説明・双方向追跡の正常/失敗系とWindows/Mac比較は未検証。",
       "sources": [
         "modeler/help/Role.HTML",
         "modeler/help/Function.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/modeler-procedure-links.ts",
+        "apps/web/src/ModelerProcedureLinks.tsx",
+        "docs/review/reports/M24-b8d6466.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "implementation-tested",
+        "relatedTests": [
+          "packages/legacy-import/src/modeler-procedure-links.test.ts",
+          "packages/legacy-import/src/modeler-io-integration.test.ts",
+          "packages/storage/src/application-modeler-procedure-links.test.ts",
+          "tests/e2e/modeler-procedure-links.spec.ts"
+        ],
+        "note": "docs/tasks/M24.mdの全条件を実装・独立レビュー後に統合。full gate 6e5c1dab05f8成功。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -687,18 +703,30 @@
       "id": "M29",
       "area": "Modeler",
       "title": "IOWebPageのHTML参照",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P11",
       "acceptance": "相対パス・URLを解決し設計に関連づけて表示する",
-      "remaining": "Webページ入出力モデル",
+      "remaining": "配布原版のHTML表示・項目編集・再読込とWindows/Mac比較は未検証。安全な読取専用sandboxの意図的制限、外部サイト側の埋込み拒否は可視化する。",
       "sources": [
         "modeler/help/FunctionIO.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/modeler-webpage-io.ts",
+        "packages/model/src/project-content.ts",
+        "apps/web/src/ModelerWebPageIO.tsx",
+        "apps/web/src/project-content.ts",
+        "docs/review/reports/M29-ec6817a.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "implementation-tested",
+        "relatedTests": [
+          "packages/model/src/modeler-webpage-io.test.ts",
+          "packages/legacy-import/src/modeler-webpage-io.test.ts",
+          "packages/legacy-import/src/modeler-io-integration.test.ts",
+          "apps/server/src/project-content.test.ts",
+          "tests/e2e/modeler-webpage-io.spec.ts"
+        ],
+        "note": "docs/tasks/M29.mdの全条件を実装・独立レビュー後に統合。full gate 6e5c1dab05f8成功。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -706,18 +734,27 @@
       "id": "M30",
       "area": "Modeler",
       "title": "IOTableのCRUD・項目操作",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P11",
       "acceptance": "テーブルとの項目連動と各操作を定義し使途へ反映する",
-      "remaining": "テーブル入出力モデル",
+      "remaining": "配布原版のCRUD・位置づけ・項目操作・内部外部利用表示の正常/失敗系とWindows/Mac比較は未検証。全体の追跡/マトリックスは別項目M14/M32。",
       "sources": [
         "modeler/help/FunctionIO.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/modeler-table-io.ts",
+        "apps/web/src/ModelerTableIO.tsx",
+        "docs/review/reports/M30-6f0675e.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "implementation-tested",
+        "relatedTests": [
+          "packages/legacy-import/src/modeler-table-io.test.ts",
+          "packages/legacy-import/src/modeler-io-integration.test.ts",
+          "packages/storage/src/application-modeler-table-io.test.ts",
+          "tests/e2e/modeler-table-io.spec.ts"
+        ],
+        "note": "docs/tasks/M30.mdの全条件を実装・独立レビュー後に統合。M07とのWeb作成テーブル+IO往復も試験済み。full gate 6e5c1dab05f8成功。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
