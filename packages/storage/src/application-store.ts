@@ -17,6 +17,7 @@ import {
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
+import { ensureNumberingJournal } from './numbering-journal';
 import { dataReport, sqlValue } from './legacy-data';
 
 export const quoteIdentifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
@@ -485,6 +486,9 @@ export function applyApplication(
       plan.flatMap((change) => change.errors.map((error) => change.name + ': ' + error)).join('\n'),
       422,
     );
+  // Establish the independent identity before the numbered definition becomes active.
+  // Without it a crash during the very first reservation leaves no committed checkpoint.
+  const numberJournal = document.attributes.NumberingTable ? ensureNumberingJournal(db) : null;
   const backups = join(directory, 'backups');
   mkdirSync(backups, { recursive: true });
   db.prepare('VACUUM INTO ?').run(join(backups, 'before-apply-' + randomUUID() + '.sqlite3'));
@@ -492,6 +496,19 @@ export function applyApplication(
     if (applicationState(db, initial).revision !== expected)
       throw new StorageError('設計が変更されました。再確認してください。', 409);
     initialize(db);
+    if (numberJournal) {
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS xtea_numbering_identity (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT',
+      );
+      db.prepare(
+        'INSERT INTO xtea_numbering_identity VALUES (1, ?) ON CONFLICT(id) DO NOTHING',
+      ).run(numberJournal);
+      if (
+        db.prepare('SELECT journal FROM xtea_numbering_identity WHERE id=1').get()?.journal !==
+        numberJournal
+      )
+        throw new StorageError('採番記録の識別子がDBと一致しません。', 409);
+    }
     for (const table of document.tables) {
       const binding = db
         .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')

@@ -21,11 +21,17 @@ function integer(value: unknown, name: string) {
     throw new StorageError(name + 'は32ビットの整数で指定してください。', 422);
   return Number(value);
 }
-export function formatNextNumber(state: NumberState) {
-  const number = integer(state.NRCURRENT, 'NRCURRENT');
+function validState(state: NumberState) {
+  const current = integer(state.NRCURRENT, 'NRCURRENT');
   const width = integer(state.NRNUMDIGIT, 'NRNUMDIGIT');
+  integer(state.UPDCOUNTER, 'UPDCOUNTER');
   if (width < 0 || width > 1000)
     throw new StorageError('採番の桁数は0〜1000で指定してください。', 422);
+  return { current, width };
+}
+
+export function formatNextNumber(state: NumberState) {
+  const { current: number, width } = validState(state);
   const text = (number < 0 ? '-' : '') + String(Math.abs(number)).padStart(width, '0');
   let check = '';
   if (state.FGWITHCD.trim() === 'T') {
@@ -49,12 +55,19 @@ function target(db: DatabaseSync, document: ModelDocument, numberId: unknown) {
     primaryKey(table).join(',') !== 'IDNUMBER' ||
     ['IDNUMBER', 'NRCURRENT', 'NRNUMDIGIT', 'TXPREFIX', 'FGWITHCD'].some(
       (id) => !table.fields.some((field) => field.id === id && !field.virtual),
+    ) ||
+    !['NRCURRENT', 'NRNUMDIGIT'].every((id) =>
+      table.fields.some((field) => field.id === id && field.type === 'INTEGER'),
     )
   )
     throw new StorageError('採番制御表の項目と主キーIDNUMBERを確認してください。', 422);
+  const physical = physicalTable(db, document.id, table.id);
+  const columns = db.prepare('PRAGMA table_info("' + physical.replaceAll('"', '""') + '")').all();
+  if (!columns.some((column) => column.name === 'UPDCOUNTER' && /INT/i.test(String(column.type))))
+    throw new StorageError('採番制御表の物理整数列UPDCOUNTERを確認してください。', 422);
   const key = String(boundValue(table, 'IDNUMBER', numberId));
   return {
-    physical: physicalTable(db, document.id, table.id),
+    physical,
     document: document.id,
     table: table.id,
     key,
@@ -91,14 +104,17 @@ export function setNextNumber(
   value: unknown,
 ): null {
   const next = integer(value, '次の番号');
-  return reserveNumber(db, target(db, document, numberId), (state) => ({
-    state: {
-      ...state,
-      NRCURRENT: String(next),
-      UPDCOUNTER: String((integer(state.UPDCOUNTER, 'UPDCOUNTER') + 1) | 0),
-    },
-    result: null,
-  }));
+  return reserveNumber(db, target(db, document, numberId), (state) => {
+    validState(state);
+    return {
+      state: {
+        ...state,
+        NRCURRENT: String(next),
+        UPDCOUNTER: String((integer(state.UPDCOUNTER, 'UPDCOUNTER') + 1) | 0),
+      },
+      result: null,
+    };
+  });
 }
 export function automaticNumbers(
   db: DatabaseSync,

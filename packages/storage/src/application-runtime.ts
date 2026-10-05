@@ -1963,7 +1963,13 @@ export function writeApplicationAggregate(
       for (const entry of [header, ...prepared]) {
         assertWriteKeys(entry, entry === header ? {} : links);
         if (entry.operation !== 'delete') {
-          entry.values = { ...entry.values, ...normalized(entry.table, entry.values) };
+          const auto =
+            entry.operation === 'create'
+              ? entry.table.fields
+                  .filter((field) => !field.virtual && autoNumberId(field))
+                  .map((field) => field.id)
+              : [];
+          entry.values = { ...entry.values, ...normalized(entry.table, entry.values, auto) };
           validateReferences(db, document, entry.table, entry.values);
         }
       }

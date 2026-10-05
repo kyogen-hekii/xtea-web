@@ -1,16 +1,25 @@
 import { test, expect } from 'vitest';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { newField, newFunction } from '@xtea/model';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
-import { openDatabase, endTransaction } from './sqlite';
+import { openDatabase, endTransaction, backupDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { getNextNumber, setNextNumber } from './application-numbering';
+import { migrateLegacyNumbering } from './numbering-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 
@@ -90,6 +99,53 @@ test('uncommitted control edits and invalid requests cannot create an unrecovera
     expect(() => getNextNumber(db, document, "' OR 1=1 --")).toThrow('制御行');
     expect(rows()).toEqual(before);
     expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
+  } finally {
+    db.close();
+  }
+});
+
+test('guest APIs reject missing rows, malformed definitions and control values before independent changes', () => {
+  const { db, document, physical, rows } = setup('Malformed');
+  bindSession(db, newRuntimeSession(db, document, 1), document);
+  const call = (text: string) =>
+    evaluateLoginScript(db, {
+      ...document,
+      scripts: [{ id: 'probe', name: '', event: 'LoginScript', phase: '', attributes: {}, text }],
+    });
+  try {
+    const initial = rows();
+    expect(() => call("session.getNextNumber('MISSING')")).toThrow('制御行');
+    expect(() => call("session.setNextNumber('MISSING', 3)")).toThrow('制御行');
+    expect(() => call(`session.getNextNumber("' OR 1=1 --")`)).toThrow('制御行');
+    expect(rows()).toEqual(initial);
+    for (const [column, value] of [
+      ['NRCURRENT', 2147483648],
+      ['NRNUMDIGIT', -1],
+      ['NRNUMDIGIT', 1001],
+      ['UPDCOUNTER', -2147483649],
+    ] as const) {
+      db.prepare('UPDATE ' + physical + ' SET ' + column + '=? WHERE IDNUMBER=?').run(
+        value,
+        'PLAIN'.padEnd(16),
+      );
+      const invalid = rows();
+      expect(() => call("session.getNextNumber('PLAIN')")).toThrow();
+      expect(() => call("session.setNextNumber('PLAIN', 42)")).toThrow();
+      expect(rows()).toEqual(invalid);
+      db.prepare('UPDATE ' + physical + ' SET ' + column + '=? WHERE IDNUMBER=?').run(
+        (initial.find((row) => row.IDNUMBER === 'PLAIN')! as Record<string, unknown>)[column] as
+          | string
+          | number,
+        'PLAIN'.padEnd(16),
+      );
+    }
+    document.attributes.NumberingTable = 'Unknown';
+    expect(() => call("session.getNextNumber('PLAIN')")).toThrow('NumberingTable');
+    document.attributes.NumberingTable = document.tables[0]!.id;
+    document.tables[0]!.fields.find((field) => field.id === 'NRCURRENT')!.type = 'CHAR';
+    expect(() => call("session.setNextNumber('PLAIN', 42)")).toThrow('採番制御表');
+    expect(rows()).toEqual(initial);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
   } finally {
     db.close();
   }
@@ -350,6 +406,140 @@ function worker(path: string, definition: string, mode: string) {
   });
 }
 
+function initializer(...args: string[]) {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      globalThis.process.execPath,
+      ['--import', 'tsx', 'tests/fixtures/numbering-init-worker.ts', ...args],
+      { windowsHide: true },
+    );
+    let stderr = '';
+    child.stderr.on('data', (data) => {
+      stderr += data;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr))));
+  });
+}
+
+test('initial journal identity is single across processes, including simultaneous first apply', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-initializers-'));
+  const store = new ProjectStore(root);
+  const id = store.create({ name: 'parallel' }).id;
+  const model = numberingFixture('Parallel');
+  store.saveApplication(id, 0, model.definition);
+  const path = join(root, id, 'data.sqlite3');
+  await Promise.all(Array.from({ length: 8 }, () => initializer('journal', path)));
+  let log = new DatabaseSync(path + '.numbers', { readOnly: true });
+  expect(log.prepare('SELECT count(*) AS n FROM identity').get()!.n).toBe(1);
+  log.close();
+  await Promise.all(
+    Array.from({ length: 3 }, () => initializer('apply', root, id, model.document.id)),
+  );
+  const db = openDatabase(path);
+  log = new DatabaseSync(path + '.numbers', { readOnly: true });
+  expect(db.prepare('SELECT journal FROM xtea_numbering_identity').get()!.journal).toBe(
+    log.prepare('SELECT id FROM identity').get()!.id,
+  );
+  expect(log.prepare('SELECT count(*) AS n FROM identity').get()!.n).toBe(1);
+  log.close();
+  db.close();
+  const fresh = store.create({ name: 'fresh-parallel' }).id;
+  store.saveApplication(fresh, 0, model.definition);
+  await Promise.all(
+    Array.from({ length: 3 }, () => initializer('apply', root, fresh, model.document.id)),
+  );
+  const freshDb = openDatabase(join(root, fresh, 'data.sqlite3'));
+  const freshLog = new DatabaseSync(join(root, fresh, 'data.sqlite3.numbers'), { readOnly: true });
+  expect(freshLog.prepare('SELECT count(*) AS n FROM identity').get()!.n).toBe(1);
+  expect(freshDb.prepare('SELECT journal FROM xtea_numbering_identity').get()!.journal).toBe(
+    freshLog.prepare('SELECT id FROM identity').get()!.id,
+  );
+  freshLog.close();
+  freshDb.close();
+}, 30000);
+
+test('trusted offline legacy migration preserves originals; absent or pending journals require explicit handling', async () => {
+  const { db, path, document } = setup('LegacyJournal');
+  const original = path + '.legacy';
+  const target = path + '.migrated';
+  db.exec('BEGIN IMMEDIATE');
+  expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
+  // The reservation is only in the independent journal, not yet in committed DB pages.
+  copyFileSync(path, original);
+  copyFileSync(path + '.numbers', original + '.numbers');
+  endTransaction(db, false);
+  db.close();
+  const legacy = new DatabaseSync(original);
+  legacy.exec('DROP TABLE xtea_numbering_identity');
+  legacy.close();
+  const before = readFileSync(original);
+  expect(() => openDatabase(original)).toThrow('関連付け');
+  await expect(
+    migrateLegacyNumbering(original, target, { trustLegacyNumbering: false }),
+  ).rejects.toThrow('信頼確認');
+  expect(
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        'tools/migrate-numbering.ts',
+        original,
+        target,
+        '--trust-legacy-numbering',
+      ],
+      { encoding: 'utf8' },
+    ),
+  ).toContain('originals unchanged');
+  expect(readFileSync(original)).toEqual(before);
+  expect(existsSync(original + '.numbers')).toBe(true);
+  const migrated = openDatabase(target);
+  expect(getNextNumber(migrated, document, 'PLAIN')).toBe('P1');
+  migrated.close();
+
+  const lost = path + '.lost';
+  copyFileSync(original, lost);
+  expect(() => openDatabase(lost)).toThrow('確定記録ファイル');
+  await expect(
+    migrateLegacyNumbering(lost, lost + '.out', { trustLegacyNumbering: true }),
+  ).rejects.toThrow('元の採番記録');
+  await migrateLegacyNumbering(lost, lost + '.out', {
+    trustLegacyNumbering: true,
+    acceptLostJournal: true,
+  });
+  const accepted = openDatabase(lost + '.out');
+  accepted.close();
+  expect(readFileSync(lost)).toEqual(before);
+  rmSync(original + '.numbers');
+}, 30000);
+
+test('legacy checkpoint migration verifies journal provenance and refuses substitutions', async () => {
+  const { db, path, document } = setup('CheckpointLegacy');
+  expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
+  db.close();
+  const legacy = path + '.old';
+  copyFileSync(path, legacy);
+  copyFileSync(path + '.numbers', legacy + '.numbers');
+  const raw = new DatabaseSync(legacy);
+  raw.exec('DROP TABLE xtea_numbering_identity');
+  raw.close();
+  // A committed checkpoint already anchors this journal, even in a pre-identity DB.
+  const anchored = openDatabase(legacy);
+  anchored.close();
+  await migrateLegacyNumbering(legacy, legacy + '.new', { trustLegacyNumbering: true });
+  const migrated = openDatabase(legacy + '.new');
+  expect(getNextNumber(migrated, document, 'PLAIN')).toBe('P1');
+  migrated.close();
+  const other = setup('ForeignJournal');
+  other.db.close();
+  copyFileSync(other.path + '.numbers', legacy + '.numbers');
+  await expect(
+    migrateLegacyNumbering(legacy, legacy + '.wrong', { trustLegacyNumbering: true }),
+  ).rejects.toThrow('識別子');
+  expect(existsSync(legacy + '.wrong')).toBe(false);
+}, 30000);
+
 test('process exit after reservation recovers exactly once and multiple processes never receive duplicate numbers', async () => {
   const { db, path, document, definition, physical } = setup();
   db.exec('UPDATE ' + physical + ' SET NRCURRENT=1, NRNUMDIGIT=6');
@@ -372,6 +562,246 @@ test('process exit after reservation recovers exactly once and multiple processe
   expect(reopened.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(26);
   reopened.close();
 }, 30000);
+
+test('XF310 detail AUTO_NUMBER defers issuance until the aggregate writes, including rejection and rollback', () => {
+  const {
+    db,
+    store,
+    id,
+    document,
+    physical,
+    rows: controls,
+    definition,
+  } = setup('AggregateNumbers', (model) => {
+    const hd = headerDetailFixture(model.document.id).documents[0]!;
+    const detail = hd.tables[1]!;
+    detail.fields.find((field) => field.id === 'SEQ')!.type = 'CHAR';
+    detail.fields.find((field) => field.id === 'SEQ')!.size = 8;
+    detail.fields.find((field) => field.id === 'SEQ')!.attributes.TypeOptions =
+      'AUTO_NUMBER(PLAIN)';
+    model.document.tables.push(...hd.tables);
+    model.document.functions.push(...hd.functions);
+  });
+  const prefix = document.id;
+  const parentKey = { TENANT: '2026', CODE: 'A' };
+  const control = () =>
+    (controls().find((row) => row.IDNUMBER === 'PLAIN')! as Record<string, unknown>).NRCURRENT;
+  try {
+    store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { ...parentKey, TITLE: '一括採番' },
+    });
+    const snapshot = store.applicationAggregate(id, prefix + '_BATCH', parentKey);
+    const request = (label: string) => ({
+      definitionRevision: 1,
+      key: parentKey,
+      revision: snapshot.revision,
+      header: {},
+      rows: [{ operation: 'create' as const, values: { LABEL: label } }],
+    });
+    expect(() =>
+      store.writeApplicationAggregate(id, prefix + '_BATCH', request('X'.repeat(101))),
+    ).toThrow();
+    expect(control()).toBe(9);
+    expect(store.writeApplicationAggregate(id, prefix + '_BATCH', request('作成')).updated).toBe(
+      true,
+    );
+    expect(store.applicationAggregate(id, prefix + '_BATCH', parentKey).rows[0]!.key.SEQ).toBe(
+      'P9',
+    );
+    expect(control()).toBe(1);
+    const detail = definition.documents[0]!.tables.find((table) => table.id === prefix + '_TASK')!;
+    detail.scripts.push({
+      id: 'late',
+      name: '',
+      event: 'AC',
+      phase: '',
+      attributes: {},
+      text: `if (${prefix}_TASK_LABEL.value === '取消') throw new Error('後処理取消');`,
+    });
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, prefix);
+    const current = store.applicationAggregate(id, prefix + '_BATCH', parentKey);
+    const failed = {
+      definitionRevision: 2,
+      key: parentKey,
+      revision: current.revision,
+      header: {},
+      rows: [
+        ...current.rows.map((row) => ({
+          operation: 'update' as const,
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+        { operation: 'create' as const, values: { LABEL: '取消' } },
+      ],
+    };
+    expect(() => store.writeApplicationAggregate(id, prefix + '_BATCH', failed)).toThrow(
+      '後処理取消',
+    );
+    expect(control()).toBe(2);
+    expect(
+      store.applicationAggregate(id, prefix + '_BATCH', parentKey).rows.map((row) => row.key.SEQ),
+    ).toEqual(['P9']);
+    expect(
+      db
+        .prepare('SELECT COUNT(*) AS n FROM xtea_app_history WHERE operation=?')
+        .get('number-reservation')!.n,
+    ).toBe(2);
+    expect(
+      db.prepare('SELECT NRCURRENT FROM ' + physical + ' WHERE IDNUMBER=?').get('PLAIN'.padEnd(16))!
+        .NRCURRENT,
+    ).toBe(2);
+  } finally {
+    db.close();
+  }
+});
+
+test('set and get interleave with rollback, audit tokens and exactly-once replay', () => {
+  const { db, path, document, physical } = setup('Interleave');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
+    setNextNumber(db, document, 'PLAIN', 99);
+    expect(getNextNumber(db, document, 'PLAIN')).toBe('P99');
+    endTransaction(db, false);
+    expect(
+      db
+        .prepare('SELECT NRCURRENT,UPDCOUNTER FROM ' + physical + ' WHERE IDNUMBER=?')
+        .get('PLAIN'.padEnd(16)),
+    ).toMatchObject({ NRCURRENT: 100, UPDCOUNTER: 3 });
+    const history = db
+      .prepare(
+        "SELECT id, after_json FROM xtea_app_history WHERE operation='number-reservation' ORDER BY rowid",
+      )
+      .all();
+    expect(history).toHaveLength(3);
+    expect(history.map((row) => JSON.parse(String(row.after_json)).values.NRCURRENT)).toEqual([
+      '1',
+      '99',
+      '100',
+    ]);
+    expect(new Set(history.map((row) => row.id)).size).toBe(3);
+    const token = () =>
+      db
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(document.id, document.tables[0]!.id, JSON.stringify(['PLAIN']))?.token;
+    expect(token()).toBe(history[2]!.id);
+    const checkpoint = db.prepare('SELECT sequence FROM xtea_numbering_checkpoint').get()!.sequence;
+    expect(checkpoint).toBe(3);
+    db.close();
+    const reopened = openDatabase(path);
+    expect(reopened.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(3);
+    expect(
+      reopened
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(document.id, document.tables[0]!.id, JSON.stringify(['PLAIN']))!.token,
+    ).toBe(history[2]!.id);
+    expect(reopened.prepare('SELECT sequence FROM xtea_numbering_checkpoint').get()!.sequence).toBe(
+      checkpoint,
+    );
+    reopened.close();
+  } finally {
+    if (db.isOpen) db.close();
+  }
+});
+
+test('first pending reservation leaves no checkpoint but a DB-only restore still fails closed', () => {
+  const { db, path, document } = setup('FirstPending');
+  const restoredPath = path + '.unpaired';
+  try {
+    expect(existsSync(path + '.numbers')).toBe(true);
+    db.exec('BEGIN IMMEDIATE');
+    expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
+    expect(db.prepare('SELECT sequence FROM xtea_numbering_checkpoint').get()!.sequence).toBe(1);
+    // Copy only committed pages: the caller's open transaction has no durable checkpoint.
+    copyFileSync(path, restoredPath);
+    const committed = new DatabaseSync(restoredPath);
+    expect(
+      committed.prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_numbering_checkpoint'").get(),
+    ).toBeUndefined();
+    committed.close();
+    expect(() => openDatabase(restoredPath)).toThrow('確定記録ファイル');
+    const other = setup('WrongFirstJournal');
+    try {
+      copyFileSync(other.path + '.numbers', restoredPath + '.numbers');
+      expect(() => openDatabase(restoredPath)).toThrow('識別子');
+      copyFileSync(path + '.numbers', restoredPath + '.numbers');
+      const recovered = openDatabase(restoredPath);
+      expect(getNextNumber(recovered, document, 'PLAIN')).toBe('P1');
+      recovered.close();
+    } finally {
+      other.db.close();
+    }
+    endTransaction(db, false);
+  } finally {
+    if (db.isTransaction) endTransaction(db, false);
+    db.close();
+  }
+});
+
+test('online transfer preserves the independent journal; incomplete and mismatched restores fail closed', async () => {
+  const { db, path, document } = setup('Transfer');
+  const backupPath = path + '.snapshot';
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(getNextNumber(db, document, 'PLAIN')).toBe('P9');
+    endTransaction(db, false);
+    await backupDatabase(path, backupPath);
+    expect(existsSync(backupPath + '.numbers')).toBe(true);
+    const restoredPath = path + '.restored';
+    copyFileSync(backupPath, restoredPath);
+    expect(() => openDatabase(restoredPath)).toThrow('確定記録ファイル');
+    copyFileSync(backupPath + '.numbers', restoredPath + '.numbers');
+    const restored = openDatabase(restoredPath);
+    expect(getNextNumber(restored, document, 'PLAIN')).toBe('P1');
+    restored.close();
+    const wrongPath = path + '.wrong';
+    copyFileSync(backupPath, wrongPath);
+    const other = setup('OtherJournal');
+    try {
+      getNextNumber(other.db, other.document, 'PLAIN');
+      copyFileSync(other.path + '.numbers', wrongPath + '.numbers');
+      expect(() => openDatabase(wrongPath)).toThrow('識別子');
+    } finally {
+      other.db.close();
+    }
+    await expect(backupDatabase(path, backupPath)).rejects.toThrow();
+    expect(existsSync(backupPath + '.numbers')).toBe(true);
+    const occupied = path + '.occupied';
+    copyFileSync(backupPath + '.numbers', occupied + '.numbers');
+    const original = readFileSync(occupied + '.numbers');
+    await expect(backupDatabase(path, occupied)).rejects.toThrow();
+    expect(existsSync(occupied)).toBe(false);
+    expect(readFileSync(occupied + '.numbers')).toEqual(original);
+  } finally {
+    db.close();
+  }
+});
+
+test('competing backup claims preserve the completed pair and reject a second writer', async () => {
+  const { db, path, document } = setup('BackupRace');
+  const destination = path + '.exclusive';
+  try {
+    getNextNumber(db, document, 'PLAIN');
+    const outcomes = await Promise.allSettled([
+      backupDatabase(path, destination),
+      backupDatabase(path, destination),
+    ]);
+    expect(outcomes.map((item) => item.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(existsSync(destination + '.numbers')).toBe(true);
+    const restored = openDatabase(destination);
+    expect(getNextNumber(restored, document, 'PLAIN')).toBe('P1');
+    restored.close();
+  } finally {
+    db.close();
+  }
+});
 
 test('a failure reflecting a durable reservation cannot cause reuse after recovery', () => {
   const { db, path, document, physical } = setup();

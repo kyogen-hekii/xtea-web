@@ -22,6 +22,7 @@ type Event = {
 };
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 const checkpointTable = 'xtea_numbering_checkpoint';
+const identityTable = 'xtea_numbering_identity';
 const failure = (message: string): never => {
   throw new StorageError('採番: ' + message, 409);
 };
@@ -31,6 +32,12 @@ const location = (db: DatabaseSync) => {
   return path;
 };
 export const numberingJournalPath = (db: DatabaseSync) => location(db) + '.numbers';
+/** Provision the journal before publishing a numbered application definition. */
+export function ensureNumberingJournal(db: DatabaseSync): string {
+  const { log, id } = journal(numberingJournalPath(db), false);
+  log.close();
+  return id;
+}
 const appliedChanges = new WeakMap<DatabaseSync, number>();
 export const numberingChanges = (db: DatabaseSync) => appliedChanges.get(db) ?? 0;
 function trackNumberingChanges(db: DatabaseSync, operation: () => void) {
@@ -50,8 +57,17 @@ function journal(path: string, readOnly: boolean) {
       log.exec(`PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY, version INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, target TEXT NOT NULL, before_state TEXT NOT NULL, after_state TEXT NOT NULL, occurred_at TEXT NOT NULL);`);
-      if (!log.prepare('SELECT id FROM identity').get())
-        log.prepare('INSERT INTO identity VALUES (?,1)').run(randomUUID());
+      // SQLite's writer lock serializes the first identity insert across processes.
+      // The SELECT and INSERT must not be separate autocommit statements.
+      log.exec('BEGIN IMMEDIATE');
+      try {
+        if (!log.prepare('SELECT id FROM identity').get())
+          log.prepare('INSERT INTO identity VALUES (?,1)').run(randomUUID());
+        log.exec('COMMIT');
+      } catch (error) {
+        log.exec('ROLLBACK');
+        throw error;
+      }
     }
     const identity = log.prepare('SELECT * FROM identity').all();
     if (identity.length !== 1 || identity[0]!.version !== 1) {
@@ -154,12 +170,63 @@ function replayEvents(db: DatabaseSync, log: DatabaseSync, id: string) {
 }
 
 /** Reapply durable reservations after rollback/startup, without committing the caller's work. */
+function activeNumbering(db: DatabaseSync): boolean {
+  if (
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='xtea_application'").get()
+  )
+    return false;
+  const active = db.prepare('SELECT active, document FROM xtea_application WHERE id=1').get();
+  if (!active?.active) return false;
+  const version = db
+    .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
+    .get(active.active);
+  if (!version) throw new StorageError('採番: 適用中の定義がありません。', 409);
+  const document = (
+    JSON.parse(String(version.definition)) as {
+      documents: { id: string; attributes: Record<string, string> }[];
+    }
+  ).documents.find((item) => item.id === active.document);
+  if (!document) throw new StorageError('採番: 適用中の文書がありません。', 409);
+  return !!document.attributes.NumberingTable;
+}
+
 export function recoverNumbering(db: DatabaseSync, readOnly = false) {
   const database = db.location();
-  if (!database || !existsSync(database + '.numbers')) return;
+  if (!database) return;
+  const identityExists = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+    .get(identityTable);
+  const identities = identityExists ? db.prepare('SELECT journal FROM ' + identityTable).all() : [];
+  if (identityExists && identities.length !== 1) failure('DBの採番記録識別子を確認してください。');
+  const hasCheckpoint = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+    .get(checkpointTable);
+  const checkpoints = hasCheckpoint
+    ? db.prepare('SELECT journal, sequence FROM ' + checkpointTable).all()
+    : [];
+  if (!existsSync(database + '.numbers')) {
+    if (
+      identities.length ||
+      checkpoints.some((row) => Number(row.sequence) > 0) ||
+      activeNumbering(db)
+    )
+      failure('確定記録ファイルがありません。DBと採番記録を一緒に復元してください。');
+    return;
+  }
   const { log, id } = journal(database + '.numbers', true);
+  if (
+    identities.some((row) => row.journal !== id) ||
+    checkpoints.some((row) => row.journal !== id && Number(row.sequence) > 0)
+  ) {
+    log.close();
+    failure('確定記録の識別子がDBと一致しません。');
+  }
   let own = false;
   try {
+    // Old numbered DBs without either durable association cannot establish which
+    // journal was used before a crash. Never silently accept a substituted empty log.
+    if (!identities.length && !checkpoints.length && activeNumbering(db))
+      failure('適用中の採番定義と記録の関連付けがありません。復元または移行を確認してください。');
     if (!pending(db, log, id).length) return;
     if (readOnly) failure('未反映の確定記録があります。書込接続で復旧してから読み取ってください。');
     own = !db.isTransaction;
