@@ -74,4 +74,28 @@ test('Web-created table and function retain canonical IO on SQLite reload withou
       .Descriptions,
   ).toBe('web-created instruction');
   expect(loaded.sourceTree).toBe('');
+  // M07 + M30 integration: an entirely Web-authored table, field, function and IO
+  // survive SQLite reload and native export/reimport through the shared model.
+  const { bundle, sources } = importLegacyFiles({
+    name: 'roundtrip',
+    files: [
+      {
+        name: 'web.xead',
+        base64: Buffer.from(exportNativeDefinitionsXml(loaded)).toString('base64'),
+      },
+    ],
+  });
+  const roundtrip = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  ).documents[0]!;
+  expect(roundtrip.tables.map((table) => table.id)).toEqual(['T']);
+  expect(roundtrip.tables[0]!.fields.map((field) => field.id)).toEqual(['1']);
+  expect(roundtrip.functions[0]!.id).toBe('F');
+  const io = functionTableIO(roundtrip, 0)[0]!;
+  expect(io.attributes.TableID).toBe('T');
+  expect(tableIOFields(roundtrip, io).rows[0]!.matches[0]!.attributes.Descriptions).toBe(
+    'web-created instruction',
+  );
+  expect(tableIOUses(roundtrip, 'T')[0]!.operations).toBe('R');
 });
