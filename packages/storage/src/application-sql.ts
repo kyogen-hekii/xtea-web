@@ -1,9 +1,10 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ModelField } from '@xtea/model';
 import { sqlValue } from './legacy-data';
+import { registerExactDecimalFunctions, registerExactRangeFunctions } from './application-decimal';
 
 export const decimalField = (field: ModelField) => ['DECIMAL', 'NUMERIC'].includes(field.type);
-function numberKey(value: string, scale: number): string {
+export function numberKey(value: string, scale: number): string {
   const [whole = '', fraction = ''] = value.replace(/^-/, '').split('.');
   const digits = whole.replace(/^0+/, '') || '0';
   if (!/^-?\d+(\.\d+)?$/.test(value) || fraction.length > scale)
@@ -23,6 +24,8 @@ export function registerQueryFunctions(db: DatabaseSync) {
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase(),
   );
+  registerExactDecimalFunctions(db);
+  registerExactRangeFunctions(db);
   registered.add(db);
 }
 export function bindQueryValue(field: ModelField, input: string): SQLInputValue {

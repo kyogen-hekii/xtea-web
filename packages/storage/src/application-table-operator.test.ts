@@ -18,17 +18,27 @@ function fixture(prefix = 'LEDGER') {
     { ...newField('ID', '番号'), type: 'INTEGER', size: 8, nullable: false },
     { ...newField('CATEGORY', '区分'), type: 'CHAR', size: 5, nullable: false },
     { ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 20, scale: 2, nullable: false },
+    { ...newField('A', '左辺'), type: 'DECIMAL', size: 20, scale: 2 },
+    { ...newField('B', '右辺'), type: 'DECIMAL', size: 20, scale: 2 },
     { ...newField('DAY', '日付'), type: 'DATE', size: 10 },
     { ...newField('NOTE', '記録'), size: 100 },
     { ...newField('LIKE', '予約語と同名の項目'), size: 100 },
     { ...newField('VIRTUAL', '仮想'), virtual: true },
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
-  document.tables = [table];
+  const companion = newTable(prefix + '_REF', '参照');
+  companion.fields = [
+    { ...newField('ID', '番号'), type: 'INTEGER', size: 8, nullable: false },
+    { ...newField('TAG', 'タグ'), size: 20 },
+    { ...newField('AMOUNT', '同名の文字項目'), type: 'CHAR', size: 20 },
+  ];
+  companion.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables = [table, companion];
   store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
   store.applyApplication(id, 1, document.id);
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
   const physical = quote(physicalTable(db, document.id, table.id));
+  const reference = quote(physicalTable(db, document.id, companion.id));
   const insert = db.prepare(
     'INSERT INTO ' + physical + ' (ID,CATEGORY,AMOUNT,DAY,NOTE) VALUES (?,?,?,?,?)',
   );
@@ -38,6 +48,8 @@ function fixture(prefix = 'LEDGER') {
     insert.run(3, 'B    ', '-999999999999999999.13', null, 'a[*?]');
     insert.run(4, 'B    ', '-2.00', '2028-03-01', "O'Brien");
     insert.run(5, 'C    ', '0.00', null, null);
+    db.prepare('INSERT INTO ' + reference + ' (ID,TAG) VALUES (?,?)').run(2, 'two');
+    db.prepare('INSERT INTO ' + reference + ' (ID,TAG) VALUES (?,?)').run(4, 'four');
   });
   const state = newRuntimeSession(db, document, 1);
   bindSession(db, state, document);
@@ -57,7 +69,7 @@ function fixture(prefix = 'LEDGER') {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   };
-  return { db, run, insert, table, physical };
+  return { db, run, insert, table, companion, physical, reference };
 }
 
 test('TableOperator projects columns, sorts by multiple fields, preserves decimal precision and resets cursors', () => {
@@ -75,7 +87,7 @@ test('TableOperator projects columns, sorts by multiple fields, preserves decima
         session.setAttribute('Result', JSON.stringify({ before, count, ids, amounts, last, reset, first: op.getValueOf('ID') }));
       `),
       ).toEqual({
-        before: [0, null, false],
+        before: [0, '', false],
         count: 5,
         ids: ['2', '1', '4', '3', '5'],
         amounts: [
@@ -145,7 +157,9 @@ test('TableOperator typed comparisons and explicit AND/OR grouping use bound val
     expect(() => run(`op.addKeyValue('(', 'ID',1,''); op.execute();`)).toThrow('完結');
     expect(() => run(`op.setOrderBy('ID; DROP TABLE any'); op.execute();`)).toThrow('物理項目');
     expect(() => run(`op.setSelectFields('COUNT(*)'); op.execute();`)).toThrow('物理項目');
-    expect(() => run(`op.addWhere('ID=1');`)).toThrow('addWhere');
+    expect(
+      run(`op.addWhere('ID=1'); session.setAttribute('Result',JSON.stringify(op.execute()));`),
+    ).toBe(1);
     expect(
       run(
         `op.addKeyValue('LIKE',null); session.setAttribute('Result',JSON.stringify(op.execute()));`,
@@ -214,7 +228,7 @@ test('TableOperator refuses result truncation and still supports full Count resu
     transaction(db, () => {
       for (let id = 6; id <= 1001; id++) insert.run(id, 'A    ', '0.00', null, null);
     });
-    expect(() => run(`op.execute();`)).toThrow('1000件');
+    expect(run(`session.setAttribute('Result',JSON.stringify(op.execute()));`)).toBe(1001);
     expect(
       run(
         `op.addKeyValue('ID <=',1000); session.setAttribute('Result',JSON.stringify(op.execute()));`,
@@ -230,6 +244,758 @@ test('TableOperator refuses result truncation and still supports full Count resu
         `const update=session.createTableOperator('Update','${table.id}'); update.addValue('NOTE','変更'); update.execute();`,
       ),
     ).toThrow('トランザクション');
+  } finally {
+    db.close();
+  }
+});
+
+test('SQL reads, WHERE expressions, cursor positioning and re-execution use application definitions', () => {
+  for (const prefix of ['Alpha', 'Beta']) {
+    const { db, run, table, insert, physical } = fixture(prefix);
+    try {
+      expect(
+        run(`const q=session.createTableOperator("SELECT DISTINCT CATEGORY FROM ${table.id} WHERE (AMOUNT > 0 OR NOTE IS NULL) AND ID <= 5 ORDER BY CATEGORY DESC");
+        const sql=q.getSqlText(); const n=q.execute(); q.setCursorAt(1); const middle=q.getValueOf('CATEGORY');
+        const has=q.hasValueOf('${table.id}','CATEGORY'); const wrong=q.hasValueOf('x','CATEGORY');
+        q.setCursorAt(99); const after=q.previous(); const last=q.getValueOf('CATEGORY');
+        q.resetCursor(); const first=q.next() && q.getValueOf('CATEGORY');
+        session.setAttribute('Result',JSON.stringify({sql,n,middle,has,wrong,after,last,first}));`),
+      ).toEqual({
+        sql: `SELECT DISTINCT CATEGORY FROM ${table.id} WHERE (AMOUNT > 0 OR NOTE IS NULL) AND ID <= 5 ORDER BY CATEGORY DESC`,
+        n: 2,
+        middle: 'A',
+        has: true,
+        wrong: false,
+        after: false,
+        last: null,
+        first: 'C',
+      });
+      expect(
+        run(
+          `op.setSqlText('SELECT COUNT(*) AS N FROM ${table.id} WHERE DAY IS NULL'); const n=op.execute(); op.next(); session.setAttribute('Result',JSON.stringify([n,op.getValueOf('N')]));`,
+        ),
+      ).toEqual([1, '3']);
+      expect(
+        run(
+          `op.setSqlText(${JSON.stringify(`SELECT ID FROM ${table.id} WHERE NOTE = 'O''Brien'`)}); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+      expect(
+        run(
+          `op.addKeyValue('CATEGORY','A'); op.addWhere('ID >= 2'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${table.id} WHERE ID=999'); op.addKeyValue('ID',1); session.setAttribute('Result',JSON.stringify([op.getSqlText(),op.execute()]));`,
+        ),
+      ).toEqual([`select * from ${table.id} where  ID = '1' `, 1]);
+      expect(
+        run(`op.setSqlText('SELECT ID FROM ${table.id} ORDER BY ID'); op.execute(); op.next(); const first=op.getValueOf('ID');
+        op.execute(); op.next(); session.setAttribute('Result',JSON.stringify([first,op.getValueOf('ID')]));`),
+      ).toEqual(['1', '1']);
+      for (const sql of [
+        `SELECT * FROM xtea_app_versions`,
+        `SELECT ID FROM ${table.id}; DELETE FROM ${table.id}`,
+        `SELECT ID FROM ${table.id} WHERE ID = ?`,
+        `SELECT ID FROM ${table.id} WHERE NOTE = 'x' UNION SELECT token FROM xtea_app_versions`,
+      ])
+        expect(() => run(`op.setSqlText(${JSON.stringify(sql)}); op.execute();`)).toThrow();
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${table.id} WHERE ID = 1 OR 1=1'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(5);
+      expect(() =>
+        transaction(db, () => {
+          insert.run(8, 'E    ', '1.00', null, null);
+          expect(
+            run(
+              `op.addWhere('ID = 8'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+            ),
+          ).toBe(1);
+          throw new Error('rollback');
+        }),
+      ).toThrow('rollback');
+      expect(
+        run(`op.addWhere('ID = 8'); session.setAttribute('Result',JSON.stringify(op.execute()));`),
+      ).toBe(0);
+      transaction(db, () => {
+        insert.run(7, 'D    ', '1.00', null, null);
+        expect(
+          run(
+            `op.addWhere('ID = 7'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+          ),
+        ).toBe(1);
+      });
+      expect(db.prepare('SELECT COUNT(*) AS n FROM ' + physical).get()!.n).toBe(6);
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test('DECIMAL IS and IS NOT compare NULL pairs and numeric values without IEEE-754 coercion', () => {
+  const { db, run, table, physical } = fixture('NULL_DECIMAL');
+  try {
+    const update = db.prepare(`UPDATE ${physical} SET A=?, B=? WHERE ID=?`);
+    update.run(null, null, 1);
+    update.run(null, '1.00', 2);
+    update.run('999999999999999999.12', '999999999999999999.12', 3);
+    update.run('999999999999999999.12', '999999999999999999.13', 4);
+    update.run('-0.00', '0.00', 5);
+    const ids = (where: string) =>
+      run(`
+      const q=session.createTableOperator('SELECT ID FROM ${table.id} WHERE ${where} ORDER BY ID');
+      const rows=[]; while(q.next()) rows.push(q.getValueOf('ID'));
+      session.setAttribute('Result',JSON.stringify(rows));
+    `);
+    expect(ids('A IS B')).toEqual(['1', '3', '5']);
+    expect(ids('A IS NOT B')).toEqual(['2', '4']);
+    expect(ids('A IS NULL')).toEqual(['1', '2']);
+    expect(ids('A IS NOT NULL')).toEqual(['3', '4', '5']);
+    expect(ids('A IS 0')).toEqual(['5']);
+    expect(ids('A IS NOT 0')).toEqual(['1', '2', '3', '4']);
+  } finally {
+    db.close();
+  }
+});
+
+test('numeric RANGE frames use exact DECIMAL distance, peers, partitions and direction', () => {
+  const { db, run, table, physical } = fixture('RANGE_DECIMAL');
+  try {
+    const update = db.prepare(`UPDATE ${physical} SET AMOUNT=?, A=? WHERE ID=?`);
+    update.run('1.00', '999999999999999999.12', 1);
+    update.run('1.50', '999999999999999999.13', 2);
+    update.run('2.00', '999999999999999999.14', 3);
+    update.run('2.00', null, 4);
+    update.run('4.00', null, 5);
+    const values = (expr: string, condition = '') =>
+      run(`
+      const q=session.createTableOperator(${JSON.stringify(`SELECT ID, ${expr} AS N FROM ${table.id}${condition ? ` WHERE ${condition}` : ''} ORDER BY ID`)});
+      const rows=[]; while(q.next()) rows.push(q.getValueOf('N'));
+      session.setAttribute('Result',JSON.stringify(rows));
+    `);
+    expect(
+      values('SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+    ).toEqual(['1', '3', '10', '10', '5']);
+    expect(
+      values('COUNT(*) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+    ).toEqual(['1', '2', '4', '4', '1']);
+    expect(
+      values('COUNT(A) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+    ).toEqual(['1', '2', '3', '3', '0']);
+    expect(
+      values('MIN(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+    ).toEqual(['1', '1', '1', '1', '5']);
+    expect(
+      values(
+        "GROUP_CONCAT(ID,';') OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)",
+      ),
+    ).toEqual(['1', '1;2', '1;2;3;4', '1;2;3;4', '5']);
+    expect(values('SUM(AMOUNT) OVER (ORDER BY AMOUNT RANGE 1 PRECEDING)')).toEqual([
+      '1',
+      '2.5',
+      '6.5',
+      '6.5',
+      '4',
+    ]);
+    expect(
+      values(
+        'SUM(ID) OVER (PARTITION BY CATEGORY ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)',
+      ),
+    ).toEqual(['1', '3', '7', '7', '5']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY AMOUNT DESC RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)'),
+    ).toEqual(['10', '9', '7', '7', '5']);
+    // Both RANGE sides must omit comparison when UNBOUNDED, even with a DESC key.
+    // WHERE restricts the window input to the review's three-row counterexample.
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT DESC RANGE BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING)',
+        'ID<=3',
+      ),
+    ).toEqual(['6', '6', '6']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING)'),
+    ).toEqual(['10', '10', '10', '10', '15']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT DESC RANGE BETWEEN UNBOUNDED PRECEDING AND 1 FOLLOWING)',
+      ),
+    ).toEqual(['15', '15', '15', '15', '5']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING)'),
+    ).toEqual(['15', '15', '15', '15', '5']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT DESC RANGE BETWEEN 1 PRECEDING AND UNBOUNDED FOLLOWING)',
+      ),
+    ).toEqual(['10', '10', '10', '10', '15']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN CURRENT ROW AND 1 FOLLOWING)'),
+    ).toEqual(['10', '9', '7', '7', '5']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)'),
+    ).toEqual(['10', '10', '10', '10', '5']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY A RANGE BETWEEN 0.01 PRECEDING AND CURRENT ROW)'),
+    ).toEqual(['1', '3', '5', '9', '9']);
+    expect(
+      values('SUM(ID) OVER (ORDER BY A RANGE BETWEEN UNBOUNDED PRECEDING AND 0.01 FOLLOWING)'),
+    ).toEqual(['12', '15', '15', '9', '9']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE NO OTHERS)',
+      ),
+    ).toEqual(['1', '3', '10', '10', '5']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE GROUP)',
+      ),
+    ).toEqual(['', '1', '3', '3', '']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW)',
+      ),
+    ).toEqual(['', '1', '7', '6', '10']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW)',
+      ),
+    ).toEqual(['', '1', '7', '6', '']);
+    expect(
+      values(
+        'SUM(ID) OVER (ORDER BY AMOUNT RANGE BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES)',
+      ),
+    ).toEqual(['1', '3', '6', '7', '5']);
+  } finally {
+    db.close();
+  }
+});
+
+test('decimal RANGE matches native SQLite NULL peer/rank semantics across directions, placements, frames and exclusions', () => {
+  const { db, run, table, physical, insert } = fixture('NULL_RANGE_MATRIX');
+  try {
+    insert.run(6, 'C    ', '1.00', null, null);
+    insert.run(7, 'C    ', '1.00', null, null);
+    const update = db.prepare(`UPDATE ${physical} SET A=? WHERE ID=?`);
+    for (const [id, value] of [
+      [1, null],
+      [2, '-0.5'],
+      [3, '0.5'],
+      [4, '0.5'],
+      [5, null],
+      [6, '1.0'],
+      [7, null],
+    ] as const)
+      update.run(value, id);
+    // All non-NULL values and offsets are exactly representable in binary64.
+    // The native REAL window is the oracle only for this small differential
+    // matrix; the preceding guest test checks 20-digit DECIMAL precision.
+    const frames = [
+      'UNBOUNDED PRECEDING AND 0.5 FOLLOWING',
+      '0.5 PRECEDING AND UNBOUNDED FOLLOWING',
+      '0.5 PRECEDING AND 0.5 FOLLOWING',
+      'CURRENT ROW AND 0.5 FOLLOWING',
+      '0.5 PRECEDING AND CURRENT ROW',
+      'UNBOUNDED PRECEDING AND CURRENT ROW',
+      'CURRENT ROW AND UNBOUNDED FOLLOWING',
+      'UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING',
+      '1 PRECEDING AND 0.5 PRECEDING',
+      '0.5 FOLLOWING AND 1 FOLLOWING',
+    ];
+    const exclusions = [
+      '',
+      ' EXCLUDE NO OTHERS',
+      ' EXCLUDE CURRENT ROW',
+      ' EXCLUDE GROUP',
+      ' EXCLUDE TIES',
+    ];
+    const guestRows = (sql: string, column: string) =>
+      run(`
+      const q=session.createTableOperator(${JSON.stringify(sql)}); const rows=[];
+      while(q.next()) rows.push(q.getValueOf(${JSON.stringify(column)}));
+      session.setAttribute('Result',JSON.stringify(rows));
+    `);
+    for (const direction of ['ASC', 'DESC'])
+      for (const placement of ['FIRST', 'LAST']) {
+        const order = `${direction} NULLS ${placement}`;
+        const nativeOrder = db
+          .prepare(`SELECT ID FROM ${physical} ORDER BY CAST(A AS REAL) ${order},ID`)
+          .all();
+        expect(guestRows(`SELECT ID FROM ${table.id} ORDER BY A ${order},ID`, 'ID'), order).toEqual(
+          nativeOrder.map((row) => String(row.ID)),
+        );
+        for (const frame of frames)
+          for (const exclusion of exclusions) {
+            const range = `RANGE BETWEEN ${frame}${exclusion}`;
+            const native = db
+              .prepare(
+                `SELECT ID,SUM(ID) OVER(ORDER BY CAST(A AS REAL) ${order} ${range}) AS N FROM ${physical} ORDER BY ID`,
+              )
+              .all();
+            const expected = native.map((row) => (row.N == null ? '' : String(row.N)));
+            const sql = `SELECT ID,SUM(ID) OVER(ORDER BY A ${order} ${range}) AS N FROM ${table.id} ORDER BY ID`;
+            expect(guestRows(sql, 'N'), `${order} ${range}`).toEqual(expected);
+          }
+      }
+  } finally {
+    db.close();
+  }
+});
+
+test('COUNT(ID) is a SELECT cursor, including grouped rows; only constructor COUNT(*) is scalar', () => {
+  const { db, run, table } = fixture('COUNT_RESULT');
+  try {
+    expect(
+      run(`
+      const q=session.createTableOperator('SELECT COUNT(ID) AS N FROM ${table.id}');
+      const count=q.execute(); const first=q.next();
+      session.setAttribute('Result',JSON.stringify([count,first,q.getValueOf('N'),q.next(),q.getRowCount()]));
+    `),
+    ).toEqual([1, true, '5', false, 1]);
+    expect(
+      run(`
+      const q=session.createTableOperator('SELECT CATEGORY,COUNT(ID) AS N FROM ${table.id} GROUP BY CATEGORY ORDER BY CATEGORY');
+      const count=q.execute(), rows=[];
+      while(q.next()) rows.push([q.getValueOf('CATEGORY'),q.getValueOf('N')]);
+      session.setAttribute('Result',JSON.stringify([count,rows]));
+    `),
+    ).toEqual([
+      3,
+      [
+        ['A', '2'],
+        ['B', '2'],
+        ['C', '1'],
+      ],
+    ]);
+    expect(
+      run(`
+      const q=session.createTableOperator('SELECT COUNT(ID) AS N FROM ${table.id} GROUP BY CATEGORY ORDER BY CATEGORY');
+      const rows=[]; while(q.next()) rows.push(q.getValueOf('N'));
+      session.setAttribute('Result',JSON.stringify(rows));
+    `),
+    ).toEqual(['2', '2', '1']);
+    expect(
+      run(`
+      const q=session.createTableOperator('SELECT COUNT(*) FROM ${table.id}');
+      session.setAttribute('Result',JSON.stringify([q.execute(),q.next(),q.getRowCount()]));
+    `),
+    ).toEqual([5, false, 0]);
+    expect(
+      run(`
+      const q=session.createTableOperator('Count','${table.id}');
+      q.setSqlText('SELECT COUNT(ID) FROM ${table.id}');
+      session.setAttribute('Result',JSON.stringify([q.execute(),q.next()]));
+    `),
+    ).toEqual([5, false]);
+  } finally {
+    db.close();
+  }
+});
+
+test('relational SQL adapter resolves joins, CTEs, subqueries, expressions, aggregate and SQL NULL/precedence', () => {
+  for (const prefix of ['RelationalA', 'RelationalB']) {
+    const { db, run, table, companion } = fixture(prefix);
+    const t = table.id,
+      r = companion.id;
+    const sql = (query: string) =>
+      run(
+        `const q=session.createTableOperator(${JSON.stringify(query)}); const rows=[]; while(q.next()) rows.push([q.getValueOf('ID'),q.getValueOf('TAG')]); session.setAttribute('Result',JSON.stringify(rows));`,
+      );
+    try {
+      expect(
+        sql(
+          `SELECT a.ID AS ID, coalesce(b.TAG,'?') AS TAG FROM ${t} a LEFT JOIN ${r} b ON a.ID=b.ID WHERE a.ID IN (1,2,4) ORDER BY a.ID DESC`,
+        ),
+      ).toEqual([
+        ['4', 'four'],
+        ['2', 'two'],
+        ['1', '?'],
+      ]);
+      expect(
+        sql(
+          `SELECT x.ID AS ID, x.TAG AS TAG FROM (SELECT a.ID AS ID, b.TAG AS TAG FROM ${t} a JOIN ${r} b ON a.ID=b.ID WHERE a.ID BETWEEN 2 AND 4) x WHERE x.TAG IS NOT NULL ORDER BY x.ID`,
+        ),
+      ).toEqual([
+        ['2', 'two'],
+        ['4', 'four'],
+      ]);
+      expect(
+        sql(
+          `WITH x AS (SELECT a.ID AS ID, b.TAG AS TAG FROM ${t} a JOIN ${r} b ON a.ID=b.ID) SELECT ID,TAG FROM x WHERE NOT (ID < 3) ORDER BY ID`,
+        ),
+      ).toEqual([['4', 'four']]);
+      expect(sql(`SELECT ${t}.ID AS ID, 'alias' AS TAG FROM ${t} ${t} WHERE ${t}.ID=1`)).toEqual([
+        ['1', 'alias'],
+      ]);
+      expect(
+        sql(`WITH x(ID,TAG) AS (SELECT ID,'cte' FROM ${t}) SELECT ID,TAG FROM x WHERE ID=1`),
+      ).toEqual([['1', 'cte']]);
+      expect(
+        sql(
+          `WITH ${t}(ID,TAG) AS (SELECT ID,'shadow' FROM ${r}) SELECT ID,TAG FROM ${t} WHERE ID=2`,
+        ),
+      ).toEqual([['2', 'shadow']]);
+      expect(
+        sql(
+          `SELECT x.ID AS ID, 'nested' AS TAG FROM (WITH x(ID) AS (SELECT ID FROM ${r}) SELECT ID FROM x) x WHERE x.ID=2`,
+        ),
+      ).toEqual([['2', 'nested']]);
+      expect(
+        sql(
+          `SELECT ${t}.ID AS ID, 'derived' AS TAG FROM (SELECT ID FROM ${r}) ${t} WHERE ${t}.ID=2`,
+        ),
+      ).toEqual([['2', 'derived']]);
+      expect(
+        sql(
+          `WITH x(ID) AS (SELECT ID FROM ${t}) SELECT o.ID AS ID, 'scoped' AS TAG FROM x o WHERE o.ID NOT IN (SELECT ID FROM (WITH x(ID) AS (SELECT ID FROM ${r}) SELECT ID FROM x)) ORDER BY o.ID LIMIT 1`,
+        ),
+      ).toEqual([['1', 'scoped']]);
+      expect(
+        run(
+          `op.setSqlText('SELECT CATEGORY,COUNT(*) AS N,SUM(ID) AS TOTAL FROM ${t} GROUP BY CATEGORY HAVING COUNT(*) > 1 ORDER BY CATEGORY'); const rows=[]; while(op.next()) rows.push([op.getValueOf('CATEGORY'),op.getValueOf('N'),op.getValueOf('TOTAL')]); session.setAttribute('Result',JSON.stringify(rows));`,
+        ),
+      ).toEqual([
+        ['A', '2', '3'],
+        ['B', '2', '7'],
+      ]);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${t} WHERE ID = 1 OR ID = 2 AND ID = 3'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+      expect(
+        run(
+          `op.addKeyValue('ID >',2); op.addWhere('ID=1 OR ID=4'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+      expect(
+        run(
+          `op.setSqlText('SELECT COUNT(*) AS N FROM ${t} WHERE ID IN (1,2)'); const n=op.execute(); op.next(); session.setAttribute('Result',JSON.stringify([n,op.getValueOf('N')]));`,
+        ),
+      ).toEqual([1, '2']);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${t} WHERE AMOUNT > 999999999999999999.12'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID,AMOUNT FROM ${t} ORDER BY AMOUNT DESC'); const ids=[]; while(op.next()) ids.push(op.getValueOf('ID')); session.setAttribute('Result',JSON.stringify(ids));`,
+        ),
+      ).toEqual(['2', '1', '5', '4', '3']);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${t} WHERE NOTE = NULL'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(0);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${t} WHERE NOTE <> NULL'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(0);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${t} WHERE NOTE IS NULL'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(1);
+      expect(
+        run(
+          `op.setSqlText('SELECT ID FROM ${t} WHERE EXISTS (SELECT 1 FROM ${r} b WHERE b.ID = ${t}.ID)'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(2);
+      expect(() =>
+        run(`op.setSqlText('SELECT token FROM xtea_app_versions'); op.execute();`),
+      ).toThrow();
+      expect(() =>
+        run(
+          `op.setSqlText(${JSON.stringify(`SELECT load_extension('x') FROM ${t}`)}); op.execute();`,
+        ),
+      ).toThrow();
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test('typed SQL decimal semantics are scope-aware and exact for comparisons, sorting, aggregates and expressions', () => {
+  for (const prefix of ['MoneyAlpha', 'MoneyBeta']) {
+    const { db, run, insert, table, companion, reference } = fixture(prefix);
+    const t = table.id,
+      r = companion.id;
+    db.prepare('UPDATE ' + reference + ' SET AMOUNT=? WHERE ID=?').run('9', 2);
+    db.prepare('UPDATE ' + reference + ' SET AMOUNT=? WHERE ID=?').run('12', 4);
+    const query = (sql: string, columns: string[]) =>
+      run(
+        `op.setSqlText(${JSON.stringify(sql)}); const found=[]; while(op.next()) found.push(${JSON.stringify(columns)}.map(id=>op.getValueOf(id))); session.setAttribute('Result',JSON.stringify(found));`,
+      );
+    try {
+      expect(query(`SELECT ID FROM ${t} WHERE AMOUNT > -2 ORDER BY ID`, ['ID'])).toEqual([
+        ['1'],
+        ['2'],
+        ['5'],
+      ]);
+      expect(
+        query(`SELECT ID FROM ${t} WHERE AMOUNT+(0.01+0.02)>999999999999999999.14 ORDER BY ID`, [
+          'ID',
+        ]),
+      ).toEqual([['1'], ['2']]);
+      expect(query(`SELECT ID FROM ${t} WHERE AMOUNT ORDER BY ID`, ['ID'])).toEqual([
+        ['1'],
+        ['2'],
+        ['3'],
+        ['4'],
+      ]);
+      expect(query(`SELECT ID FROM ${t} WHERE AMOUNT IS 0`, ['ID'])).toEqual([['5']]);
+      expect(
+        query(`SELECT ID FROM ${t} WHERE "AMOUNT" BETWEEN -2 AND 0 ORDER BY ID`, ['ID']),
+      ).toEqual([['4'], ['5']]);
+      expect(
+        query(`SELECT ID FROM ${t} WHERE AMOUNT NOT BETWEEN -2 AND 0 ORDER BY ID`, ['ID']),
+      ).toEqual([['1'], ['2'], ['3']]);
+      expect(
+        query(`SELECT ID FROM ${t} WHERE AMOUNT IN (-2, 999999999999999999.13) ORDER BY ID`, [
+          'ID',
+        ]),
+      ).toEqual([['2'], ['4']]);
+      expect(query(`SELECT AMOUNT FROM ${t} ORDER BY 1`, ['AMOUNT'])).toEqual([
+        ['-999999999999999999.13'],
+        ['-2.00'],
+        ['0.00'],
+        ['999999999999999999.12'],
+        ['999999999999999999.13'],
+      ]);
+      expect(
+        query(`SELECT AMOUNT+0.01 AS V FROM ${t} WHERE V>999999999999999999.13`, ['V']),
+      ).toEqual([['999999999999999999.14']]);
+      expect(
+        query(`SELECT AMOUNT AS CATEGORY FROM ${t} WHERE CATEGORY LIKE 'B%' ORDER BY CATEGORY`, [
+          'CATEGORY',
+        ]),
+      ).toEqual([['-999999999999999999.13'], ['-2.00']]);
+      expect(query(`SELECT ID FROM ${t} ORDER BY CATEGORY, AMOUNT`, ['ID'])).toEqual([
+        ['1'],
+        ['2'],
+        ['3'],
+        ['4'],
+        ['5'],
+      ]);
+      expect(query(`SELECT ID FROM ${r} WHERE AMOUNT < '9'`, ['ID'])).toEqual([['4']]);
+      expect(
+        query(`SELECT a.ID AS ID FROM ${t} a JOIN ${r} b ON a.ID=b.ID WHERE a.AMOUNT > b.AMOUNT`, [
+          'ID',
+        ]),
+      ).toEqual([['2']]);
+      expect(
+        query(
+          `SELECT a.ID AS ID FROM ${t} a JOIN ${r} b ON a.ID=b.ID WHERE a.AMOUNT > b.ID ORDER BY a.AMOUNT`,
+          ['ID'],
+        ),
+      ).toEqual([['2']]);
+      expect(
+        query(`WITH x(V) AS (SELECT AMOUNT FROM ${t}) SELECT V FROM x ORDER BY V DESC LIMIT 1`, [
+          'V',
+        ]),
+      ).toEqual([['999999999999999999.13']]);
+      expect(
+        query(
+          `WITH x(V) AS (SELECT AMOUNT+0.01 FROM ${t}) SELECT V FROM x WHERE V>999999999999999999.13`,
+          ['V'],
+        ),
+      ).toEqual([['999999999999999999.14']]);
+      expect(
+        query(`SELECT ID FROM ${t} WHERE AMOUNT IN (SELECT AMOUNT FROM ${t} WHERE ID=4)`, ['ID']),
+      ).toEqual([['4']]);
+      expect(
+        query(
+          `SELECT AMOUNT AS V FROM ${t} WHERE ID=5 UNION SELECT 0.00 AS V FROM ${t} WHERE ID=1`,
+          ['V'],
+        ),
+      ).toEqual([['0']]);
+      expect(
+        query(
+          `SELECT AMOUNT AS V FROM ${t} WHERE ID=5 UNION ALL SELECT 0.01+0.02 AS V FROM ${t} WHERE ID=1 ORDER BY V`,
+          ['V'],
+        ),
+      ).toEqual([['0.00'], ['0.03']]);
+      expect(
+        query(
+          `SELECT SUM(AMOUNT) OVER(ORDER BY ID ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS N FROM ${t} ORDER BY ID`,
+          ['N'],
+        ),
+      ).toEqual([
+        ['999999999999999999.12'],
+        ['1999999999999999998.25'],
+        ['999999999999999999.12'],
+        ['999999999999999997.12'],
+        ['999999999999999997.12'],
+      ]);
+      expect(
+        query(
+          `SELECT MIN(AMOUNT) OVER(ORDER BY ID ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS N FROM ${t} WHERE ID<=3 ORDER BY ID`,
+          ['N'],
+        ),
+      ).toEqual([['999999999999999999.12'], ['999999999999999999.12'], ['-999999999999999999.13']]);
+      expect(query(`SELECT SUM(AMOUNT) AS N FROM ${t}`, ['N'])).toEqual([
+        ['999999999999999997.12'],
+      ]);
+      expect(query(`SELECT AVG(AMOUNT) AS N FROM ${t} WHERE ID IN (1,2)`, ['N'])).toEqual([
+        ['999999999999999999.125'],
+      ]);
+      expect(
+        query(`SELECT CASE AMOUNT WHEN -2 THEN 'yes' ELSE 'no' END AS N FROM ${t} WHERE ID=4`, [
+          'N',
+        ]),
+      ).toEqual([['yes']]);
+      expect(
+        query(`SELECT MAX(AMOUNT,-1) AS N, NULLIF(AMOUNT,0) AS X FROM ${t} WHERE ID=4`, ['N', 'X']),
+      ).toEqual([['-1', '-2.00']]);
+      expect(query(`SELECT MIN(AMOUNT) AS N,MAX(AMOUNT) AS X FROM ${t}`, ['N', 'X'])).toEqual([
+        ['-999999999999999999.13', '999999999999999999.13'],
+      ]);
+      expect(
+        query(`SELECT AMOUNT+0.01 AS N, AMOUNT*2 AS X, AMOUNT/4 AS Q FROM ${t} WHERE ID=1`, [
+          'N',
+          'X',
+          'Q',
+        ]),
+      ).toEqual([['999999999999999999.13', '1999999999999999998.24', '249999999999999999.78']]);
+      expect(() => query(`SELECT AMOUNT/3 AS N FROM ${t} WHERE ID=2`, ['N'])).toThrow('循環小数');
+      expect(query(`SELECT CAST('2.5' AS DECIMAL(20,2)) AS N FROM ${t} WHERE ID=1`, ['N'])).toEqual(
+        [['2.50']],
+      );
+      expect(() => query(`SELECT CAST('bad' AS DECIMAL(20,2)) AS N FROM ${t}`, ['N'])).toThrow(
+        '数値形式',
+      );
+      expect(() => query(`SELECT CAST(AMOUNT AS REAL) AS N FROM ${t}`, ['N'])).toThrow(
+        '精度を失います',
+      );
+      expect(() => query(`SELECT printf('%f',AMOUNT) AS N FROM ${t}`, ['N'])).toThrow(
+        'DECIMAL関数の精度',
+      );
+      expect(() =>
+        query(`WITH x AS (SELECT AMOUNT+1 FROM ${t}) SELECT SUM("AMOUNT+1") AS N FROM x`, ['N']),
+      ).toThrow('AS別名');
+      db.prepare('UPDATE ' + reference + ' SET AMOUNT=? WHERE ID=?').run('-2.00', 4);
+      expect(
+        query(`SELECT a.ID AS ID FROM ${t} a JOIN ${r} b USING(AMOUNT) WHERE a.ID=4`, ['ID']),
+      ).toEqual([['4']]);
+      expect(
+        query(`SELECT AMOUNT AS N FROM ${t} a JOIN ${r} b USING(AMOUNT) WHERE a.ID=4`, ['N']),
+      ).toEqual([['-2.00']]);
+      insert.run(6, 'C    ', '-0.00', null, null);
+      insert.run(7, 'C    ', '0.00', null, null);
+      expect(
+        query(`SELECT DISTINCT AMOUNT FROM ${t} WHERE ID>=5 ORDER BY AMOUNT`, ['AMOUNT']),
+      ).toEqual([['0.00']]);
+      expect(query(`SELECT DISTINCT * FROM ${t} WHERE ID=5`, ['AMOUNT'])).toEqual([['0.00']]);
+      expect(
+        query(`SELECT MIN(ID) AS N,COUNT(*) AS CNT FROM ${t} WHERE ID>=5 GROUP BY AMOUNT`, [
+          'N',
+          'CNT',
+        ]),
+      ).toEqual([['5', '3']]);
+      expect(
+        run(
+          `op.setSqlText('SELECT COUNT(*) OVER(PARTITION BY AMOUNT) AS N FROM ${t} WHERE ID>=5 ORDER BY ID'); session.setAttribute('Result',JSON.stringify(op.execute()));`,
+        ),
+      ).toBe(3);
+      expect(query(`SELECT SUM(DISTINCT AMOUNT) AS N FROM ${t}`, ['N'])).toEqual([
+        ['999999999999999997.12'],
+      ]);
+      expect(
+        run(
+          `op.setSqlText('SELECT COUNT(DISTINCT AMOUNT) AS N FROM ${t} WHERE ID>=4'); const n=op.execute(); op.next(); session.setAttribute('Result',JSON.stringify([n,op.getValueOf('N')]));`,
+        ),
+      ).toEqual([1, '2']);
+      expect(query(`SELECT AVG(DISTINCT AMOUNT) AS N FROM ${t} WHERE ID>=4`, ['N'])).toEqual([
+        ['-1'],
+      ]);
+      insert.run(8, 'C    ', '1.0', null, null);
+      insert.run(9, 'C    ', '1.00', null, null);
+      expect(query(`SELECT SUM(DISTINCT AMOUNT) AS N FROM ${t} WHERE ID>=8`, ['N'])).toEqual([
+        ['1'],
+      ]);
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test('SQLite window frames retain exact decimal aggregation and numeric partition semantics', () => {
+  const { db, run, table } = fixture('WindowGrammar');
+  try {
+    expect(
+      run(
+        `op.setSqlText('SELECT SUM(ID) OVER(ORDER BY ID ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS N FROM ${table.id}'); const rows=[]; while(op.next()) rows.push(op.getValueOf('N')); session.setAttribute('Result',JSON.stringify(rows));`,
+      ),
+    ).toEqual(['1', '3', '6', '10', '15']);
+    expect(
+      run(
+        `op.setSqlText('SELECT SUM(AMOUNT) OVER(ORDER BY ID ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS N FROM ${table.id}'); const rows=[]; while(op.next()) rows.push(op.getValueOf('N')); session.setAttribute('Result',JSON.stringify(rows));`,
+      ),
+    ).toHaveLength(5);
+  } finally {
+    db.close();
+  }
+});
+
+test('recursive SQL is terminated by an OS-isolated deadline and the live transaction remains usable', () => {
+  const { db, run, table } = fixture('BoundedSql');
+  try {
+    expect(() =>
+      run(
+        `op.setSqlText('WITH RECURSIVE x(ID) AS (SELECT ID FROM ${table.id} UNION ALL SELECT ID FROM x) SELECT count(*) FROM x'); op.execute();`,
+      ),
+    ).toThrow('SQLite実行時間の上限');
+    expect(
+      run(
+        `op.setSqlText('SELECT COUNT(*) AS N FROM ${table.id}'); const n=op.execute(); op.next(); session.setAttribute('Result',JSON.stringify([n,op.getValueOf('N')]));`,
+      ),
+    ).toEqual([1, '5']);
+  } finally {
+    db.close();
+  }
+});
+
+test('explicit SQL replaces earlier keys/where; empty-result next retries, while found rows remain stable', () => {
+  const { db, run, table } = fixture('CursorState');
+  try {
+    expect(
+      run(
+        `op.addKeyValue('ID',1); op.addWhere('ID=1'); op.setSqlText('SELECT ID FROM ${table.id} WHERE ID=2'); session.setAttribute('Result',JSON.stringify([op.getSqlText(),op.execute(),op.next(),op.getValueOf('ID')]));`,
+      ),
+    ).toEqual([`SELECT ID FROM ${table.id} WHERE ID=2`, 1, true, '2']);
+    expect(
+      transaction(db, () =>
+        run(`const q=session.createTableOperator('Select','${table.id}'); q.addKeyValue('ID',77); const empty=q.next();
+      const w=session.createTableOperator('Insert','${table.id}');w.setValueOf('ID',77);w.setValueOf('CATEGORY','D');w.setValueOf('AMOUNT','0.00');w.execute();
+      session.setAttribute('Result',JSON.stringify([empty,q.next(),q.getValueOf('ID'),q.previous(),q.next(),q.getValueOf('ID')]));`),
+      ),
+    ).toEqual([false, true, '77', false, true, '77']);
+  } finally {
+    db.close();
+  }
+});
+
+test('large Select results retain boundaries, ordering and full counts', () => {
+  const { db, run, table, insert } = fixture('LargeRows');
+  try {
+    transaction(db, () => {
+      for (let id = 6; id <= 1100; id++) insert.run(id, 'A    ', '0.00', null, null);
+    });
+    expect(
+      run(`op.setSelectFields('ID'); op.setOrderBy('ID DESC'); const n=op.execute(); op.next(); const first=op.getValueOf('ID');
+      op.setCursorAt(1099); const last=op.getValueOf('ID'); op.next(); const eof=op.next(); const back=op.previous();
+      session.setAttribute('Result',JSON.stringify([n,first,last,eof,back,op.getValueOf('ID')]));`),
+    ).toEqual([1100, '1100', '1', false, true, '1']);
+    expect(
+      run(
+        `const c=session.createTableOperator('Count','${table.id}'); session.setAttribute('Result',JSON.stringify(c.execute()));`,
+      ),
+    ).toBe(1100);
   } finally {
     db.close();
   }

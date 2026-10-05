@@ -33,7 +33,16 @@ export default defineConfig({
     platform: 'node',
     deps: {
       neverBundle: ['quickjs-emscripten'],
-      onlyBundle: ['hono', '@hono/node-server', '@hono/zod-validator', 'zod', 'saxes', 'xmlchars'],
+      onlyBundle: [
+        'hono',
+        '@hono/node-server',
+        '@hono/zod-validator',
+        'zod',
+        'saxes',
+        'xmlchars',
+        'node-sql-parser',
+        'big-integer',
+      ],
     },
   },
 });

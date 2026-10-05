@@ -13,24 +13,28 @@ export function scriptHostEnvironment(
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     class TableOperator {
-      constructor(operation, table) { if (!table) throw new Error('SQL文字列のTableOperatorは未対応です。'); this.operation=operation; this.table=table; this.keys=[]; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; }
+      constructor(operation, table) { this.sqlText=''; if (table === undefined) { this.sqlText=String(operation); if (!/^\\s*(?:SELECT|WITH)\\b/i.test(this.sqlText)) throw new Error('TableOperator SQL: SELECT読取のみ対応します。'); const parsed=/^\\s*SELECT\\s+(.+?)\\s+FROM\\s+([\\w]+)/i.exec(this.sqlText); this.operation=/^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':'Select'; this.table=parsed?.[2] ?? ''; } else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
       addKeyValue(...args) {
+        this.sqlText='';
         if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
         else if (args.length === 4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
         else throw new Error('addKeyValueは2個または4個の引数で指定してください。');
       }
       setValueOf(key,value) { this.values[key]=value; }
       addValue(key,value) { this.setValueOf(key,value); }
-      setOrderBy(value) { this.order=value; }
-      setSelectFields(value) { this.fields=String(value); this.distinct=false; }
-      setDistinctFields(value) { this.fields=String(value); this.distinct=true; }
-      addWhere() { throw new Error('TableOperator.addWhereのSQL条件は未対応です。'); }
-      setSqlText() { throw new Error('TableOperator.setSqlTextのSQL文字列は未対応です。'); }
+      setOrderBy(value) { this.sqlText=''; this.order=String(value); }
+      setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
+      setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
+      addWhere(value) { this.additionalWhere=String(value); }
+      setSqlText(value) { this.sqlText=String(value); }
+      getSqlText() { if (this.sqlText) return this.sqlText; const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*'; const literal=v=>v===null?'NULL':"'"+String(v).replaceAll("'","''")+"'"; const keys=this.keys.map(k=>k.prefix+' '+k.field+(/(?:<=|>=|<>|!=|=|<|>|\\bLIKE)\\s*$/i.test(k.field)?'':' =')+' '+literal(k.value)+' '+k.postfix).join(' '); return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:''); }
       execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; this.index=-1; return result.length; } return result; }
-      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows) this.execute(); this.index=Math.min(this.index+1,this.rows.length); return this.index < this.rows.length; }
+      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
-      getValueOf(key) { const row=this.rows?.[this.index]; if (!row) return null; if (!Object.hasOwn(row,key)) throw new Error('取得結果に項目がありません: '+key); return row[key]; }
+      setCursorAt(index) { if (this.rows) this.index=Number.isInteger(index)?index:-1; }
+      hasValueOf(table,key) { return String(table)===String(this.table) && !!this.rows && this.rows.length>0 && Object.hasOwn(this.rows[0],key); }
+      getValueOf(key) { if (!this.rows) return ''; const row=this.rows?.[this.index]; if (!row) return null; if (!Object.hasOwn(row,key)) throw new Error('取得結果に項目がありません: '+key); return row[key]; }
       getRowCount() { return this.rows?.length ?? 0; }
     }
 
