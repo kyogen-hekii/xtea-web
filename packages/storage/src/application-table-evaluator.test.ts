@@ -341,6 +341,92 @@ test('public Evaluator reference, script, cursor and diagnostic APIs share live 
   }
 });
 
+test('Evaluator diagnostic SQL is executable by the guest TableOperator with typed physical relations', () => {
+  const { db, document, physical, run } = setup('DiagnosticBridge', '*NONE', (doc, table) => {
+    table.fields.push({
+      ...newField('AMOUNT', '金額'),
+      type: 'DECIMAL',
+      size: 28,
+      scale: 17,
+      nullable: false,
+    });
+    table.keys.push({ type: 'SK', fields: ['AMOUNT'] });
+    const target = newTable('DiagnosticTarget', '参照先');
+    target.fields = [
+      { ...newField('ID', '識別子'), type: 'CHAR', size: 8, nullable: false },
+      { ...newField('PRICE', '価格'), type: 'DECIMAL', size: 28, scale: 17, nullable: false },
+    ];
+    target.keys = [{ type: 'PK', fields: ['ID'] }];
+    doc.tables.push(target);
+    table.references = [
+      {
+        id: 'price',
+        alias: 'price',
+        target: target.id,
+        fields: ['ID'],
+        targetFields: ['ID'],
+        displayFields: ['PRICE'],
+        enforce: false,
+        attributes: {},
+      },
+    ];
+  });
+  const target = quote(physicalTable(db, document.id, 'DiagnosticTarget'));
+  try {
+    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,AMOUNT) VALUES (?,?,?,?)').run(
+      'A       ',
+      1,
+      'first',
+      '0.10000000000000001',
+    );
+    db.prepare('INSERT INTO ' + target + ' (ID,PRICE) VALUES (?,?)').run(
+      'A       ',
+      '0.10000000000000001',
+    );
+    db.exec('BEGIN IMMEDIATE');
+    const result = run(`
+      ev.addKeyValue('AMOUNT >','0.1');
+      ev.setValueOf('DiagnosticBridge_ID','A');
+      ev.setValueOf('DiagnosticBridge_AMOUNT','0.10000000000000001');
+      const ref=ev.getReferTableList()[0];
+      function rows(sql) {
+        const op=instance.createTableOperator(sql);
+        const count=op.execute();
+        const values=[]; while(op.next()) values.push(op.getValueOf('AMOUNT') ?? op.getValueOf('PRICE'));
+        return {count,values};
+      }
+      const select=rows(ev.getSQLToSelect());
+      const unique=rows(ev.getSQLToCheckSKDuplication(['AMOUNT'],false));
+      const reference=instance.createTableOperator(ref.getSelectSQL());
+      const referenceCount=reference.execute(); reference.next();
+      // A physical source also receives DECIMAL type inference in a derived expression.
+      const typed=instance.createTableOperator('SELECT AMOUNT + 0.02 AS SUM FROM ' +
+        ev.getSQLToSelect().match(/\\bFROM\\s+(\\S+)/i)[1] + ' WHERE AMOUNT > 0.1');
+      const typedCount=typed.execute(); typed.next();
+      session.setAttribute('Result',JSON.stringify({select,unique,referenceCount,
+        price:reference.getValueOf('PRICE'),typedCount,sum:typed.getValueOf('SUM')}));
+    `) as {
+      select: { count: number; values: string[] };
+      unique: { count: number; values: string[] };
+      referenceCount: number;
+      price: string;
+      typedCount: number;
+      sum: string;
+    };
+    expect(result).toEqual({
+      select: { count: 1, values: ['0.10000000000000001'] },
+      unique: { count: 1, values: ['0.10000000000000001'] },
+      referenceCount: 1,
+      price: '0.10000000000000001',
+      typedCount: 1,
+      sum: '0.12000000000000001',
+    });
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
 test('detail/SK SQL diagnostics use the parent key and reject injected identifiers', () => {
   const { db, physical, run, rows } = setup('DiagnosticDetail', '*NONE', (_document, table) => {
     table.fields.push({ ...newField('ROW', '行'), type: 'INTEGER', size: 6, nullable: false });

@@ -49,10 +49,25 @@ const idText = (token: string) =>
 
 export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, text: string) {
   tokenize(text.trim()); // Reject comments, parameters and multiple statements before AST normalization.
+  // Bind installed physical names to the same definition as logical table IDs.
+  // Evaluator diagnostic SQL uses the physical name; both routes must receive
+  // identical DECIMAL typing before either SQLite preparation or execution.
+  const tables = new Map(document.tables.map((table) => [table.id.toUpperCase(), table]));
+  for (const row of db
+    .prepare('SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?')
+    .all(document.id) as { table_id: string; physical: string }[]) {
+    const table = document.tables.find((item) => item.id === row.table_id);
+    if (!table) continue;
+    const name = row.physical.toUpperCase();
+    const existing = tables.get(name);
+    if (existing && existing !== table)
+      throw new Error('TableOperator SQL: 物理名とテーブルIDが競合しています: ' + row.physical);
+    tables.set(name, table);
+  }
   let normalized: string;
   let parserFallback = false;
   try {
-    normalized = transformTypedOperatorSql(document, text.trim());
+    normalized = transformTypedOperatorSql(document, text.trim(), tables);
   } catch (error) {
     if (!String(error).includes('SQL式を解析できません:')) throw error;
     // Keep the previously supported SQLite syntax when it reads no DECIMAL
@@ -71,7 +86,6 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
     throw new Error('TableOperator SQL: 型付きDECIMAL CASTを解析できないため実行しません。');
   if (!['SELECT', 'WITH'].includes(word(tokens[0])))
     throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
-  const tables = new Map(document.tables.map((table) => [table.id.toUpperCase(), table]));
   const ctes = new Set<string>();
   // A WITH item is name [(output columns)] AS [NOT MATERIALIZED] (query).
   // Collect names per lexical query scope, before visiting the item bodies:

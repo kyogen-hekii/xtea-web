@@ -1,5 +1,5 @@
 import sqlParser from 'node-sql-parser';
-import type { ModelDocument } from '@xtea/model';
+import type { ModelDocument, ModelTable } from '@xtea/model';
 import { exactDecimalOperation } from './application-decimal';
 
 // Work on parsed expression trees, never SQL token adjacency: decimal types
@@ -536,6 +536,12 @@ function visitExpr(
         }
       }
       if (!kinds.includes('decimal')) return 'other';
+      // Evaluator diagnostics already render a typed comparison as a sortable
+      // fixed-scale key. It returns text, not a DECIMAL expression to recast.
+      if (name === 'XTEA_NUMBER_KEY' && args.length === 2) {
+        node.args.value[0] = exactOperand(args[0]!);
+        return 'other';
+      }
       if (
         node.type === 'aggr_func' &&
         node.args?.distinct &&
@@ -688,7 +694,13 @@ function visitExpr(
 }
 
 /** Return validated typed SQL. Physical table rewriting and authorizer follow this stage. */
-export function transformTypedOperatorSql(document: ModelDocument, text: string): string {
+export function transformTypedOperatorSql(
+  document: ModelDocument,
+  text: string,
+  resolvedTables: ReadonlyMap<string, ModelTable> = new Map(
+    document.tables.map((table) => [key(table.id), table]),
+  ),
+): string {
   let ast: Node;
   const nullOrder = encodeNullOrdering(parseDialectAggregateDistinct(text));
   const window = encodeWindowFrames(nullOrder.sql);
@@ -700,7 +712,7 @@ export function transformTypedOperatorSql(document: ModelDocument, text: string)
     return fail('SQL式を解析できません: ' + String(error));
   }
   if (Array.isArray(ast) || ast.type !== 'select') return fail('SELECT読取のみ対応します。');
-  const tables = new Map(document.tables.map((table) => [key(table.id), table]));
+  const tables = resolvedTables;
   const relationScales = new WeakMap<Relation, Map<string, number>>();
   const queryKinds = new WeakMap<Node, ValueType[]>();
   function scaleOf(node: Node, scope: Scope): number | undefined {
