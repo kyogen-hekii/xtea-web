@@ -2631,23 +2631,31 @@
       "id": "S06",
       "area": "スクリプト・共通API",
       "title": "TableOperatorの読取・件数・カーソル",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P04",
       "acceptance": "射影・重複除外・条件・順序とカーソルを再現する",
-      "remaining": "生SQL・全条件・1000件上限の解決",
+      "remaining": "原版バイナリとの全SQL方言・境界・失敗系比較、Windows/Mac実機比較。明示したSQL制限と循環小数等の診断は完全互換を意味しない。実装条件と独立レビューはdocs/review/reports/S06-0d93aaa9.md。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-table-operator.ts",
-        "docs/table-operator-runtime.md"
+        "packages/storage/src/application-operator-sql.ts",
+        "packages/storage/src/application-operator-typed-sql.ts",
+        "packages/storage/src/application-operator-isolate.ts",
+        "packages/storage/src/application-decimal.ts",
+        "docs/table-operator-runtime.md",
+        "docs/review/reports/S06-0d93aaa9.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application-table-operator.test.ts"
+          "packages/storage/src/application-table-operator.test.ts",
+          "packages/storage/src/application-decimal.test.ts",
+          "packages/storage/src/application-table-evaluator.test.ts",
+          "tests/e2e/table-operator-reads.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "実装条件はdocs/tasks/S06.mdと独立レビュー記録。統合full gate .scratch/gate/9aea4f3ea7be.json。原版全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
@@ -2682,13 +2690,15 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "参照・イベント・入力検査込みで表を操作する",
-      "remaining": "明細自動連番・全型/フィールドAPI・全参照条件・全画面取引・原版の全失敗系。deleteのcheckOnly反転は原版不具合として修正し差を記録。",
+      "remaining": "RangeKey適用点・期限・参照順序は原典調査U04待ち。サブDBの接続・共有取引・障害回復設計待ち。未実装機能型の対話起動はR20–R22等の依存（実装済みXF310集約経路とは別）。原版全失敗系とWindows/Mac比較は未検証。delete(checkOnly)の原版不具合修正は意図的な差。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-table-evaluator.ts",
         "packages/storage/src/application-evaluator-environment.ts",
+        "packages/storage/src/application-evaluator-diagnostic.ts",
+        "docs/review/reports/S08-851d4c08.md",
         "packages/storage/src/application-record-values.ts",
         "docs/table-evaluator-runtime.md",
         "packages/storage/src/numbering-journal.ts",
@@ -2701,9 +2711,12 @@
           "packages/storage/src/application-table-evaluator.test.ts",
           "packages/storage/src/application-execution.test.ts",
           "packages/storage/src/application-numbering.test.ts",
-          "packages/storage/src/application-rule-execution.test.ts"
+          "packages/storage/src/application-rule-execution.test.ts",
+          "packages/storage/src/application-header-execution.test.ts",
+          "packages/storage/src/header-detail.test.ts",
+          "tests/e2e/table-evaluator.spec.ts"
         ],
-        "note": "既存検証に加え、段階間の同一項目/variant/Evaluator、主表/参照の旧値、仮想値、警告/エラー、保存後例外のrollbackを確認。全型/画面寿命/動的UIまでの証拠ではない。"
+        "note": "ローカル条件の独立レビューはdocs/review/reports/S08-851d4c08.md。統合full gate .scratch/gate/9aea4f3ea7be.json。U04/サブDB/未実装起動経路を残しpartial。"
       },
       "compatibility": "unverified"
     },
@@ -2866,23 +2879,28 @@
       "id": "S14",
       "area": "スクリプト・共通API",
       "title": "システム変数の読取・更新",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P09",
       "acceptance": "型付き変数取得・更新と特殊値展開を再現する",
-      "remaining": "setSystemVariant・CURRENT等の展開",
+      "remaining": "原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
       "sources": [
         "driver/help/Session.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-session.ts",
-        "docs/session-runtime.md"
+        "packages/storage/src/application-system-variants.ts",
+        "packages/storage/src/application-float32.ts",
+        "docs/session-runtime.md",
+        "docs/review/reports/S14-e29f1724.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application-session.test.ts"
+          "packages/storage/src/application-session.test.ts",
+          "packages/storage/src/application-system-variants.test.ts",
+          "tests/e2e/system-variants.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全実装条件はdocs/tasks/S14.mdと独立レビュー記録。統合full gate .scratch/gate/9aea4f3ea7be.json。原版全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
@@ -2923,10 +2941,10 @@
       "id": "S16",
       "area": "スクリプト・共通API",
       "title": "採番・再設定・同時要求",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P04",
       "acceptance": "桁・接頭辞・周期を守り重複せず採番する",
-      "remaining": "原版の異常系戻り値・不正定義/全型の比較、全画面のイベント/取引、移送復元・外部DB・Mac実機。周期/再設定による再使用と通常の競合重複は区別する。",
+      "remaining": "原版の異常系・不正定義・全型イベント/取引との比較、外部DB・Mac実機比較。未実装機能型の起動完成は関連項目で追跡。周期/再設定の意図的再使用、信頼確認付きlost-journal移行の新系統開始（番号再使用可能）と通常の競合重複を区別する。",
       "sources": [
         "driver/help/Session.HTML",
         "driver/help/Table.HTML"
@@ -2934,8 +2952,12 @@
       "implementationEvidence": [
         "packages/storage/src/application-numbering.ts",
         "packages/storage/src/numbering-journal.ts",
+        "packages/storage/src/numbering-migration.ts",
+        "packages/storage/src/sqlite.ts",
+        "tools/migrate-numbering.ts",
         "docs/numbering-runtime.md",
-        "docs/adr/0004-independent-number-reservations.md"
+        "docs/adr/0004-independent-number-reservations.md",
+        "docs/review/reports/S16-fbb29f30.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2943,7 +2965,7 @@
           "packages/storage/src/application-numbering.test.ts",
           "tests/e2e/numbering.spec.ts"
         ],
-        "note": "配布版/固定ソースで通常値・桁・周期・再設定・整数/カウンタ繰上り・AUTO_NUMBERを採取しWebで照合。強制終了復旧・3プロセス同時要求・検査/取消/後続失敗とUIを試験。負数チェック文字の戻り方は未一致。"
+        "note": "実装条件はdocs/tasks/S16.mdと独立レビュー記録。統合full gate .scratch/gate/9aea4f3ea7be.json。初回予約・移送/復元・既存DBの信頼付き移行・並列初期化を追加。原版の負数チェック文字等の安全差は未一致。"
       },
       "compatibility": "unverified"
     },
