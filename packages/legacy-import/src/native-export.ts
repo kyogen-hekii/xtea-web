@@ -144,6 +144,14 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     for (const child of node.children) index(child, depth + 1);
   };
   index(root);
+  // All copy templates must come from the same immutable import snapshot. Later
+  // overlays mutate the output nodes in place (including an edited original table).
+  const templates = new Map<string, XmlNode>();
+  const snapshot = (node: XmlNode) => {
+    templates.set(node.id, node);
+    for (const child of node.children) snapshot(child);
+  };
+  snapshot(structuredClone(root));
   if (root.name !== 'System') throw new Error('Expected native System root');
   const original = projectNativeDefinitions(root);
   const sourceDefinitions = new Map(original.entries.map((entry) => [entry.sourceId!, entry]));
@@ -164,7 +172,7 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     const source = entry.sourceId ? sourceDefinitions.get(entry.sourceId) : undefined;
     if (entry.sourceId && (!source || source.kind !== entry.kind || source.id !== entry.id))
       throw new Error('Native source identity does not match canonical definition');
-    const template = entry.templateSourceId && nodes.get(entry.templateSourceId);
+    const template = entry.templateSourceId && templates.get(entry.templateSourceId);
     if (entry.templateSourceId && (!template || template.name !== entry.kind))
       throw new Error('Missing or invalid native copy template');
     // Only direct children projected at this descriptor's canonical path are managed.
@@ -322,6 +330,8 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
   }
   overlayMenus(document, root);
   overlaySubsystems(document, root);
+  overlayRelationships(document, root);
+  overlayTables(document, root, templates);
   // Classification references on projected Table/Function owners are canonical too.
   // Never select a native node by a duplicate business ID.
   for (const [kind, owners, attribute] of [
@@ -368,6 +378,242 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
   };
   validateText(root);
   return root;
+}
+
+/** Project canonical tables by provenance, never by a duplicate business ID. A copied owner
+ * receives a deep native template with fresh XML identities; its managed fields/keys are then
+ * overlaid from the same canonical editor model as imported and Web-created tables. */
+function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<string, XmlNode>) {
+  const original = root.children.filter((node) => node.name === 'Table');
+  const used = new Set<string>();
+  const copyTree = (node: XmlNode, prefix: string): XmlNode => {
+    const children = node.children.map((child, index) => copyTree(child, `${prefix}:${index}`));
+    const identities = new Map(
+      node.children.map((child, index) => [child.id, children[index]!.id]),
+    );
+    return {
+      ...node,
+      id: prefix,
+      path: '',
+      attributes: { ...node.attributes },
+      children,
+      content: node.content?.map((part) =>
+        typeof part !== 'string' && 'nodeId' in part
+          ? { nodeId: identities.get(part.nodeId)! }
+          : part,
+      ),
+    };
+  };
+  const desired = document.tables.map((table): XmlNode => {
+    const candidates = table.sourceNodeId
+      ? original.filter((node) => node.id === table.sourceNodeId)
+      : original.filter((node) => node.id === `web-Table:${table.id}`);
+    if (candidates.length > 1 || (table.sourceNodeId && candidates.length !== 1))
+      throw new Error('Missing or ambiguous native Table owner');
+    const source = candidates[0];
+    if (source && used.has(source.id)) throw new Error('Duplicate native Table owner');
+    if (source) used.add(source.id);
+    const template = table.templateSourceNodeId
+      ? templates.get(table.templateSourceNodeId)
+      : undefined;
+    if (table.templateSourceNodeId && !template)
+      throw new Error('Missing native Table copy template');
+    const node: XmlNode =
+      source ??
+      (template
+        ? copyTree(template, `web-Table:${table.id}`)
+        : {
+            id: `web-Table:${table.id}`,
+            name: 'Table',
+            path: '',
+            text: '',
+            attributes: {},
+            children: [],
+          });
+    if (!source && root.children.some((child) => child.id === node.id))
+      throw new Error('Native Table identity collision');
+    const wasIdless = source && !source.attributes.ID && table.id === `native:${source.id}`;
+    node.attributes = {
+      ...node.attributes,
+      ...table.attributes,
+      ID: wasIdless ? (source.attributes.ID ?? '') : table.id,
+      Name: table.name,
+      SubsystemID: table.group,
+    };
+    if (
+      !source ||
+      table.description !== (source.attributes.Descriptions ?? '').replaceAll('#EOL#', '\n')
+    )
+      node.attributes.Descriptions = table.description.replaceAll('\n', '#EOL#');
+    if (!source || table.code !== (source.attributes.SortKey ?? table.code))
+      node.attributes.SortKey = table.attributes.SortKey ?? table.code;
+    const oldFields = node.children.filter((child) => child.name === 'TableField');
+    const consumedFields = new Set<string>();
+    const fields = table.fields.map((field, index): XmlNode => {
+      // A new ID never inherits an unrelated deleted field's native node/unknown metadata.
+      const match = oldFields.find(
+        (child) => !consumedFields.has(child.id) && child.attributes.ID === field.id,
+      );
+      if (match) consumedFields.add(match.id);
+      const child: XmlNode = match ?? {
+        id: `${node.id}:field:${index}`,
+        name: 'TableField',
+        path: '',
+        text: '',
+        attributes: {},
+        children: [],
+      };
+      child.attributes = {
+        ...child.attributes,
+        ...field.attributes,
+        ID: field.id,
+        Name: field.name,
+      };
+      if (
+        !match ||
+        field.description !== (match.attributes.Descriptions ?? '').replaceAll('#EOL#', '\n')
+      )
+        child.attributes.Descriptions = field.description.replaceAll('\n', '#EOL#');
+      if (field.domainId) child.attributes.DataTypeID = field.domainId;
+      // Native TableField@NotNull is the inverse of canonical nullable (Modeler.java
+      // 20475, 28614–28616). Preserve absent/unknown source spelling on unchanged
+      // imports; new fields and changed constraints must be represented explicitly.
+      if (!match || field.nullable !== (match.attributes.NotNull !== 'true'))
+        child.attributes.NotNull = field.nullable ? 'false' : 'true';
+      return child;
+    });
+    reconcile(node, new Set(oldFields.map((child) => child.id)), fields);
+    const oldKeys = node.children.filter((child) => child.name === 'TableKey');
+    const taken = new Set<string>();
+    const keys = table.keys.map((key, index): XmlNode => {
+      // Keys have table-local IDs. A fresh ID cannot inherit a removed key's
+      // position, source identity, unknown attributes or descendants.
+      const match = oldKeys.find((child) => !taken.has(child.id) && child.attributes.ID === key.id);
+      if (match) taken.add(match.id);
+      const child: XmlNode = match ?? {
+        id: `${node.id}:key:${index}`,
+        name: 'TableKey',
+        path: '',
+        text: '',
+        attributes: {},
+        children: [],
+      };
+      child.attributes = { ...child.attributes, ...key.attributes, Type: key.type };
+      if (key.id !== undefined) child.attributes.ID = key.id;
+      if (key.sortKey !== undefined) child.attributes.SortKey = key.sortKey;
+      const oldParts = child.children.filter((part) => part.name === 'TableKeyField');
+      const usedParts = new Set<string>();
+      const parts = key.fields.map((field, position): XmlNode => {
+        // A new component must not inherit a removed component's unknown metadata.
+        const original = oldParts.find(
+          (part) => !usedParts.has(part.id) && part.attributes.FieldID === field,
+        );
+        if (original) usedParts.add(original.id);
+        const part: XmlNode = original ?? {
+          id: `${child.id}:part:${position}`,
+          name: 'TableKeyField',
+          path: '',
+          text: '',
+          attributes: {},
+          children: [],
+        };
+        const component = key.components?.[position];
+        part.attributes = { ...part.attributes, ...component?.attributes, FieldID: field };
+        if (component?.sortKey !== undefined) part.attributes.SortKey = component.sortKey;
+        if (component?.ascDesc !== undefined) part.attributes.AscDesc = component.ascDesc;
+        return part;
+      });
+      reconcile(child, new Set(oldParts.map((part) => part.id)), parts);
+      return child;
+    });
+    reconcile(node, new Set(oldKeys.map((child) => child.id)), keys);
+    const oldReferences = node.children.filter((child) => child.name === 'Refer');
+    const references = table.references.map((reference, index): XmlNode => {
+      const match =
+        oldReferences.find((child) => child.id === reference.id) ?? oldReferences[index];
+      const child: XmlNode = match ?? {
+        id: `${node.id}:refer:${index}`,
+        name: 'Refer',
+        path: '',
+        text: '',
+        attributes: {},
+        children: [],
+      };
+      child.attributes = {
+        ...child.attributes,
+        ...reference.attributes,
+        ToTable: reference.target,
+      };
+      return child;
+    });
+    reconcile(node, new Set(oldReferences.map((child) => child.id)), references);
+    const oldScripts = node.children.filter((child) => child.name === 'Script');
+    const scripts = table.scripts.map((script, index): XmlNode => {
+      const match = oldScripts.find((child) => child.id === script.id) ?? oldScripts[index];
+      const child: XmlNode = match ?? {
+        id: `${node.id}:script:${index}`,
+        name: 'Script',
+        path: '',
+        text: '',
+        attributes: {},
+        children: [],
+      };
+      const previousText = (child.attributes.Text || child.text).replaceAll('#EOL#', '\n');
+      child.attributes = { ...child.attributes, ...script.attributes };
+      if (script.text !== previousText) {
+        if ('Text' in child.attributes || !child.text)
+          child.attributes.Text = script.text.replaceAll('\n', '#EOL#');
+        else child.text = script.text.replaceAll('\n', '#EOL#');
+      }
+      if (script.name !== (match?.attributes.Name ?? '')) child.attributes.Name = script.name;
+      if (script.event !== (match?.attributes.EventP ?? '')) child.attributes.EventP = script.event;
+      if (script.phase !== (match?.attributes.EventR ?? '')) child.attributes.EventR = script.phase;
+      return child;
+    });
+    reconcile(node, new Set(oldScripts.map((child) => child.id)), scripts);
+    return node;
+  });
+  reconcile(root, new Set(original.map((node) => node.id)), desired);
+}
+
+/** Canonical relationships own native root nodes. Removing a relation releases its
+ * Table1ID/Table2ID references before a table can be removed or renamed. */
+function overlayRelationships(document: ModelDocument, root: XmlNode) {
+  const originals = root.children.filter((node) => node.name === 'Relationship');
+  const used = new Set<string>();
+  const desired = document.relationships.map((relation): XmlNode => {
+    const matches = relation.sourceNodeId
+      ? originals.filter((node) => node.id === relation.sourceNodeId)
+      : originals.filter((node) => node.attributes.ID === relation.id);
+    if (matches.length > 1 || (relation.sourceNodeId && matches.length !== 1))
+      throw new Error('Missing or ambiguous native Relationship owner');
+    const source = matches[0];
+    if (source && used.has(source.id)) throw new Error('Duplicate native Relationship owner');
+    if (source) used.add(source.id);
+    const node: XmlNode = source ?? {
+      id: `web-Relationship:${relation.id}`,
+      name: 'Relationship',
+      path: '',
+      text: '',
+      attributes: {},
+      children: [],
+    };
+    if (!source && root.children.some((child) => child.id === node.id))
+      throw new Error('Native Relationship identity collision');
+    node.attributes = {
+      ...node.attributes,
+      ...relation.attributes,
+      ID:
+        source && !source.attributes.ID && relation.id === `native:${source.id}`
+          ? (source.attributes.ID ?? '')
+          : relation.id,
+      Type: relation.type,
+      Table1ID: relation.from,
+      Table2ID: relation.to,
+    };
+    return node;
+  });
+  reconcile(root, new Set(originals.map((node) => node.id)), desired);
 }
 
 function overlaySubsystems(document: ModelDocument, root: XmlNode) {
@@ -432,28 +678,32 @@ function overlaySubsystems(document: ModelDocument, root: XmlNode) {
       reconcile(node, new Set(originals.map((child) => child.id)), instances);
       const oldRelations = node.children.filter((child) => child.name === 'SubsystemRelationship');
       const usedRelations = new Set<string>();
-      const relations = diagram.relations.map((relation, index): XmlNode => {
-        const source = oldRelations.find(
-          (child) =>
-            !usedRelations.has(child.id) &&
-            child.attributes.RelationshipID === relation.relationship,
-        );
-        if (source) usedRelations.add(source.id);
-        const child: XmlNode = source ?? {
-          id: `subsystem-relationship:${group.id}:${index}`,
-          name: 'SubsystemRelationship',
-          path: '',
-          attributes: {},
-          text: '',
-          children: [],
-        };
-        child.attributes = {
-          ...child.attributes,
-          ...relation.attributes,
-          RelationshipID: relation.relationship,
-        };
-        return child;
-      });
+      const relations = diagram.relations
+        .filter((relation) =>
+          document.relationships.some((item) => item.id === relation.relationship),
+        )
+        .map((relation, index): XmlNode => {
+          const source = oldRelations.find(
+            (child) =>
+              !usedRelations.has(child.id) &&
+              child.attributes.RelationshipID === relation.relationship,
+          );
+          if (source) usedRelations.add(source.id);
+          const child: XmlNode = source ?? {
+            id: `subsystem-relationship:${group.id}:${index}`,
+            name: 'SubsystemRelationship',
+            path: '',
+            attributes: {},
+            text: '',
+            children: [],
+          };
+          child.attributes = {
+            ...child.attributes,
+            ...relation.attributes,
+            RelationshipID: relation.relationship,
+          };
+          return child;
+        });
       reconcile(node, new Set(oldRelations.map((child) => child.id)), relations);
     }
     return node;

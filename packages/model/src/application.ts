@@ -131,6 +131,8 @@ export const modelTableSchema = z
     id,
     /** Native source identity, independent of possibly duplicated business ID. */
     sourceNodeId: z.string().max(256).optional(),
+    /** Native owner used as a copy template; not an identity of this table. */
+    templateSourceNodeId: z.string().max(256).optional(),
     name: z.string().max(240),
     code: z.string().max(128),
     group: z.string().max(128),
@@ -219,6 +221,8 @@ export const modelDocumentSchema = z
       z
         .object({
           id,
+          /** Stable native node identity, independent of duplicate/missing business IDs. */
+          sourceNodeId: z.string().max(256).optional(),
           type: z.string().max(128),
           from: id,
           to: id,

@@ -6,6 +6,7 @@ import {
   applicationSchema,
   hydrateSubsystemDocument,
   hydrateMenuDocument,
+  tableDependencies,
   validateApplication,
   primaryKey,
   dataColumnSchema,
@@ -143,6 +144,31 @@ export function saveApplication(
     // UIの追加/除去ガード（S5586/S2536）を保存境界でも強制する一方、原典にある
     // 構成順の並替は許す。関係種別の意味判定はM10に譲る。
     const problems = referencedKeyCompositionChanges(current.definition, parsed);
+    for (const oldDocument of current.definition.documents) {
+      const nextDocument = parsed.documents.find((item) => item.id === oldDocument.id);
+      if (!nextDocument) continue;
+      for (const table of oldDocument.tables) {
+        const updated = table.sourceNodeId
+          ? nextDocument.tables.find((item) => item.sourceNodeId === table.sourceNodeId)
+          : nextDocument.tables.find((item) => !item.sourceNodeId && item.id === table.id);
+        if (updated && updated.id === table.id) continue;
+        const bound =
+          hasTable(db, 'xtea_table_bindings') &&
+          !!db
+            .prepare('SELECT 1 FROM xtea_table_bindings WHERE document=? AND table_id=?')
+            .get(oldDocument.id, table.id);
+        if (bound)
+          problems.push(
+            `テーブル ${table.id} には業務データの割当があります。削除・ID変更はできません。`,
+          );
+        problems.push(
+          ...tableDependencies(nextDocument, table).map(
+            (use) =>
+              `テーブル ${table.id} は ${use} から参照されています。先に参照を解除してください。`,
+          ),
+        );
+      }
+    }
     if (problems.length) throw new StorageError(problems.join('\n'), 422);
     initialize(db);
     const revision =

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('duplicate native owner IDs: source-identity assignment, rename, no ambiguous navigation, and unknown attributes survive reload', async ({
+test('duplicate native owner IDs: source-identity assignment, rename, exact navigation and unknown attributes survive reload', async ({
   page,
 }) => {
   const xml =
@@ -41,9 +41,8 @@ test('duplicate native owner IDs: source-identity assignment, rename, no ambiguo
     .getByRole('region', { name: '分類の使用箇所' })
     .getByRole('button', { name: 'Left (Table)' })
     .click();
-  await expect(page.getByRole('alert')).toContainText('同じIDのテーブル');
-  await expect(page.getByRole('dialog', { name: '分類辞書' })).toBeVisible();
-  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '分類辞書' })).not.toBeVisible();
+  await expect(page.getByLabel('テーブル名')).toHaveValue('Left');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;

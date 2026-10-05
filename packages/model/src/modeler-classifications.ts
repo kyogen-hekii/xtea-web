@@ -1,4 +1,5 @@
 import { modelDocumentSchema, type ModelDocument } from './application';
+import { tableIdentity } from './modeler-tables';
 import { encodeLegacyEol } from './system-content';
 import {
   isNativeXmlText,
@@ -29,7 +30,7 @@ export type ClassificationUse = {
 export type ClassificationTarget =
   | { kind: 'role' | 'task'; id: string }
   | { kind: 'function'; index: number }
-  | { kind: 'table'; id: string };
+  | { kind: 'table'; id: string; identity?: string };
 
 /** Resolve the exact projected definition before opening an inspector. Never navigate by
  * duplicated business ID (the table inspector currently addresses tables by that ID). */
@@ -49,9 +50,7 @@ export function classificationTarget(
   }
   if (use.owner === 'table' && kind === 'TableType') {
     const item = projectedOwner(document.tables, use);
-    if (document.tables.filter((table) => table.id === item.id).length !== 1)
-      throw new Error('同じIDのテーブルが複数あるため、定義画面への移動はできません');
-    return { kind: 'table', id: item.id };
+    return { kind: 'table', id: item.id, identity: tableIdentity(item) };
   }
   throw new Error('分類の参照元が見つかりません');
 }

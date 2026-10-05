@@ -17,7 +17,12 @@ import {
   moveTableField,
   nativeFieldOrderAttributeFor,
   newField,
-  newTable,
+  createTable,
+  copyTable,
+  deleteTable,
+  saveTable,
+  tableIdentity,
+  classificationEntries,
   primaryKey,
   KEY_TYPE_LABELS,
   isTopKey,
@@ -425,37 +430,34 @@ export function Modeler({
         })),
     [document, tables, selectedRelations, diagram],
   );
+  const [tableIdentitySelection, setTableIdentitySelection] = useState<string>();
+  const [tableError, setTableError] = useState('');
+  const activeTable =
+    document.tables.find(
+      (table) => tableIdentity(table) === tableIdentitySelection && table.id === selected,
+    ) ?? document.tables.find((table) => table.id === selected);
+  function applyTable(action: () => { document: ModelDocument; table?: ModelTable }) {
+    try {
+      const result = action();
+      setDiagramUndo(undefined);
+      onChange(result.document);
+      if (result.table) {
+        setSelected(result.table.id);
+        setTableIdentitySelection(tableIdentity(result.table));
+      }
+      setTableError('');
+      return true;
+    } catch (error) {
+      setTableError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
   function replace(table: ModelTable) {
-    onChange({
-      ...document,
-      tables: document.tables.map((item) => (item.id === table.id ? table : item)),
-    });
+    if (!activeTable) return;
+    applyTable(() => ({ document: saveTable(document, tableIdentity(activeTable), table) }));
   }
   function add() {
-    let index = document.tables.length + 1;
-    while (document.tables.some((table) => table.id === 'TABLE_' + index)) index++;
-    const table = newTable('TABLE_' + index, '新しいテーブル', document.tables.length);
-    table.fields = [{ ...newField('ID', '識別子'), nullable: false }];
-    // 原典と同じく、テーブル作成は最初のキーとしてPKを自動追加する（ID=1、一覧順は空で"*TOP"）。
-    table.keys = [{ type: 'PK', fields: ['ID'], id: '1', sortKey: '' }];
-    table.group = group;
-    setDiagramUndo(undefined);
-    onChange({
-      ...document,
-      tables: [...document.tables, table],
-      diagrams: document.diagrams.map((item) =>
-        item.id === group
-          ? {
-              ...item,
-              nodes: [
-                ...item.nodes,
-                { table: table.id, ...table.position, visible: true, instance: '', attributes: {} },
-              ],
-            }
-          : item,
-      ),
-    });
-    setSelected(table.id);
+    applyTable(() => createTable(document, group));
   }
   return (
     <section className="modeler-workspace">
@@ -732,6 +734,37 @@ export function Modeler({
           </>
         )}
         <span className="muted">{tables.length} テーブル</span>
+        <label>
+          テーブル定義を選ぶ
+          <select
+            aria-label="テーブル定義を選ぶ"
+            value={activeTable ? tableIdentity(activeTable) : ''}
+            onChange={(event) => {
+              const table = document.tables.find(
+                (item) => tableIdentity(item) === event.target.value,
+              );
+              if (!table) return;
+              setSelected(table.id);
+              setTableIdentitySelection(tableIdentity(table));
+              setTableError('');
+            }}
+          >
+            <option value="">テーブルを選択</option>
+            {[...document.tables]
+              .sort((a, b) =>
+                (a.attributes.SortKey ?? '').localeCompare(b.attributes.SortKey ?? ''),
+              )
+              .map((table, index) => (
+                <option key={tableIdentity(table)} value={tableIdentity(table)}>
+                  {table.name || '名称なし'} (
+                  {table.sourceNodeId && table.id === `native:${table.sourceNodeId}`
+                    ? 'IDなし'
+                    : table.id}
+                  ) · {table.group || '未割当'} · {table.sourceNodeId ?? `Web ${index + 1}`}
+                </option>
+              ))}
+          </select>
+        </label>
       </div>
       <DefinitionBookmarks
         key={externalRevision}
@@ -1024,10 +1057,11 @@ export function Modeler({
                 }}
               />
             )}
-          {selected && document.tables.some((table) => table.id === selected) ? (
+          {tableError && <p role="alert">{tableError}</p>}
+          {activeTable ? (
             <TableEditor
-              key={selected}
-              table={document.tables.find((table) => table.id === selected)!}
+              key={`${tableIdentity(activeTable)}:${externalRevision}`}
+              table={activeTable}
               externalRevision={externalRevision}
               documentKind={document.kind}
               document={document}
@@ -1044,21 +1078,27 @@ export function Modeler({
               relationships={document.relationships}
               busy={busy}
               onChange={replace}
+              onSaveMetadata={(draft) =>
+                applyTable(() => ({
+                  document: saveTable(document, tableIdentity(activeTable), draft),
+                  table: draft,
+                }))
+              }
+              onCopy={() => applyTable(() => copyTable(document, tableIdentity(activeTable)))}
               onDelete={() => {
                 if (
                   window.confirm(
-                    'このテーブル定義を削除しますか？ 既存データはこの操作では削除されません。',
+                    'テーブル定義を削除しますか？ 参照や業務データは自動削除されません。',
                   )
                 ) {
-                  setDiagramUndo(undefined);
-                  onChange({
-                    ...document,
-                    tables: document.tables.filter((table) => table.id !== selected),
-                    relationships: document.relationships.filter(
-                      (relation) => relation.from !== selected && relation.to !== selected,
-                    ),
-                  });
-                  setSelected(undefined);
+                  if (
+                    applyTable(() => ({
+                      document: deleteTable(document, tableIdentity(activeTable)),
+                    }))
+                  ) {
+                    setSelected(undefined);
+                    setTableIdentitySelection(undefined);
+                  }
                 }
               }}
             />
@@ -1069,7 +1109,13 @@ export function Modeler({
               <p>図のテーブルをクリックすると、項目・キー・関連を編集できます。</p>
               <div className="table-selector">
                 {tables.map((table) => (
-                  <button key={table.id} onClick={() => setSelected(table.id)}>
+                  <button
+                    key={tableIdentity(table)}
+                    onClick={() => {
+                      setSelected(table.id);
+                      setTableIdentitySelection(tableIdentity(table));
+                    }}
+                  >
                     <strong>{table.name}</strong>
                     <code>{table.code || table.id}</code>
                   </button>
@@ -1168,6 +1214,7 @@ export function Modeler({
               setGroup('');
               setSearch('');
               setSelected(target.id);
+              setTableIdentitySelection(target.identity);
             } else if (target.kind === 'function') {
               setFunctionTarget(target.index);
               setIOTarget(undefined);
@@ -1571,6 +1618,8 @@ function TableEditor({
   relationships,
   busy,
   onChange,
+  onSaveMetadata,
+  onCopy,
   onDelete,
 }: {
   table: ModelTable;
@@ -1583,8 +1632,14 @@ function TableEditor({
   relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
+  onSaveMetadata: (table: ModelTable) => void;
+  onCopy: () => void;
   onDelete: () => void;
 }) {
+  const [metadata, setMetadata] = useState(table);
+  useEffect(() => {
+    setMetadata((draft) => ({ ...draft, name: table.name, description: table.description }));
+  }, [table.name, table.description]);
   const keys = primaryKey(table);
   // 関係使用中のPKは構成を変えられない（S5586と同じ規則）。キーに含まれる項目は
   // 削除できない（S3858）。どちらもUIの無効化とモデル側の変換で同じ根拠を使う。
@@ -1601,19 +1656,110 @@ function TableEditor({
         <input
           data-modeler-search-key={JSON.stringify({ kind: 'table', id: table.id }) + ':name'}
           aria-label="テーブル名"
-          value={table.name}
-          onChange={(event) => onChange({ ...table, name: event.target.value })}
+          value={metadata.name}
+          disabled={busy}
+          onChange={(event) => {
+            setMetadata({ ...metadata, name: event.target.value });
+            if (event.target.value.trim()) onChange({ ...table, name: event.target.value });
+          }}
         />
       </label>
-      <p className="muted">
-        <code>{table.id}</code>
-      </p>
+      <div className="two-inputs">
+        <label>
+          テーブルID
+          <input
+            aria-label="テーブルID"
+            disabled={busy}
+            value={metadata.id}
+            onChange={(event) => setMetadata({ ...metadata, id: event.target.value })}
+          />
+        </label>
+        <label>
+          エイリアス
+          <input
+            aria-label="テーブルエイリアス"
+            disabled={busy}
+            value={metadata.attributes.Alias ?? ''}
+            onChange={(event) =>
+              setMetadata({
+                ...metadata,
+                attributes: { ...metadata.attributes, Alias: event.target.value },
+              })
+            }
+          />
+        </label>
+      </div>
+      <div className="two-inputs">
+        <label>
+          一覧順
+          <input
+            aria-label="テーブル一覧順"
+            disabled={busy}
+            value={metadata.attributes.SortKey ?? ''}
+            onChange={(event) =>
+              setMetadata({
+                ...metadata,
+                code: event.target.value,
+                attributes: { ...metadata.attributes, SortKey: event.target.value },
+              })
+            }
+          />
+        </label>
+        <label>
+          テーブルタイプ
+          <select
+            aria-label="テーブルタイプ"
+            disabled={busy}
+            value={metadata.attributes.TableTypeID ?? ''}
+            onChange={(event) =>
+              setMetadata({
+                ...metadata,
+                attributes: { ...metadata.attributes, TableTypeID: event.target.value },
+              })
+            }
+          >
+            <option value="">未指定</option>
+            {metadata.attributes.TableTypeID &&
+              !classificationEntries(document, 'TableType').some(
+                (item) => item.attributes.ID === metadata.attributes.TableTypeID,
+              ) && (
+                <option value={metadata.attributes.TableTypeID}>
+                  不明: {metadata.attributes.TableTypeID}
+                </option>
+              )}
+            {classificationEntries(document, 'TableType').map((item) => (
+              <option key={item.id} value={item.attributes.ID}>
+                {item.attributes.Name || item.attributes.ID}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        参照先ファイル
+        <input
+          aria-label="テーブル参照先ファイル"
+          disabled={busy}
+          value={metadata.attributes.SynchFile ?? ''}
+          onChange={(event) =>
+            setMetadata({
+              ...metadata,
+              attributes: { ...metadata.attributes, SynchFile: event.target.value },
+            })
+          }
+        />
+      </label>
       <label>
         説明
         <textarea
+          aria-label="テーブル説明"
+          disabled={busy}
           data-modeler-search-key={JSON.stringify({ kind: 'table', id: table.id }) + ':description'}
-          value={table.description}
-          onChange={(event) => onChange({ ...table, description: event.target.value })}
+          value={metadata.description}
+          onChange={(event) => {
+            setMetadata({ ...metadata, description: event.target.value });
+            onChange({ ...table, description: event.target.value });
+          }}
         />
       </label>
       {documentKind === 'design' && (
@@ -1623,6 +1769,32 @@ function TableEditor({
           navigateFunction={onNavigateFunction}
         />
       )}
+      <p>
+        所属:{' '}
+        {(document.groups.find((item) => item.id === table.group)?.name ?? table.group) || '未割当'}{' '}
+        · 一次識別子 (読取専用): {keys.join(', ') || 'なし'}
+      </p>
+      <div className="modeler-tools">
+        <button
+          className="button primary small"
+          disabled={busy}
+          onClick={() =>
+            onSaveMetadata({
+              ...table,
+              id: metadata.id,
+              name: metadata.name,
+              code: metadata.code,
+              description: metadata.description,
+              attributes: metadata.attributes,
+            })
+          }
+        >
+          テーブル属性を確定
+        </button>
+        <button className="button secondary small" disabled={busy} onClick={onCopy}>
+          テーブルをコピー
+        </button>
+      </div>
       <div className="section-heading">
         <h3>項目とキー</h3>
         <button

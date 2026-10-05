@@ -248,7 +248,7 @@ export function applicationFromLegacy(
             document.kind === 'design' ? 'SortKey' : 'Order',
           );
           return {
-            id: table.id,
+            id: table.id || `native:${node.id}`,
             sourceNodeId: node.id,
             name: table.name,
             code: table.code,
@@ -431,15 +431,17 @@ export function applicationFromLegacy(
             ],
           };
         }),
-        relationships: document.relationships.map((relation) => ({
-          id: relation.id,
-          type: relation.type,
-          from: relation.fromTable,
-          to: relation.toTable,
-          attributes:
-            child(tree, 'Relationship').find((node) => node.attributes.ID === relation.id)
-              ?.attributes ?? {},
-        })),
+        relationships: document.relationships.map((relation) => {
+          const node = sourceNode(nodeById, relation, '関連');
+          return {
+            id: relation.id || `native:${node.id}`,
+            sourceNodeId: node.id,
+            type: relation.type,
+            from: relation.fromTable,
+            to: relation.toTable,
+            attributes: node.attributes,
+          };
+        }),
         menus: document.menus.map((menu) => {
           const node = sourceNode(nodeById, menu, 'Menu');
           const options = child(node, 'Option')
