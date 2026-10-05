@@ -845,11 +845,13 @@ test('XF310 offer reads DB NULL sentinels but explicit NULL input keeps setter s
       attributes: {},
       text: `
       const memo=${detail.id}_MEMO, cost=${detail.id}_COST;
-      if(memo.isValueChanged() || cost.isValueChanged()) {
+      // AR,BU dispatches this BR once on the offer and again on the retained write.
+      // The prior AR visit, not either field's change predicate, identifies the write.
+      if(instance.getVariant('offerSeen')) {
         if(memo.getValue()!==null || memo.getOldValue()!=='' || !memo.isValueChanged()) throw Error('explicit text NULL input');
         if(cost.getValue()!=='' || cost.getOldValue()!==0 || !cost.isValueChanged()) throw Error('explicit numeric NULL input');
         instance.setVariant('inputSeen',true);
-      }
+      } else if(memo.getValue()!=='' || cost.getValue()!==0 || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer in BR');
     `,
     },
     {
@@ -860,9 +862,13 @@ test('XF310 offer reads DB NULL sentinels but explicit NULL input keeps setter s
       attributes: {},
       text: `
       const memo=${detail.id}_MEMO, cost=${detail.id}_COST;
-      if(instance.getVariant('inputSeen')) {
+      if(instance.getVariant('offerSeen')) {
+        if(!instance.getVariant('inputSeen')) throw Error('explicit NULL write must visit BR');
         if(memo.getValue()!==null || cost.getValue()!=='' || memo.getOldValue()!=='' || cost.getOldValue()!==0) throw Error('explicit NULL lost after offer');
-      } else if(memo.getValue()!=='' || cost.getValue()!==0 || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer');
+      } else {
+        if(memo.getValue()!=='' || cost.getValue()!==0 || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer');
+        instance.setVariant('offerSeen',true);
+      }
     `,
     },
   );
