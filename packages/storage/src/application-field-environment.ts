@@ -8,8 +8,77 @@ export const fieldEnvironment = `
       this.columnOrigin='initialize';
       this.floatRead=false; this.floatValue=0;
     }
-    get value() { return this.kind==='column' ? this.columnValue() : this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw; }
-    set value(value) { this.raw=value === undefined ? null : value; this.floatRead=false; this.columnOrigin='set'; }
+    get value() { return this.kind==='column' ? this.columnValue() : this.kind==='detail310' ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
+    set value(value) { this.raw=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; this.floatRead=false; this.columnOrigin='set'; }
+    // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
+    // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
+    detailTrim(value) {
+      const text=String(value); let start=0,end=text.length;
+      while(start<end && text.charCodeAt(start)<=32) start++;
+      while(end>start && text.charCodeAt(end-1)<=32) end--;
+      return text.slice(start,end);
+    }
+    detailNumeric() { return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type); }
+    detailLiteral() { return ['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type); }
+    detailAssignment(value) {
+      if(value==null || value==='') return this.detailNumeric() || this.definition.type==='DATE' ? '' : value==null ? null : '';
+      if(this.detailNumeric()) {
+        // XFUtility.getStringNumber branches on contains("E"), not on valid exponent
+        // syntax: invalid upper-case E becomes 0; lower-case e is simply discarded.
+        const text=String(value);
+        const number=text.includes('E') ? this.detailExponent(text) : text.replace(/[^-0-9.]/g,'');
+        if(!number || number==='NaN') return '';
+        if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) {
+          const integer=number.replaceAll('.0','');
+          if(!/^-?\\d+$/.test(integer)) throw Error('数値形式を確認してください: '+text);
+          const exact=BigInt(integer);
+          if(exact<-9223372036854775808n || exact>9223372036854775807n) throw Error('数値範囲を確認してください: '+text);
+          return exact.toString();
+        }
+        if(!/^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$/.test(number)) throw Error('数値形式を確認してください: '+text);
+        return number;
+      }
+      return this.detailLiteral() ? this.detailTrim(value) : value;
+    }
+    detailExponent(text) {
+      // XFUtility expands upper-case E via DecimalFormat before Double/Long parsing;
+      // its NumberFormatException path returns "0" for malformed upper-case input.
+      // Expand the JS Double's shortest decimal representation without exponent notation.
+      const parsed=Number(text);
+      if(Number.isNaN(parsed)) return '0';
+      if(!Number.isFinite(parsed)) throw Error('数値範囲を確認してください: '+text);
+      const short=String(parsed);
+      const match=/^(-?)(\\d+)(?:\\.(\\d+))?e([+-]?\\d+)$/.exec(short);
+      if(!match) return short;
+      const digits=match[2]+(match[3]||'');
+      const point=match[2].length+Number(match[4]);
+      const expanded=point<=0 ? '0.'+'0'.repeat(-point)+digits : point>=digits.length ? digits+'0'.repeat(point-digits.length) : digits.slice(0,point)+'.'+digits.slice(point);
+      return match[1]+expanded;
+    }
+    detailValue(raw) {
+      if (raw==null && this.columnOrigin==='read') return this.detailNumeric() ? 0 : '';
+      if (raw==null) return this.detailNumeric() || this.definition.type==='DATE' ? '' : null;
+      if (raw==='') return '';
+      return this.detailLiteral() ? this.detailTrim(raw) : this.scriptValue(raw,false);
+    }
+    // Java Long/Double getters expose numbers even when JS cannot represent the raw decimal
+    // exactly. Keep the raw text for persistence; conversion here is only for script reads.
+    scriptValue(raw, old) {
+      const type=this.definition.type;
+      if (['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type)) {
+        if (raw==null || raw==='') return 0;
+        const text=String(raw).trim();
+        const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
+        const valid=integer ? /^[-+]?\\d+$/.test(text) : /^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?$/.test(text);
+        const number=Number(text);
+        if (!valid || Number.isNaN(number) || (integer && (BigInt(text)<-9223372036854775808n || BigInt(text)>9223372036854775807n))) {
+          if (old) throw new Error('旧値の数値形式を確認してください: '+String(raw));
+          return 0;
+        }
+        return number;
+      }
+      return raw === null ? this.getNullValue() : raw;
+    }
     columnValue() {
       const type=this.definition.type;
       const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
@@ -29,16 +98,32 @@ export const fieldEnvironment = `
       while(end>start && value.charCodeAt(end-1)<=32)end--;
       return value.slice(start,end);
     }
-    get oldValue() { return this.previous === null ? this.getNullValue() : this.previous; }
-    set oldValue(value) { this.previous=value === undefined ? null : value; }
-    get valueChanged() { return this.value !== this.oldValue; }
+    get oldValue() { return this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.kind==='detail310' ? this.previous===null ? this.getNullValue() : this.detailValue(this.previous) : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
+    set oldValue(value) { if (!['column','static-header'].includes(this.kind)) this.previous=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; }
+    // JS Number is the script-facing Long approximation. Compare valid Long *identities*
+    // before rounding, so adjacent DB integers above 2^53 do not collapse together.
+    integerIdentity(raw, exposed) {
+      if(typeof exposed!=='number') return exposed;
+      if(typeof raw==='string' && /^[-+]?\\d+$/.test(raw.trim())) {
+        const exact=BigInt(raw.trim());
+        if(exact>=-9223372036854775808n && exact<=9223372036854775807n) return exact;
+      }
+      return BigInt(exposed);
+    }
+    get valueChanged() {
+      if(this.kind==='column') return false;
+      const current=this.value, old=this.oldValue;
+      if(['screen','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
+        return this.integerIdentity(this.raw,current)!==this.integerIdentity(this.previous,old);
+      return current!==old;
+    }
     get error() { return this.message; } set error(value) { this.setError(value); }
     getValue() { return this.value; } setValue(value) { this.value=value; }
     getOldValue() { return this.oldValue; } setOldValue(value) { this.oldValue=value; }
     isValueChanged() { return this.valueChanged; }
     getNullValue() {
       if (['CHAR','VARCHAR','LONGVARCHAR','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type)) return '';
-      return this.kind==='evaluator' ? (['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE'].includes(this.definition.type) ? 0 : '') : null;
+      return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type) ? 0 : null;
     }
     isNull() { return this.value === this.getNullValue(); }
     getFieldID() { return this.definition.id; } getTableID() { return this.table; }
@@ -99,9 +184,10 @@ export const fieldEnvironment = `
         throw new Error('動的候補は1000件以内の文字列配列で指定してください。');
       this.valueList=Array.from(value);
     }
-    load(value) {
+    load(value,fromRead=true) {
       if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
       this.floatRead=false;
+      if (this.kind==='detail310') this.columnOrigin=fromRead?'read':'set';
       if (this.kind==='evaluator' && value != null) {
         if (['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
         if (['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type)) {
@@ -113,7 +199,7 @@ export const fieldEnvironment = `
       this.raw=value===undefined ? null : value;
     }
     toJSON() {
-      return {value:this.raw,oldValue:this.previous,error:this.message,invalid:this.invalid,
+      return {value:this.raw,oldValue:['column','static-header'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
         ...(this.kind==='column'?{replyValue:this.columnValue()}:{}),
         warning:this.warning,editable:this.editable,enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};

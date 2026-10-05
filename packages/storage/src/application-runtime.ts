@@ -249,6 +249,7 @@ function* referenceSteps(
   retained = false,
   checkErrors = true,
   selectedAt?: (scope: RecordValues, alias?: string) => boolean,
+  assignedSources: string[] = [],
 ): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -270,7 +271,11 @@ function* referenceSteps(
       if (!Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id))
         result[(reference.alias || reference.target) + '.' + field.id] = null;
   }
-  if (fn && !retained) rules.initialize(table, values, result, previous, previousScope);
+  if (fn && !retained) {
+    rules.initialize(table, values, result, previous, previousScope);
+    if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
+  }
+  if (assignedSources.length) rules.markDetailInputs(result, assignedSources);
   if (fn?.type === 'XF100' && event.split(',').includes('AR'))
     rules.markColumnRead(
       result,
@@ -715,6 +720,7 @@ export class RecordInvocation {
         Object.entries(input).map(([key, value]) => [table.id + '.' + key, value]),
       );
       this.rules.initialize(table, input, this.scope);
+      this.rules.initializeOldForCreate(this.scope, table);
     }
     if (this.mode !== 'DISPLAY') await this.initializeInput();
     this.rules.clearErrors(this.scope);
@@ -1066,11 +1072,11 @@ function* loadHeaderSteps(
   fn: ModelFunction,
   key: RecordValues,
   readEvents = 'AR',
+  scope: RecordValues = {},
 ): RuleSteps<AppRecord> {
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
     fail('見出しのキーを入力してください。');
-  const scope: RecordValues = {};
   const prepared = yield [table, fn, key, 'BR', '', undefined, scope];
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
   const statement = db.prepare(
@@ -1129,6 +1135,8 @@ export class HeaderInvocation {
   private ctx: ReturnType<typeof context>;
   readonly rules: RuleExecution;
   private header!: AppRecord;
+  /** Reuse the header binding throughout this invocation, including child-triggered rereads. */
+  private readonly headerScope: RecordValues = {};
   private tabs: HeaderDialog['tabs'] = [];
   private tab = '';
   private buttons: HeaderDialog['buttons'] = [];
@@ -1168,7 +1176,7 @@ export class HeaderInvocation {
     const { document, fn, table } = this.ctx;
     this.header = await runRuleStepsAsync(
       this.rules,
-      loadHeaderSteps(this.db, this.rules, document, table, fn, this.key),
+      loadHeaderSteps(this.db, this.rules, document, table, fn, this.key, 'AR', this.headerScope),
     );
     const controls = headerRestrictions(fn, this.rules.parameterMap());
     this.tabs = controls.tabs;
@@ -1756,6 +1764,9 @@ function* prepareWriteSteps(
     retained ? scope : undefined,
     before && !retained ? references(db, rules, document, table, before.values) : undefined,
     retained,
+    true,
+    undefined,
+    Object.keys(input.values).map((field) => table.id + '.' + field),
   );
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),

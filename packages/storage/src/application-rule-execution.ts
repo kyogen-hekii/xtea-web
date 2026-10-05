@@ -136,6 +136,7 @@ export class RuleExecution {
     this.eval(`
       let __cells=Object.create(null);
       const __scopes=Object.create(null);
+      const __headerCells=Object.create(null);
       ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters)}
       ${scriptDialogEnvironment}
       function __activate(id,entries) {
@@ -144,11 +145,19 @@ export class RuleExecution {
         for (const spec of Object.values(entries)) {
           const key=spec.alias+'_'+spec.definition.id;
           let cell=__cells[key];
+          const fresh=!cell;
+          const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
-            cell=__cells[key]=new ScriptField(spec.definition,spec.table,spec.alias,spec.kind);
-            cell.oldValue=spec.previous;
+            cell=__cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind);
+            if (!inherited) cell.oldValue=spec.kind==='detail310' && spec.previous==null && spec.value==null ? cell.getNullValue() : spec.previous;
           }
-          cell.load(spec.value);
+          // A detail row sees the same header object as the parent, including unsaved changes.
+          if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
+              (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value)))
+            cell.load(spec.value,spec.read ?? fresh);
+          if (spec.headerOwner || (spec.header && !__headerCells[key])) {
+            __headerCells[key]=cell;
+          }
         }
         for (const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
       }
@@ -199,7 +208,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // The API budget belongs to a row's rule evaluation, not the lifetime of a listing.
     this.operations = 0;
-    this.bind(table, values, scope, previous);
+    this.bind(table, values, scope, previous, true);
     // BR may have bound empty fields before the DB read. Only the DB load resets their old value.
     const snapshot =
       previousScope ??
@@ -210,7 +219,7 @@ export class RuleExecution {
               .map((field) => [table.id + '.' + field.id, previous[field.id] ?? null]),
           )
         : undefined);
-    if (snapshot) this.setOld(scope, snapshot);
+    if (snapshot) this.setOld(scope, snapshot, true);
   }
 
   private bind(
@@ -218,7 +227,9 @@ export class RuleExecution {
     values: RecordValues,
     scope: RecordValues,
     previous?: RecordValues,
+    fromRead?: boolean,
   ) {
+    const owner = this.document.functions.find((fn) => fn.id === this.functionId);
     const entries = Object.fromEntries(
       Object.entries({
         ...scope,
@@ -242,10 +253,22 @@ export class RuleExecution {
               table: target.id,
               alias,
               kind:
-                this.document.functions.find((fn) => fn.id === this.functionId)?.type === 'XF100'
+                owner?.type === 'XF100' || owner?.type === 'XF110'
                   ? 'column'
-                  : 'screen',
+                  : owner?.type === 'XF300'
+                    ? table.id === owner.table || alias === owner.table
+                      ? 'static-header'
+                      : 'column'
+                    : owner?.type === 'XF310' && alias !== owner.table
+                      ? 'detail310'
+                      : 'screen',
+              header: (owner?.type === 'XF300' || owner?.type === 'XF310') && alias === owner.table,
+              headerOwner:
+                (owner?.type === 'XF300' || owner?.type === 'XF310') &&
+                table.id === owner.table &&
+                alias === owner.table,
               value,
+              read: fromRead,
               previous: alias === table.id && previous ? (previous[fieldId] ?? null) : value,
             },
           ],
@@ -255,12 +278,31 @@ export class RuleExecution {
     this.eval(`__activate(${this.id(scope)},${JSON.stringify(entries)})`).dispose();
   }
 
+  /** New rows start with the type's null sentinel, not a snapshot of input supplied for creation. */
+  initializeOldForCreate(scope: RecordValues, table: ModelTable) {
+    this.setOld(
+      scope,
+      Object.fromEntries(table.fields.map((field) => [table.id + '.' + field.id, null])),
+    );
+  }
+
   /** Capture DB values before AR scripts, never the latest phase's computed value. */
   captureOld(scope: RecordValues, sources: string[]) {
     this.setOld(
       scope,
       Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])),
+      true,
     );
+  }
+
+  /** An explicit input is a setter, even if its raw NULL equals the loaded DB NULL. */
+  markDetailInputs(scope: RecordValues, sources: string[]) {
+    if (!sources.length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.eval(`for (const source of ${JSON.stringify(sources)}) {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if(cell?.kind==='detail310') cell.columnOrigin='set';
+    }`).dispose();
   }
 
   /** Mark physical loads separately from rule assignments, without changing raw DB NULLs. */
@@ -284,13 +326,13 @@ export class RuleExecution {
     );
   }
 
-  private setOld(scope: RecordValues, snapshot: RecordValues) {
+  private setOld(scope: RecordValues, snapshot: RecordValues, fromRead = false) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const values = Object.fromEntries(
       Object.entries(snapshot).map(([source, value]) => [source.replace('.', '_'), value]),
     );
     this.eval(`for (const [key,value] of Object.entries(${JSON.stringify(values)})) {
-      const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) cell.oldValue=value;
+      const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) cell.oldValue=${fromRead} && cell.kind==='detail310' && value==null ? cell.getNullValue() : value;
     }`).dispose();
   }
 
