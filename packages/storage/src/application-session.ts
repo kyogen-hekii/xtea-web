@@ -6,6 +6,8 @@ import { StorageError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
+import { systemVariant, setSystemVariant, webProjectRoot } from './application-system-variants';
+import { parseFiniteFloat32 } from './application-float32';
 
 export type RuntimeSession = {
   id: string;
@@ -127,35 +129,38 @@ export function sessionApi(
   db: DatabaseSync,
   document: ModelDocument,
   now: () => Date = () => new Date(),
+  onWrite: () => void = () => {},
 ) {
   const state = runtimeSession(db);
   const holidays = new Set(state.offDates);
-  const variant = (id: unknown) => {
-    const table = controlTable(db, document, 'VariantsTable', ['IDVARIANT', 'TXTYPE', 'TXVALUE']);
-    if (!table) return undefined;
-    const rows = db
-      .prepare('SELECT TXTYPE, TXVALUE FROM ' + table + ' WHERE rtrim(IDVARIANT) = ? LIMIT 2')
-      .all(String(id));
-    if (rows.length > 1) throw new Error('システム変数のIDが重複しています: ' + String(id));
-    return rows[0];
-  };
+  const variant = (id: unknown) => systemVariant(db, document, id);
   const numericVariant = (id: unknown, integer: boolean) => {
     const row = variant(id);
     if (!row) return 0;
     const text = String(row.TXVALUE ?? '').trim();
-    const value = Number(text);
+    // Java Integer.parseInt accepts signed decimal digits only. Float.parseFloat
+    // also accepts decimal/hex exponents and f/F/d/D suffixes; round exactly once.
+    const value = integer
+      ? /^[+-]?\d+$/.test(text)
+        ? Number(text)
+        : NaN
+      : parseFiniteFloat32(text);
     if (
       String(row.TXTYPE).trim() !== 'NUMBER' ||
-      !text ||
       !Number.isFinite(value) ||
-      (integer && (!Number.isInteger(value) || value < -2147483648 || value > 2147483647))
+      (!integer && !Number.isFinite(value)) ||
+      (integer && (value < -2147483648 || value > 2147483647))
     )
       throw new Error('システム変数の数値を確認してください: ' + String(id));
-    return integer ? value : Math.fround(value);
+    return value;
   };
+  // Fiscal calculations have documented defaults even in projects without a
+  // variants control table; direct variant calls still require valid metadata.
+  const fiscalVariant = (id: string) =>
+    document.attributes.VariantsTable ? numericVariant(id, true) : 0;
   const fiscalSettings = () => {
-    const first = numericVariant('FIRST_MONTH', true) || 1;
-    const last = numericVariant('LAST_DAY', true) || 31;
+    const first = fiscalVariant('FIRST_MONTH') || 1;
+    const last = fiscalVariant('LAST_DAY') || 31;
     if (first < 1 || first > 12 || last < 1 || last > 31)
       throw new Error('年度開始月・月度最終日の設定を確認してください。');
     return { first, last };
@@ -366,12 +371,15 @@ export function sessionApi(
     getUserVariantDescription: (id, value) => userVariantDescription(db, document, id, value),
     getSystemVariantString: (id) => {
       const value = String(variant(id)?.TXVALUE ?? '').trim();
-      if (value.includes('<CURRENT>'))
-        throw new Error('ローカルフォルダーの <CURRENT> 置換は未対応です。');
-      return value;
+      return value.replaceAll('<CURRENT>', webProjectRoot);
     },
     getSystemVariantInteger: (id) => numericVariant(id, true),
     getSystemVariantFloat: (id) => numericVariant(id, false),
+    setSystemVariant: (id, value) => {
+      const result = setSystemVariant(db, document, id, value);
+      onWrite();
+      return result;
+    },
     getTaxAmount: taxAmount,
     getAnnualExchangeRate: annualRate,
     getMonthlyExchangeRate: (currency, yearOrDate, sequenceOrType, type) => {
@@ -512,7 +520,7 @@ export function sessionApi(
       return iso(date).replaceAll('-', '').slice(0, 6);
     },
     getErrorOfAccountDate: (input) => {
-      const allowed = numericVariant('ALLOWED_FISCAL_MONTH', true);
+      const allowed = fiscalVariant('ALLOWED_FISCAL_MONTH');
       if (!allowed || !input) return '';
       const period = fiscal(input);
       return period.year * 100 + period.sequence < allowed ? '締め済みの会計年月度です。' : '';

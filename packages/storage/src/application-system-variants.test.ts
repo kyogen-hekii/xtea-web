@@ -1,0 +1,421 @@
+import { expect, test } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { newFunction } from '@xtea/model';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { bindSession, newRuntimeSession, sessionApi } from './application-session';
+import { evaluateLoginScript } from './application-rules';
+import { RuleExecution } from './application-rule-execution';
+import { webProjectRoot } from './application-system-variants';
+
+function setup(prefix: string, duplicateIds = false) {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-variants-')));
+  const project = store.create({ name: prefix }).id;
+  const model = systemVariantsFixture(prefix);
+  if (duplicateIds) model.table.keys = [{ type: 'PK', fields: ['TXNAME'] }];
+  store.saveApplication(project, 0, model.definition);
+  store.applyApplication(project, 1, model.document.id);
+  const db = openDatabase(join(store.root, project, 'data.sqlite3'));
+  const table = quote(physicalTable(db, model.document.id, model.table.id));
+  bindSession(db, newRuntimeSession(db, model.document, 1), model.document);
+  const api = sessionApi(db, model.document);
+  return { db, table, model, api, store, project };
+}
+
+test('variant reads: missing, trims, float32, integer boundaries, errors and source token', () => {
+  for (const prefix of ['A', 'Renamed']) {
+    const { db, table, model, api } = setup(prefix);
+    try {
+      const put = db.prepare(
+        `INSERT INTO ${table} (IDVARIANT, TXNAME, TXTYPE, TXVALUE) VALUES (?,?,?,?)`,
+      );
+      expect(api.getSystemVariantString!('absent')).toBe('');
+      expect(api.getSystemVariantInteger!('absent')).toBe(0);
+      expect(api.getSystemVariantFloat!('absent')).toBe(0);
+      put.run('PATH', 'path', 'STRING', '  <CURRENT>/docs/<CURRENT>  ');
+      expect(api.getSystemVariantString!('PATH')).toBe(`${webProjectRoot}/docs/${webProjectRoot}`);
+      expect(db.prepare(`SELECT TXVALUE FROM ${table} WHERE IDVARIANT='PATH'`).get()!.TXVALUE).toBe(
+        '  <CURRENT>/docs/<CURRENT>  ',
+      );
+      put.run('N', 'n', 'NUMBER', ' 3.125 ');
+      expect(api.getSystemVariantFloat!('N')).toBe(Math.fround(3.125));
+      expect(() => api.getSystemVariantInteger!('N')).toThrow('数値');
+      db.prepare(`UPDATE ${table} SET TXVALUE='2147483647' WHERE IDVARIANT='N'`).run();
+      expect(api.getSystemVariantInteger!('N')).toBe(2147483647);
+      db.prepare(`UPDATE ${table} SET TXVALUE='2147483648' WHERE IDVARIANT='N'`).run();
+      expect(() => api.getSystemVariantInteger!('N')).toThrow('数値');
+      db.prepare(`UPDATE ${table} SET TXVALUE='Infinity' WHERE IDVARIANT='N'`).run();
+      expect(() => api.getSystemVariantFloat!('N')).toThrow('数値');
+      db.prepare(`UPDATE ${table} SET TXTYPE='STRING' WHERE IDVARIANT='N'`).run();
+      expect(() => api.getSystemVariantFloat!('N')).toThrow('数値');
+      expect(api.getSystemVariantString!('N')).toBe('Infinity');
+      expect(() =>
+        sessionApi(db, { ...model.document, attributes: {} }).getSystemVariantString!('N'),
+      ).toThrow('VariantsTable');
+      model.document.scripts = [
+        {
+          id: 'login',
+          name: '',
+          event: 'LoginScript',
+          phase: '',
+          attributes: {},
+          text: `session.setAttribute('Path',session.getSystemVariantString('PATH')); session.setAttribute('Missing',session.getSystemVariantInteger('absent'));`,
+        },
+      ];
+      evaluateLoginScript(db, model.document);
+      expect(api.getAttribute!('Path')).toBe(`${webProjectRoot}/docs/${webProjectRoot}`);
+      expect(api.getAttribute!('Missing')).toBe('0');
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test('duplicate IDs never select arbitrary rows for read or write', () => {
+  const { db, table, api } = setup('Duplicates', true);
+  try {
+    db.prepare(`INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`).run(
+      'DUP',
+      'first',
+      'NUMBER',
+      '1',
+    );
+    db.prepare(`INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`).run(
+      'DUP',
+      'second',
+      'NUMBER',
+      '2',
+    );
+    expect(() => api.getSystemVariantString!('DUP')).toThrow('重複');
+    db.exec('BEGIN IMMEDIATE');
+    expect(() => api.setSystemVariant!('DUP', 'changed')).toThrow('重複');
+    db.exec('ROLLBACK');
+    expect(db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE TXVALUE='changed'`).get()!.n).toBe(0);
+  } finally {
+    db.close();
+  }
+});
+
+test('set updates counter/history/version atomically, inserts short and quoted IDs, rolls back and refuses invalid configuration', () => {
+  const { db, table, model, api } = setup('Custom');
+  try {
+    const call = (id: string, value: string) => api.setSystemVariant!(id, value);
+    expect(() => call('short', "O'Brien")).toThrow('トランザクション');
+    db.exec('BEGIN IMMEDIATE');
+    call('short', "O'Brien");
+    expect(api.getSystemVariantString!('short')).toBe("O'Brien");
+    expect(
+      db.prepare(`SELECT rtrim(TXNAME) name,rtrim(TXTYPE) type,UPDCOUNTER FROM ${table}`).get(),
+    ).toMatchObject({ name: 'short', type: 'STRING', UPDCOUNTER: 0 });
+    call('short', 'changed');
+    expect(api.getSystemVariantString!('short')).toBe('changed');
+    expect(db.prepare(`SELECT UPDCOUNTER FROM ${table}`).get()!.UPDCOUNTER).toBe(1);
+    call('short', '');
+    expect(api.getSystemVariantString!('short')).toBe('');
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(3);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(1);
+    db.exec('ROLLBACK');
+    expect(api.getSystemVariantString!('short')).toBe('');
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
+    db.exec('BEGIN IMMEDIATE');
+    call("quoted'id", '<OTHER>');
+    expect(api.getSystemVariantString!("quoted'id")).toBe('<OTHER>');
+    expect(() => call('missing', 'x\0')).toThrow();
+    expect(api.getSystemVariantString!('missing')).toBe('');
+    db.exec('COMMIT');
+    const previous = api.getSystemVariantString!("quoted'id");
+    db.exec(
+      "CREATE TRIGGER variant_history_fail BEFORE INSERT ON xtea_app_history BEGIN SELECT RAISE(ABORT, 'history failure'); END",
+    );
+    db.exec('BEGIN IMMEDIATE');
+    expect(() => call("quoted'id", 'should rollback')).toThrow('history failure');
+    expect(api.getSystemVariantString!("quoted'id")).toBe(previous);
+    db.exec('ROLLBACK');
+    db.exec('DROP TRIGGER variant_history_fail');
+    const bad = { ...model.document, attributes: {} };
+    db.exec('BEGIN IMMEDIATE');
+    expect(() => sessionApi(db, bad).setSystemVariant!('x', 'y')).toThrow('VariantsTable');
+    db.exec('ROLLBACK');
+  } finally {
+    db.close();
+  }
+});
+
+test('Java integer lexemes and finite Java float lexemes through direct and guest calls', () => {
+  const { db, table, api, model } = setup('Lexemes');
+  try {
+    const put = db.prepare(
+      `INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES ('N','number','NUMBER',?)`,
+    );
+    const change = db.prepare(`UPDATE ${table} SET TXVALUE=? WHERE IDVARIANT='N'`);
+    put.run('1');
+    const direct = (kind: 'Integer' | 'Float') => api[`getSystemVariant${kind}`]!('N');
+    const guest = (kind: 'Integer' | 'Float', accepted: boolean) => {
+      model.document.scripts = [
+        {
+          id: 'read',
+          name: '',
+          phase: '',
+          event: 'LoginScript',
+          attributes: {},
+          text: `session.setAttribute('Number', session.getSystemVariant${kind}('N'));`,
+        },
+      ];
+      if (accepted) {
+        evaluateLoginScript(db, model.document);
+        expect(api.getAttribute!('Number')).toBe(String(direct(kind)));
+      } else expect(() => evaluateLoginScript(db, model.document)).toThrow('数値');
+    };
+    for (const [lexeme, number] of [
+      [' +001 ', 1],
+      ['-2147483648', -2147483648],
+      ['2147483647', 2147483647],
+    ] as const) {
+      change.run(lexeme);
+      expect(direct('Integer')).toBe(number);
+      guest('Integer', true);
+    }
+    for (const lexeme of ['1e2', '1.0', '0x1.0p0', '2147483648', '1f', '']) {
+      change.run(lexeme);
+      expect(() => direct('Integer')).toThrow('数値');
+      guest('Integer', false);
+    }
+    for (const [lexeme, number] of [
+      ['1e2', 100],
+      ['1.0f', 1],
+      ['0x1.0p0', 1],
+      ['-0X.8P+3D', -4],
+      ['0x1p-149', Math.fround(2 ** -149)],
+      ['0x0p9999', 0],
+    ] as const) {
+      change.run(lexeme);
+      expect(direct('Float')).toBe(number);
+      guest('Float', true);
+    }
+    for (const lexeme of ['Infinity', 'NaN', '0x1p1024', '1e99', '0x1', '0x1p', '1f2']) {
+      change.run(lexeme);
+      expect(() => direct('Float')).toThrow('数値');
+      guest('Float', false);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test('exact binary32 midpoint rounding for decimal and hex through direct and guest reads', () => {
+  const { db, table, api, model } = setup('Midpoints');
+  try {
+    db.prepare(
+      `INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES ('N','number','NUMBER','1')`,
+    ).run();
+    const change = db.prepare(`UPDATE ${table} SET TXVALUE=? WHERE IDVARIANT='N'`);
+    const above = 1 + 2 ** -23;
+    const subnormalMidpoint = '0.' + (5n ** 150n).toString().padStart(150, '0'); // exactly 2^-150
+    for (const [lexeme, expected] of [
+      ['0x1.000000fffffffffp0', 1],
+      ['0x1.000001p0', 1],
+      ['0x1.00000100000001p0', above],
+      ['1.000000059604644775390624', 1],
+      ['1.000000059604644775390625', 1],
+      ['1.000000059604644775390626', above],
+      ['-0x1.00000100000001p0', -above],
+      ['0x1p-150', 0],
+      ['0x1.0000000000001p-150', 2 ** -149],
+      [subnormalMidpoint, 0],
+      [subnormalMidpoint + '1', 2 ** -149],
+      ['0x1.fffffep127', (2 - 2 ** -23) * 2 ** 127],
+    ] as const) {
+      change.run(lexeme);
+      expect(api.getSystemVariantFloat!('N')).toBe(expected);
+      model.document.scripts = [
+        {
+          id: 'round',
+          name: '',
+          phase: '',
+          event: 'LoginScript',
+          attributes: {},
+          text: `session.setAttribute('Rounded', session.getSystemVariantFloat('N'));`,
+        },
+      ];
+      evaluateLoginScript(db, model.document);
+      expect(api.getAttribute!('Rounded')).toBe(String(expected));
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test('XF000 guest cancellation, script exception and uncommitted exit roll back value, counter, version and audit', async () => {
+  const { db, table, model, store, project } = setup('GuestVariants');
+  try {
+    db.prepare(`INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`).run(
+      'EXIST'.padEnd(40),
+      'EXIST'.padEnd(40),
+      'STRING'.padEnd(40),
+      'before'.padEnd(200),
+    );
+    const launch = newFunction('GuestVariants_launch', model.table, 'XF000');
+    launch.scripts = [
+      { id: 'script', name: '', phase: '', event: 'execute', attributes: {}, text: '' },
+    ];
+    model.document.functions.push(launch);
+    const run = async (text: string, revision: number) => {
+      launch.scripts[0]!.text = text;
+      store.saveApplication(project, revision - 1, model.definition);
+      store.applyApplication(project, revision, model.document.id);
+      return store.startExecution(project, launch.id, {
+        requestId: randomUUID(),
+        definitionRevision: revision,
+        parameters: {},
+      });
+    };
+    const saved = () => ({
+      rows: db
+        .prepare(
+          `SELECT rtrim(IDVARIANT) id,rtrim(TXVALUE) value,UPDCOUNTER counter FROM ${table} ORDER BY IDVARIANT`,
+        )
+        .all(),
+      versions: db
+        .prepare('SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY record_key')
+        .all(),
+      history: db
+        .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY at,id')
+        .all(),
+    });
+    const initial = saved();
+    const change = `session.setSystemVariant('EXIST', 'changed'); session.setSystemVariant('NEW', "O'Brien");`;
+    let result = await run(change, 2);
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('未確定');
+    expect(saved()).toEqual(initial);
+    result = await run(change + `instance.cancelWithMessage('cancelled');`, 3);
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('cancelled');
+    expect(saved()).toEqual(initial);
+    result = await run(change + `throw new Error('rule failed');`, 4);
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('rule failed');
+    expect(saved()).toEqual(initial);
+    result = await run(change + `instance.commit();`, 5);
+    expect(result.status, result.error).toBe('completed');
+    const committed = saved();
+    expect(committed.rows).toMatchObject([
+      { id: 'EXIST', value: 'changed', counter: 1 },
+      { id: 'NEW', value: "O'Brien", counter: 0 },
+    ]);
+    expect(committed.versions).toHaveLength(2);
+    expect(committed.history).toHaveLength(2);
+    result = await run(
+      `session.setSystemVariant('EXIST','after'); instance.cancelWithMessage('cancelled');`,
+      6,
+    );
+    expect(result.status).toBe('failed');
+    expect(saved()).toEqual(committed);
+  } finally {
+    db.close();
+  }
+});
+
+test('interactive RuleExecution guest writes notify the owner and remain rollback-safe', async () => {
+  const { db, table, model } = setup('RuleVariants');
+  const rules = new RuleExecution(db, model.document);
+  let writes = 0;
+  try {
+    await rules.enableAsync(
+      async () => null,
+      () => {
+        writes++;
+      },
+    );
+    db.exec('BEGIN IMMEDIATE');
+    rules.run(
+      [
+        {
+          id: 'rule',
+          name: 'rule',
+          phase: '',
+          event: 'execute',
+          attributes: {},
+          text: `session.setSystemVariant('SHORT','text');`,
+        },
+      ],
+      'execute',
+    );
+    expect(writes).toBe(1);
+    expect(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n).toBe(1);
+    db.exec('ROLLBACK');
+    expect(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_versions').get()!.n).toBe(0);
+  } finally {
+    rules.close();
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('imported VariantsTable metadata follows the same guest reads and transactional updates', async () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-imported-variants-')));
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><System Name="Foreign system" VariantsTable="ForeignControl">
+    <Table ID="ForeignControl" Name="foreign settings">
+      <Field ID="IDVARIANT" Name="id" Type="CHAR" Size="40" Nullable="F"/>
+      <Field ID="TXNAME" Name="name" Type="CHAR" Size="40" Nullable="F"/>
+      <Field ID="TXTYPE" Name="kind" Type="CHAR" Size="40" Nullable="F"/>
+      <Field ID="TXVALUE" Name="value" Type="CHAR" Size="200" Nullable="F"/>
+      <Key Type="PK" Fields="IDVARIANT"/>
+    </Table>
+    <Function ID="ForeignEditor" Name="Edit settings" Type="XF200" PrimaryTable="ForeignControl"/>
+  </System>`;
+  const project = store.importLegacy({
+    name: 'Imported settings',
+    files: [{ name: 'foreign.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  }).id;
+  const app = store.application(project);
+  const model = app.definition;
+  const doc = model.documents[0]!;
+  expect(doc.attributes.VariantsTable).toBe('ForeignControl');
+  const launch = newFunction('ForeignLaunch', doc.tables[0]!, 'XF000');
+  launch.scripts = [
+    {
+      id: 'guest',
+      name: '',
+      phase: '',
+      event: 'execute',
+      attributes: {},
+      text: `
+    session.setSystemVariant('PATH', '<CURRENT>/archive');
+    if(session.getSystemVariantString('PATH')!=='xtea://project/archive') throw new Error('read after write');
+    session.setSystemVariant('PATH', '7');
+    instance.commit();
+  `,
+    },
+  ];
+  doc.functions.push(launch);
+  store.saveApplication(project, app.revision, model);
+  store.applyApplication(project, app.revision + 1, doc.id);
+  const db = openDatabase(join(store.root, project, 'data.sqlite3'));
+  try {
+    const response = await store.startExecution(project, launch.id, {
+      requestId: randomUUID(),
+      definitionRevision: app.revision + 1,
+      parameters: {},
+    });
+    expect(response.status, response.error).toBe('completed');
+    bindSession(db, newRuntimeSession(db, doc, app.revision + 1), doc);
+    const api = sessionApi(db, doc);
+    expect(api.getSystemVariantString!('PATH')).toBe('7');
+    expect(api.getSystemVariantInteger!('missing')).toBe(0);
+    const physical = quote(physicalTable(db, doc.id, 'ForeignControl'));
+    expect(
+      db.prepare(`SELECT rtrim(TXNAME) name,rtrim(TXTYPE) type,UPDCOUNTER FROM ${physical}`).get(),
+    ).toMatchObject({ name: 'PATH', type: 'STRING', UPDCOUNTER: 1 });
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(2);
+  } finally {
+    db.close();
+  }
+});

@@ -1198,7 +1198,9 @@ export class ScriptExecution {
     vm.runtime.setMaxStackSize(256 * 1024);
     let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
-    const methods = sessionApi(this.db, this.document);
+    const methods = sessionApi(this.db, this.document, undefined, () => {
+      this.dirty = true;
+    });
     const evaluators = new TableEvaluators(this.db, this.document, functionId, () => {
       this.dirty = true;
     });

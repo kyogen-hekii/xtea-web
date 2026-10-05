@@ -79,7 +79,7 @@ export class RuleExecution {
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
     vm.runtime.setInterruptHandler(() => Date.now() > this.deadline);
-    const methods = sessionApi(this.db, this.document);
+    const methods = sessionApi(this.db, this.document, undefined, this.onWrite);
     const evaluators = new TableEvaluators(this.db, this.document, this.functionId, this.onWrite);
     this.evaluators = evaluators;
     const bridge = <T>(name: string, run: (input: T) => unknown) => {

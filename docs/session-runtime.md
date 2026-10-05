@@ -17,7 +17,7 @@
 | 領域 | メソッドと意味 |
 | --- | --- |
 | セッション | getSessionID / sessionID、getAttribute、setAttribute、getFunctionName。setAttributeはキー・値をtrimする。未設定getAttributeはnull |
-| システム変数 | getSystemVariantString / Integer / Float。定義のVariantsTableを参照し、IDVARIANT・TXTYPE・TXVALUEというDriverの制御表の列契約を解釈する。テーブルIDは固定しない。未登録は空文字/0。無効な数値・重複IDは失敗。FloatはJava float相当の精度 |
+| システム変数 | getSystemVariantString / Integer / Float、setSystemVariant。定義のVariantsTableを参照し、IDVARIANT・TXTYPE・TXVALUE（更新時はTXNAME・UPDCOUNTER）を解釈する。テーブルIDは固定しない。未登録は空文字/0。無効な数値・重複IDは失敗。FloatはJava float相当の精度 |
 | 税額 | getTaxAmount(date, amount[, category])。定義のTaxTableのDTSTART / VLTAXRATE、区分指定時はKBKAZEIを参照。指定日以下で最新の開始日の率を選ぶ。開始日より前/該当区分なし/空日付は0。テーブル名や現在の税率を本体に埋め込まない |
 | 現在日時 | getToday / today、getThisMonth / thisMonth、getTimeStamp / timeStamp。サーバーOSのローカル日時。セッション開始日に固定せず呼出時点の値 |
 | 日付・休日 | getOffsetDate、getDaysBetweenDates、isOffDate。countType=0は日数、1は定義のCalendarTableの休日のみ除外。KBCALENDAR・DTOFFを開始時に読み、途中のDB変更は次のセッションで反映。既定のカレンダー区分は00。週末を自動で休日にしない |
@@ -51,6 +51,16 @@
 | 4 区分、候補初期化と回帰 | `application-field-options.test.ts`, `application-session-rates.test.ts`, `application-session-rates-review.test.ts`（NULL説明/空値/重複・誤設定の直呼出・QuickJS対照）, `tests/e2e/field-options.spec.ts` |
 | 5 Web作成→適用/再読込→ゲスト出力 | `tests/e2e/session-rates.spec.ts`。Java実行不要。配布版との実機比較・Windows/Mac回復確認は別作業 |
 
+## S14: システム変数の読取・更新
+
+根拠は配布Driver help `Session.HTML:178–180,184`、固定公開ソース `Session.java:594,2095–2174`。任意の `VariantsTable` のIDVARIANTで検索し、文字列は前後をtrimして返す。`<CURRENT>` だけを読取時に `xtea://project`（プロジェクト専用の**仮想**ルートURI）に置換する。これをホストのファイルパスやファイル操作許可と解釈しない。`<OTHER>` 等はそのまま返し、格納値も書き換えない。公開ソースが実際に置換するのは `<CURRENT>` のみである。Webの仮想URIはJava側のローカルディレクトリとは意図的に異なる。
+
+Integer/FloatはTXTYPEをtrimした値が厳密に`NUMBER`のときのみ解析する。未登録は0。Integer.parseIntと同様、整数は符号付き**十進整数表記だけ**（`1.0`/`1e2`/`0x1`は不可）かつJava int範囲。Float.parseFloatと同様、Floatは十進指数、`0x1.0p0`のような十六進二進指数、末尾の`f/F/d/D`を受け付け、十進/十六進の全桁から正確に32ビットへ一度だけ最近接偶数丸めする（二重丸めや末尾切捨てをしない）。空、非数値、範囲外、未設定/壊れた表、重複IDは明示的な実行エラー。Javaのダイアログ後の0継続や任意の重複先頭行採用、非有限Floatは安全上再現しない。
+
+更新は実行中の業務SQLiteトランザクション内で行う。存在するIDのTXVALUEを更新してUPDCOUNTERを1増やす。新規IDはIDVARIANT, TXNAME, TXTYPE=`STRING`, TXVALUEを登録（名前はIDの先頭最大10文字、短いIDは全文）。原本の`substring(0,10)`は10文字未満で失敗するが、Webは短いIDを安全に保存する。値はバインドして引用符を保持し、型/長さ・必須制約を検査（TXVALUEは原本同様、空文字への更新を許す）。更新と履歴・版トークンを同一SAVEPOINT内に記録するため、失敗・業務取消はすべて戻る。キー/必須列に独自の制約がある表での新規挿入が失敗した場合は勝手なキーを補わない。明示的なUPDCOUNTER項目がある定義では、挿入時に原本同様DB既定値に委ねる（既定値なしなら挿入失敗）。Webが自動生成するUPDCOUNTER列なら既定値0。既存型は変更しない。
+
+根拠と回帰: `application-system-variants.test.ts`（任意表・ゲスト読取・数値/トークン境界・更新/取消/履歴）、`tests/e2e/system-variants.spec.ts`（Web作成・ブラウザーでの機能選択/実行と画面上の格納値表示・再読込）。単体試験はさらにImported XEAFのVariantsTable設定、XF000の未commit/取消/スクリプト例外時の値・counter・履歴・版の一括復元、RuleExecutionのdirty通知を確認する。原本の実機/配布バイナリとの全境界比較およびWindows/Mac回復検証は未完了。
+
 ## 検索条件
 
 `VALUE(SESSION_ATTRIBUTE:名前)` を初期検索条件に解決する。検索に実際に使った初期値をAPIが返し、画面に表示する。リセットもサーバー上の現在の属性を使う。変更不可/非表示条件の改変はサーバーで拒否する。未設定属性を空文字にして条件を外さない。編集可能な条件は明示的な入力で置換できる。`USER_ATTRIBUTE` は利用者選択・認証の実装待ち。
@@ -63,4 +73,4 @@
 
 税額テストでは任意のテーブルIDと課税区分、率の開始日境界、ゼロ/負数、32ビット浮動小数の丸めとint範囲、QuickJS経由の実行を確認する。
 
-認証、終了時処理、システム変数更新、配布版との為替・税額・区分の全境界比較、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。採番の基本実装・独立確定・Windowsの並列/復旧試験を追加したが、全異常系と移送/復元は残る。Session APIを一括して互換済みとはしない。
+認証、終了時処理、配布版との為替・税額・区分の全境界比較、日時オフセット、ダイアログ、進捗、外部I/O、全Java互換は未完了。採番の基本実装・独立確定・Windowsの並列/復旧試験を追加したが、全異常系と移送/復元は残る。Session APIを一括して互換済みとはしない。
