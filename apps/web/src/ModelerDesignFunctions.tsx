@@ -15,6 +15,7 @@ import {
 import { Modal } from './components';
 import { ModelerFunctionLinks } from './ModelerFunctionLinks';
 import { ModelerTableIO } from './ModelerTableIO';
+import { ModelerWebPageIO } from './ModelerWebPageIO';
 
 const empty = (): DesignFunctionValues => ({
   ID: '',
@@ -25,6 +26,7 @@ const empty = (): DesignFunctionValues => ({
 });
 export function ModelerDesignFunctions({
   document,
+  projectId,
   onChange,
   onClose,
   busy,
@@ -34,6 +36,7 @@ export function ModelerDesignFunctions({
   onNavigateTable,
 }: {
   document: ModelDocument;
+  projectId: string;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
@@ -287,6 +290,16 @@ export function ModelerDesignFunctions({
             busy={busy}
             onChange={onChange}
             navigateTable={(id) => onNavigateTable?.(id)}
+          />
+        )}
+        {current && selected !== undefined && (
+          <ModelerWebPageIO
+            key={current.sourceNodeId ?? `web:${selected}`}
+            document={document}
+            index={selected}
+            projectId={projectId}
+            busy={busy}
+            onChange={onChange}
           />
         )}
         {current && selected !== undefined && (

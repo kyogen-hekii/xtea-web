@@ -8,6 +8,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import {
   projectInputSchema,
+  contentPath,
   legacyImportInputSchema,
   LEGACY_BODY_LIMIT,
   legacyDataInputSchema,
@@ -107,6 +108,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     onError: (c) => c.json({ error: 'スクリプトが大きすぎて構文検査できません。' }, 413),
   });
   app.use('/api/*', (c, next) =>
+    (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
     (c.req.path === '/api/imports' && c.req.method === 'POST') ||
     (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
       ? importLimit(c, next)
@@ -175,6 +177,23 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         definition: store.definition(c.req.param('id')),
       }),
     )
+    .put(
+      '/api/projects/:id/content',
+      jsonBody(
+        z
+          .object({ path: z.string().max(1024), mime: z.string(), base64: z.string().max(1400000) })
+          .strict(),
+      ),
+      (c) => {
+        const input = c.req.valid('json');
+        return c.json(store.putContent(c.req.param('id'), input.path, input.mime, input.base64));
+      },
+    )
+    .get('/api/projects/:id/content', (c) => {
+      const path = c.req.query('path') ?? '';
+      if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
+      return c.json(store.getContent(c.req.param('id'), path));
+    })
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
     .put('/api/projects/:id/application', jsonBody(saveApplicationSchema), (c) =>

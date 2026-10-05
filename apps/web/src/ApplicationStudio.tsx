@@ -350,6 +350,7 @@ export function ApplicationStudio({
             mode === 'modeler' ? (
               <Modeler
                 key={`${project.id}:${document.id}`}
+                projectId={project.id}
                 document={document}
                 maintenanceActions={journal.current.get(document.id) ?? []}
                 externalRevision={externalRevision}

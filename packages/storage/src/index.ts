@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
+  contentPath,
   projectSchema,
   projectInputSchema,
   definitionSchema,
@@ -112,6 +113,53 @@ export class ProjectStore {
   >();
   constructor(readonly root: string) {
     mkdirSync(root, { recursive: true });
+  }
+
+  /** Explicitly imported project assets only; no access to arbitrary host paths. */
+  putContent(id: string, path: string, mime: string, base64: string) {
+    this.get(id);
+    if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
+    if (
+      !['text/html', 'text/css', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
+        mime,
+      )
+    )
+      throw new StorageError('対応していない形式です', 422);
+    const bytes = Buffer.from(base64, 'base64');
+    if (!bytes.length || bytes.length > 1024 * 1024 || bytes.toString('base64') !== base64)
+      throw new StorageError('コンテンツのサイズまたは形式が不正です', 422);
+    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    try {
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS xtea_content (path TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL) STRICT',
+      );
+      db.prepare(
+        'INSERT INTO xtea_content (path,mime,bytes) VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET mime=excluded.mime,bytes=excluded.bytes',
+      ).run(path, mime, bytes);
+    } finally {
+      db.close();
+    }
+    return { path, mime };
+  }
+
+  getContent(id: string, path: string) {
+    this.get(id);
+    if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
+    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    try {
+      const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_content'").get();
+      const row = table
+        ? db.prepare('SELECT mime,bytes FROM xtea_content WHERE path=?').get(path)
+        : undefined;
+      if (!row) throw new StorageError('関連付けられたコンテンツが見つかりません', 404);
+      return {
+        path,
+        mime: String(row.mime),
+        base64: Buffer.from(row.bytes as Uint8Array).toString('base64'),
+      };
+    } finally {
+      db.close();
+    }
   }
 
   private directory(id: string): string {

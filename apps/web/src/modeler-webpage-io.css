@@ -1,0 +1,31 @@
+.webpage-editor,
+.webpage-editor .system-editor {
+  min-width: 0;
+  max-width: 100%;
+}
+.webpage-editor label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.webpage-editor input,
+.webpage-editor select,
+.webpage-editor textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+}
+.webpage-editor ul {
+  min-width: 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.webpage-editor li {
+  padding-block: 4px;
+}
+.webpage-editor iframe {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+}

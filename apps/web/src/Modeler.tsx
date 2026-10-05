@@ -199,6 +199,7 @@ function DiagramWidthEditor({
 }
 
 export function Modeler({
+  projectId,
   document,
   maintenanceActions,
   externalRevision,
@@ -206,6 +207,7 @@ export function Modeler({
   busy = false,
 }: {
   document: ModelDocument;
+  projectId: string;
   maintenanceActions: readonly MaintenanceAction[];
   externalRevision: number;
   onChange: (document: ModelDocument) => void;
@@ -1128,6 +1130,7 @@ export function Modeler({
       )}
       {designFunctionsOpen && (
         <ModelerDesignFunctions
+          projectId={projectId}
           key={`${document.id}:${externalRevision}:${functionTarget ?? ''}`}
           document={document}
           initialIndex={functionTarget}
