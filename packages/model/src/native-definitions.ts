@@ -173,6 +173,8 @@ export type NativeDefinition = {
     parentId: string;
     /** Imported source node identity, independent of business ID and array order. */
     sourceId?: string;
+    /** Source node to clone on overlay export (copy, not an owner identity). */
+    templateSourceId?: string;
     attributes: Partial<
       Record<(typeof nativeDefinitionDescriptors)[K]['attributes'][number], string>
     >;
@@ -211,6 +213,7 @@ const variants = Object.entries(nativeDefinitionDescriptors).map(([kind, spec]) 
       // '$system', a canonical native-definition ID, or a Function anchor.
       parentId: identity,
       sourceId: identity.optional(),
+      templateSourceId: identity.optional(),
       attributes: z
         .object(
           Object.fromEntries(

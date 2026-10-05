@@ -13,6 +13,7 @@ import {
   type NativeDefinition,
 } from '@xtea/model';
 import { Modal } from './components';
+import { ModelerProtocol, type ProtocolClipboard } from './ModelerProtocol';
 
 export function ModelerRoles({
   document,
@@ -31,6 +32,7 @@ export function ModelerRoles({
   const [selected, setSelected] = useState<{ kind: RoleTaskKind; id?: string }>();
   const [draft, setDraft] = useState<RoleTaskValues>();
   const [error, setError] = useState('');
+  const [protocolClipboard, setProtocolClipboard] = useState<ProtocolClipboard>();
   const roles = roleTaskEntries(document, 'Role');
   const tasks = roleId ? roleTaskEntries(document, 'Task', roleId) : [];
   const all = nativeDefinitionsOf(document).entries;
@@ -42,7 +44,8 @@ export function ModelerRoles({
   const orphanTasks = all.filter(
     (entry): entry is Extract<NativeDefinition, { kind: 'Task' }> =>
       entry.kind === 'Task' &&
-      roles.filter((item) => item.attributes.ID === entry.attributes.RoleID).length !== 1,
+      (!entry.attributes.RoleID ||
+        roles.filter((item) => item.attributes.ID === entry.attributes.RoleID).length !== 1),
   );
   function choose(kind: RoleTaskKind, id?: string) {
     const entry = all.find(
@@ -235,30 +238,32 @@ export function ModelerRoles({
           </section>
         )}
         {orphanTasks.length > 0 && (
+          <section aria-label="職種参照が不明・曖昧な担当業務">
+            <p role="status">参照先の職種が不明または曖昧な担当業務。元定義を保持しています。</p>
+            <ul aria-label="職種参照が不明・曖昧な担当業務一覧">
+              {orphanTasks.map((item) => (
+                <li key={item.id}>
+                  <button
+                    className="button secondary small"
+                    onClick={() => {
+                      setRoleId(undefined);
+                      choose('Task', item.id);
+                    }}
+                  >
+                    {item.attributes.Name || item.attributes.ID || '名称なし'} (
+                    {item.attributes.ID || 'IDなし'}) — 職種 {item.attributes.RoleID || 'IDなし'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {selected?.kind === 'Task' && orphanTasks.some((task) => task.id === selected.id) && (
           <p role="status">
-            参照先の職種が不明または曖昧な担当業務:{' '}
-            {orphanTasks
-              .map(
-                (item) =>
-                  `${item.attributes.Name || item.attributes.ID} (${item.attributes.RoleID || 'IDなし'})`,
-              )
-              .join('、')}
-            。元定義を保持しています。
+            所属職種が解決できないため担当業務の属性編集はできません。プロトコルはこの担当業務だけ編集できます。
           </p>
         )}
-        {orphanTasks.length > 0 && (
-          <ul aria-label="参照先不明の担当業務">
-            {orphanTasks.map((item) => (
-              <li key={item.id}>
-                <button className="button secondary small" onClick={() => choose('Task', item.id)}>
-                  {item.attributes.Name || item.attributes.ID || '名称なし'} (
-                  {item.attributes.ID || 'IDなし'})
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {draft && selected && (
+        {draft && selected && !orphanTasks.some((task) => task.id === selected.id) && (
           <section
             aria-label="職種・担当業務の編集"
             key={`${selected.kind}:${selected.id ?? 'new'}`}
@@ -348,6 +353,19 @@ export function ModelerRoles({
             </button>
           </section>
         )}
+        {selected?.kind === 'Task' &&
+          selected.id &&
+          (tasks.some((task) => task.id === selected.id) ||
+            orphanTasks.some((task) => task.id === selected.id)) && (
+            <ModelerProtocol
+              document={document}
+              taskId={selected.id}
+              busy={busy}
+              onChange={onChange}
+              clipboard={protocolClipboard}
+              onClipboard={setProtocolClipboard}
+            />
+          )}
         {error && <p role="alert">{error}</p>}
       </div>
     </Modal>

@@ -55,6 +55,7 @@ export function roleTaskEntries(
   );
   const unambiguous =
     role &&
+    !!role.attributes.ID &&
     all.filter((entry) => entry.kind === 'Role' && entry.attributes.ID === role.attributes.ID)
       .length === 1;
   return all

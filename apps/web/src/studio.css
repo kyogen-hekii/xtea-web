@@ -1058,6 +1058,33 @@
   max-width: 240px;
 }
 
+/* M23 protocol trees stay scrollable within the inspector on narrow screens. */
+.modal:has(.modeler-protocol) .system-editor {
+  min-width: 0;
+}
+.modeler-protocol {
+  min-width: 0;
+  max-width: 100%;
+}
+.modeler-protocol ol {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.modeler-protocol li {
+  min-width: max-content;
+  padding-block: 4px;
+}
+.modeler-protocol label {
+  display: block;
+}
+.modeler-protocol input,
+.modeler-protocol textarea {
+  box-sizing: border-box;
+  display: block;
+  max-width: 100%;
+  width: 100%;
+}
+
 /* M02 システム定義（説明・版・用語とルール・外部資料） */
 .system-editor {
   display: grid;

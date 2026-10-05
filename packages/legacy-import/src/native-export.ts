@@ -94,16 +94,42 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     const source = entry.sourceId ? sourceDefinitions.get(entry.sourceId) : undefined;
     if (entry.sourceId && (!source || source.kind !== entry.kind || source.id !== entry.id))
       throw new Error('Native source identity does not match canonical definition');
+    const template = entry.templateSourceId && nodes.get(entry.templateSourceId);
+    if (entry.templateSourceId && (!template || template.name !== entry.kind))
+      throw new Error('Missing or invalid native copy template');
+    // Only direct children projected at this descriptor's canonical path are managed.
+    // Beneath an unknown element, even familiar tag names are unknown source metadata.
+    const clone = (source: XmlNode, id: string, canonicalRoot = false): XmlNode => {
+      const kept = canonicalRoot
+        ? source.children.filter((child) => !spec.children.includes(child.name))
+        : source.children;
+      const children = kept.map((child, index) => clone(child, `${id}:unknown:${index}`));
+      const childIds = new Map(kept.map((child, index) => [child.id, children[index]!.id]));
+      return {
+        ...source,
+        id,
+        path: '',
+        attributes: { ...source.attributes },
+        children,
+        content: source.content?.reduce<NonNullable<XmlNode['content']>>((parts, part) => {
+          if (typeof part === 'string' || !('nodeId' in part)) parts.push(part);
+          else if (childIds.has(part.nodeId)) parts.push({ nodeId: childIds.get(part.nodeId)! });
+          return parts;
+        }, []),
+      };
+    };
     const node: XmlNode = entry.sourceId
       ? nodes.get(entry.sourceId)!
-      : {
-          id: `web:${entry.id}`,
-          name: entry.kind,
-          path: '',
-          attributes: {},
-          text: '',
-          children: [],
-        };
+      : template
+        ? clone(template, `web:${entry.id}`, true)
+        : {
+            id: `web:${entry.id}`,
+            name: entry.kind,
+            path: '',
+            attributes: {},
+            text: '',
+            children: [],
+          };
     if (!entry.sourceId && nodes.has(node.id)) throw new Error('Native export identity collision');
     // Only known attributes are canonical. Unknown attributes stay on the source node.
     const attributes: Record<string, string | undefined> = entry.attributes;
@@ -154,6 +180,23 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
         ? root
         : (built.get(entry.parentId) ?? functionParent(entry.parentId));
     desired(parent, built.get(entry.id)!);
+  }
+  // TaskAction is a flat native sequence ordered by SortKey, not by canonical array
+  // position. Reordering a hierarchy must therefore reorder the exported XML too.
+  for (const [parent, children] of destinations) {
+    if (parent.name === 'Task') {
+      const actions = children.filter((node) => node.name === 'TaskAction');
+      actions.sort((a, b) => {
+        const left = a.attributes.SortKey ?? '';
+        const right = b.attributes.SortKey ?? '';
+        return left < right ? -1 : left > right ? 1 : 0;
+      });
+      let index = 0;
+      destinations.set(
+        parent,
+        children.map((child) => (child.name === 'TaskAction' ? actions[index++]! : child)),
+      );
+    }
   }
   // Deleted children must be removed even where no surviving canonical children remain.
   for (const node of new Set([...nodes.values(), ...built.values(), ...destinations.keys()])) {
