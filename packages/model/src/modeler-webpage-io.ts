@@ -1,4 +1,5 @@
 import { modelDocumentSchema, type ModelDocument } from './application';
+import { assertProcedureIOUnreferenced } from './modeler-procedure-links';
 import {
   isNativeXmlText,
   nativeDefinitionsOf,
@@ -97,6 +98,8 @@ export function saveWebPage(
     )
   )
     throw new Error('業務に参照されている入出力IDは変更できません');
+  if (current && current.attributes.ID !== values.ID)
+    assertProcedureIOUnreferenced(doc, index, current.id);
   if (!current && !values.SortKey) {
     const max = siblings.reduce(
       (n, e) =>
@@ -157,6 +160,7 @@ export function deleteWebPage(doc: ModelDocument, index: number, pageId: string)
     )
   )
     throw new Error('業務に参照されている入出力は削除できません');
+  assertProcedureIOUnreferenced(doc, index, target.id);
   return persist(
     doc,
     entries(doc).filter((e) => e.id !== pageId && e.parentId !== pageId),

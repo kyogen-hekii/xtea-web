@@ -6,6 +6,7 @@ import {
   type NativeDefinition,
 } from './native-definitions';
 import { resolveDesignFunctionProvenance } from './modeler-design-functions';
+import { assertProcedureIOUnreferenced } from './modeler-procedure-links';
 import { decodeLegacyEol, encodeLegacyEol } from './system-content';
 
 type IO = Extract<NativeDefinition, { kind: 'IOTable' }>;
@@ -177,6 +178,8 @@ export function saveTableIO(
     )
   )
     throw new Error('業務から参照中の入出力IDは変更できません');
+  if (old && old.attributes.ID !== values.ID)
+    assertProcedureIOUnreferenced(document, functionIndex, old.id);
   const attrs = {
     ...old?.attributes,
     ...values,
@@ -285,6 +288,7 @@ export function deleteTableIO(
     )
   )
     throw new Error('業務から参照中、または機能IDが曖昧な入出力は削除できません');
+  assertProcedureIOUnreferenced(document, index, io.id);
   const removed = new Set([io.id]);
   for (const entry of entries(document)) if (removed.has(entry.parentId)) removed.add(entry.id);
   return put(
