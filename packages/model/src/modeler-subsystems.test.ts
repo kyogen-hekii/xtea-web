@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { newDocument, newTable, type ModelDocument } from './application';
 import {
+  changeFunctionCall,
+  functionCalls,
+  moveFunctionCall,
+  removeFunctionCall,
+} from './modeler-function-links';
+import {
   assignToSubsystem,
   deleteSubsystem,
   orderedSubsystems,
@@ -149,6 +155,19 @@ describe('subsystem design operations', () => {
     expect(subsystemFunctionHierarchy(doc).map((item) => item.id)).toEqual(['H', 'F']);
     expect(doc.functions.map((item) => item.id)).toEqual(['F', 'G', 'H']);
     expect(doc.groups.map((item) => item.id)).toEqual(['A', 'B']);
+  });
+  it('keeps read-only subsystem metrics and hierarchy usable for runtime documents without exposing design link edits', () => {
+    const runtime = { ...fixture(), kind: 'runtime' as const };
+    expect(functionCalls(runtime, 0)[0]?.target).toEqual({ status: 'found', index: 1 });
+    expect(subsystemMetrics(runtime, 'A').externalFunctions).toBe(1);
+    expect(subsystemFunctionHierarchy(runtime).map((node) => node.id)).toEqual(['F', 'H']);
+    expect(subsystemFunctionHierarchy(runtime)[0]?.children[0]?.event).toBe('GO');
+    expect(() => changeFunctionCall(runtime, 0, undefined, 'G', 'GO')).toThrow(/設計モデル/);
+    expect(() => removeFunctionCall(runtime, 0, 'link1')).toThrow(/設計モデル/);
+    expect(() => moveFunctionCall(runtime, 0, 'link1', 1)).toThrow(/設計モデル/);
+    expect(
+      runtime.nativeDefinitions?.entries.find((entry) => entry.id === 'link1')?.attributes,
+    ).toMatchObject({ FunctionID: 'G', LaunchEvent: 'GO' });
   });
   it('shows native roots, shared edges, cycles and disconnected components', () => {
     const doc = fixture();

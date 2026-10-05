@@ -10,6 +10,7 @@ import {
   type ModelDocument,
 } from '@xtea/model';
 import { Modal } from './components';
+import { ModelerFunctionLinks } from './ModelerFunctionLinks';
 
 const empty = (): DesignFunctionValues => ({
   ID: '',
@@ -24,12 +25,14 @@ export function ModelerDesignFunctions({
   onClose,
   busy,
   initialIndex,
+  onNavigateTask,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
   initialIndex?: number;
+  onNavigateTask?: (taskId: string) => void;
 }) {
   const [selected, select] = useState<number | undefined>(initialIndex);
   const [draft, setDraft] = useState<DesignFunctionValues | undefined>(() =>
@@ -67,7 +70,7 @@ export function ModelerDesignFunctions({
     <Modal title="設計機能" onClose={onClose}>
       <div className="system-editor" aria-label="設計機能インスペクター">
         <p className="muted">
-          設計機能の分類は Driver の実行タイプとは別です。入出力・起動関係はここでは変更しません。
+          設計機能の分類は Driver の実行タイプとは別です。設計機能は実行定義ではありません。
         </p>
         <label>
           機能一覧{' '}
@@ -231,6 +234,17 @@ export function ModelerDesignFunctions({
               </button>
             )}
           </div>
+        )}
+        {current && selected !== undefined && (
+          <ModelerFunctionLinks
+            key={current.sourceNodeId ?? `web:${selected}`}
+            document={document}
+            index={selected}
+            busy={busy}
+            onChange={onChange}
+            navigate={choose}
+            navigateTask={(id) => onNavigateTask?.(id)}
+          />
         )}
         {error && <p role="alert">{error}</p>}
       </div>

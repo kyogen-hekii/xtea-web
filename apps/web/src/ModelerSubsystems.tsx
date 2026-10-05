@@ -15,8 +15,12 @@ import {
 function Branch({ node, groups }: { node: FunctionBranch; groups: ModelDocument['groups'] }) {
   return (
     <li>
-      {node.name || node.id} ({node.id}) ·{' '}
-      {(groups.find((group) => group.id === node.group)?.name ?? node.group) || '未割当'}
+      {node.name || node.id || 'IDなし'} ({node.id || 'IDなし'}) ·{' '}
+      {node.status
+        ? node.status === 'ambiguous'
+          ? '参照先が曖昧'
+          : '参照先が不明'
+        : (groups.find((group) => group.id === node.group)?.name ?? node.group) || '未割当'}
       {node.event && ` · ${node.event}`}
       {node.recursive && ' · 再帰'}
       {node.truncated && ' · 展開上限（続きは元の機能定義を参照）'}

@@ -1102,7 +1102,10 @@ export function Modeler({
           busy={busy}
           initialSelection={roleTarget}
           onChange={onChange}
-          onClose={() => setRolesOpen(false)}
+          onClose={() => {
+            setRolesOpen(false);
+            setRoleTarget(undefined);
+          }}
         />
       )}
       {designFunctionsOpen && (
@@ -1113,6 +1116,11 @@ export function Modeler({
           onChange={onChange}
           busy={busy}
           onClose={() => setDesignFunctionsOpen(false)}
+          onNavigateTask={(id) => {
+            setDesignFunctionsOpen(false);
+            setRoleTarget({ kind: 'Task', id });
+            setRolesOpen(true);
+          }}
         />
       )}
       {classificationsOpen && (

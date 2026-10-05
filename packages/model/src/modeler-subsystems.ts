@@ -1,4 +1,9 @@
 import { isNativeXmlText, nativeDefinitionsOf } from './native-definitions';
+import {
+  externalFunctionUses,
+  functionCallHierarchy,
+  type CallBranch,
+} from './modeler-function-links';
 import { decodeLegacyEol } from './system-content';
 import type { ModelDocument, XmlNode } from './index';
 
@@ -290,24 +295,7 @@ function links(document: ModelDocument) {
   );
   const byId = new Map(document.functions.map((fn) => [`function:${fn.id}`, fn]));
   const owner = (parent: string) => bySource.get(parent) ?? byId.get(parent);
-  const functions = new Map(document.functions.map((fn) => [fn.id, fn]));
   return {
-    calls: entries
-      .filter((entry) => entry.kind === 'FunctionUsedByThis')
-      .flatMap((entry) => {
-        const from = owner(entry.parentId),
-          to = functions.get(entry.attributes.FunctionID ?? '');
-        return from && to
-          ? [
-              {
-                from: from.id,
-                to: to.id,
-                event: entry.attributes.LaunchEvent ?? '',
-                order: entry.attributes.SortKey ?? '',
-              },
-            ]
-          : [];
-      }),
     io: entries
       .filter((entry) => entry.kind === 'IOTable')
       .flatMap((entry) => {
@@ -327,7 +315,7 @@ function links(document: ModelDocument) {
 export function subsystemMetrics(document: ModelDocument, groupId: string): SubsystemMetrics {
   const tables = document.tables.filter((item) => item.group === groupId);
   const functions = document.functions.filter((item) => item.group === groupId);
-  const { calls, io } = links(document);
+  const { io } = links(document);
   const external = new Set(
     document.diagrams.find((item) => item.id === groupId)?.nodes.map((item) => item.table) ?? [],
   );
@@ -346,13 +334,9 @@ export function subsystemMetrics(document: ModelDocument, groupId: string): Subs
     }
   }
   const foreign = new Set(
-    calls
-      .filter(
-        (call) =>
-          functions.some((fn) => fn.id === call.from) &&
-          document.functions.some((fn) => fn.id === call.to && fn.group !== groupId),
-      )
-      .map((call) => call.to),
+    externalFunctionUses(document, groupId)
+      .filter(({ target }) => target.status === 'found')
+      .map(({ target }) => (target.status === 'found' ? target.index : -1)),
   );
   return {
     tables: tables.length,
@@ -364,55 +348,7 @@ export function subsystemMetrics(document: ModelDocument, groupId: string): Subs
     externalFunctions: foreign.size,
   };
 }
-export type FunctionBranch = {
-  id: string;
-  name: string;
-  group: string;
-  event: string;
-  recursive: boolean;
-  truncated?: boolean;
-  children: FunctionBranch[];
-};
+export type FunctionBranch = CallBranch;
 export function subsystemFunctionHierarchy(document: ModelDocument): FunctionBranch[] {
-  const { calls } = links(document);
-  const functions = new Map(document.functions.map((fn) => [fn.id, fn]));
-  const outgoing = new Map<string, typeof calls>();
-  for (const call of calls) outgoing.set(call.from, [...(outgoing.get(call.from) ?? []), call]);
-  for (const list of outgoing.values())
-    list.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
-  const reached = new Set<string>();
-  // Native paths may repeat at shared targets. Bound expansion of pathological dense graphs;
-  // do not conflate a clipped path with a recursive edge.
-  let budget = 10000;
-  const branch = (id: string, event: string, path: Set<string>): FunctionBranch => {
-    const fn = functions.get(id)!;
-    const recursive = path.has(id);
-    const truncated = !recursive && (budget-- <= 0 || path.size >= 128);
-    if (!recursive) reached.add(id);
-    return {
-      id,
-      name: fn.name,
-      group: fn.group,
-      event,
-      recursive,
-      truncated,
-      children:
-        recursive || truncated
-          ? []
-          : (outgoing.get(id) ?? []).map((call) =>
-              branch(call.to, call.event, new Set([...path, id])),
-            ),
-    };
-  };
-  const roots = [...functions.keys()]
-    .filter((id) => !calls.some((call) => call.to === id))
-    .sort((a, b) => {
-      const left = functions.get(a)!.attributes.SortKey ?? '';
-      const right = functions.get(b)!.attributes.SortKey ?? '';
-      return left < right ? -1 : left > right ? 1 : 0;
-    });
-  const result = roots.map((id) => branch(id, '', new Set()));
-  // Cycles have no native root. Surface every otherwise unreachable component.
-  for (const id of functions.keys()) if (!reached.has(id)) result.push(branch(id, '', new Set()));
-  return result;
+  return functionCallHierarchy(document);
 }

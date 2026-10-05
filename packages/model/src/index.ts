@@ -18,6 +18,7 @@ export * from './modeler-classifications';
 export * from './modeler-roles';
 export * from './modeler-subsystems';
 export * from './modeler-design-functions';
+export * from './modeler-function-links';
 export * from './modeler-search';
 export {
   modelerScanScopes,
