@@ -1211,6 +1211,7 @@ export class ScriptExecution {
     });
     const sessionBridge = vm.newFunction('__session', (request) => {
       this.guard();
+      evaluators.assertActive();
       const input = JSON.parse(vm.getString(request)) as { name: string; args: unknown[] };
       if (!Object.hasOwn(methods, input.name))
         throw new Error('未対応のSession APIです: ' + input.name);
@@ -1218,6 +1219,7 @@ export class ScriptExecution {
     });
     const tableBridge = vm.newFunction('__table', (request) => {
       this.guard();
+      evaluators.assertActive();
       const input = JSON.parse(vm.getString(request)) as OperatorRequest;
       const result = executeTableOperator(this.db, this.document, input, functionId);
       if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
@@ -1226,6 +1228,7 @@ export class ScriptExecution {
     });
     const controlBridge = vm.newAsyncifiedFunction('__control', async (request) => {
       this.guard();
+      evaluators.assertActive();
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
       if (
         evaluators.inOperation &&
@@ -1256,6 +1259,12 @@ export class ScriptExecution {
           throw new Error(
             functionId + ' / ' + label + ': ' + (error.message ?? 'スクリプトエラー'),
           );
+        }
+        try {
+          evaluators.assertActive();
+        } catch (error) {
+          result.value?.dispose();
+          throw error;
         }
         return result.value;
       };

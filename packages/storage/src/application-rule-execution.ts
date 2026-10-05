@@ -93,11 +93,13 @@ export class RuleExecution {
     };
     bridge('__evaluator', (input: EvaluatorRequest) => evaluators.request(input));
     bridge('__session', (input: { name: string; args: unknown[] }) => {
+      evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
         throw new Error('未対応のSession APIです: ' + input.name);
       return methods[input.name]!(...input.args);
     });
     bridge('__table', (input: OperatorRequest) => {
+      evaluators.assertActive();
       const result = executeTableOperator(this.db, this.document, input, this.functionId);
       if (['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) && result)
         evaluators.noteWrite();
@@ -108,6 +110,7 @@ export class RuleExecution {
         if (++this.operations > 1000)
           throw new Error('一連のルールのAPI呼出回数が上限を超えました。');
         const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
+        evaluators.assertActive();
         if (
           evaluators.inOperation &&
           ['commit', 'rollback', 'call', 'dialog', 'checklist'].includes(input.action)
@@ -125,6 +128,7 @@ export class RuleExecution {
       handle.dispose();
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
+        evaluators.assertActive();
         if (input.action === 'cancel') throw new Error(String(input.args[0]));
         throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
       });
@@ -394,6 +398,7 @@ export class RuleExecution {
     for (const source of this.sources(this.scripts(table, fn, event, phase), event + '/' + phase)) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
+      this.evaluators?.assertActive();
     }
     return this.collect(table, values, scope, scopeWrites, checkErrors);
   }
@@ -437,8 +442,10 @@ export class RuleExecution {
   run(scripts: ModelScript[], label: string) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.context();
-    for (const source of this.sources(scripts, label))
+    for (const source of this.sources(scripts, label)) {
       this.eval(source.text, source.label).dispose();
+      this.evaluators?.assertActive();
+    }
   }
 
   private *sources(scripts: ModelScript[], label: string) {

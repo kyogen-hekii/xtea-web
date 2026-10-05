@@ -1,0 +1,226 @@
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import {
+  autoNumberId,
+  primaryKey,
+  type ModelDocument,
+  type ModelTable,
+  type RecordValues,
+} from '@xtea/model';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { boundValue } from './application-record-values';
+import { compileFixedWhere } from './application-fixed-where';
+import { bindQueryValue, orderedExpression, registerQueryFunctions } from './application-sql';
+
+/** Render validated, executable SQLite diagnostics for public Evaluator SQL APIs.
+ *  Never interpolate unvalidated field identifiers or raw script-supplied values. */
+export function evaluatorDiagnostic(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  input: {
+    kind: 'select' | 'detail' | 'unique' | 'reference';
+    keys?: { prefix: string; field: string; value: string | number | null; postfix: string }[];
+    order?: string;
+    fields?: string[];
+    values?: RecordValues;
+    index?: number;
+    isToUpdate?: boolean;
+  },
+) {
+  registerQueryFunctions(db);
+  const from = (target: ModelTable) => quote(physicalTable(db, document.id, target.id));
+  const column = (target: ModelTable, id: string) => {
+    if (!target.fields.some((field) => field.id === id && !field.virtual))
+      throw new Error('診断SQLの物理項目がありません: ' + id);
+    return quote(id);
+  };
+  const literal = (value: SQLInputValue) =>
+    value === null
+      ? 'NULL'
+      : value instanceof Uint8Array
+        ? "X'" + Buffer.from(value).toString('hex') + "'"
+        : typeof value === 'number' || typeof value === 'bigint'
+          ? String(value)
+          : "'" + String(value).replaceAll("'", "''") + "'";
+  const valueOf = (
+    target: ModelTable,
+    id: string,
+    value: string | number | null,
+    query = false,
+  ) => {
+    column(target, id);
+    const field = target.fields.find((item) => item.id === id)!;
+    if (
+      value == null ||
+      (['DATE', 'TIME', 'TIMESTAMP'].includes(field.type) && String(value).trim() === '')
+    )
+      return 'NULL';
+    return literal(
+      query ? bindQueryValue(field, String(value)) : boundValue(target, id, String(value)),
+    );
+  };
+  const fixed = (target: ModelTable, condition: string) => {
+    const compiled = compileFixedWhere(db, target, condition);
+    let offset = 0;
+    return compiled.sql.replace(/\?/g, () => {
+      if (offset >= compiled.params.length) throw new Error('固定検索条件の値が不足しています。');
+      return literal(compiled.params[offset++]!);
+    });
+  };
+  if (input.kind === 'reference') {
+    const ref = table.references[input.index ?? -1];
+    const target = document.tables.find((item) => item.id === ref?.target);
+    if (!ref || !target) throw new Error('参照定義がありません。');
+    const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
+    if (!keys.length || keys.length !== ref.fields.length)
+      throw new Error('参照キーの対応を確認してください。');
+    const fields = [
+      ...ref.displayFields.filter((id) => !target.fields.find((field) => field.id === id)?.virtual),
+      ...keys,
+    ];
+    const where = keys.map((id, index) => {
+      const source = ref.fields[index]!;
+      const raw = input.values?.[source.includes('.') ? source : table.id + '.' + source] ?? null;
+      return column(target, id) + ' = ' + valueOf(target, id, raw);
+    });
+    for (const condition of [target.attributes.ActiveWhere, ref.attributes.FixedWhere])
+      if (condition) where.push('(' + fixed(target, condition) + ')');
+    return (
+      'SELECT ' +
+      [...new Set(fields)].map((id) => column(target, id)).join(', ') +
+      ' FROM ' +
+      from(target) +
+      ' WHERE ' +
+      where.join(' AND ')
+    );
+  }
+  const columns = table.fields
+    .filter((field) => !field.virtual)
+    .map((field) => column(table, field.id));
+  if (input.kind === 'detail') {
+    if (table.attributes.DetailRowNumberAuto !== 'T') return '';
+    const detail = primaryKey(table)
+      .filter((id) => table.fields.find((field) => field.id === id)?.type === 'INTEGER')
+      .at(-1);
+    if (!detail) return '';
+    const parents = primaryKey(table).filter((id) => id !== detail);
+    return (
+      'SELECT ' +
+      column(table, detail) +
+      ' FROM ' +
+      from(table) +
+      (parents.length
+        ? ' WHERE ' +
+          parents
+            .map((id) => column(table, id) + ' = ' + valueOf(table, id, input.values?.[id] ?? null))
+            .join(' AND ')
+        : '') +
+      ' ORDER BY ' +
+      column(table, detail) +
+      ' DESC'
+    );
+  }
+  if (input.kind === 'unique') {
+    if (!Array.isArray(input.fields) || !input.fields.length)
+      throw new Error('副キーの項目を指定してください。');
+    for (const id of input.fields) column(table, id);
+    if (
+      !input.isToUpdate &&
+      input.fields.some((id) => autoNumberId(table.fields.find((field) => field.id === id)!))
+    )
+      return '';
+    const matchesKey = input.fields
+      .map((id) => column(table, id) + ' = ' + valueOf(table, id, input.values?.[id] ?? null))
+      .join(' AND ');
+    // Original XFTableEvaluator.java:960-980 excludes the current row with
+    // (PK1 != currentPK1 OR PK2 != currentPK2 ...), never an AND of differences.
+    const otherRow = input.isToUpdate
+      ? primaryKey(table)
+          .map((id) => {
+            const value = input.values?.[id];
+            if (value == null)
+              throw new Error('副キーの更新確認には現在行の主キーが必要です: ' + id);
+            return column(table, id) + ' != ' + valueOf(table, id, value);
+          })
+          .join(' OR ')
+      : '';
+    return (
+      'SELECT ' +
+      columns.join(', ') +
+      ' FROM ' +
+      from(table) +
+      ' WHERE ' +
+      matchesKey +
+      (input.isToUpdate ? ' AND (' + otherRow + ')' : '')
+    );
+  }
+  if (input.kind !== 'select') throw new Error('診断SQLの種類を確認してください。');
+  const keys = input.keys ?? [];
+  const conditions = keys.map((key) => {
+    for (const fragment of [key.prefix, key.postfix])
+      if (!/^(?:\s|\(|\)|\bAND\b|\bOR\b)*$/i.test(fragment))
+        throw new Error('検索条件の接続を確認してください。');
+    const match = /^(.+?)\s*(<=|>=|<>|!=|=|<|>|\bLIKE)$/i.exec(key.field.trim());
+    const id = (match?.[1] ?? key.field).trim();
+    const op = (match?.[2] ?? '=').toUpperCase();
+    const field = table.fields.find((item) => item.id === id && !item.virtual);
+    const name = column(table, id);
+    if (op === 'LIKE') {
+      if (key.value === null) throw new Error('NULLの比較を確認してください。');
+      if (!['CHAR', 'VARCHAR', 'TEXT'].includes(field!.type))
+        throw new Error('LIKEは文字項目で使用してください。');
+      const pattern = [...String(key.value)]
+        .map((char) => ({ '%': '*', _: '?', '*': '[*]', '?': '[?]', '[': '[[]' })[char] ?? char)
+        .join('');
+      return key.prefix + ' ' + name + ' GLOB ' + literal(pattern) + ' ' + key.postfix;
+    }
+    const rendered = valueOf(table, id, key.value, true);
+    if (rendered === 'NULL' && !['=', '!=', '<>'].includes(op))
+      throw new Error('NULLの比較を確認してください。');
+    return (
+      key.prefix +
+      ' ' +
+      (rendered === 'NULL'
+        ? name + (op === '=' ? ' IS NULL' : ' IS NOT NULL')
+        : orderedExpression(field!, name) + ' ' + op + ' ' + orderedExpression(field!, rendered)) +
+      ' ' +
+      key.postfix
+    );
+  });
+  const active = table.attributes.ActiveWhere ? fixed(table, table.attributes.ActiveWhere) : '';
+  const where = [
+    ...(conditions.length ? ['(' + conditions.join(' ') + ')'] : []),
+    ...(active ? ['(' + active + ')'] : []),
+  ];
+  const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+  if (
+    counter !== '*NONE' &&
+    db
+      .prepare('PRAGMA table_info(' + from(table) + ')')
+      .all()
+      .some((row) => row.name === counter)
+  )
+    columns.push(quote(counter));
+  const order = input.order
+    ? input.order.split(/[,;]/).map((part) => {
+        const match = /^(.*?)(?:\s+(ASC|DESC)|\((A|D)\))?$/i.exec(part.trim());
+        if (!match) throw new Error('並べ替え項目を確認してください。');
+        const id = match[1]!.trim();
+        const name = column(table, id);
+        return (
+          orderedExpression(
+            table.fields.find((field) => field.id === id)!,
+            name,
+          ) + (/^(DESC|D)$/i.test(match[2] ?? match[3] ?? '') ? ' DESC' : ' ASC')
+        );
+      })
+    : [];
+  return (
+    'SELECT ' +
+    columns.join(', ') +
+    ' FROM ' +
+    from(table) +
+    (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+    (order.length ? ' ORDER BY ' + order.join(', ') : '')
+  );
+}

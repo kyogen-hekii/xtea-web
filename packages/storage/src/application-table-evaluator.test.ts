@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -243,6 +243,204 @@ test('Evaluator reads reference aliases in order and rejects missing references,
   }
 });
 
+test('public Evaluator reference, script, cursor and diagnostic APIs share live bindings', () => {
+  const { db, document, physical, run } = setup('APIProbe', '*NONE', (document, table) => {
+    table.fields.push({ ...newField('OWNER', '所有者'), type: 'CHAR', size: 8, nullable: true });
+    table.keys.push({ type: 'SK', fields: ['LABEL'] });
+    const target = newTable('LookupProbe', '照会先');
+    target.fields = [
+      { ...newField('ID', '識別子'), type: 'CHAR', size: 8, nullable: false },
+      newField('NAME', '名前'),
+    ];
+    target.keys = [{ type: 'PK', fields: ['ID'] }];
+    document.tables.push(target);
+    table.references = [
+      {
+        id: 'lookup',
+        alias: 'person',
+        target: target.id,
+        fields: ['OWNER'],
+        targetFields: ['ID'],
+        displayFields: ['NAME'],
+        enforce: false,
+        attributes: { Optional: 'T' },
+      },
+    ];
+  });
+  const target = quote(physicalTable(db, document.id, 'LookupProbe'));
+  try {
+    db.prepare('INSERT INTO ' + target + ' (ID,NAME) VALUES (?,?)').run('P       ', 'resolved');
+    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,OWNER) VALUES (?,?,?,?)').run(
+      'A       ',
+      1,
+      'initial',
+      'P       ',
+    );
+    db.exec('BEGIN IMMEDIATE');
+    const result = run(`
+      function evaluatorHelper(value) { return value.toUpperCase(); }
+      const ref=ev.getReferTableList()[0];
+      const initial=[ref.getTableID(),ref.getTableAlias(),ref.isOptional(),ref.isKeyNullable(),ref.isKeyNull(),
+        ref.getKeyFieldIDList(),ref.getWithKeyFieldIDList(),ref.getFieldIDList(),ref.getFieldList()[0].getDataSourceID()];
+      ref.setErrorOnRelatedFields(); const error=ev.getFieldOf('APIProbe_OWNER').getError();
+      ev.getFieldOf('APIProbe_OWNER').setError(false);
+      ev.setValueOf('APIProbe_OWNER','P');
+      const refSQL=ref.getSelectSQL();
+      ev.addKeyValue('ID','A');
+      const sql=ev.getSQLToSelect();
+      const quoted=instance.createTableEvaluator('APIProbe');quoted.addKeyValue('ID',"A'X");
+      const quotedSQL=quoted.getSQLToSelect();
+      const like=instance.createTableEvaluator('APIProbe');like.addKeyValue('LABEL LIKE','init%');
+      const likeSQL=like.getSQLToSelect();
+      const operator=instance.createTableOperator('Select','APIProbe');operator.addKeyValue('ID','A');operator.next();
+      const label=ev.getFieldOf('APIProbe_LABEL'); label.setValueOfResultSet(operator);
+      ev.evalScript('manual',"APIProbe_LABEL.value = evaluatorHelper(APIProbe_LABEL.value) + ' script';");
+      const manual=label.value;
+      trace=[];ev.runScript('BR','');
+      ev.setValueOf('APIProbe_LABEL','initial');
+      const unique=ev.getSQLToCheckSKDuplication(['LABEL'],false);
+      session.setAttribute('Result',JSON.stringify({initial,error,nullAfter:ref.isKeyNull(),sql,refSQL,unique,
+        quotedSQL,likeSQL,label:manual,trace,detail:ev.getSQLToGetLastDetailRowNumberValue()}));
+    `) as {
+      initial: unknown[];
+      error: string;
+      nullAfter: boolean;
+      sql: string;
+      refSQL: string;
+      unique: string;
+      quotedSQL: string;
+      likeSQL: string;
+      label: string;
+      trace: string[];
+      detail: string;
+    };
+    expect(result.initial).toEqual([
+      'LookupProbe',
+      'person',
+      true,
+      true,
+      true,
+      ['ID'],
+      ['APIProbe.OWNER'],
+      ['NAME'],
+      'person_NAME',
+    ]);
+    expect(result.error).toContain('照会先');
+    expect(result.nullAfter).toBe(false);
+    expect(result.label).toBe('INITIAL script');
+    expect(result.trace).toEqual(['BR/']);
+    expect(result.detail).toBe('');
+    expect(db.prepare(result.sql).all()).toHaveLength(1);
+    expect(db.prepare(result.quotedSQL).all()).toHaveLength(0);
+    expect(db.prepare(result.likeSQL).all()).toHaveLength(1);
+    expect(db.prepare(result.refSQL).get()).toMatchObject({ NAME: 'resolved' });
+    expect(db.prepare(result.unique).all()).toHaveLength(1);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('detail/SK SQL diagnostics use the parent key and reject injected identifiers', () => {
+  const { db, physical, run, rows } = setup('DiagnosticDetail', '*NONE', (_document, table) => {
+    table.fields.push({ ...newField('ROW', '行'), type: 'INTEGER', size: 6, nullable: false });
+    table.keys = [
+      { type: 'PK', fields: ['ID', 'ROW'] },
+      { type: 'SK', fields: ['LABEL'] },
+    ];
+    table.attributes.DetailRowNumberAuto = 'T';
+  });
+  try {
+    const insert = db.prepare(
+      'INSERT INTO ' + physical + ' (ID,ROW,QUANTITY,LABEL) VALUES (?,?,?,?)',
+    );
+    insert.run('A       ', 1, 3, 'one');
+    insert.run('A       ', 2, 3, 'other-row');
+    insert.run('B       ', 1, 3, 'other-parent');
+    db.exec('BEGIN IMMEDIATE');
+    const diagnostics = run(`
+      ev.setValueOf('DiagnosticDetail_ID','A');ev.setValueOf('DiagnosticDetail_ROW',1);
+      ev.setValueOf('DiagnosticDetail_LABEL','one');
+      let rejected='';try {ev.getSQLToCheckSKDuplication(['LABEL) OR 1=1 --'],false);}catch(e){rejected=e.message;}
+      const sk=ev.getSQLToCheckSKDuplication(['LABEL'],false);
+      const self=ev.getSQLToCheckSKDuplication(['LABEL'],true);
+      ev.setValueOf('DiagnosticDetail_LABEL','other-parent');
+      const otherParent=ev.getSQLToCheckSKDuplication(['LABEL'],true);
+      ev.setValueOf('DiagnosticDetail_LABEL','other-row');
+      const otherRow=ev.getSQLToCheckSKDuplication(['LABEL'],true);
+      session.setAttribute('Result',JSON.stringify({detail:ev.getSQLToGetLastDetailRowNumberValue(),
+        sk,self,otherParent,otherRow,rejected}));
+    `) as {
+      detail: string;
+      sk: string;
+      self: string;
+      otherParent: string;
+      otherRow: string;
+      rejected: string;
+    };
+    expect(db.prepare(diagnostics.detail).get()).toMatchObject({ ROW: 2 });
+    expect(db.prepare(diagnostics.sk).all()).toHaveLength(1);
+    expect(db.prepare(diagnostics.self).all()).toHaveLength(0);
+    expect(db.prepare(diagnostics.otherParent).all()).toMatchObject([{ ID: 'B       ', ROW: 1 }]);
+    expect(db.prepare(diagnostics.otherRow).all()).toMatchObject([{ ID: 'A       ', ROW: 2 }]);
+    expect(diagnostics.rejected).toContain('物理項目');
+    expect(rows()).toHaveLength(3);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('Evaluator exception stream logs and close aborts its caller without leaking a write', () => {
+  const { db, run, rows } = setup('CloseProbe', '*NONE');
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(() =>
+      run(`
+      ev.setValueOf('CloseProbe_ID','A');ev.setValueOf('CloseProbe_QUANTITY',1);ev.setValueOf('CloseProbe_LABEL','before');
+      const stream=ev.getExceptionStream();stream.print('context: ');stream.println('failure');
+      ev.setErrorAndCloseFunction();ev.insert();
+    `),
+    ).toThrow('context: failure');
+    expect(logged).toHaveBeenCalledWith('[TableEvaluator] failure');
+    // The caller cannot swallow a close request and continue to a commit.
+    expect(() =>
+      run(`ev.getExceptionStream().println('halt');ev.setErrorAndCloseFunction();
+      try {ev.insert();} catch(error) { /* no-op */ }`),
+    ).toThrow('halt');
+    expect(rows()).toEqual([]);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+    logged.mockRestore();
+  }
+});
+
+test('close requested by an after-event rolls back the Evaluator savepoint before caller failure', () => {
+  const { db, table, run, rows } = setup('CloseAfter', '*NONE');
+  table.scripts.push({
+    id: 'close-after',
+    name: '',
+    event: 'AC',
+    phase: '',
+    attributes: {},
+    text: "instance.createTableEvaluator('CloseAfter').setErrorAndCloseFunction();",
+  });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(() =>
+      run(`ev.setValueOf('CloseAfter_ID','A');ev.setValueOf('CloseAfter_QUANTITY',1);
+      ev.setValueOf('CloseAfter_LABEL','after');ev.insert();`),
+    ).toThrow('TableEvaluatorを中止');
+    expect(rows()).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
 test('checkOnly, field rejection and caught after-event errors undo rule writes and their audit entries', () => {
   const { db, table, rows, run, state } = setup('Atomic');
   table.scripts.push({
@@ -289,6 +487,485 @@ test('checkOnly, field rejection and caught after-event errors undo rule writes 
     expect(state.attributes.Effect).toBeUndefined();
     expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
     expect(db.isTransaction).toBe(true);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('AR BR(alias) can populate an empty reference key before the lookup', () => {
+  const { db, document, physical, run } = setup('RefFill', '*NONE', (document, table) => {
+    table.fields.push({ ...newField('OWNER', '所有者'), type: 'CHAR', size: 8, nullable: true });
+    const owner = newTable('Addresses', '住所');
+    owner.fields = [
+      { ...newField('ID', 'ID'), type: 'CHAR', size: 8, nullable: false },
+      newField('LABEL', '名称'),
+    ];
+    owner.keys = [{ type: 'PK', fields: ['ID'] }];
+    document.tables.push(owner);
+    table.references = [
+      {
+        id: 'ref',
+        target: 'Addresses',
+        alias: 'address',
+        fields: ['OWNER'],
+        targetFields: ['ID'],
+        displayFields: ['LABEL'],
+        enforce: false,
+        attributes: {},
+      },
+    ];
+    table.scripts.push({
+      id: 'fill',
+      name: 'fill',
+      event: 'AR',
+      phase: 'BR(address)',
+      attributes: {},
+      text: "RefFill_OWNER.value='X'; trace.push('filled');",
+    });
+    table.scripts.push({
+      id: 'read',
+      name: 'read',
+      event: 'AR',
+      phase: 'AR(address)',
+      attributes: {},
+      text: 'trace.push(address_LABEL.value);',
+    });
+  });
+  const owner = quote(physicalTable(db, document.id, 'Addresses'));
+  try {
+    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,OWNER) VALUES (?,?,?,?)').run(
+      'A       ',
+      1,
+      'a',
+      null,
+    );
+    db.prepare('INSERT INTO ' + owner + ' (ID,LABEL) VALUES (?,?)').run('X       ', 'after BR');
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(
+        `ev.addKeyValue('ID','A'); ev.next(); session.setAttribute('Result',JSON.stringify([trace,ev.getValueOf('address_LABEL')]));`,
+      ),
+    ).toEqual([['BR/', 'AR/BR()', 'filled', 'after BR', 'AR/AR()'], 'after BR']);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('nullable reference keys bypass lookup while required missing and optional missing use distinct paths', () => {
+  const { db, rows, run, table } = setup('NullableLink', '*NONE', (document, table) => {
+    table.fields.push({ ...newField('OWNER', '所有者'), type: 'CHAR', size: 8, nullable: true });
+    const owner = newTable('Directory', '所有者台帳');
+    owner.fields = [
+      { ...newField('ID', '識別子'), type: 'CHAR', size: 8, nullable: false },
+      newField('NAME', '名前'),
+    ];
+    owner.keys = [{ type: 'PK', fields: ['ID'] }];
+    document.tables.push(owner);
+    table.references = [
+      {
+        id: 'owner',
+        alias: 'person',
+        target: 'Directory',
+        fields: ['OWNER'],
+        targetFields: ['ID'],
+        displayFields: ['NAME'],
+        enforce: false,
+        attributes: {},
+      },
+    ];
+  });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`ev.setValueOf('NullableLink_ID','A');ev.setValueOf('NullableLink_QUANTITY',1);
+      ev.setValueOf('NullableLink_LABEL','a');
+      const inserted=ev.insert();
+      session.setAttribute('Result',JSON.stringify([inserted,ev.getFieldOf('NullableLink_OWNER').getError()]));`),
+    ).toEqual([1, '']);
+    expect(
+      run(`ev.setValueOf('NullableLink_ID','B');ev.setValueOf('NullableLink_QUANTITY',1);
+      ev.setValueOf('NullableLink_LABEL','b');ev.setValueOf('NullableLink_OWNER','missing');
+      const count=ev.insert();session.setAttribute('Result',JSON.stringify([count,ev.getFieldOf('NullableLink_OWNER').getError()]));`),
+    ).toEqual([0, '参照先の所有者台帳が見つかりません。']);
+    table.references[0]!.attributes.Optional = 'T';
+    expect(
+      run(`ev.setValueOf('NullableLink_ID','B');ev.setValueOf('NullableLink_QUANTITY',1);
+      ev.setValueOf('NullableLink_LABEL','b');ev.setValueOf('NullableLink_OWNER','missing');
+      session.setAttribute('Result',JSON.stringify(ev.insert()));`),
+    ).toBe(1);
+    expect(rows()).toHaveLength(2);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('Evaluator exposes binary32 FLOAT values to scripts while retaining exact persisted decimals', () => {
+  const { db, physical, run } = setup('TypedProbe', '*NONE', (_document, table) => {
+    table.fields.push({ ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 9, scale: 2 });
+    table.fields.push({ ...newField('EXACT', '精密'), type: 'DECIMAL', size: 22, scale: 2 });
+    table.fields.push({
+      ...newField('MONTH', '月'),
+      type: 'CHAR',
+      size: 2,
+      attributes: { TypeOptions: 'MSEQ' },
+    });
+    table.fields.push({
+      ...newField('OPTION', '選択'),
+      type: 'CHAR',
+      size: 3,
+      attributes: { TypeOptions: 'VALUES(yes;no)' },
+    });
+  });
+  try {
+    db.prepare(
+      'INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,AMOUNT,EXACT) VALUES (?,?,?,?,?)',
+    ).run('A       ', 2, 'typed', '1.25', '999999999999999999.99');
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`ev.addKeyValue('ID','A'); ev.next();
+      const amount=ev.getFieldOf('TypedProbe_AMOUNT'); const exact=ev.getFieldOf('TypedProbe_EXACT');
+      const month=ev.getFieldOf('TypedProbe_MONTH'); month.setValue('13');month.checkError();
+      const monthError=month.getError();month.setError(false);month.setValue('12');month.checkError();
+      const option=ev.getFieldOf('TypedProbe_OPTION');option.setValue('bad');option.checkError();
+      session.setAttribute('Result',JSON.stringify({amount:amount.value,old:amount.oldValue,add:amount.value+1,exact:exact.value,monthError,valid:month.getError(),option:option.getError()}));`),
+    ).toEqual({
+      amount: 1.25,
+      old: 1.25,
+      add: 2.25,
+      exact: Math.fround(Number('999999999999999999.99')),
+      monthError: expect.stringContaining('型・桁数'),
+      valid: '',
+      option: expect.stringContaining('候補'),
+    });
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('Evaluator FLOAT reads use source binary32 arithmetic across the seven-digit boundary', () => {
+  const { db, physical, run } = setup('FloatBoundary', '*NONE', (_document, table) => {
+    table.fields.push({ ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 24, scale: 3 });
+  });
+  try {
+    for (const [id, amount] of [
+      ['A', '123456.7'],
+      ['B', '123456.75'], // eight digits, exact in binary32
+      ['C', '123456.751'], // same magnitude, NOT preserved by Float.parseFloat
+      ['D', '999999999999999999.99'],
+    ] as const)
+      db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,AMOUNT) VALUES (?,?,?,?)').run(
+        id.padEnd(8),
+        1,
+        'numeric',
+        amount,
+      );
+    db.exec('BEGIN IMMEDIATE');
+    const values = run(`
+      const values=[];
+      for (const id of ['A','B','C','D']) {
+        const item=instance.createTableEvaluator('FloatBoundary');
+        item.addKeyValue('ID',id);item.next();
+        const field=item.getFieldOf('FloatBoundary_AMOUNT');
+        values.push([typeof field.value,field.value,field.oldValue,field.value+1]);
+      }
+      session.setAttribute('Result',JSON.stringify(values));
+    `);
+    expect(values).toEqual([
+      ['number', Math.fround(123456.7), Math.fround(123456.7), Math.fround(123456.7) + 1],
+      ['number', 123456.75, 123456.75, 123457.75],
+      ['number', Math.fround(123456.751), Math.fround(123456.751), Math.fround(123456.751) + 1],
+      [
+        'number',
+        Math.fround(Number('999999999999999999.99')),
+        Math.fround(Number('999999999999999999.99')),
+        Math.fround(Number('999999999999999999.99')) + 1,
+      ],
+    ]);
+    const [sql, count] = run(`ev.addKeyValue('AMOUNT >','123456.7');
+      const sql=ev.getSQLToSelect(),count=ev.select();
+      session.setAttribute('Result',JSON.stringify([sql,count]));`) as [string, number];
+    expect(count).toBe(3);
+    expect(db.prepare(sql).all()).toHaveLength(count);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('untouched 0.10 and high-precision DECIMAL survive preview, update and reload', () => {
+  const { db, physical, run, rows } = setup('DecimalRoundTrip', '*NONE', (_document, table) => {
+    table.fields.push({ ...newField('AMOUNT', '金額'), type: 'DECIMAL', size: 9, scale: 2 });
+    table.fields.push({ ...newField('EXACT', '精密'), type: 'DECIMAL', size: 22, scale: 2 });
+  });
+  try {
+    db.prepare(
+      'INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,AMOUNT,EXACT) VALUES (?,?,?,?,?)',
+    ).run('A       ', 2, 'before', '0.10', '999999999999999999.99');
+    db.exec('BEGIN IMMEDIATE');
+    const expected = {
+      ID: 'A       ',
+      QUANTITY: 2,
+      LABEL: 'before',
+      AMOUNT: '0.10',
+      EXACT: '999999999999999999.99',
+    };
+    expect(
+      run(`
+      ev.addKeyValue('ID','A');ev.next();
+      const amount=ev.getFieldOf('DecimalRoundTrip_AMOUNT');
+      const exact=ev.getFieldOf('DecimalRoundTrip_EXACT');
+      ev.setValueOf('DecimalRoundTrip_LABEL','after');
+      const preview=ev.update(true);
+      session.setAttribute('Result',JSON.stringify({preview,amount:amount.value,old:amount.oldValue,
+        exact:exact.value,unchanged:!amount.isValueChanged() && !exact.isValueChanged(),
+        error:amount.getError()}));
+    `),
+    ).toEqual({
+      preview: 0,
+      amount: Math.fround(0.1),
+      old: Math.fround(0.1),
+      exact: Math.fround(Number(expected.EXACT)),
+      unchanged: true,
+      error: '',
+    });
+    expect(rows()).toEqual([expected]);
+    expect(
+      run(`
+      ev.addKeyValue('ID','A');ev.next();ev.setValueOf('DecimalRoundTrip_LABEL','after');
+      const updated=ev.update();ev.clear();ev.select();ev.next();
+      const amount=ev.getFieldOf('DecimalRoundTrip_AMOUNT');
+      session.setAttribute('Result',JSON.stringify({updated,value:amount.value,old:amount.oldValue,
+        error:amount.getError()}));
+    `),
+    ).toEqual({ updated: 1, value: Math.fround(0.1), old: Math.fround(0.1), error: '' });
+    expect(rows()).toEqual([{ ...expected, LABEL: 'after' }]);
+    expect(
+      run(`
+      ev.addKeyValue('ID','A');ev.next();ev.setValueOf('DecimalRoundTrip_AMOUNT','0.20');
+      const updated=ev.update();session.setAttribute('Result',JSON.stringify(updated));
+    `),
+    ).toBe(1);
+    expect(rows()).toEqual([{ ...expected, LABEL: 'after', AMOUNT: '0.20' }]);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('field API exposes virtual and reference fields, warnings, old values and no-update validation', () => {
+  const { db, run, rows } = setup('FieldProbe', '*NONE', (_document, table) => {
+    table.fields.find((field) => field.id === 'LABEL')!.attributes.NoUpdate = 'T';
+    table.fields.push({
+      ...newField('COMPUTED', '仮想値'),
+      virtual: true,
+      attributes: { TypeOptions: 'VIRTUAL' },
+    });
+  });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`
+      const fields=[ev.getFieldAt(0).getDataSourceID(),ev.getFieldAt(3).isVirtualField(),ev.getFieldAt(4),ev.getFieldOf('absent')];
+      const field=ev.getFieldOf('FieldProbe_LABEL'); field.setWarning('最初'); field.setWarning('次');
+      session.setAttribute('Result',JSON.stringify({fields,count:ev.getFieldCount(),warning:field.getWarning(),primary:field.isFieldOnPrimaryTable(),key:ev.getFieldAt(0).isKey(),editable:field.isEditable(),keys:ev.getKeyFieldList(),instance:ev.getInstance()===instance,options:ev.getFieldAt(3).getTypeOptionList()}));
+    `),
+    ).toEqual({
+      fields: ['FieldProbe_ID', true, null, null],
+      count: 4,
+      warning: '最初 次',
+      primary: true,
+      key: true,
+      editable: false,
+      keys: ['ID'],
+      instance: true,
+      options: ['VIRTUAL'],
+    });
+    expect(
+      run(`ev.setValueOf('FieldProbe_ID','A');ev.setValueOf('FieldProbe_QUANTITY',1);ev.setValueOf('FieldProbe_LABEL','start');
+      ev.setValueOf('FieldProbe_COMPUTED','virtual'); const count=ev.insert();
+      session.setAttribute('Result',JSON.stringify(count));`),
+    ).toBe(1);
+    expect(
+      run(`ev.addKeyValue('ID','A');ev.next();ev.setValueOf('FieldProbe_LABEL','new');
+      const before=ev.getFieldOf('FieldProbe_LABEL').getOldValue(); const result=ev.update(true);
+      session.setAttribute('Result',JSON.stringify({before,result,error:ev.getFieldOf('FieldProbe_LABEL').getError()}));`),
+    ).toEqual({ before: 'start', result: 0, error: '更新できない項目です。' });
+    expect(rows()[0]).toMatchObject({ LABEL: 'start' });
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('detail row numbers are scoped to parent keys, previewed without reserving, and rolled back with their rows', () => {
+  const { db, physical, run, rows } = setup('DetailScope', '*NONE', (_document, table) => {
+    table.fields = [
+      { ...newField('ID', '親'), type: 'CHAR', size: 8, nullable: false },
+      { ...newField('ROW', '行番号'), type: 'INTEGER', size: 8, nullable: false },
+      { ...newField('LABEL', '名称'), size: 60, nullable: false },
+    ];
+    table.keys = [{ type: 'PK', fields: ['ID', 'ROW'] }];
+    table.attributes.DetailRowNumberAuto = 'T';
+  });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`
+      const results=[];
+      for (const id of ['A','A','B','A']) {
+        ev.setValueOf('DetailScope_ID',id); ev.setValueOf('DetailScope_LABEL','row');
+        results.push([ev.insert(true),ev.getValueOf('DetailScope_ROW'),ev.insert(),ev.getValueOf('DetailScope_ROW')]);
+      }
+      session.setAttribute('Result',JSON.stringify(results));
+    `),
+    ).toEqual([
+      [0, 0, 1, '1'],
+      [0, '1', 1, '2'],
+      [0, '2', 1, '1'],
+      [0, '1', 1, '3'],
+    ]);
+    expect(rows()).toHaveLength(4);
+    expect(
+      db.prepare('SELECT ROW FROM ' + physical + " WHERE ID='A       ' ORDER BY ROW").all(),
+    ).toEqual([{ ROW: 1 }, { ROW: 2 }, { ROW: 3 }]);
+    db.exec('ROLLBACK');
+    expect(rows()).toEqual([]);
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`ev.setValueOf('DetailScope_ID','A'); ev.setValueOf('DetailScope_LABEL','new');
+      const count=ev.insert(); session.setAttribute('Result',JSON.stringify([count,ev.getValueOf('DetailScope_ROW')]));`),
+    ).toEqual([1, '1']);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('detail sequence rejects missing parents, secondary duplicates and overflow; stale snapshots cannot overwrite', () => {
+  const { db, physical, run } = setup('DetailEdge', '*NONE', (_document, table) => {
+    table.fields = [
+      { ...newField('ID', '親'), type: 'CHAR', size: 8, nullable: false },
+      { ...newField('ROW', '行'), type: 'INTEGER', size: 10, nullable: false },
+      { ...newField('LABEL', '名称'), type: 'CHAR', size: 12, nullable: false },
+    ];
+    table.keys = [
+      { type: 'PK', fields: ['ID', 'ROW'] },
+      { type: 'SK', fields: ['LABEL'] },
+    ];
+    table.attributes.DetailRowNumberAuto = 'T';
+  });
+  try {
+    db.prepare('INSERT INTO ' + physical + ' (ID,ROW,LABEL) VALUES (?,?,?)').run(
+      'A       ',
+      2147483647,
+      'taken'.padEnd(12),
+    );
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`ev.setValueOf('DetailEdge_LABEL','missing'); const count=ev.insert(true);
+      session.setAttribute('Result',JSON.stringify([count,ev.getFieldOf('DetailEdge_ID').getError()]));`),
+    ).toEqual([0, expect.stringContaining('入力')]);
+    expect(
+      run(`ev.setValueOf('DetailEdge_ID','A'); ev.setValueOf('DetailEdge_LABEL','overflow');
+      const check=ev.insert(true); let error=''; try { ev.insert(); } catch(e) { error=e.message; }
+      session.setAttribute('Result',JSON.stringify([check,error]));`),
+    ).toEqual([0, expect.stringContaining('上限')]);
+    expect(
+      run(`ev.setValueOf('DetailEdge_ID','B'); ev.setValueOf('DetailEdge_LABEL','taken');
+      const duplicate=ev.insert(); const rejected=ev.getFieldOf('DetailEdge_LABEL').getError();
+      ev.setValueOf('DetailEdge_LABEL','ok'); ev.setValueOf('DetailEdge_ROW',99);
+      const preview=ev.insert(true);const inserted=ev.insert();
+      session.setAttribute('Result',JSON.stringify({duplicate,rejected,preview,inserted,row:ev.getValueOf('DetailEdge_ROW')}));`),
+    ).toEqual({
+      duplicate: 0,
+      rejected: expect.stringContaining('重複'),
+      preview: 0,
+      inserted: 1,
+      row: '1',
+    });
+    expect(
+      run(`const stale=instance.createTableEvaluator('DetailEdge');stale.addKeyValue('ID','B');stale.next();
+      const fresh=instance.createTableEvaluator('DetailEdge');fresh.addKeyValue('ID','B');fresh.next();
+      fresh.setValueOf('DetailEdge_LABEL','updated');fresh.update();
+      stale.setValueOf('DetailEdge_LABEL','stale');let conflict='';try {stale.update();}catch(e){conflict=e.message;}
+      const next=instance.createTableEvaluator('DetailEdge');next.setValueOf('DetailEdge_ID','B');
+      next.setValueOf('DetailEdge_LABEL','next');const count=next.insert();
+      session.setAttribute('Result',JSON.stringify([conflict,count,next.getValueOf('DetailEdge_ROW')]));`),
+    ).toEqual([expect.stringContaining('取得後にデータが変更'), 1, '2']);
+    expect(db.prepare('SELECT ID,ROW FROM ' + physical + ' ORDER BY ID,ROW').all()).toEqual([
+      { ID: 'A       ', ROW: 2147483647 },
+      { ID: 'B       ', ROW: 1 },
+      { ID: 'B       ', ROW: 2 },
+    ]);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('Evaluator validates active/reference predicates and comparison keys without misreading RangeKey', () => {
+  const { db, document, table, physical, run } = setup('Ranged', '*NONE', (document, table) => {
+    table.attributes.ActiveWhere = 'QUANTITY >= 2';
+    const target = newTable('Catalog', 'カタログ');
+    target.fields = [
+      { ...newField('ID', '識別子'), type: 'CHAR', size: 8, nullable: false },
+      newField('NAME', '名称'),
+    ];
+    target.keys = [{ type: 'PK', fields: ['ID'] }];
+    target.attributes.ActiveWhere = "NAME <> 'inactive'";
+    document.tables.push(target);
+    table.references = [
+      {
+        id: 'ref',
+        target: 'Catalog',
+        alias: 'cat',
+        fields: ['ID'],
+        targetFields: ['ID'],
+        displayFields: ['NAME'],
+        enforce: false,
+        attributes: { FixedWhere: "NAME <> 'blocked'" },
+      },
+    ];
+  });
+  const catalog = quote(physicalTable(db, document.id, 'Catalog'));
+  try {
+    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+      'A       ',
+      1,
+      'a',
+    );
+    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+      'B       ',
+      2,
+      'b',
+    );
+    db.prepare('INSERT INTO ' + catalog + ' (ID,NAME) VALUES (?,?)').run('B       ', 'blocked');
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`ev.addKeyValue('','QUANTITY>=',2,''); ev.setOrderBy('ID(D)');
+      const count=ev.select(); ev.next(); session.setAttribute('Result',JSON.stringify([count,ev.getValueOf('Ranged_ID'),ev.getValueOf('cat_NAME')]));`),
+    ).toEqual([1, 'B', '']);
+    // The table predicate applies to the whole caller OR expression, not only its last key.
+    expect(
+      run(`ev.addKeyValue('','ID','A','');ev.addKeyValue('OR','ID','B','');
+      session.setAttribute('Result',JSON.stringify(ev.select()));`),
+    ).toBe(1);
+    expect(
+      run(`ev.setValueOf('Ranged_ID','B'); ev.setValueOf('Ranged_QUANTITY',3); ev.setValueOf('Ranged_LABEL','candidate');
+      const count=ev.insert(true); session.setAttribute('Result',JSON.stringify([count,ev.getFieldOf('Ranged_ID').getError()]));`),
+    ).toEqual([0, '参照先のカタログが見つかりません。']);
+    table.attributes.ActiveWhere = 'ID = (SELECT 1)';
+    expect(() => run('ev.select();')).toThrow('固定検索条件');
+    table.attributes.ActiveWhere = 'QUANTITY >= 2';
+    table.attributes.RangeKey = 'ID';
+    expect(() => run('ev.select();')).toThrow('RangeKey');
+    delete table.attributes.RangeKey;
+    document.tables.find((candidate) => candidate.id === 'Catalog')!.attributes.RangeKey = 'ID';
+    expect(() => run('ev.select();')).toThrow('RangeKey');
   } finally {
     db.exec('ROLLBACK');
     db.close();

@@ -277,6 +277,44 @@ test('AUTO_NUMBER matches original check/create events, all row values and the i
   }
 });
 
+test('Evaluator field getAutoNumber uses the shared control-table reservation API', () => {
+  const { db, document } = setup('Getter');
+  const table = document.tables[1]!;
+  const state = newRuntimeSession(db, document, 1);
+  bindSession(db, state, document);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    evaluateLoginScript(db, {
+      ...document,
+      scripts: [
+        {
+          id: 'get',
+          name: '',
+          event: 'LoginScript',
+          phase: '',
+          attributes: {},
+          text: `var field=instance.createTableEvaluator('${table.id}').getFieldOf('${table.id}_ID');
+        session.setAttribute('Result',JSON.stringify([field.isAutoNumberField(),field.getAutoNumber()]));`,
+        },
+      ],
+    });
+    expect(JSON.parse(state.attributes.Result!)).toEqual([true, 'P9']);
+    // One-digit reservation wraps 9 back to 1 (independent control-table policy).
+    expect(
+      db
+        .prepare(
+          'SELECT NRCURRENT FROM ' +
+            quote(physicalTable(db, document.id, document.attributes.NumberingTable!)) +
+            ' WHERE IDNUMBER=?',
+        )
+        .get('PLAIN'.padEnd(16))!.NRCURRENT,
+    ).toBe(1);
+  } finally {
+    if (db.isTransaction) endTransaction(db, false);
+    db.close();
+  }
+});
+
 test('AUTO_NUMBER validates before reserving; checkOnly previews explicit numbering and failed creates keep consumed numbers', () => {
   const { db, path, store, id, document, rows: controls, numbers } = setup('Auto');
   const table = document.tables[1]!;

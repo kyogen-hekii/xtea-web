@@ -11,6 +11,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
   boundValue,
+  normalizeFieldValue,
   guardDelete,
   keyCondition,
   normalized,
@@ -20,9 +21,11 @@ import {
 } from './application-record-values';
 import { runtimeSession, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
-import { validateFieldChoices } from './application-field-options';
+import { fieldChoices, validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
+import { compileFixedWhere } from './application-fixed-where';
+import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 
 type Entry = {
   table: ModelTable;
@@ -47,6 +50,13 @@ export class TableEvaluators {
   private entries: Entry[] = [];
   private operations: Operation[] = [];
   private ended = new Set<string>();
+  private fatal: string | null = null;
+  get failure() {
+    return this.fatal;
+  }
+  assertActive() {
+    if (this.fatal) throw new Error(this.fatal);
+  }
   constructor(
     private db: DatabaseSync,
     private document: ModelDocument,
@@ -115,30 +125,43 @@ export class TableEvaluators {
   }
 
   request(input: EvaluatorRequest): unknown {
+    if (input.action === 'close') {
+      this.fatal = 'TableEvaluatorを中止しました: ' + String(input.args[0] ?? '');
+      return null;
+    }
+    if (!['abort', 'finish'].includes(input.action)) this.assertActive();
     if (input.action === 'create') {
       if (this.entries.length >= 1000)
         throw new Error('TableEvaluatorの作成数が上限を超えました。');
       const table = this.document.tables.find((table) => table.id === input.args[0]);
       if (!table) throw new Error('テーブルがありません: ' + String(input.args[0]));
-      if (table.attributes.DB || table.attributes.ActiveWhere || table.attributes.RangeKey)
-        throw new Error('TableEvaluatorのサブDB・ActiveWhere・範囲キーは未対応です。');
+      if (table.attributes.DB) throw new Error('TableEvaluatorのサブDBは未対応です。');
+      if (table.attributes.RangeKey)
+        throw new Error('TableEvaluatorのRangeKeyの開始・期限値導出は未対応です。');
+      // Validate predicates at creation, including definitions that have no matching rows.
+      if (table.attributes.ActiveWhere)
+        compileFixedWhere(this.db, table, table.attributes.ActiveWhere);
       if (!primaryKey(table).length) throw new Error('TableEvaluatorには主キーが必要です。');
       const refs = table.references.map((ref) => {
         const target = this.document.tables.find((table) => table.id === ref.target);
-        if (
-          !target ||
-          target.attributes.DB ||
-          target.attributes.ActiveWhere ||
-          target.attributes.RangeKey ||
-          ref.attributes.FixedWhere
-        )
+        if (!target || target.attributes.DB)
           throw new Error('TableEvaluatorの参照先・条件を確認してください。');
+        if (target.attributes.RangeKey)
+          throw new Error('TableEvaluatorの参照先RangeKeyの開始・期限値導出は未対応です。');
+        if (ref.attributes.FixedWhere)
+          compileFixedWhere(this.db, target, ref.attributes.FixedWhere);
+        if (target.attributes.ActiveWhere)
+          compileFixedWhere(this.db, target, target.attributes.ActiveWhere);
         return {
           ...ref,
           alias: ref.alias || ref.target,
           targetName: target.name,
           targetFields: ref.targetFields.length ? ref.targetFields : primaryKey(target),
-          fieldDefinitions: target.fields,
+          fieldDefinitions: ref.displayFields.map((id) => {
+            const field = target.fields.find((item) => item.id === id);
+            if (!field) throw new Error('参照項目がありません: ' + id);
+            return field;
+          }),
         };
       });
       const id =
@@ -156,6 +179,71 @@ export class TableEvaluators {
     if (!entry) throw new Error('TableEvaluatorが見つかりません。');
     const { table } = entry;
     const [arg] = input.args;
+    if (input.action === 'diagnostic')
+      return evaluatorDiagnostic(
+        this.db,
+        this.document,
+        table,
+        arg as Parameters<typeof evaluatorDiagnostic>[3],
+      );
+    if (input.action === 'log') {
+      console.error('[TableEvaluator] ' + String(arg));
+      return null;
+    }
+    if (input.action === 'checkField') {
+      const {
+        alias,
+        field: fieldId,
+        value,
+      } = arg as {
+        alias: string;
+        field: string;
+        value: string | null;
+      };
+      const ref = table.references.find((item) => (item.alias || item.target) === alias);
+      const target =
+        alias === table.id ? table : this.document.tables.find((item) => item.id === ref?.target);
+      const field = target?.fields.find((item) => item.id === fieldId);
+      if (!field || (alias !== table.id && !ref?.displayFields.includes(fieldId)))
+        throw new Error('Evaluator項目がありません: ' + alias + '.' + fieldId);
+      try {
+        const normalized = normalizeFieldValue(field, value);
+        const choices = fieldChoices(this.db, this.document, field);
+        const selected =
+          normalized !== null && field.type === 'CHAR' ? normalized.trimEnd() : normalized;
+        if (
+          choices &&
+          (!field.nullable || (selected !== null && selected !== '')) &&
+          !choices.items.some((item) => item.value === selected)
+        )
+          throw new StorageError(
+            field.name + ': 定義された候補から選択してください。',
+            422,
+            field.id,
+          );
+        const tokens = (field.attributes.TypeOptions ?? '').split(',').map((token) => token.trim());
+        const year = new Date().getFullYear();
+        const validYear = (input: string) =>
+          Number(input) >= year - 30 && Number(input) <= year + 10;
+        if (
+          selected !== null &&
+          selected !== '' &&
+          ((tokens.includes('MSEQ') &&
+            (!/^\d{1,2}$/.test(selected) || Number(selected) < 1 || Number(selected) > 12)) ||
+            (tokens.includes('FYEAR') && (!/^\d{4}$/.test(selected) || !validYear(selected))) ||
+            (tokens.includes('YMONTH') &&
+              (!/^\d{6}$/.test(selected) ||
+                !validYear(selected.slice(0, 4)) ||
+                Number(selected.slice(4)) < 1 ||
+                Number(selected.slice(4)) > 12)))
+        )
+          throw new StorageError(field.name + ': 型・桁数と値が一致しません。', 422, field.id);
+        return { error: '' };
+      } catch (error) {
+        if (error instanceof StorageError && error.status !== 500) return { error: error.message };
+        throw error;
+      }
+    }
     if (input.action === 'clear') {
       entry.rows = null;
       entry.index = -1;
@@ -164,6 +252,7 @@ export class TableEvaluators {
     }
     if (input.action === 'select') {
       const query = arg as Pick<OperatorRequest, 'keys' | 'order'>;
+      const active = compileFixedWhere(this.db, table, table.attributes.ActiveWhere ?? '');
       const rows = executeTableOperator(
         this.db,
         this.document,
@@ -176,7 +265,7 @@ export class TableEvaluators {
           distinct: false,
         },
         this.functionId,
-        { literalValues: true, rawRows: true },
+        { literalValues: true, rawRows: true, selectPredicate: active },
       );
       if (!Array.isArray(rows)) throw new Error('取得結果が不正です。');
       entry.rows = rows;
@@ -202,11 +291,15 @@ export class TableEvaluators {
       const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
       if (keys.length !== ref.fields.length || !keys.length)
         throw new Error('参照キーの対応を確認してください。');
+      const predicates = [target.attributes.ActiveWhere, ref.attributes.FixedWhere]
+        .filter((text): text is string => !!text)
+        .map((text) => compileFixedWhere(this.db, target, text));
       const statement = this.db.prepare(
         'SELECT * FROM ' +
           this.from(target) +
           ' WHERE ' +
-          keys.map((id) => quote(id) + ' = ?').join(' AND '),
+          keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+          predicates.map((predicate) => ' AND (' + predicate.sql + ')').join(''),
       );
       statement.setReadBigInts(true);
       const row = statement.get(
@@ -217,6 +310,7 @@ export class TableEvaluators {
             values[id.includes('.') ? id : table.id + '.' + id] ?? null,
           ),
         ),
+        ...predicates.flatMap((predicate) => predicate.params),
       );
       return row
         ? Object.fromEntries(Object.entries(row).map(([id, value]) => [id, wire(value)]))
@@ -246,8 +340,11 @@ export class TableEvaluators {
       throw new Error('TableEvaluatorの処理順序が不正です。');
     if ((input.action === 'abort' || input.action === 'finish') && arg !== operation.savepoint)
       throw new Error('TableEvaluatorの終了対象が一致しません。');
-    if (input.action === 'abort' || input.action === 'finish')
-      return this.finish(input.action === 'abort');
+    if (input.action === 'abort' || input.action === 'finish') {
+      const completed = this.finish(input.action === 'abort' || this.fatal !== null);
+      this.assertActive();
+      return completed;
+    }
     if (input.action !== 'persist')
       throw new Error('未対応のTableEvaluator操作です: ' + input.action);
     const { kind, values: inputValues } = arg as {
@@ -256,14 +353,23 @@ export class TableEvaluators {
     };
     if (!['insert', 'update', 'delete'].includes(kind))
       throw new Error('更新操作を確認してください。');
-    // Unsupported automatic values are never silently stored as blanks or caller-supplied IDs.
-    if (kind === 'insert' && table.attributes.DetailRowNumberAuto === 'T')
-      throw new Error('TableEvaluatorの明細内連番はまだ対応していません。');
+    // The source picks the last INTEGER field in the PK as the detail row number.
+    // This sequence is transactional and scoped to the other PK fields, unlike
+    // the independent control-table AUTO_NUMBER reservation.
+    const detail =
+      table.attributes.DetailRowNumberAuto === 'T'
+        ? primaryKey(table)
+            .filter((id) => table.fields.find((field) => field.id === id)?.type === 'INTEGER')
+            .at(-1)
+        : undefined;
+    if (table.attributes.DetailRowNumberAuto === 'T' && (!detail || primaryKey(table).length < 2))
+      throw new Error('明細内連番には親キーとINTEGERの行番号キーが必要です。');
     const auto =
       kind === 'insert'
         ? table.fields
             .filter((field) => !field.virtual && autoNumberId(field))
             .map((field) => field.id)
+            .concat(detail ? [detail] : [])
         : [];
     let values = inputValues;
     let before: RecordValues | null = null;
@@ -303,6 +409,25 @@ export class TableEvaluators {
     }
     if (operation.checkOnly) return { count: 0, values };
     const generated = kind === 'insert' ? automaticNumbers(this.db, this.document, table) : {};
+    if (kind === 'insert' && detail) {
+      const parents = primaryKey(table).filter((id) => id !== detail);
+      const statement = this.db.prepare(
+        'SELECT MAX(' +
+          quote(detail) +
+          ') AS last FROM ' +
+          this.from(table) +
+          ' WHERE ' +
+          parents.map((id) => quote(id) + ' = ?').join(' AND '),
+      );
+      statement.setReadBigInts(true);
+      const last = statement.get(
+        ...parents.map((id) => boundValue(table, id, values[id] ?? null)),
+      )?.last;
+      const next = BigInt(last == null ? 0 : String(last)) + 1n;
+      if (next > 2147483647n)
+        throw new StorageError('明細内連番が上限に達しています。', 422, detail);
+      generated[detail] = String(next);
+    }
     values = { ...values, ...generated };
     if (kind !== 'delete') {
       values = { ...values, ...normalized(table, values) };

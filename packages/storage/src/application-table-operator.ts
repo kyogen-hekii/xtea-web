@@ -24,7 +24,12 @@ export function executeTableOperator(
   document: ModelDocument,
   input: OperatorRequest,
   functionId = '',
-  options: { literalValues?: boolean; rawRows?: boolean } = {},
+  options: {
+    literalValues?: boolean;
+    rawRows?: boolean;
+    /** Already validated and bound by compileFixedWhere; used only by Evaluator selects. */
+    selectPredicate?: { sql: string; params: SQLInputValue[] };
+  } = {},
 ) {
   const operation = input.operation.toLowerCase();
   if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
@@ -115,6 +120,18 @@ export function executeTableOperator(
   if (depth || (conditions.length && expectingValue))
     throw new Error('TableOperatorの条件式が完結していません。');
   const where = conditions.length ? ' WHERE ' + conditions.join(' ') : '';
+  if (options.selectPredicate?.sql && operation !== 'select')
+    throw new Error('追加条件は検索だけに指定できます。');
+  const selectWhere = options.selectPredicate?.sql
+    ? ' WHERE ' +
+      (conditions.length ? '(' + conditions.join(' ') + ') AND ' : '') +
+      '(' +
+      options.selectPredicate.sql +
+      ')'
+    : where;
+  const selectParams = options.selectPredicate?.sql
+    ? [...params, ...options.selectPredicate.params]
+    : params;
   if (['insert', 'update', 'delete'].includes(operation)) {
     if (!db.isTransaction)
       throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
@@ -247,12 +264,12 @@ export function executeTableOperator(
         .join(', ') +
       ' FROM ' +
       from +
-      where +
+      selectWhere +
       (order.length ? ' ORDER BY ' + order.join(', ') : '') +
       ' LIMIT 1001',
   );
   statement.setReadBigInts(true);
-  const rows = statement.all(...params);
+  const rows = statement.all(...selectParams);
   if (rows.length > 1000)
     throw new Error('TableOperatorの検索結果が1000件を超えています。条件を絞ってください。');
   if (options.rawRows)

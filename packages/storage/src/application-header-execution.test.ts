@@ -17,6 +17,7 @@ import {
 } from '@xtea/model';
 import { headerExecutionFixture, headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
 
 function setup(
   change?: (model: ReturnType<typeof headerExecutionFixture>) => void,
@@ -67,6 +68,41 @@ function dialog(state: ExecutionState) {
   if (state.pending?.dialog.kind !== 'header') throw new Error('Expected header');
   return state.pending.dialog;
 }
+test.each([false, true])(
+  'XF300 Evaluator preview, close/99 boundary, history and revision (RETURN_CODE=99: %s)',
+  async (abort) => {
+    const f = setup((m) =>
+      m.header.scripts.push(
+        headerRule(`
+    var ev=instance.createTableEvaluator('${m.table.id}');ev.addKeyValue('TENANT',2026);ev.addKeyValue('CODE','A');
+    if (!ev.next()) throw new Error('missing'); ev.setValueOf('${m.table.id}_TITLE','pending');
+    if (ev.update(true)!==0 || ev.update()!==1) throw new Error('preview/write');
+    ${abort ? "instance.returnMap.put('RETURN_CODE','99');" : ''}
+  `),
+      ),
+    );
+    const before = f.snapshot();
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    const history = () => Number(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
+    try {
+      const initial = history();
+      let state = await f.start();
+      dialog(state);
+      expect(state.commits).toBe(0);
+      state = await f.reply(state, { cancel: true });
+      expect(state.status, state.error).toBe(abort ? 'failed' : 'completed');
+      expect(history()).toBe(initial + (abort ? 0 : 1));
+      if (abort) expect(f.snapshot()).toEqual(before);
+      else {
+        expect(f.snapshot()[0]!.values[f.table.id + '.TITLE']).toBe('pending');
+        expect(f.snapshot()[0]!.revision).not.toBe(before[0]!.revision);
+      }
+    } finally {
+      db.close();
+    }
+  },
+);
+
 test.each([false, true])(
   '99 close never commits pending read-rule writes (EXIT=%s)',
   async (exit) => {

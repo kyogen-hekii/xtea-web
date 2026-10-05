@@ -233,6 +233,52 @@ test('a late after-update rule failure rolls back the header, children, history 
   expect(verify.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(count);
   verify.close();
 });
+test('XF310 aggregate AU failure rolls back Evaluator effects, aggregate rows, history and revisions', () => {
+  const { store, id, root, definition } = setup('BatchRule');
+  definition.documents[0]!.functions.find((fn) => fn.id === 'BatchRule_BATCH')!.scripts = [
+    {
+      id: 'atomic-side-write',
+      name: '',
+      event: 'AU',
+      phase: '',
+      attributes: {},
+      text: `
+        var side=instance.createTableEvaluator('BatchRule_NOTE');
+        side.setValueOf('BatchRule_NOTE_DAY','2026-10-05');
+        side.setValueOf('BatchRule_NOTE_REF','A');
+        side.setValueOf('BatchRule_NOTE_TEXT','side effect');
+        if (side.insert() !== 1) throw new Error('Evaluator write failed');
+        throw new Error('reject aggregate after Evaluator write');
+      `,
+    },
+  ];
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'BatchRule');
+  const key = { TENANT: '2026', CODE: 'A' };
+  const before = store.applicationAggregate(id, 'BatchRule_BATCH', key);
+  const input = batchInput(before);
+  input.header = { TITLE: 'changed' };
+  input.rows[0]!.values = { LABEL: 'changed' };
+  input.rows[1]!.operation = 'delete';
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  const snapshot = () => ({
+    history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: db
+      .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
+      .all(),
+  });
+  const initial = snapshot();
+  expect(() => store.writeApplicationAggregate(id, 'BatchRule_BATCH', input)).toThrow(
+    'reject aggregate after Evaluator write',
+  );
+  expect(store.applicationAggregate(id, 'BatchRule_BATCH', key)).toEqual(before);
+  expect(() => store.applicationRecord(id, 'BatchRule_NOTE_EDIT', { DAY: '2026-10-05' })).toThrow(
+    '見つかりません',
+  );
+  expect(snapshot()).toEqual(initial);
+  db.close();
+});
+
 test('aggregate revisions detect child edits, phantom additions, and delete/recreate even with identical values', () => {
   const { store, id } = setup();
   const key = { TENANT: '2026', CODE: 'A' };

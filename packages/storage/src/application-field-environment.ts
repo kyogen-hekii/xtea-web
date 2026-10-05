@@ -6,9 +6,10 @@ export const fieldEnvironment = `
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
       this.editable=true; this.enabled=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize';
+      this.floatRead=false; this.floatValue=0;
     }
-    get value() { return this.kind==='column' ? this.columnValue() : this.raw === null ? this.getNullValue() : this.raw; }
-    set value(value) { this.raw=value === undefined ? null : value; this.columnOrigin='set'; }
+    get value() { return this.kind==='column' ? this.columnValue() : this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw; }
+    set value(value) { this.raw=value === undefined ? null : value; this.floatRead=false; this.columnOrigin='set'; }
     columnValue() {
       const type=this.definition.type;
       const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
@@ -41,6 +42,33 @@ export const fieldEnvironment = `
     }
     isNull() { return this.value === this.getNullValue(); }
     getFieldID() { return this.definition.id; } getTableID() { return this.table; }
+    getBasicType() {
+      const type=this.definition.type;
+      if (['SMALLINT','BIGINT'].includes(type)) return 'INTEGER';
+      if (['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'].includes(type)) return 'FLOAT';
+      if (type==='TIMESTAMP') return 'DATETIME';
+      if (['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB'].includes(type)) return 'STRING';
+      if (type==='BLOB') return 'BYTEA';
+      return type==='CHAR'?'STRING':type;
+    }
+    getTypeOptionList() {
+      const options=this.definition.attributes?.TypeOptions || ''; const result=[];
+      let start=0, depth=0;
+      for (let at=0;at<options.length;at++) {
+        if(options[at]==='(') depth++;
+        else if(options[at]===')') depth--;
+        else if(options[at]===',' && depth===0) { result.push(options.slice(start,at).trim()); start=at+1; }
+      }
+      result.push(options.slice(start).trim()); return result.filter(Boolean);
+    }
+    isNullable() { return this.definition.nullable; }
+    isVirtualField() { return !!this.definition.virtual; }
+    isFieldOnPrimaryTable() { return this.kind==='evaluator' && !!this.primary; }
+    isKey() { return !!this.key; }
+    isNoUpdate() { return this.definition.attributes?.NoUpdate==='T'; }
+    isAutoDetailRowNumber() { return !!this.detailRowNumber; }
+    isAutoNumberField() { return this.isFieldOnPrimaryTable() && (this.definition.attributes?.TypeOptions || '').includes('AUTO_NUMBER('); }
+    isTooLong() { return this.definition.type==='CHAR' && String(this.value).length>this.definition.size; }
     getDataSourceID() { return this.alias+'_'+this.definition.id; }
     getTableAlias() { return this.alias; } getName() { return this.definition.name; }
     getError() { return this.message; }
@@ -73,7 +101,15 @@ export const fieldEnvironment = `
     }
     load(value) {
       if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
-      if (this.kind==='evaluator' && value != null && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
+      this.floatRead=false;
+      if (this.kind==='evaluator' && value != null) {
+        if (['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
+        if (['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type)) {
+          // The source loads every FLOAT via Float.parseFloat, including large decimals.
+          // Keep the exact DB value for persistence; only a deliberate setValue replaces it.
+          this.floatValue=Math.fround(Number(value)); this.floatRead=true;
+        }
+      }
       this.raw=value===undefined ? null : value;
     }
     toJSON() {

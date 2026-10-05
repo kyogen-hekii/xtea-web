@@ -8,6 +8,7 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
+import { applicationList } from './application-runtime';
 
 const script = (event: string, phase: string, text: string): ModelScript => ({
   id: event + phase,
@@ -146,6 +147,51 @@ test('BR, reference phases and AR share field identities, variants, old snapshot
     } finally {
       f.db.close();
     }
+  }
+});
+
+test('XF100 synchronous read-rule Evaluator preview, failure and caller rollback share one DB boundary', () => {
+  const f = setup('ListEval', (row, owner) => {
+    row.scripts = [
+      script(
+        'AR',
+        'AR()',
+        `
+      if (ListEval_Row_ID.value==='A') {
+        var ev=instance.createTableEvaluator('${owner.id}');ev.addKeyValue('ID','P');ev.next();
+        ev.setValueOf('${owner.id}_LABEL','changed');
+        if (ev.update(true)!==0 || ev.update()!==1) throw new Error('evaluator update');
+      }
+    `,
+      ),
+    ];
+  });
+  try {
+    bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+    const before = f.db.prepare('SELECT * FROM ' + f.ownerPhysical).all();
+    const history = () =>
+      Number(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
+    const initial = history();
+    f.db.exec('BEGIN IMMEDIATE');
+    applicationList(f.db, f.list.id, {});
+    expect(
+      f.db.prepare('SELECT LABEL FROM ' + f.ownerPhysical + ' WHERE ID=?').get('P')!.LABEL,
+    ).toBe('changed');
+    expect(history()).toBe(initial + 1); // preview did not publish a second history row
+    f.db.exec('ROLLBACK');
+    expect(f.db.prepare('SELECT * FROM ' + f.ownerPhysical).all()).toEqual(before);
+    expect(history()).toBe(initial);
+    f.row.scripts.push(
+      script('AR', 'AR()', "if (ListEval_Row_ID.value==='B') throw new Error('read failed');"),
+    );
+    f.db.exec('BEGIN IMMEDIATE');
+    expect(() => applicationList(f.db, f.list.id, {})).toThrow('read failed');
+    f.db.exec('ROLLBACK');
+    expect(f.db.prepare('SELECT * FROM ' + f.ownerPhysical).all()).toEqual(before);
+    expect(history()).toBe(initial);
+  } finally {
+    if (f.db.isTransaction) f.db.exec('ROLLBACK');
+    f.db.close();
   }
 });
 
