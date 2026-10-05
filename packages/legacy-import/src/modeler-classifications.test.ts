@@ -4,6 +4,7 @@ import {
   changeClassification,
   classificationEntries,
   classificationKinds,
+  classificationTarget,
   classificationUses,
   deleteClassification,
   moveClassification,
@@ -82,6 +83,55 @@ test.each(classificationKinds)(
     );
     expect(classificationEntries(removed, kind)).toHaveLength(1);
     expect(imported.sourceTree).toBe(label.sourceTree);
+  },
+);
+
+test.each(classificationKinds)(
+  '%s native multiline descriptions survive import, editing, reload and XML export',
+  (kind) => {
+    const imported = importXml(
+      `<System><${kind} ID="1" Name="label" Descriptions="前半#EOL#後半" Future="keep"/></System>`,
+    );
+    const entry = classificationEntries(imported, kind)[0]!;
+    expect(entry.attributes.Descriptions).toBe('前半#EOL#後半');
+    const edited = changeClassification(
+      imported,
+      kind,
+      {
+        ID: '1',
+        Name: 'label',
+        SortKey: '',
+        Descriptions: '更新\n中間\n末尾',
+      },
+      entry.id,
+    );
+    expect(classificationEntries(edited, kind)[0]!.attributes.Descriptions).toBe(
+      '更新#EOL#中間#EOL#末尾',
+    );
+    const saved = modelDocumentSchema.parse(JSON.parse(JSON.stringify(edited)));
+    expect(saved).toEqual(edited);
+    const output = exportNativeDefinitionsXml(saved);
+    expect(output).toContain('Descriptions="更新#EOL#中間#EOL#末尾"');
+    expect(output).toContain('Future="keep"');
+    expect(output).not.toContain('&#10;');
+    expect(classificationEntries(importXml(output), kind)[0]!.attributes.Descriptions).toBe(
+      '更新#EOL#中間#EOL#末尾',
+    );
+    expect(imported.sourceTree).toBe(edited.sourceTree);
+
+    // Documents saved before this adapter stored literal LF in the canonical attribute.
+    // Export still produces a valid native value without discarding their text.
+    const older = structuredClone(imported);
+    const oldEntry = older.nativeDefinitions!.entries.find((item) => item.id === entry.id)!;
+    (oldEntry.attributes as Record<string, string | undefined>).Descriptions = '旧形式\nそのまま';
+    expect(exportNativeDefinitionsXml(older)).toContain('Descriptions="旧形式#EOL#そのまま"');
+    const created = changeClassification(newDocument('design', 'new', 'new'), kind, {
+      ID: '1',
+      Name: 'new',
+      SortKey: '',
+      Descriptions: '新規\n複数行',
+    });
+    expect(exportNativeDefinitionsXml(created)).toContain('Descriptions="新規#EOL#複数行"');
   },
 );
 
@@ -248,6 +298,44 @@ test('source-only Table with identical business ID and type remains visible and 
       classificationEntries(nested, 'TableType')[0]!.id,
     ),
   ).toThrow(/未投影/);
+});
+
+test('where-used navigation identifies duplicate Role, Task and Function owners by provenance', () => {
+  const doc = importXml(
+    '<System><Department ID="1"/><TaskType ID="1"/><FunctionType ID="1"/>' +
+      '<Role ID="R" Name="Left" DepartmentID="1"/><Role ID="R" Name="Right" DepartmentID="1"/>' +
+      '<Task ID="T" Name="Left" TaskTypeID="1" RoleID="R"/><Task ID="T" Name="Right" TaskTypeID="1" RoleID="R"/>' +
+      '<Function ID="F" Name="Left" FunctionTypeID="1"/><Function ID="F" Name="Right" FunctionTypeID="1"/></System>',
+  );
+  for (const [kind, expected] of [
+    ['Department', 'role'],
+    ['TaskType', 'task'],
+    ['FunctionType', 'function'],
+  ] as const) {
+    const uses = classificationUses(doc, kind, '1');
+    expect(uses.map((use) => use.name)).toEqual(['Left', 'Right']);
+    expect(uses[0]!.sourceId).not.toBe(uses[1]!.sourceId);
+    const targets = uses.map((use) => classificationTarget(doc, kind, use));
+    expect(targets.map((target) => target.kind)).toEqual([expected, expected]);
+    if (kind === 'FunctionType')
+      expect(targets).toEqual([
+        { kind: 'function', index: 0 },
+        { kind: 'function', index: 1 },
+      ]);
+    else expect(targets[0]).not.toEqual(targets[1]);
+  }
+  expect(() =>
+    classificationTarget(doc, 'FunctionType', {
+      ...classificationUses(doc, 'FunctionType', '1')[0]!,
+      sourceId: 'missing',
+    }),
+  ).toThrow(/曖昧/);
+  const nested = importXml(
+    '<System><Department ID="1"/><Container><Role ID="R" DepartmentID="1"/></Container></System>',
+  );
+  expect(() =>
+    classificationTarget(nested, 'Department', classificationUses(nested, 'Department', '1')[0]!),
+  ).toThrow(/元定義/);
 });
 
 test('unprojected owner is visible, blocks deletion and ID changes; duplicate imported IDs remain addressable by source identity', () => {

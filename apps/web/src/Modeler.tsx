@@ -52,6 +52,7 @@ import {
   type DefinitionSearchMatch,
   type ModelerSearchMatch,
   type ModelDocument,
+  type ClassificationTarget,
   type MaintenanceAction,
   type ModelKeyComponent,
   type ModelTable,
@@ -217,7 +218,9 @@ export function Modeler({
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
+  const [roleTarget, setRoleTarget] = useState<{ kind: 'Role' | 'Task'; id: string }>();
   const [designFunctionsOpen, setDesignFunctionsOpen] = useState(false);
+  const [functionTarget, setFunctionTarget] = useState<number>();
   const [domainCreateFor, setDomainCreateFor] = useState<{ table: string; field: string }>();
   const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
@@ -692,13 +695,23 @@ export function Modeler({
             >
               分類辞書
             </button>
-            <button className="button secondary" disabled={busy} onClick={() => setRolesOpen(true)}>
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => {
+                setRoleTarget(undefined);
+                setRolesOpen(true);
+              }}
+            >
               職種別担当業務
             </button>
             <button
               className="button secondary"
               disabled={busy}
-              onClick={() => setDesignFunctionsOpen(true)}
+              onClick={() => {
+                setFunctionTarget(undefined);
+                setDesignFunctionsOpen(true);
+              }}
             >
               設計機能
             </button>
@@ -1084,17 +1097,19 @@ export function Modeler({
         ))}
       {rolesOpen && (
         <ModelerRoles
-          key={`${document.id}:${externalRevision}`}
+          key={`${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}
           document={document}
           busy={busy}
+          initialSelection={roleTarget}
           onChange={onChange}
           onClose={() => setRolesOpen(false)}
         />
       )}
       {designFunctionsOpen && (
         <ModelerDesignFunctions
-          key={`${document.id}:${externalRevision}`}
+          key={`${document.id}:${externalRevision}:${functionTarget ?? ''}`}
           document={document}
+          initialIndex={functionTarget}
           onChange={onChange}
           busy={busy}
           onClose={() => setDesignFunctionsOpen(false)}
@@ -1107,10 +1122,19 @@ export function Modeler({
           busy={busy}
           onChange={onChange}
           onClose={() => setClassificationsOpen(false)}
-          onNavigateTable={(id) => {
-            setGroup('');
-            setSearch('');
-            setSelected(id);
+          onNavigate={(target: ClassificationTarget) => {
+            setClassificationsOpen(false);
+            if (target.kind === 'table') {
+              setGroup('');
+              setSearch('');
+              setSelected(target.id);
+            } else if (target.kind === 'function') {
+              setFunctionTarget(target.index);
+              setDesignFunctionsOpen(true);
+            } else {
+              setRoleTarget({ kind: target.kind === 'role' ? 'Role' : 'Task', id: target.id });
+              setRolesOpen(true);
+            }
           }}
         />
       )}

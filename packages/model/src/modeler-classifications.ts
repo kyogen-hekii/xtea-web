@@ -1,4 +1,5 @@
 import { modelDocumentSchema, type ModelDocument } from './application';
+import { encodeLegacyEol } from './system-content';
 import {
   isNativeXmlText,
   nativeDefinitionsOf,
@@ -25,6 +26,36 @@ export type ClassificationUse = {
   sourceId?: string;
 };
 
+export type ClassificationTarget =
+  | { kind: 'role' | 'task'; id: string }
+  | { kind: 'function'; index: number }
+  | { kind: 'table'; id: string };
+
+/** Resolve the exact projected definition before opening an inspector. Never navigate by
+ * duplicated business ID (the table inspector currently addresses tables by that ID). */
+export function classificationTarget(
+  document: ModelDocument,
+  kind: ClassificationKind,
+  use: ClassificationUse,
+): ClassificationTarget {
+  if (use.owner === 'source') throw new Error('元定義のみの参照元は定義画面で編集できません');
+  if (use.owner === 'native' && (kind === 'Department' || kind === 'TaskType')) {
+    const entry = nativeOwner(document, kind, use);
+    return { kind: kind === 'Department' ? 'role' : 'task', id: entry.id };
+  }
+  if (use.owner === 'function' && kind === 'FunctionType') {
+    const item = projectedOwner(document.functions, use);
+    return { kind: 'function', index: document.functions.indexOf(item) };
+  }
+  if (use.owner === 'table' && kind === 'TableType') {
+    const item = projectedOwner(document.tables, use);
+    if (document.tables.filter((table) => table.id === item.id).length !== 1)
+      throw new Error('同じIDのテーブルが複数あるため、定義画面への移動はできません');
+    return { kind: 'table', id: item.id };
+  }
+  throw new Error('分類の参照元が見つかりません');
+}
+
 export function classificationOwnerKey(use: ClassificationUse): string {
   return JSON.stringify([use.owner, use.sourceId ? ['source', use.sourceId] : ['id', use.id]]);
 }
@@ -46,6 +77,17 @@ function projectedOwner<T extends { id: string; sourceNodeId?: string }>(
   return candidates[0]!;
 }
 
+function nativeOwner(document: ModelDocument, kind: ClassificationKind, use: ClassificationUse) {
+  const matches = nativeDefinitionsOf(document).entries.filter(
+    (entry) =>
+      entry.id === use.id &&
+      entry.kind === classificationOwners[kind].node &&
+      (!use.sourceId || entry.sourceId === use.sourceId),
+  );
+  if (matches.length !== 1) throw new Error('分類の参照元が見つかりません');
+  return matches[0]!;
+}
+
 export function classificationOwnerValue(
   document: ModelDocument,
   kind: ClassificationKind,
@@ -53,13 +95,9 @@ export function classificationOwnerValue(
 ): string | undefined {
   const attribute = classificationOwners[kind].attribute;
   if (use.owner === 'native') {
-    const entry = nativeDefinitionsOf(document).entries.find(
-      (entry) =>
-        entry.id === use.id &&
-        entry.kind === classificationOwners[kind].node &&
-        (!use.sourceId || entry.sourceId === use.sourceId),
-    );
-    return (entry?.attributes as Record<string, string | undefined> | undefined)?.[attribute];
+    return (nativeOwner(document, kind, use).attributes as Record<string, string | undefined>)[
+      attribute
+    ];
   }
   if (use.owner === 'table' && kind === 'TableType')
     return projectedOwner(document.tables, use).attributes[attribute];
@@ -175,7 +213,10 @@ export function changeClassification(
 ): ModelDocument {
   const entries = entriesOf(document);
   validateId(values.ID);
-  validateText(values);
+  // Modeler.java 27728–27910 stores dictionary textarea line breaks as #EOL#.
+  // Keep the native token in the canonical definition, not a literal XML newline.
+  const nativeValues = { ...values, Descriptions: encodeLegacyEol(values.Descriptions) };
+  validateText(nativeValues);
   const old = entryId
     ? entries.find((entry) => entry.id === entryId && entry.kind === kind)
     : undefined;
@@ -214,8 +255,8 @@ export function changeClassification(
   );
   const attribute = classificationOwners[kind].attribute;
   const updated = old
-    ? ({ ...old, attributes: { ...old.attributes, ...values } } as NativeDefinition)
-    : newNativeDefinition(kind, '$system', values);
+    ? ({ ...old, attributes: { ...old.attributes, ...nativeValues } } as NativeDefinition)
+    : newNativeDefinition(kind, '$system', nativeValues);
   const next: ModelDocument = {
     ...document,
     nativeDefinitions: {
@@ -312,14 +353,7 @@ export function assignClassification(
     throw new Error('分類が見つかりません');
   if (owner.owner === 'source') throw new Error('未投影の定義は編集できません');
   const entries = entriesOf(document);
-  const native =
-    owner.owner === 'native' &&
-    entries.some(
-      (entry) =>
-        entry.id === owner.id &&
-        entry.kind === classificationOwners[kind].node &&
-        (!owner.sourceId || entry.sourceId === owner.sourceId),
-    );
+  const native = owner.owner === 'native' ? nativeOwner(document, kind, owner) : undefined;
   const table =
     owner.owner === 'table' && kind === 'TableType'
       ? projectedOwner(document.tables, owner)
@@ -338,9 +372,7 @@ export function assignClassification(
     ...document,
     nativeDefinitions: {
       format: 1,
-      entries: entries.map((entry) =>
-        owner.owner === 'native' && entry.id === owner.id ? patch(entry) : entry,
-      ),
+      entries: entries.map((entry) => (native === entry ? patch(entry) : entry)),
     },
     tables: document.tables.map((item) => (table === item ? patch(item) : item)),
     functions: document.functions.map((item) => (fn === item ? patch(item) : item)),

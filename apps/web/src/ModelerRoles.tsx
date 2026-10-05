@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   changeRoleTask,
   classificationEntries,
@@ -19,11 +19,13 @@ export function ModelerRoles({
   onChange,
   onClose,
   busy,
+  initialSelection,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
+  initialSelection?: { kind: RoleTaskKind; id: string };
 }) {
   const [roleId, setRoleId] = useState<string>();
   const [selected, setSelected] = useState<{ kind: RoleTaskKind; id?: string }>();
@@ -78,6 +80,22 @@ export function ModelerRoles({
     });
     setError('');
   }
+  // Navigation opens a fresh inspector. Resolve the task's parent by its native
+  // reference; an orphan/ambiguous parent is still available below for editing.
+  useEffect(() => {
+    if (!initialSelection) return;
+    const target = all.find(
+      (item) => item.id === initialSelection.id && item.kind === initialSelection.kind,
+    );
+    if (!target) return;
+    if (target.kind === 'Task') {
+      const parents = roles.filter((item) => item.attributes.ID === target.attributes.RoleID);
+      if (parents.length === 1) setRoleId(parents[0]!.id);
+    } else setRoleId(target.id);
+    choose(initialSelection.kind, target.id);
+    // This effect initializes the newly mounted modal, not a live selection sync.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   function run(operation: () => ModelDocument) {
     if (busy) return;
     try {
@@ -227,6 +245,18 @@ export function ModelerRoles({
               .join('、')}
             。元定義を保持しています。
           </p>
+        )}
+        {orphanTasks.length > 0 && (
+          <ul aria-label="参照先不明の担当業務">
+            {orphanTasks.map((item) => (
+              <li key={item.id}>
+                <button className="button secondary small" onClick={() => choose('Task', item.id)}>
+                  {item.attributes.Name || item.attributes.ID || '名称なし'} (
+                  {item.attributes.ID || 'IDなし'})
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
         {draft && selected && (
           <section

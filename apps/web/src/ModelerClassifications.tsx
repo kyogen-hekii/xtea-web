@@ -7,8 +7,10 @@ import {
   classificationOwners,
   classificationOwnerKey,
   classificationOwnerValue,
+  classificationTarget,
   classificationUses,
   deleteClassification,
+  decodeLegacyEol,
   moveClassification,
   nativeDefinitionsOf,
   type ClassificationKind,
@@ -34,13 +36,13 @@ export function ModelerClassifications({
   document,
   onChange,
   onClose,
-  onNavigateTable,
+  onNavigate,
   busy,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
-  onNavigateTable: (id: string) => void;
+  onNavigate: (target: ReturnType<typeof classificationTarget>) => void;
   busy: boolean;
 }) {
   const [kind, setKind] = useState<ClassificationKind>('Department');
@@ -86,13 +88,14 @@ export function ModelerClassifications({
       ambiguousOwner = true;
     }
   }
-  function navigateTable(use: ClassificationUse) {
-    if (document.tables.filter((table) => table.id === use.id).length !== 1) {
-      setError('同じIDのテーブルが複数あるため、定義画面への移動はできません');
-      return;
+  function navigateOwner(use: ClassificationUse) {
+    if (busy) return;
+    try {
+      onNavigate(classificationTarget(document, kind, use));
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
-    onNavigateTable(use.id);
-    onClose();
   }
   function move(id: string, delta: -1 | 1) {
     if (busy) return;
@@ -128,7 +131,7 @@ export function ModelerClassifications({
             ID: entry.attributes.ID ?? '',
             Name: entry.attributes.Name ?? '',
             SortKey: entry.attributes.SortKey ?? '',
-            Descriptions: entry.attributes.Descriptions ?? '',
+            Descriptions: decodeLegacyEol(entry.attributes.Descriptions ?? ''),
           }
         : null,
     );
@@ -270,9 +273,8 @@ export function ModelerClassifications({
                 <button
                   className="text-button"
                   onClick={() => {
-                    if (use.owner === 'table') {
-                      navigateTable(use);
-                    } else setOwner(use);
+                    if (use.owner === 'source') setOwner(use);
+                    else navigateOwner(use);
                   }}
                 >
                   {use.name} (
@@ -346,9 +348,13 @@ export function ModelerClassifications({
           {ambiguousOwner && (
             <p role="alert">参照元のIDが曖昧です。元定義を再取り込みしてください。</p>
           )}
-          {owner?.owner === 'table' && (
-            <button className="text-button" onClick={() => navigateTable(owner)}>
-              テーブル定義へ
+          {owner && owner.owner !== 'source' && (
+            <button
+              className="text-button"
+              disabled={busy || ambiguousOwner}
+              onClick={() => navigateOwner(owner)}
+            >
+              {classificationOwners[kind].node}定義へ
             </button>
           )}
         </section>

@@ -7,6 +7,8 @@ import {
   nativeDataTypeDescriptor,
   projectNativeDefinitions,
   isNativeXmlText,
+  encodeLegacyEol,
+  classificationKinds,
   resolveDesignFunctionProvenance,
   type ModelDocument,
   type XmlNode,
@@ -107,7 +109,11 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     const attributes: Record<string, string | undefined> = entry.attributes;
     for (const name of spec.attributes) {
       if (attributes[name] === undefined) delete node.attributes[name];
-      else node.attributes[name] = attributes[name];
+      else
+        node.attributes[name] =
+          name === 'Descriptions' && classificationKinds.some((kind) => kind === entry.kind)
+            ? encodeLegacyEol(attributes[name])
+            : attributes[name];
     }
     built.set(entry.id, node);
     managed.add(node.id);

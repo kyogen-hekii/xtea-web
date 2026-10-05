@@ -23,14 +23,20 @@ export function ModelerDesignFunctions({
   onChange,
   onClose,
   busy,
+  initialIndex,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
+  initialIndex?: number;
 }) {
-  const [selected, select] = useState<number>();
-  const [draft, setDraft] = useState<DesignFunctionValues>();
+  const [selected, select] = useState<number | undefined>(initialIndex);
+  const [draft, setDraft] = useState<DesignFunctionValues | undefined>(() =>
+    initialIndex === undefined
+      ? undefined
+      : designFunctionValues(document.functions[initialIndex]!),
+  );
   const [error, setError] = useState('');
   const [copyId, setCopyId] = useState('');
   const current = selected === undefined ? undefined : document.functions[selected];
