@@ -2890,10 +2890,10 @@
       "id": "S15",
       "area": "スクリプト・共通API",
       "title": "税額・通貨レート・区分値",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P09",
       "acceptance": "日付と区分に応じた税額・レート・説明を返す",
-      "remaining": "通貨レートAPI・税額の全丸め境界・区分の全異常系/初期化の比較",
+      "remaining": "配布版との全境界・失敗系比較、明記した安全な入力制限・診断の差の照合、Mac実機比較。実装済みは原版互換検証済みを意味しない。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -2901,16 +2901,21 @@
         "packages/storage/src/application-session.ts",
         "docs/session-runtime.md",
         "docs/field-options-runtime.md",
-        "packages/storage/src/application-field-options.ts"
+        "packages/storage/src/application-field-options.ts",
+        "docs/tasks/S15.md",
+        "docs/review/reports/S15-bd467663.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
           "packages/storage/src/application-session.test.ts",
           "packages/storage/src/application-field-options.test.ts",
+          "packages/storage/src/application-session-rates.test.ts",
+          "packages/storage/src/application-session-rates-review.test.ts",
+          "tests/e2e/session-rates.spec.ts",
           "tests/e2e/field-options.spec.ts"
         ],
-        "note": "区分・固定候補・真偽値を配布版/固定ソースと部分比較。任意表ID、20桁小数、空文字の偽、保存検査、UI設計/適用/登録/複写/検索を試験。動的APIと全条件は未完了。"
+        "note": "S15全実装条件はdocs/tasks/S15.mdと独立レビュー記録を参照。年/月為替・税額境界・区分診断を直接/QuickJS/ブラウザーで検証。統合full gate 3dc4dc6d14dc.json。原版全条件比較は未了。"
       },
       "compatibility": "unverified"
     },
