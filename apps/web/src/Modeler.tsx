@@ -66,6 +66,7 @@ import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerClassifications } from './ModelerClassifications';
 import { ModelerRoles } from './ModelerRoles';
 import { ModelerDesignFunctions } from './ModelerDesignFunctions';
+import { ModelerTableUses } from './ModelerTableIO';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
@@ -1029,6 +1030,11 @@ export function Modeler({
               documentKind={document.kind}
               document={document}
               onDocumentChange={onChange}
+              onNavigateFunction={(index, ioId) => {
+                setFunctionTarget(index);
+                setIOTarget(ioId);
+                setDesignFunctionsOpen(true);
+              }}
               onCreateDomain={(table, field) => {
                 setDomainCreateFor({ table, field });
                 setDomainsOpen(true);
@@ -1128,7 +1134,16 @@ export function Modeler({
           initialIOId={ioTarget}
           onChange={onChange}
           busy={busy}
-          onClose={() => setDesignFunctionsOpen(false)}
+          onClose={() => {
+            setDesignFunctionsOpen(false);
+            setIOTarget(undefined);
+          }}
+          onNavigateTable={(id) => {
+            setDesignFunctionsOpen(false);
+            setSearch('');
+            setGroup('');
+            setSelected(id);
+          }}
           onNavigateTask={(id, actionId) => {
             setDesignFunctionsOpen(false);
             setRoleTarget({ kind: 'Task', id });
@@ -1549,6 +1564,7 @@ function TableEditor({
   document,
   onDocumentChange,
   onCreateDomain,
+  onNavigateFunction,
   relationships,
   busy,
   onChange,
@@ -1560,6 +1576,7 @@ function TableEditor({
   document: ModelDocument;
   onDocumentChange: (document: ModelDocument) => void;
   onCreateDomain: (table: string, field: string) => void;
+  onNavigateFunction: (index: number, ioId: string) => void;
   relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
@@ -1596,6 +1613,13 @@ function TableEditor({
           onChange={(event) => onChange({ ...table, description: event.target.value })}
         />
       </label>
+      {documentKind === 'design' && (
+        <ModelerTableUses
+          document={document}
+          tableId={table.id}
+          navigateFunction={onNavigateFunction}
+        />
+      )}
       <div className="section-heading">
         <h3>項目とキー</h3>
         <button

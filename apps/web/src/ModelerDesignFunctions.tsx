@@ -14,6 +14,7 @@ import {
 } from '@xtea/model';
 import { Modal } from './components';
 import { ModelerFunctionLinks } from './ModelerFunctionLinks';
+import { ModelerTableIO } from './ModelerTableIO';
 
 const empty = (): DesignFunctionValues => ({
   ID: '',
@@ -30,6 +31,7 @@ export function ModelerDesignFunctions({
   initialIndex,
   initialIOId,
   onNavigateTask,
+  onNavigateTable,
 }: {
   document: ModelDocument;
   onChange: (next: ModelDocument) => void;
@@ -38,6 +40,7 @@ export function ModelerDesignFunctions({
   initialIndex?: number;
   initialIOId?: string;
   onNavigateTask?: (taskId: string, actionId?: string) => void;
+  onNavigateTable?: (tableId: string) => void;
 }) {
   const [selected, select] = useState<number | undefined>(initialIndex);
   const [draft, setDraft] = useState<DesignFunctionValues | undefined>(() =>
@@ -274,6 +277,17 @@ export function ModelerDesignFunctions({
                 );
               })()}
           </section>
+        )}
+        {current && selected !== undefined && (
+          <ModelerTableIO
+            key={`table-io:${current.sourceNodeId ?? selected}`}
+            initialIO={initialIOId}
+            document={document}
+            index={selected}
+            busy={busy}
+            onChange={onChange}
+            navigateTable={(id) => onNavigateTable?.(id)}
+          />
         )}
         {current && selected !== undefined && (
           <ModelerFunctionLinks

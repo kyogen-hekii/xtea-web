@@ -21,6 +21,7 @@ export * from './modeler-procedure-links';
 export * from './modeler-subsystems';
 export * from './modeler-design-functions';
 export * from './modeler-function-links';
+export * from './modeler-table-io';
 export * from './modeler-search';
 export {
   modelerScanScopes,
