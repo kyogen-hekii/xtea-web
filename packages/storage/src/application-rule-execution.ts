@@ -9,6 +9,8 @@ import { matchesRuleEvent } from './application-rule-events';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
+  primaryKey,
+  autoNumberId,
   type ModelDocument,
   type ModelFunction,
   type ModelTable,
@@ -148,7 +150,7 @@ export class RuleExecution {
           const fresh=!cell;
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
-            cell=__cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind);
+            cell=__cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent);
             if (!inherited) cell.oldValue=spec.kind==='detail310' && spec.previous==null && spec.value==null ? cell.getNullValue() : spec.previous;
           }
           // A detail row sees the same header object as the parent, including unsaved changes.
@@ -269,6 +271,39 @@ export class RuleExecution {
                 alias === owner.table,
               value,
               read: fromRead,
+              locked: (() => {
+                const fn = this.document.functions.find((fn) => fn.id === this.functionId);
+                if (fn?.type !== 'XF310') return false;
+                if (table.id === fn.table) return definition.attributes.NoUpdate === 'T';
+                const options =
+                  fn.details
+                    .find((detail) => detail.table === table.id)
+                    ?.columns.find((item) => item.source === source)?.options ?? '';
+                const prompt = /(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(options);
+                return (
+                  (target.id === table.id &&
+                    alias === table.id &&
+                    (primaryKey(table).includes(fieldId) || !!autoNumberId(definition))) ||
+                  ((target.id !== table.id || alias !== table.id || !!resolved?.reference) &&
+                    !prompt)
+                );
+              })(),
+              permanent: (() => {
+                const fn = this.document.functions.find((fn) => fn.id === this.functionId);
+                if (fn?.type !== 'XF310') return false;
+                if (table.id === fn.table) return definition.attributes.NoUpdate === 'T';
+                const options =
+                  fn.details
+                    .find((detail) => detail.table === table.id)
+                    ?.columns.find((item) => item.source === source)?.options ?? '';
+                return (
+                  (target.id === table.id &&
+                    alias === table.id &&
+                    (primaryKey(table).includes(fieldId) || !!autoNumberId(definition))) ||
+                  ((target.id !== table.id || alias !== table.id || !!resolved?.reference) &&
+                    !/(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(options))
+                );
+              })(),
               previous: alias === table.id && previous ? (previous[fieldId] ?? null) : value,
             },
           ],

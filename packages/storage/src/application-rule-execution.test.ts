@@ -2,7 +2,14 @@ import { expect, test } from 'vitest';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newDocument, newTable, newField, newFunction, type ModelScript } from '@xtea/model';
+import {
+  newDocument,
+  newTable,
+  newField,
+  newFunction,
+  newDetail,
+  type ModelScript,
+} from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -277,7 +284,7 @@ test('list rows retain their own field objects while sharing operation variants;
         'AR()',
         `var seen=instance.getVariant('seen');
         must(seen[0].value==='before','first row stable');
-        must(Rows_Row_LABEL.getWarning()===Rows_Row_ID.value,'own warning');
+        must(Rows_Row_LABEL.getWarning()==='' && !Rows_Row_LABEL.isEditable(),'read-only column APIs');
         Rows_Row_TRACE.value=String(seen.length)+':'+String(sharedLoads);`,
       ),
     ];
@@ -290,6 +297,165 @@ test('list rows retain their own field objects while sharing operation variants;
           .records.map((row) => row.values['Rows_Row.TRACE']),
       ).toEqual(['1:1', '2:1']);
   } finally {
+    f.db.close();
+  }
+});
+
+test('source palette, replacement/clear and read-only column API matrix apply to unrelated definitions', () => {
+  for (const prefix of ['PaletteA', 'PaletteB']) {
+    const f = setup(prefix, (row) => {
+      row.scripts = [
+        script(
+          'AR',
+          '',
+          `
+        ${row.id}_LABEL.setColor('orange');
+        ${row.id}_LABEL.setColor('ORANGE');
+        ${row.id}_LABEL.setColor('green');
+        ${row.id}_LABEL.setValueList(['first','second']);
+        ${row.id}_LABEL.setValueList(['replacement']);
+        ${row.id}_LABEL.setWarning('note');
+        ${row.id}_LABEL.setError('bad');
+        ${row.id}_LABEL.setEnabled(false);
+        ${row.id}_LABEL.setEditable(false);
+      `,
+        ),
+      ];
+    });
+    bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+    try {
+      const page = applicationList(f.db, f.list.id, {});
+      expect(page.records).toHaveLength(2);
+      for (const row of page.records) {
+        const state = row.fieldStates![f.row.id + '.LABEL']!;
+        expect(state).toMatchObject({
+          color: 'green',
+          enabled: false,
+          editable: false,
+          error: '',
+          warning: '',
+          valueList: [],
+        });
+      }
+      const rules = new RuleExecution(f.db, f.document, f.form.id);
+      const scope = { [f.row.id + '.LABEL']: 'before' };
+      try {
+        rules.evaluate(
+          f.row,
+          f.form,
+          { LABEL: 'before' },
+          'AR',
+          '',
+          undefined,
+          scope,
+          undefined,
+          false,
+        );
+        expect(rules.states(scope)[f.row.id + '_LABEL']).toMatchObject({
+          color: 'green',
+          enabled: false,
+          editable: false,
+          error: 'bad',
+          warning: 'note',
+          valueList: ['replacement'],
+        });
+        f.row.scripts = [
+          script(
+            'AR',
+            '',
+            `${f.row.id}_LABEL.setError(false); ${f.row.id}_LABEL.setValueList(null); ${f.row.id}_LABEL.setColor('invalid');`,
+          ),
+        ];
+        rules.evaluate(f.row, f.form, { LABEL: 'before' }, 'AR', '', undefined, scope);
+        expect(rules.states(scope)[f.row.id + '_LABEL']).toMatchObject({
+          color: 'black',
+          error: '',
+          warning: '',
+          valueList: null,
+          oldValue: 'before',
+        });
+      } finally {
+        rules.close();
+      }
+    } finally {
+      f.db.close();
+    }
+  }
+});
+
+test('XF310 NoUpdate header and non-editable detail keys cannot be re-enabled by scripts', () => {
+  const f = setup('Immutable');
+  f.owner.fields.find((field) => field.id === 'LABEL')!.attributes.NoUpdate = 'T';
+  const fn = newFunction('Immutable_Batch', f.owner, 'XF310');
+  fn.details = [newDetail('rows', f.owner, f.row)];
+  f.document.functions.push(fn);
+  bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+  const rules = new RuleExecution(f.db, f.document, fn.id);
+  const header = { 'Immutable_Owner.ID': 'P', 'Immutable_Owner.LABEL': 'before' };
+  const detail = { 'Immutable_Row.ID': 'A', 'Immutable_Row.LABEL': 'before' };
+  f.owner.scripts = [
+    script(
+      'AR',
+      '',
+      `Immutable_Owner_LABEL.setEditable(true);
+    if(Immutable_Owner_LABEL.isEditable()) throw new Error('NoUpdate header unlocked');`,
+    ),
+  ];
+  f.row.scripts = [
+    script(
+      'AR',
+      '',
+      `Immutable_Row_ID.setEditable(true);
+    if(Immutable_Row_ID.isEditable()) throw new Error('detail key unlocked');
+    Immutable_Row_LABEL.setEditable(false); Immutable_Row_LABEL.setEditable(true);`,
+    ),
+  ];
+  try {
+    rules.evaluate(f.owner, fn, { ID: 'P', LABEL: 'before' }, 'AR', '', undefined, header);
+    expect(rules.states(header).Immutable_Owner_LABEL!.editable).toBe(false);
+    rules.evaluate(
+      f.row,
+      { ...fn, table: f.row.id },
+      { ID: 'A', LABEL: 'before' },
+      'AR',
+      '',
+      undefined,
+      detail,
+    );
+    expect(rules.states(detail).Immutable_Row_ID!.editable).toBe(false);
+    expect(rules.states(detail).Immutable_Row_LABEL!.editable).toBe(true);
+  } finally {
+    rules.close();
+    f.db.close();
+  }
+});
+
+test('XF310 referenced detail fields are editable only with PROMPT options', () => {
+  const f = setup('PromptDetail');
+  const fn = newFunction('PromptDetail_Batch', f.owner, 'XF310');
+  fn.details = [newDetail('rows', f.owner, f.row)];
+  const source = 'owner.LABEL';
+  const column = { source, caption: '参照名称', options: '', visible: true };
+  fn.details[0]!.columns.push(column);
+  f.document.functions.push(fn);
+  bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+  const rules = new RuleExecution(f.db, f.document, fn.id);
+  try {
+    for (const [options, expected] of [
+      ['', false],
+      ['PROMPT_LIST', true],
+      ['PROMPT_CALL(Search)', true],
+    ] as const) {
+      column.options = options;
+      const scope = { [source]: 'reference', 'PromptDetail_Row.ID': 'A' };
+      rules.evaluate(f.row, { ...fn, table: f.row.id }, { ID: 'A' }, 'AR', '', undefined, scope);
+      expect(rules.states(scope).owner_LABEL?.editable).toBe(expected);
+      rules.resetEditable(scope);
+      expect(rules.states(scope).owner_LABEL?.editable).toBe(expected);
+      rules.evaluate(f.row, { ...fn, table: f.row.id }, { ID: 'A' }, 'AR', '', undefined, scope);
+    }
+  } finally {
+    rules.close();
     f.db.close();
   }
 });

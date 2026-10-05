@@ -8,6 +8,7 @@ import {
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { DetailTable } from './HeaderDetailRunner';
+import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
 export function ExecutionHeader({
@@ -89,11 +90,12 @@ export function ExecutionHeader({
                     sourceField(document, table, field.source)?.field.name ||
                     field.source}
                 </dt>
-                <dd>
+                <dd style={{ color: fieldColor(dialog.header.fieldStates?.[field.source]?.color) }}>
                   {fieldChoiceLabel(
                     dialog.header.fieldChoices?.[field.source],
                     dialog.header.values[field.source] ?? null,
                   ) ?? '—'}
+                  <FieldPresentation record={dialog.header} source={field.source} />
                 </dd>
               </div>
             ))}

@@ -17,6 +17,7 @@ import { Loading, Notice } from './components';
 import { RecordForm } from './RecordForm';
 import { AggregateEditor } from './AggregateEditor';
 import { MetadataFilters } from './MetadataFilters';
+import { FieldPresentation, fieldColor } from './FieldPresentation';
 
 export function HeaderDetailRunner({
   id,
@@ -163,11 +164,12 @@ export function HeaderDetailRunner({
                       sourceField(document, table, field.source)?.field.name ||
                       field.source}
                   </dt>
-                  <dd>
+                  <dd style={{ color: fieldColor(header.fieldStates?.[field.source]?.color) }}>
                     {fieldChoiceLabel(
                       header.fieldChoices?.[field.source],
                       header.values[field.source] ?? null,
                     ) ?? '—'}
+                    <FieldPresentation record={header} source={field.source} />
                   </dd>
                 </div>
               ))}
@@ -525,11 +527,15 @@ export function DetailTable({
                     }}
                   >
                     {columns.map((column, index) => (
-                      <td key={index}>
+                      <td
+                        key={index}
+                        style={{ color: fieldColor(record.fieldStates?.[column.source]?.color) }}
+                      >
                         {fieldChoiceLabel(
                           page.fieldChoices?.[column.source],
                           record.values[column.source] ?? null,
                         ) ?? '—'}
+                        <FieldPresentation record={record} source={column.source} />
                       </td>
                     ))}
                     {canOpen && (

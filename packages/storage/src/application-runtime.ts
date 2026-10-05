@@ -38,11 +38,13 @@ import {
   headerRowsReturn,
   headerRowSources,
   type AppRecord,
+  type AppFieldState,
   type AppPage,
   type ModelDocument,
   type ModelTable,
   type ModelFunction,
   type ModelDetail,
+  type ScreenField,
   type RecordValues,
   type RecordWrite,
   type AggregateWrite,
@@ -401,6 +403,30 @@ function listingReadCount(fn: ModelFunction) {
   // Explicit positive values are native source-row block sizes; zero reads all rows.
   return Number(raw);
 }
+function offeredStates(rules: RuleExecution, scope: RecordValues): Record<string, AppFieldState> {
+  const states = rules.states(scope);
+  return Object.fromEntries(
+    Object.keys(scope).flatMap((source) => {
+      const state = states[source.replace('.', '_')];
+      return state
+        ? [
+            [
+              source,
+              {
+                color: state.color,
+                enabled: state.enabled,
+                editable: state.editable,
+                error: state.error,
+                warning: state.warning,
+                invalid: state.invalid,
+                valueList: state.valueList,
+              },
+            ],
+          ]
+        : [];
+    }),
+  );
+}
 function listRecords(...args: Parameters<typeof listRecordSteps>): AppPage {
   return runRuleSteps(args[1], listRecordSteps(...args));
 }
@@ -539,9 +565,11 @@ function* listRecordSteps(
       if (error === SKIP_READ_ROW) continue;
       throw error;
     }
+
     records.push({
       ...item,
       values,
+      ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && fn.type === 'XF100'
         ? {
             replyValues: rules.columnReplyValues(values),
@@ -618,6 +646,7 @@ export function applicationRecord(db: DatabaseSync, functionId: string, key: Rec
     return {
       ...item,
       values: readValues(db, rules, document, table, fn, item.values, undefined, scope),
+      fieldStates: offeredStates(rules, scope),
       fieldChoices: screenChoices(db, document, table, fn),
     };
   });
@@ -1110,6 +1139,7 @@ function* loadHeaderSteps(
       scope,
       readEvents,
     ),
+    fieldStates: offeredStates(rules, scope),
     fieldChoices: screenChoices(db, document, table, fn),
   };
 }
@@ -1750,6 +1780,10 @@ function* prepareWriteSteps(
     )
       fail('このイベントの実行段階は未対応です: ' + script.phase);
   const scopeWrites: RecordValues = {};
+  if (retained && fn.type === 'XF310') {
+    rules.clearErrors(scope);
+    if (table.id !== fn.table) rules.resetEditable(scope);
+  }
   scope = yield* referenceSteps(
     db,
     rules,
@@ -1947,6 +1981,95 @@ function runScopedRule(
   );
   for (const [key, value] of Object.entries(output)) values[table.id + '.' + key] = value;
 }
+function assertOfferedFields(
+  table: ModelTable,
+  fields: ScreenField[],
+  offered: AppRecord,
+  values: RecordValues,
+) {
+  for (const [id, value] of Object.entries(values)) {
+    const field = table.fields.find((candidate) => candidate.id === id);
+    if (!field || field.virtual) continue;
+    const source = table.id + '.' + id;
+    if (value === offered.values[source]) continue;
+    const screen = fields.find((item) => item.source === source);
+    if (
+      !screen?.visible ||
+      /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(screen.options) ||
+      field.attributes.NoUpdate === 'T' ||
+      primaryKey(table).includes(id)
+    )
+      fail('変更できない項目です: ' + source, source);
+    const state = offered.fieldStates?.[source];
+    if (state && (!state.editable || !state.enabled))
+      fail('変更できない項目です: ' + source, source);
+    if (
+      state?.valueList != null &&
+      !(field.nullable && (value == null || value === '')) &&
+      !state.valueList.some(
+        (candidate) => normalizeFieldValue(field, candidate) === normalizeFieldValue(field, value),
+      )
+    )
+      fail('候補から選択してください。', source);
+  }
+}
+function assertNewRowInput(
+  table: ModelTable,
+  fields: ScreenField[],
+  values: RecordValues,
+  links: RecordValues,
+  states?: Record<string, AppFieldState>,
+  offered?: RecordValues,
+) {
+  for (const [id, value] of Object.entries(values)) {
+    const field = table.fields.find((candidate) => candidate.id === id);
+    if (!field || field.virtual) continue;
+    if (Object.hasOwn(links, id) && value === links[id]) continue;
+    const source = table.id + '.' + id;
+    // A server-computed, disabled BC default is a valid unchanged new-row value.
+    // Initial previews cannot seed this exception: they pass the static guard first.
+    if (offered) {
+      const previous = offered[source] ?? null;
+      if (
+        value === previous ||
+        (value != null &&
+          previous != null &&
+          normalizeFieldValue(field, value) === normalizeFieldValue(field, previous))
+      )
+        continue;
+    }
+    const screen = fields.find((item) => item.source === source);
+    if (
+      !screen?.visible ||
+      /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(screen.options) ||
+      field.attributes.NoUpdate === 'T' ||
+      !!autoNumberId(field) ||
+      (states?.[source] &&
+        (!states[source]!.enabled ||
+          (!primaryKey(table).includes(id) && !states[source]!.editable)))
+    )
+      fail('変更できない項目です: ' + source, source);
+  }
+}
+function assertRuleChoices(
+  table: ModelTable,
+  rules: RuleExecution,
+  scope: RecordValues,
+  values: RecordValues,
+) {
+  const states = rules.states(scope);
+  for (const field of table.fields.filter((item) => !item.virtual)) {
+    const source = table.id + '.' + field.id;
+    const list = states[source.replace('.', '_')]?.valueList;
+    if (list == null) continue;
+    const value = normalizeFieldValue(field, values[field.id] ?? null);
+    if (
+      !(field.nullable && (value === null || value === '')) &&
+      !list.some((choice) => normalizeFieldValue(field, choice) === value)
+    )
+      fail('候補から選択してください。', source);
+  }
+}
 function loadAggregate(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -1958,6 +2081,7 @@ function loadAggregate(
     rules,
     loadHeaderSteps(db, rules, document, headerTable, fn, key, 'AR,BU'),
   );
+
   const scoped = detailFunction(fn, detail);
   const prequeryBr = detailPrequeryBr(table, scoped, detail);
   if (prequeryBr)
@@ -1988,6 +2112,7 @@ function loadAggregate(
     'AR,BU',
   ).records;
   runScopedRule(db, rules, document, headerTable, fn, header.values, 'AR,BU', 'AS()');
+  header.fieldStates = offeredStates(rules, header.values);
   return {
     header,
     rows,
@@ -2012,23 +2137,220 @@ export function applicationAggregate(db: DatabaseSync, functionId: string, key: 
     return withRules(db, document, fn, (rules) => loadAggregate(db, rules, functionId, key));
   });
 }
+export class AggregateFrame {
+  readonly rules: RuleExecution;
+  readonly snapshot: AppAggregate;
+  /** DB baseline and current input offer are distinct: retries update only the latter. */
+  readonly offer: AppAggregate;
+  readonly rowPreviews = new Map<
+    string,
+    { scope: RecordValues; offer: AppRecord; version: number }
+  >();
+  constructor(
+    readonly db: DatabaseSync,
+    readonly functionId: string,
+    key: RecordValues,
+  ) {
+    const { document, fn } = aggregateContext(db, functionId);
+    this.rules = new RuleExecution(db, document, fn.id);
+    try {
+      this.snapshot = transaction(db, () => loadAggregate(db, this.rules, functionId, key));
+      this.offer = structuredClone(this.snapshot);
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+  private refreshOffer() {
+    this.offer.header.fieldStates = offeredStates(this.rules, this.snapshot.header.values);
+    for (let index = 0; index < this.offer.rows.length; index++)
+      this.offer.rows[index]!.fieldStates = offeredStates(
+        this.rules,
+        this.snapshot.rows[index]!.values,
+      );
+  }
+  restore() {
+    return structuredClone(this.offer);
+  }
+  previewRow(rowId: string, version: number, values: RecordValues) {
+    const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
+    const links = Object.fromEntries(
+      detailKeyMapping(headerTable, table, detail).map((pair) => [
+        pair.detail,
+        this.snapshot.header.values[headerTable.id + '.' + pair.header] ?? null,
+      ]),
+    );
+    const previous = this.rowPreviews.get(rowId);
+    if (previous && version <= previous.version) return structuredClone(previous.offer);
+    if (!previous && this.rowPreviews.size >= 1000) fail('新しい明細は1000行までです。');
+    // Accept only changes permitted by the last server-owned offer for this row.
+    assertNewRowInput(
+      table,
+      detail.columns,
+      values,
+      links,
+      previous?.offer.fieldStates,
+      previous?.offer.values,
+    );
+    const input = { ...values, ...links };
+    const scope = previous?.scope ?? { ...this.snapshot.header.values };
+    if (previous) {
+      this.rules.clearErrors(scope);
+      this.rules.resetEditable(scope);
+    }
+    const result = references(
+      this.db,
+      this.rules,
+      document,
+      table,
+      input,
+      detailFunction(fn, detail),
+      this.snapshot.header.values,
+      'BC',
+      undefined,
+      undefined,
+      previous ? scope : undefined,
+      undefined,
+      !!previous,
+      false,
+    );
+    const offer: AppRecord = {
+      key: {},
+      revision: '',
+      values: { ...result },
+      fieldStates: offeredStates(this.rules, result),
+    };
+    this.rowPreviews.set(rowId, { scope: result, offer, version });
+    return structuredClone(offer);
+  }
+  close() {
+    this.rules.close();
+    this.db.close();
+  }
+  write(input: AggregateWrite) {
+    // Only validated user input may become the baseline for a newly disabled field.
+    // Keep the original snapshot intact for revision/membership conflict detection.
+    const accepted = structuredClone(this.offer);
+    try {
+      return writeApplicationAggregate(this.db, this.functionId, input, this, accepted);
+    } catch (error) {
+      this.offer.header.values = accepted.header.values;
+      for (let index = 0; index < this.offer.rows.length; index++)
+        this.offer.rows[index]!.values = accepted.rows[index]!.values;
+      this.refreshOffer();
+      throw error;
+    }
+  }
+}
+
+/** Verify the offered raw revisions without replaying the frame's read/BU scripts. */
+function assertAggregateFresh(db: DatabaseSync, frame: AggregateFrame) {
+  const { document, fn, table, headerTable, detail } = aggregateContext(db, frame.functionId);
+  const offered = frame.snapshot;
+  const changed = () =>
+    new StorageError(
+      '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
+      409,
+    );
+  try {
+    if (
+      record(
+        db,
+        document,
+        headerTable,
+        rawRecord(db, document, headerTable, offered.header.key, fn),
+      ).revision !== offered.header.revision
+    )
+      throw changed();
+    for (const row of offered.rows)
+      if (
+        record(
+          db,
+          document,
+          table,
+          rawRecord(db, document, table, row.key, detailFunction(fn, detail)),
+        ).revision !== row.revision
+      )
+        throw changed();
+    const query = compileQuery(
+      db,
+      document,
+      table,
+      detailFunction(fn, detail),
+      {},
+      detailCondition(headerTable, table, detail, offered.header.values),
+    );
+    if (!query.evaluated) {
+      const raw = db.prepare('SELECT * FROM ' + query.from + query.where).all(...query.params);
+      const keys = primaryKey(table);
+      const fingerprint = (values: RecordValues) =>
+        JSON.stringify(keys.map((id) => String(boundValue(table, id, values[id] ?? null))));
+      const existing = new Set(offered.rows.map((row) => fingerprint(row.key)));
+      if (
+        raw.length !== existing.size ||
+        raw.some(
+          (row) =>
+            !existing.has(
+              fingerprint(
+                Object.fromEntries(
+                  keys.map((id) => [
+                    id,
+                    wire(row[id], table.fields.find((field) => field.id === id)?.type === 'CHAR'),
+                  ]),
+                ),
+              ),
+            ),
+        )
+      )
+        throw changed();
+    }
+  } catch (error) {
+    if (error instanceof StorageError && error.status === 404) throw changed();
+    throw error;
+  }
+}
+function stageAcceptedInput(table: ModelTable, offered: AppRecord, values: RecordValues) {
+  for (const [id, value] of Object.entries(values)) {
+    const field = table.fields.find((item) => item.id === id && !item.virtual);
+    if (!field) continue;
+    // An invalid number/required value did not pass input validation, even if
+    // another field's rule ran first. Never make it a trusted retry baseline.
+    try {
+      normalizeFieldValue(field, value, primaryKey(table).includes(id));
+    } catch (error) {
+      if (error instanceof StorageError) continue;
+      throw error;
+    }
+    offered.values[table.id + '.' + id] = value;
+  }
+}
 export function writeApplicationAggregate(
   db: DatabaseSync,
   functionId: string,
   input: AggregateWrite,
+  frame: AggregateFrame,
+  accepted: AppAggregate,
 ) {
   return transaction(db, () => {
     const ctx = aggregateContext(db, functionId);
     const { document, revision, fn, table, headerTable, detail } = ctx;
-    return withRules(db, document, fn, (rules) => {
+    const write = (rules: RuleExecution) => {
       if (revision !== input.definitionRevision)
         throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
-      const current = loadAggregate(db, rules, functionId, input.key);
+      const current = structuredClone(frame.snapshot);
+      assertAggregateFresh(db, frame);
+      rules.transferScope(frame.snapshot.header.values, current.header.values);
+      for (let index = 0; index < current.rows.length; index++)
+        rules.transferScope(frame.snapshot.rows[index]!.values, current.rows[index]!.values);
       if (input.revision !== current.revision)
         throw new StorageError(
           '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
           409,
         );
+      assertOfferedFields(headerTable, fn.fields, frame.offer.header, input.header);
+      stageAcceptedInput(headerTable, accepted.header, input.header);
+      const headerScope = { ...current.header.values, ...frame.offer.header.values };
+      rules.transferScope(current.header.values, headerScope);
       const header = prepareWrite(
         db,
         rules,
@@ -2040,8 +2362,9 @@ export function writeApplicationAggregate(
           key: current.header.key,
           revision: current.header.revision,
         },
+        headerScope,
         {},
-        {},
+        true,
         true,
       );
       const mapping = detailKeyMapping(headerTable, table, detail);
@@ -2073,6 +2396,7 @@ export function writeApplicationAggregate(
       const existing = new Map(current.rows.map((row) => [keyText(row.key), row]));
       const seen = new Set<string>();
       const prepared: PreparedWrite[] = [];
+      const seenPreviews = new Set<string>();
       for (const row of input.rows) {
         if (row.operation !== 'create') {
           const identity = keyText(row.key ?? {});
@@ -2081,15 +2405,69 @@ export function writeApplicationAggregate(
           seen.add(identity);
         } else if (row.key || row.revision)
           fail('新しい明細に既存レコードのキー・版は指定できません。');
-        const scope = {
-          ...header.scope,
-          ...Object.fromEntries(
-            Object.entries(header.values).map(([key, value]) => [
-              headerTable.id + '.' + key,
-              value,
-            ]),
-          ),
-        };
+        if (row.rowId) {
+          if (
+            row.operation !== 'create' ||
+            seenPreviews.has(row.rowId) ||
+            !frame.rowPreviews.has(row.rowId)
+          )
+            fail('新しい明細の入力状態を読み直してください。');
+          seenPreviews.add(row.rowId);
+        }
+        if (row.operation !== 'create') {
+          const offeredIndex = frame.offer.rows.findIndex(
+            (item) => keyText(item.key) === keyText(row.key ?? {}),
+          );
+          assertOfferedFields(table, detail.columns, frame.offer.rows[offeredIndex]!, row.values);
+          stageAcceptedInput(table, accepted.rows[offeredIndex]!, row.values);
+        } else {
+          const preview = row.rowId ? frame.rowPreviews.get(row.rowId) : undefined;
+          assertNewRowInput(
+            table,
+            detail.columns,
+            row.values,
+            links,
+            preview?.offer.fieldStates,
+            preview?.offer.values,
+          );
+        }
+        const retainedRow =
+          row.operation === 'create' ? undefined : existing.get(keyText(row.key ?? {}));
+        const preview =
+          row.operation === 'create' && row.rowId ? frame.rowPreviews.get(row.rowId) : undefined;
+        const scope = retainedRow
+          ? {
+              ...retainedRow.values,
+              ...frame.offer.rows.find((item) => keyText(item.key) === keyText(row.key ?? {}))!
+                .values,
+            }
+          : preview
+            ? { ...preview.scope }
+            : { ...header.scope };
+        if (retainedRow) rules.transferScope(retainedRow.values, scope);
+        if (preview) rules.transferScope(preview.scope, scope);
+        if (!retainedRow)
+          Object.assign(
+            scope,
+            header.scope,
+            Object.fromEntries(
+              Object.entries(header.values).map(([id, value]) => [
+                headerTable.id + '.' + id,
+                value,
+              ]),
+            ),
+          );
+        if (retainedRow)
+          Object.assign(
+            scope,
+            header.scope,
+            Object.fromEntries(
+              Object.entries(header.values).map(([id, value]) => [
+                headerTable.id + '.' + id,
+                value,
+              ]),
+            ),
+          );
         const entry = prepareWrite(
           db,
           rules,
@@ -2099,7 +2477,17 @@ export function writeApplicationAggregate(
           scope,
           links,
           true,
+          !!retainedRow || !!preview,
         );
+        if (row.operation === 'create')
+          assertNewRowInput(
+            table,
+            detail.columns,
+            row.values,
+            links,
+            offeredStates(rules, entry.scope),
+            preview?.offer.values,
+          );
         prepared.push(entry);
         for (const field of headerTable.fields)
           if (Object.hasOwn(entry.scopeWrites, headerTable.id + '.' + field.id))
@@ -2147,6 +2535,7 @@ export function writeApplicationAggregate(
                   .map((field) => field.id)
               : [];
           entry.values = { ...entry.values, ...normalized(entry.table, entry.values, auto) };
+          assertRuleChoices(entry.table, rules, entry.scope, entry.values);
           validateReferences(db, document, entry.table, entry.values);
         }
       }
@@ -2158,7 +2547,8 @@ export function writeApplicationAggregate(
         persistWrite(db, rules, document, entry);
       rules.evaluate(headerTable, fn, header.values, 'AU', '', header.before?.values, header.scope);
       return { key: savedHeader.key, updated: true as const };
-    });
+    };
+    return write(frame.rules);
   });
 }
 export function referenceOptions(

@@ -19,6 +19,7 @@ import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
+import { FieldPresentation, fieldColor } from './FieldPresentation';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
@@ -44,6 +45,8 @@ export function AggregateEditor({
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(0);
+  const rowPreviews = useRef(new Map<string, number>());
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -53,6 +56,7 @@ export function AggregateEditor({
   const detail = fn.details[0];
   const table = document.tables.find((item) => item.id === detail?.table);
   const route = api.api.projects[':id'].execute[':functionId'].aggregate;
+  const previewRoute = route.row;
   const param = { id, functionId: fn.id };
   useEffect(() => {
     if (!table) return;
@@ -60,7 +64,10 @@ export function AggregateEditor({
     setError('');
     setSnapshot(undefined);
     void route
-      .$post({ param, json: headerKey })
+      .$post(
+        { param, json: headerKey },
+        { headers: refresh === 0 ? { 'x-xtea-restore': '1' } : {} },
+      )
       .then(readResponse)
       .then((value) => {
         if (!live) return;
@@ -136,7 +143,7 @@ export function AggregateEditor({
                 headerTable.fields.some((field) => field.id === key),
               ),
             ),
-            rows: rows.map(({ operation, values, key, revision }) => ({
+            rows: rows.map(({ id: rowId, operation, values, key, revision }) => ({
               operation,
               values: Object.fromEntries(
                 Object.entries(values).filter(([key]) =>
@@ -145,6 +152,7 @@ export function AggregateEditor({
               ),
               ...(key ? { key } : {}),
               ...(revision ? { revision } : {}),
+              ...(operation === 'create' ? { rowId } : {}),
             })),
           },
         }),
@@ -154,8 +162,54 @@ export function AggregateEditor({
       setRefresh((value) => value + 1);
     } catch (error) {
       setError(errorMessage(error));
+      // The original offer remains immutable; rechecked diagnostics come from the held VM.
+      try {
+        const updated = await readResponse(
+          await route.$post({ param, json: headerKey }, { headers: { 'x-xtea-restore': '1' } }),
+        );
+        setSnapshot(updated);
+        setRows((previous) =>
+          previous.map((row) =>
+            row.original
+              ? {
+                  ...row,
+                  original:
+                    updated.rows.find((item) => item.revision === row.revision) ?? row.original,
+                }
+              : row,
+          ),
+        );
+      } catch {
+        /* Keep the user's input and the original save error. */
+      }
     } finally {
       setBusy(false);
+    }
+  }
+  async function previewRow(rowId: string, values: RecordValues) {
+    if (!snapshot) return;
+    const version = (rowPreviews.current.get(rowId) ?? 0) + 1;
+    rowPreviews.current.set(rowId, version);
+    setPreviewing((count) => count + 1);
+    try {
+      const offer = await readResponse(
+        await previewRoute.$post({
+          param,
+          json: { key: headerKey, revision: snapshot.revision, rowId, version, values },
+        }),
+      );
+      if (rowPreviews.current.get(rowId) !== version) return;
+      setRows((current) =>
+        current.map((row) =>
+          row.id === rowId
+            ? { ...row, original: offer, values: { ...row.values, ...localValues(table!, offer) } }
+            : row,
+        ),
+      );
+    } catch (error) {
+      if (rowPreviews.current.get(rowId) === version) setError(errorMessage(error));
+    } finally {
+      setPreviewing((count) => count - 1);
     }
   }
   function add() {
@@ -166,7 +220,9 @@ export function AggregateEditor({
         snapshot.header.values[headerTable.id + '.' + pair.header] ?? null,
       ]),
     );
-    setRows([...rows, { id: crypto.randomUUID(), operation: 'create', values }]);
+    const rowId = crypto.randomUUID();
+    setRows([...rows, { id: rowId, operation: 'create', values }]);
+    void previewRow(rowId, values);
     setDirty(true);
     setMessage('');
   }
@@ -288,13 +344,18 @@ export function AggregateEditor({
                         fields={detail.columns}
                         values={row.values}
                         original={row.original}
+                        newRow={row.operation === 'create'}
+                        pending={row.operation === 'create' && !row.original}
                         locked={
                           row.operation === 'create' ? linked : [...linked, ...primaryKey(table!)]
                         }
                         onChange={(values) => {
-                          setRows(
-                            rows.map((item) => (item.id === row.id ? { ...row, values } : item)),
+                          setRows((current) =>
+                            current.map((item) =>
+                              item.id === row.id ? { ...item, values } : item,
+                            ),
                           );
+                          if (row.operation === 'create') void previewRow(row.id, values);
                           setDirty(true);
                           setMessage('');
                         }}
@@ -321,7 +382,7 @@ export function AggregateEditor({
               >
                 最新版を読み込む
               </button>
-              <button className="button primary" disabled={!dirty || busy}>
+              <button className="button primary" disabled={!dirty || busy || previewing > 0}>
                 {busy ? '保存中…' : 'まとめて保存'}
               </button>
             </div>
@@ -354,6 +415,8 @@ function Fields({
   fields,
   values,
   original,
+  newRow = false,
+  pending = false,
   locked,
   onChange,
   choices,
@@ -364,6 +427,8 @@ function Fields({
   fields: ScreenField[];
   values: RecordValues;
   original?: AppRecord;
+  newRow?: boolean;
+  pending?: boolean;
   locked: string[];
   onChange: (values: RecordValues) => void;
   choices?: FieldChoiceMap;
@@ -375,8 +440,24 @@ function Fields({
       if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
       const { field } = resolved;
       const local = !resolved.reference && resolved.table.id === table.id;
+      const state = original?.fieldStates?.[item.source];
+      const dynamic =
+        state?.valueList == null
+          ? undefined
+          : {
+              kind: 'values' as const,
+              items: state.valueList.map((value) => ({
+                value: field.type === 'CHAR' ? value.trimEnd() : value,
+                label: value,
+              })),
+            };
+      const available = dynamic ?? choices?.[item.source];
       const disabled =
-        (!original && !!autoNumberId(field)) ||
+        pending ||
+        (state != null &&
+          (!state.enabled ||
+            (!state.editable && !(newRow && local && primaryKey(table).includes(field.id))))) ||
+        (!original?.revision && !!autoNumberId(field)) ||
         !local ||
         field.virtual ||
         locked.includes(field.id) ||
@@ -387,7 +468,10 @@ function Fields({
         value:
           (local ? values[field.id] : (values[item.source] ?? original?.values[item.source])) ?? '',
         disabled,
-        placeholder: !original && autoNumberId(field) ? '保存時に採番' : undefined,
+        'aria-invalid': !!state?.invalid,
+        style: { color: fieldColor(state?.color) },
+        'data-field-color': state?.color && state.color !== 'black' ? '' : undefined,
+        placeholder: !original?.revision && autoNumberId(field) ? '保存時に採番' : undefined,
         required: !field.nullable && !disabled,
         onChange: (event: { target: { value: string } }) =>
           onChange({ ...values, [field.id]: event.target.value || (field.nullable ? null : '') }),
@@ -396,10 +480,10 @@ function Fields({
         <label key={index}>
           {caption}
           {!field.nullable && !disabled && <span className="required">必須</span>}
-          {choices?.[item.source] ? (
+          {available ? (
             <ChoiceSelect
               {...common}
-              choices={choices[item.source]!}
+              choices={available}
               value={
                 local ? values[field.id] : (values[item.source] ?? original?.values[item.source])
               }
@@ -426,7 +510,16 @@ function Fields({
             document={document}
             options={item.options}
             caption={caption}
-            disabled={/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)}
+            disabled={
+              (disabled &&
+                !(
+                  resolved.reference &&
+                  /(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(item.options) &&
+                  state?.enabled !== false &&
+                  state?.editable !== false
+                )) ||
+              /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)
+            }
             read={(source) => {
               const resolved = sourceField(document, table, source);
               return resolved && !resolved.reference
@@ -435,6 +528,7 @@ function Fields({
             }}
             onApply={(mapped) => onChange(applyFormPrompt(document, table, values, mapped, locked))}
           />
+          {original && <FieldPresentation record={original} source={item.source} />}
         </label>
       );
     });

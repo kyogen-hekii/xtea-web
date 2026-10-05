@@ -48,8 +48,7 @@ import {
   applicationFieldOptions,
   applicationRecord,
   applicationDetail,
-  applicationAggregate,
-  writeApplicationAggregate,
+  AggregateFrame,
   writeApplicationRecord,
   referenceOptions,
 } from './application-runtime';
@@ -92,6 +91,30 @@ export class ProjectStore {
   }
   private readonly checkLists = new Map<string, { sessionId: string; dialog: CheckList }>();
   private readonly localClient = randomUUID();
+  private readonly aggregateFrames = new Map<
+    string,
+    {
+      project: string;
+      client: string;
+      frame: AggregateFrame;
+      expires: number;
+    }
+  >();
+  private aggregateFrameKey(id: string, client: string, functionId: string, key: RecordValues) {
+    return JSON.stringify([
+      id,
+      client,
+      functionId,
+      Object.entries(key).sort(([a], [b]) => a.localeCompare(b)),
+    ]);
+  }
+  private closeAggregateFrames(id: string, client?: string) {
+    for (const [key, entry] of this.aggregateFrames)
+      if (entry.project === id && (!client || entry.client === client)) {
+        entry.frame.close();
+        this.aggregateFrames.delete(key);
+      }
+  }
   private readonly runningProjects = new Set<string>();
   private readonly executions = new Map<
     string,
@@ -404,6 +427,7 @@ export class ProjectStore {
       applyApplication(db, initial, revision, document, this.directory(id)),
     );
     this.invalidateListingCache(id);
+    this.closeAggregateFrames(id);
     return result;
   }
   private withRuntime<T>(
@@ -464,6 +488,7 @@ export class ProjectStore {
     this.get(id);
     if (this.runningProjects.has(id))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+    this.closeAggregateFrames(id, client ?? this.localClient);
     this.sessions.delete((client ?? this.localClient) + ':' + id);
     this.checkLists.delete((client ?? this.localClient) + ':' + id);
   }
@@ -624,8 +649,64 @@ export class ProjectStore {
       applicationFieldOptions(db, functionId, parameters),
     );
   }
-  applicationAggregate(id: string, functionId: string, key: RecordValues, client?: string) {
-    return this.withRuntime(id, client, (db) => applicationAggregate(db, functionId, key));
+  applicationAggregate(
+    id: string,
+    functionId: string,
+    key: RecordValues,
+    client?: string,
+    restore = false,
+  ) {
+    const owner = client ?? this.localClient;
+    const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
+    for (const [cached, entry] of this.aggregateFrames)
+      if (entry.expires < Date.now()) {
+        entry.frame.close();
+        this.aggregateFrames.delete(cached);
+      }
+    const previous = this.aggregateFrames.get(frameKey);
+    if (restore && previous) return previous.frame.restore();
+    if (previous) {
+      previous.frame.close();
+      this.aggregateFrames.delete(frameKey);
+    }
+    if (this.aggregateFrames.size >= 100)
+      throw new StorageError('一括編集の入力待ちは100件までです。', 409);
+    const active = this.activeApplication(id, owner);
+    const session = this.sessions.get(owner + ':' + id)!;
+    const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    try {
+      bindSession(db, session, active.document);
+      const frame = new AggregateFrame(db, functionId, key);
+      this.aggregateFrames.set(frameKey, {
+        project: id,
+        client: owner,
+        frame,
+        expires: Date.now() + 600000,
+      });
+      return structuredClone(frame.snapshot);
+    } catch (error) {
+      if (db.isOpen) db.close();
+      throw error;
+    }
+  }
+  previewAggregateRow(
+    id: string,
+    functionId: string,
+    input: {
+      key: RecordValues;
+      revision: string;
+      rowId: string;
+      version: number;
+      values: RecordValues;
+    },
+    client?: string,
+  ) {
+    const owner = client ?? this.localClient;
+    const key = this.aggregateFrameKey(id, owner, functionId, input.key);
+    const entry = this.aggregateFrames.get(key);
+    if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
+      throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+    return entry.frame.previewRow(input.rowId, input.version, input.values);
   }
   writeApplicationAggregate(
     id: string,
@@ -633,9 +714,19 @@ export class ProjectStore {
     input: AggregateWrite,
     client?: string,
   ) {
-    const result = this.withRuntime(id, client, (db) =>
-      writeApplicationAggregate(db, functionId, input),
-    );
+    const owner = client ?? this.localClient;
+    const key = this.aggregateFrameKey(id, owner, functionId, input.key);
+    const entry = this.aggregateFrames.get(key);
+    if (entry && entry.expires < Date.now()) {
+      entry.frame.close();
+      this.aggregateFrames.delete(key);
+    }
+    if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
+      throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+    // Validation failures retain the same guest fields and offer for correction/retry.
+    const result = entry.frame.write(input);
+    this.aggregateFrames.delete(key);
+    entry.frame.close();
     this.invalidateListingCache(id);
     return result;
   }

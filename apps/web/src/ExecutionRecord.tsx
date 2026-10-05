@@ -2,6 +2,7 @@ import type { ModelDocument, RecordDialog, RecordValues, ScriptParameters } from
 import { sourceField, autoNumberId } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { ChoiceSelect } from './FieldChoices';
+import { fieldColor } from './FieldPresentation';
 
 export function ExecutionRecord({
   dialog,
@@ -83,7 +84,10 @@ export function ExecutionRecord({
                 'aria-label': item.caption || field.name,
                 disabled: !control?.editable || !control.enabled,
                 'aria-invalid': !!control?.error,
-                style: { color: control?.color },
+                'aria-describedby':
+                  control?.error || control?.warning ? 'field-status-' + item.source : undefined,
+                style: { color: fieldColor(control?.color) },
+                'data-field-color': control?.color && control.color !== 'black' ? '' : undefined,
                 required: !field.nullable && !!control?.editable && control.enabled,
               };
               return (
@@ -150,8 +154,20 @@ export function ExecutionRecord({
                       )
                     )}
                   </div>
-                  {control?.warning && <small className="field-warning">{control.warning}</small>}
-                  {control?.error && <small className="field-error">{control.error}</small>}
+                  {(control?.warning || control?.error) && (
+                    <span id={'field-status-' + item.source}>
+                      {control.warning && (
+                        <small className="field-warning" role="status">
+                          {control.warning}
+                        </small>
+                      )}
+                      {control.error && (
+                        <small className="field-error" role="alert">
+                          {control.error}
+                        </small>
+                      )}
+                    </span>
+                  )}
                 </label>
               );
             })}

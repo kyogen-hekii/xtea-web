@@ -38,6 +38,40 @@ function setup(prefix = 'PLAN', rows = 2) {
   return { root, store, id: project.id, definition };
 }
 
+test('XF300 header/detail rule colors are per-record; read-only APIs do not create warnings', () => {
+  const { store, id, definition } = setup('Status', 2);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === 'Status_INQUIRY')!;
+  fn.scripts.push({
+    id: 'header-status',
+    name: '',
+    event: 'AR',
+    phase: 'AR()',
+    text: `Status_PROJECT_TITLE.setColor('red'); Status_PROJECT_TITLE.setWarning('ignored'); Status_PROJECT_TITLE.setEditable(true);`,
+    attributes: {},
+  });
+  fn.details[0]!.scripts.push({
+    id: 'detail-status',
+    name: '',
+    event: 'AR',
+    phase: 'AR()',
+    text: `Status_TASK_LABEL.setColor(Status_TASK_SEQ.value==='1'?'blue':'magenta'); Status_TASK_LABEL.setWarning('ignored'); Status_TASK_LABEL.setValueList(['hidden']);`,
+    attributes: {},
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'Status');
+  const header = store.applicationRecord(id, fn.id, { TENANT: '2026', CODE: 'A' });
+  expect(header.fieldStates!['Status_PROJECT.TITLE']).toMatchObject({
+    color: 'red',
+    warning: '',
+    editable: false,
+  });
+  const page = store.applicationDetail(id, fn.id, 'tasks', header.key, {});
+  expect(page.records.map((row) => row.fieldStates!['Status_TASK.LABEL'])).toMatchObject([
+    { color: 'blue', warning: '', valueList: [] },
+    { color: 'magenta', warning: '', valueList: [] },
+  ]);
+});
+
 test('header details use ordered key mappings, scoped search, stable pages and unrelated tab schemas', () => {
   const { store, id, definition } = setup('Renamed', 52);
   expect(validateApplication(definition)).toEqual([]);
@@ -185,6 +219,389 @@ function batchInput(snapshot: AppAggregate): AggregateWrite {
     })),
   };
 }
+test('XF310 offers per-row controls and rejects forged locked or non-candidate values', () => {
+  for (const prefix of ['BatchStateA', 'BatchStateB']) {
+    const { store, id, definition } = setup(prefix);
+    const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+    fn.scripts.push({
+      id: 'header-state',
+      name: '',
+      event: 'BU',
+      phase: 'AR()',
+      text: `${prefix}_PROJECT_TITLE.setEditable(false); ${prefix}_PROJECT_TITLE.setColor('magenta');`,
+      attributes: {},
+    });
+    fn.details[0]!.scripts.push({
+      id: 'row-state',
+      name: '',
+      event: 'BU',
+      phase: 'AR()',
+      text: `${prefix}_TASK_LABEL.setValueList(['allowed']); ${prefix}_TASK_LABEL.setColor('blue');`,
+      attributes: {},
+    });
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, prefix);
+    const before = store.applicationAggregate(id, fn.id, { TENANT: '2026', CODE: 'A' });
+    expect(before.header.fieldStates![prefix + '_PROJECT.TITLE']).toMatchObject({
+      editable: false,
+      color: 'magenta',
+    });
+    expect(before.rows.map((row) => row.fieldStates![prefix + '_TASK.LABEL']?.valueList)).toEqual([
+      ['allowed'],
+      ['allowed'],
+    ]);
+    const input = batchInput(before);
+    input.header = { TITLE: 'forged' };
+    expect(() => store.writeApplicationAggregate(id, fn.id, input)).toThrow('変更できない');
+    input.header = {};
+    input.rows[0]!.values = { LABEL: 'not offered' };
+    expect(() => store.writeApplicationAggregate(id, fn.id, input)).toThrow('候補');
+    expect(
+      store.applicationAggregate(id, fn.id, before.header.key).rows[0]!.values[
+        prefix + '_TASK.LABEL'
+      ],
+    ).toBe(before.rows[0]!.values[prefix + '_TASK.LABEL']);
+  }
+});
+
+test('XF310 new detail rejects NON_EDITABLE and rule-disabled forged input without writes', () => {
+  const prefix = 'CreateGuard';
+  const { store, id, definition } = setup(prefix, 0);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.details[0]!.columns.find((item) => item.source === prefix + '_TASK.LABEL')!.options =
+    'NON_EDITABLE';
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const before = store.applicationAggregate(id, fn.id, { TENANT: '2026', CODE: 'A' });
+  const request = batchInput(before);
+  request.rows.push({ operation: 'create', values: { SEQ: '1', LABEL: 'forged' } });
+  expect(() => store.writeApplicationAggregate(id, fn.id, request)).toThrow('変更できない');
+  expect(store.applicationAggregate(id, fn.id, before.header.key).rows).toHaveLength(0);
+  fn.details[0]!.columns.find((item) => item.source === prefix + '_TASK.LABEL')!.options = '';
+  fn.details[0]!.scripts.push({
+    id: 'disable-new',
+    name: '',
+    event: 'BC',
+    phase: 'AR()',
+    text: `${prefix}_TASK_LABEL.setEnabled(false);
+      ${prefix}_TASK_LABEL.setColor('green');
+      ${prefix}_TASK_COST.setValueList(${prefix}_TASK_SEQ.value === '2' ? ['2.50'] : ['1.25']);`,
+
+    attributes: {},
+  });
+  store.saveApplication(id, 2, definition);
+  store.applyApplication(id, 3, prefix);
+  const offered = store.applicationAggregate(id, fn.id, before.header.key);
+  const rowId = '00000000-0000-4000-8000-000000000001';
+  const preview = store.previewAggregateRow(id, fn.id, {
+    key: offered.header.key,
+    revision: offered.revision,
+    rowId,
+    version: 1,
+    values: { SEQ: '1' },
+  });
+  expect(preview.fieldStates![prefix + '_TASK.LABEL']).toMatchObject({
+    enabled: false,
+    color: 'green',
+  });
+  expect(preview.fieldStates![prefix + '_TASK.COST']?.valueList).toEqual(['1.25']);
+  expect(
+    store.previewAggregateRow(id, fn.id, {
+      key: offered.header.key,
+      revision: offered.revision,
+      rowId,
+      version: 2,
+      values: { SEQ: '2' },
+    }).fieldStates![prefix + '_TASK.COST']?.valueList,
+  ).toEqual(['2.50']);
+  const dynamic = batchInput(offered);
+  dynamic.rows.push({ operation: 'create', values: { SEQ: '1', LABEL: 'forged' } });
+  expect(() => store.writeApplicationAggregate(id, fn.id, dynamic)).toThrow('変更できない');
+  expect(store.applicationAggregate(id, fn.id, before.header.key).rows).toHaveLength(0);
+});
+
+test('XF310 retries validate the latest offered choices and editability, not the DB baseline', () => {
+  const prefix = 'ChangingOffer';
+  const { store, id, definition } = setup(prefix, 1);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.details[0]!.scripts.push({
+    id: 'reoffer',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `var changed=${prefix}_TASK_COST.value === '1.25';
+      ${prefix}_TASK_LABEL.setValueList(changed ? ['fresh'] : ['old']);
+      ${prefix}_TASK_LABEL.setEnabled(changed);
+      if (changed && ${prefix}_TASK_LABEL.value !== 'fresh')
+        ${prefix}_TASK_COST.setError('choose new label');`,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const key = { TENANT: '2026', CODE: 'A' };
+  const baseline = store.applicationAggregate(id, fn.id, key);
+  expect(baseline.rows[0]!.fieldStates![prefix + '_TASK.LABEL']).toMatchObject({
+    enabled: false,
+    valueList: ['old'],
+  });
+  const first = batchInput(baseline);
+  first.rows[0]!.values = { COST: '1.25' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, first)).toThrow('choose new label');
+  const offered = store.applicationAggregate(id, fn.id, key, undefined, true);
+  expect(offered.rows[0]!.fieldStates![prefix + '_TASK.LABEL']).toMatchObject({
+    enabled: true,
+    valueList: ['fresh'],
+  });
+  const rejected = batchInput(offered);
+  rejected.rows[0]!.values = { COST: '1.25', LABEL: 'old' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, rejected)).toThrow('候補');
+  const corrected = batchInput(offered);
+  corrected.rows[0]!.values = { COST: '1.25', LABEL: 'fresh' };
+  expect(store.writeApplicationAggregate(id, fn.id, corrected).updated).toBe(true);
+  expect(store.applicationAggregate(id, fn.id, key).rows[0]!.values[prefix + '_TASK.LABEL']).toBe(
+    'fresh',
+  );
+});
+
+test('XF310 retry cannot bypass a field newly disabled by failed BU validation', () => {
+  const prefix = 'NewLock';
+  const { store, id, definition } = setup(prefix, 1);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.details[0]!.scripts.push({
+    id: 'new-lock',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_TASK_COST.value === '1.25') {
+      ${prefix}_TASK_LABEL.setEnabled(false);
+      ${prefix}_TASK_COST.setError('retry with corrected cost');
+    }`,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const key = { TENANT: '2026', CODE: 'A' };
+  const baseline = store.applicationAggregate(id, fn.id, key);
+  const bad = batchInput(baseline);
+  bad.rows[0]!.values = { COST: '1.25', LABEL: 'accepted' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, bad)).toThrow(
+    'retry with corrected cost',
+  );
+  const offered = store.applicationAggregate(id, fn.id, key, undefined, true);
+  expect(offered.rows[0]!.fieldStates![prefix + '_TASK.LABEL']?.enabled).toBe(false);
+  expect(offered.rows[0]!.values[prefix + '_TASK.LABEL']).toBe('accepted');
+  // The unvalidated second change must not enter the offer even after a rejected request.
+  const forged = batchInput(offered);
+  forged.rows[0]!.values = { LABEL: 'forged' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, forged)).toThrow('変更できない');
+  expect(
+    store.applicationAggregate(id, fn.id, key, undefined, true).rows[0]!.values[
+      prefix + '_TASK.LABEL'
+    ],
+  ).toBe('accepted');
+  const corrected = batchInput(offered);
+  // An omitted disabled field retains the last accepted input, not the DB baseline.
+  corrected.rows[0]!.values = { COST: '2.50' };
+  expect(store.writeApplicationAggregate(id, fn.id, corrected).updated).toBe(true);
+  expect(store.applicationAggregate(id, fn.id, key).rows[0]!.values[prefix + '_TASK.LABEL']).toBe(
+    'accepted',
+  );
+});
+
+test('XF310 header accepted value survives a detail-rule failure after header disables it', () => {
+  const prefix = 'HeaderLock';
+  const { store, id, definition } = setup(prefix, 1);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.scripts.push({
+    id: 'disable-title',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_PROJECT_TITLE.value === 'accepted') ${prefix}_PROJECT_TITLE.setEnabled(false);`,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'reject-cost',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_TASK_COST.value === '1.25') ${prefix}_TASK_COST.setError('fix cost');`,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const key = { TENANT: '2026', CODE: 'A' };
+  const before = store.applicationAggregate(id, fn.id, key);
+  const bad = batchInput(before);
+  bad.header = { TITLE: 'accepted' };
+  bad.rows[0]!.values = { COST: '1.25' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, bad)).toThrow('fix cost');
+  const offered = store.applicationAggregate(id, fn.id, key, undefined, true);
+  expect(offered.header.fieldStates![prefix + '_PROJECT.TITLE']?.enabled).toBe(false);
+  expect(offered.header.values[prefix + '_PROJECT.TITLE']).toBe('accepted');
+  const forged = batchInput(offered);
+  forged.header = { TITLE: 'forged' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, forged)).toThrow('変更できない');
+  const corrected = batchInput(offered);
+  corrected.header = {};
+  corrected.rows[0]!.values = { COST: '2.50' };
+  expect(store.writeApplicationAggregate(id, fn.id, corrected).updated).toBe(true);
+  expect(store.applicationAggregate(id, fn.id, key).header.values[prefix + '_PROJECT.TITLE']).toBe(
+    'accepted',
+  );
+});
+
+test('XF310 new-row preview retains frame variants, per-row guest fields and computed BC defaults', () => {
+  const prefix = 'RetainedCreate';
+  const { store, id, definition } = setup(prefix, 0);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.scripts.push({
+    id: 'header-mode',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `instance.setVariant('mode', 'locked');`,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'new-mode',
+    name: '',
+    event: 'BC',
+    phase: 'AR()',
+    attributes: {},
+    text: `if(instance.getVariant('mode') === 'locked') {
+      ${prefix}_TASK_LABEL.setValue('generated');
+      ${prefix}_TASK_LABEL.setEnabled(false);
+      ${prefix}_TASK_LABEL.setColor('green');
+      ${prefix}_TASK_LABEL.setWarning('same frame');
+    }
+    instance.setVariant('previews', (instance.getVariant('previews') || 0) + 1);
+    ${prefix}_TASK_COST.setValueList(instance.getVariant('previews') === 1 ? ['1.25'] : ['2.50']);`,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const initial = store.applicationAggregate(id, fn.id, { TENANT: '2026', CODE: 'A' });
+  const rowId = '00000000-0000-4000-8000-000000000002';
+  const request = (version: number, seq: string) => ({
+    key: initial.header.key,
+    revision: initial.revision,
+    rowId,
+    version,
+    values: { SEQ: seq, LABEL: 'generated' },
+  });
+  // The first preview cannot seed a disabled value; the rule itself supplies it.
+  const first = store.previewAggregateRow(id, fn.id, { ...request(1, '1'), values: { SEQ: '1' } });
+  expect(first.values[prefix + '_TASK.LABEL']).toBe('generated');
+  expect(first.fieldStates![prefix + '_TASK.LABEL']).toMatchObject({
+    enabled: false,
+    color: 'green',
+    warning: 'same frame',
+  });
+  expect(first.fieldStates![prefix + '_TASK.COST']?.valueList).toEqual(['1.25']);
+  const second = store.previewAggregateRow(id, fn.id, request(2, '2'));
+  expect(second.fieldStates![prefix + '_TASK.COST']?.valueList).toEqual(['2.50']);
+  expect(store.previewAggregateRow(id, fn.id, request(1, '1'))).toEqual(second);
+  const forged = batchInput(initial);
+  forged.rows.push({
+    operation: 'create',
+    rowId,
+    values: { SEQ: '2', LABEL: 'forged', COST: '2.50' },
+  });
+  expect(() => store.writeApplicationAggregate(id, fn.id, forged)).toThrow('変更できない');
+  const valid = batchInput(initial);
+  valid.rows.push({
+    operation: 'create',
+    rowId,
+    values: { SEQ: '2', LABEL: 'generated', COST: '2.50' },
+  });
+  expect(store.writeApplicationAggregate(id, fn.id, valid).updated).toBe(true);
+  const after = store.applicationAggregate(id, fn.id, initial.header.key);
+  expect(after.rows[0]!.values[prefix + '_TASK.LABEL']).toBe('generated');
+  expect(after.rows[0]!.values[prefix + '_TASK.COST']).toBe('2.50');
+});
+
+test('XF310 save reruns BU/AR() against changed input and clears rule errors on retry', () => {
+  const prefix = 'Recheck';
+  const { store, id, definition } = setup(prefix, 1);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.scripts.push({
+    id: 'validate-title',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_PROJECT_TITLE.value === 'NG') ${prefix}_PROJECT_TITLE.setError('bad title');`,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'validate-row',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_TASK_LABEL.value === 'NG') ${prefix}_TASK_LABEL.setError('bad row');`,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const key = { TENANT: '2026', CODE: 'A' };
+  const before = store.applicationAggregate(id, fn.id, key);
+  const bad = batchInput(before);
+  bad.header = { TITLE: 'NG' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, bad)).toThrow('bad title');
+  expect(
+    store.applicationAggregate(id, fn.id, key, undefined, true).header.fieldStates![
+      prefix + '_PROJECT.TITLE'
+    ],
+  ).toMatchObject({ invalid: true, error: 'bad title' });
+  bad.header = { TITLE: 'good' };
+  bad.rows[0]!.values = { LABEL: 'NG' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, bad)).toThrow('bad row');
+  bad.rows[0]!.values = { LABEL: 'corrected' };
+  expect(store.writeApplicationAggregate(id, fn.id, bad).updated).toBe(true);
+  const after = store.applicationAggregate(id, fn.id, key);
+  expect(after.header.values[prefix + '_PROJECT.TITLE']).toBe('good');
+  expect(after.rows[0]!.values[prefix + '_TASK.LABEL']).toBe('corrected');
+});
+
+test('XF310 held frame keeps row state across restoration and retry while rechecking BU', () => {
+  const prefix = 'HeldBatch';
+  const { store, id, definition } = setup(prefix, 2);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.details[0]!.scripts.push({
+    id: 'once',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `
+    var id=${prefix}_TASK_SEQ.value;
+    instance.setVariant('seen'+id, true);
+    ${prefix}_TASK_LABEL.setEnabled(false); ${prefix}_TASK_LABEL.setColor('green');`,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const key = { TENANT: '2026', CODE: 'A' };
+  const before = store.applicationAggregate(id, fn.id, key);
+  expect(before.rows[0]!.fieldStates![prefix + '_TASK.LABEL']).toMatchObject({
+    enabled: false,
+    color: 'green',
+  });
+  expect(store.applicationAggregate(id, fn.id, key, undefined, true)).toEqual(before);
+  const invalid = batchInput(before);
+  invalid.rows[0]!.values = { LABEL: 'forged' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, invalid)).toThrow('変更できない');
+  expect(store.applicationAggregate(id, fn.id, key, undefined, true)).toEqual(before);
+  const invalidNumeric = batchInput(before);
+  invalidNumeric.rows[0]!.values = { COST: 'not-a-number' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, invalidNumeric)).toThrow();
+  expect(store.applicationAggregate(id, fn.id, key, undefined, true)).toEqual(before);
+  const valid = batchInput(before);
+  valid.header = { TITLE: '一回だけ読取' };
+  expect(store.writeApplicationAggregate(id, fn.id, valid).updated).toBe(true);
+  expect(store.applicationRecord(id, fn.id, key).values[prefix + '_PROJECT.TITLE']).toBe(
+    '一回だけ読取',
+  );
+});
+
 test('one atomic save updates the header, edits/adds/removes details and leaves other parents untouched', () => {
   const { store, id } = setup();
   const before = store.applicationAggregate(id, 'PLAN_BATCH', { TENANT: '2026', CODE: 'A' });
@@ -192,7 +609,26 @@ test('one atomic save updates the header, edits/adds/removes details and leaves 
   input.header = { TITLE: 'まとめて更新' };
   input.rows[0]!.values = { LABEL: '更新済み', COST: '123456789012345678.12' };
   input.rows[1]!.operation = 'delete';
-  input.rows.push({ operation: 'create', values: { SEQ: '3', LABEL: '追加済み', COST: '1.25' } });
+  const rowId = '00000000-0000-4000-8000-000000000003';
+  store.previewAggregateRow(id, 'PLAN_BATCH', {
+    key: before.header.key,
+    revision: before.revision,
+    rowId,
+    version: 1,
+    values: { YEAR: '2026', OWNER: 'A' },
+  });
+  store.previewAggregateRow(id, 'PLAN_BATCH', {
+    key: before.header.key,
+    revision: before.revision,
+    rowId,
+    version: 2,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '3', LABEL: '追加済み', COST: '1.25' },
+  });
+  input.rows.push({
+    operation: 'create',
+    rowId,
+    values: { SEQ: '3', LABEL: '追加済み', COST: '1.25' },
+  });
   store.writeApplicationAggregate(id, 'PLAN_BATCH', input);
   const after = store.applicationAggregate(id, 'PLAN_BATCH', before.header.key);
   expect(after.header.values['PLAN_PROJECT.TITLE']).toBe('まとめて更新');

@@ -18,6 +18,7 @@ import { MetadataFilters } from './MetadataFilters';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
 import { useFieldChoices } from './FieldChoices';
+import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 
 export function ApplicationRunner({
@@ -511,11 +512,15 @@ function FunctionRunner({
                 {page.records.map((record) => (
                   <tr key={JSON.stringify(record.key)}>
                     {columns.map((column, index) => (
-                      <td key={index}>
+                      <td
+                        key={index}
+                        style={{ color: fieldColor(record.fieldStates?.[column.source]?.color) }}
+                      >
                         {fieldChoiceLabel(
                           page.fieldChoices?.[column.source],
                           record.values[column.source] ?? null,
                         ) ?? '—'}
+                        <FieldPresentation record={record} source={column.source} />
                       </td>
                     ))}
                     {(form || detailTarget) && (

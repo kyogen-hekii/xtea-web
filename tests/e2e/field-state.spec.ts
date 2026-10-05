@@ -1,0 +1,446 @@
+import { test, expect } from '@playwright/test';
+import { recordExecutionFixture } from '../fixtures/record-execution';
+import { headerDetailFixture } from '../fixtures/header-detail';
+import { readFileSync } from 'node:fs';
+
+test('imported bundled definition uses the same dynamic state and accessible warnings/errors', async ({
+  page,
+}) => {
+  const definition = JSON.parse(
+    readFileSync(new URL('../../examples/record-call.json', import.meta.url), 'utf8'),
+  );
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '読込済み定義' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: 'RecordCall' },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'メモを確認して保存' });
+  await expect(dialog.getByLabel('管理値', { exact: true })).toBeDisabled();
+  await expect(dialog.getByLabel('状態', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
+  await expect(dialog.getByLabel('状態', { exact: true }).locator('option')).toContainText([
+    '選択してください',
+    '下書き',
+    '確認済み',
+  ]);
+  await dialog.getByLabel('件名', { exact: true }).fill('NG');
+  await dialog.getByRole('button', { name: '保存する' }).click();
+  await expect(
+    dialog.locator('[role="status"]').filter({ hasText: '内容を確認して保存' }),
+  ).toBeVisible();
+  await expect(
+    dialog.locator('[role="alert"]').filter({ hasText: '件名がNG' }).first(),
+  ).toBeVisible();
+});
+
+test('batch header and row rule controls disable real inputs and guard forged aggregate writes', async ({
+  page,
+}) => {
+  const prefix = 'BatchBrowser';
+  const definition = headerDetailFixture(prefix);
+  const batch = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  batch.scripts.push({
+    id: 'header-rule',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `${prefix}_PROJECT_TITLE.setEnabled(false); ${prefix}_PROJECT_TITLE.setColor('red');`,
+  });
+  batch.details[0]!.scripts.push({
+    id: 'row-rule',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `var seen=instance.getVariant('seen'+${prefix}_TASK_SEQ.value);
+      if(seen) throw new Error('batch read replayed');
+      instance.setVariant('seen'+${prefix}_TASK_SEQ.value,true);
+      ${prefix}_TASK_LABEL.setEnabled(false); ${prefix}_TASK_LABEL.setColor('blue'); ${prefix}_TASK_LABEL.setWarning('行は編集できません');`,
+  });
+  batch.details[0]!.scripts.push({
+    id: 'new-row-rule',
+    name: '',
+    event: 'BC',
+    phase: 'AR()',
+    attributes: {},
+    text: `${prefix}_TASK_LABEL.setValue('generated'); ${prefix}_TASK_LABEL.setEnabled(false); ${prefix}_TASK_LABEL.setColor('green');
+      ${prefix}_TASK_LABEL.setWarning('新規行は編集できません');
+      ${prefix}_TASK_COST.setValueList(['1.25', '2.50']);`,
+  });
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '一括状態' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: prefix },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'initial' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        data: {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'original' },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  const offer = await (
+    await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+    })
+  ).json();
+  const forged = await page.request.put(base + '/execute/' + batch.id + '/aggregate', {
+    data: {
+      definitionRevision: 1,
+      key: offer.header.key,
+      revision: offer.revision,
+      header: {},
+      rows: [
+        {
+          operation: 'update',
+          key: offer.rows[0].key,
+          revision: offer.rows[0].revision,
+          values: { LABEL: 'forged' },
+        },
+      ],
+    },
+  });
+  expect(forged.status()).toBe(422);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: new RegExp(batch.id) }).click();
+  await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  await expect(page.getByLabel('プロジェクト名', { exact: true })).toBeDisabled();
+  await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveCSS(
+    'color',
+    'rgb(255, 0, 0)',
+  );
+  const row = page.getByRole('region', { name: '明細行 1' });
+  await expect(row.getByLabel('作業名', { exact: true })).toBeDisabled();
+  await expect(row.getByLabel('作業名', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
+  await expect(row.locator('[role="status"]')).toContainText('行は編集できません');
+  const previewResponse = page.waitForResponse((response) =>
+    response.url().endsWith('/aggregate/row'),
+  );
+  await page.getByRole('button', { name: '行を追加' }).click();
+  const preview = await previewResponse;
+  expect(preview.ok(), await preview.text()).toBe(true);
+  const created = page.getByRole('region', { name: '明細行 2' });
+  await expect(created.getByLabel('作業名', { exact: true })).toBeDisabled();
+  await expect(created.getByLabel('作業名', { exact: true })).toHaveValue('generated');
+  await expect(created.getByLabel('作業名', { exact: true })).toHaveCSS('color', 'rgb(0, 178, 0)');
+  await expect(created.locator('[role="status"]')).toContainText('新規行は編集できません');
+  await expect(created.getByLabel('費用', { exact: true }).locator('option')).toContainText([
+    '選択してください',
+    '1.25',
+    '2.50',
+  ]);
+  await page.reload();
+  await page.getByRole('button', { name: new RegExp(batch.id) }).click();
+  await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  await expect(
+    page.getByRole('region', { name: '明細行 1' }).getByLabel('作業名', { exact: true }),
+  ).toBeDisabled();
+});
+
+test('batch save rechecks BU after edits and shows rule errors before a successful correction', async ({
+  page,
+}) => {
+  const prefix = 'RetryBrowser';
+  const definition = headerDetailFixture(prefix);
+  const batch = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  batch.details[0]!.scripts.push({
+    id: 'reoffer',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `var fresh=${prefix}_TASK_COST.value === '1.25';
+      ${prefix}_TASK_LABEL.setValueList(fresh ? ['fresh'] : ['old']);
+      if(fresh && ${prefix}_TASK_LABEL.value !== 'fresh')
+        ${prefix}_TASK_COST.setError('新しい作業名を選んでください');`,
+  });
+  batch.scripts.push({
+    id: 'recheck',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_PROJECT_TITLE.value === 'NG')
+      ${prefix}_PROJECT_TITLE.setError('見出しはNGにできません');`,
+  });
+  const { project } = await (
+    await page.request.post('/api/projects', {
+      data: { name: '再検査' },
+    })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: prefix },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'initial' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        data: {
+          definitionRevision: 1,
+          values: {
+            YEAR: '2026',
+            OWNER: 'A',
+            SEQ: '1',
+            LABEL: 'old',
+            COST: '3.00',
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: new RegExp(batch.id) }).click();
+  await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  const title = page.getByLabel('プロジェクト名', { exact: true });
+  await title.fill('NG');
+  await page.getByRole('button', { name: 'まとめて保存' }).click();
+  await expect(
+    page.locator('.field-error').filter({ hasText: '見出しはNGにできません' }),
+  ).toBeVisible();
+  await title.fill('corrected');
+  await page.getByRole('button', { name: 'まとめて保存' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
+  await expect(title).toHaveValue('corrected');
+  const row = page.getByRole('region', { name: '明細行 1' });
+  await expect(row.getByLabel('作業名', { exact: true }).locator('option')).toContainText([
+    '選択してください',
+    'old',
+  ]);
+  await row.getByLabel('費用', { exact: true }).fill('1.25');
+  await page.getByRole('button', { name: 'まとめて保存' }).click();
+  await expect(
+    page.locator('.field-error').filter({ hasText: '新しい作業名を選んでください' }),
+  ).toBeVisible();
+  await expect(row.getByLabel('作業名', { exact: true }).locator('option')).toContainText([
+    '選択してください',
+    'fresh',
+  ]);
+  await row.getByLabel('作業名', { exact: true }).selectOption({ label: 'fresh' });
+  await page.getByRole('button', { name: 'まとめて保存' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
+});
+
+test('batch retry accepts an already edited field after BU disables it, but rejects new tampering', async ({
+  page,
+}) => {
+  const prefix = 'LockedRetryBrowser';
+  const definition = headerDetailFixture(prefix);
+  const batch = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  batch.details[0]!.scripts.push({
+    id: 'lock-after-edit',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if (${prefix}_TASK_COST.value === '1.25') {
+      ${prefix}_TASK_LABEL.setEnabled(false);
+      ${prefix}_TASK_COST.setError('費用を訂正してください');
+    }`,
+  });
+  const { project } = await (
+    await page.request.post('/api/projects', {
+      data: { name: '無効化後の再試行' },
+    })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: prefix },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'initial' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        data: {
+          definitionRevision: 1,
+          values: {
+            YEAR: '2026',
+            OWNER: 'A',
+            SEQ: '1',
+            LABEL: 'original',
+            COST: '3.00',
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: new RegExp(batch.id) }).click();
+  await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  const row = page.getByRole('region', { name: '明細行 1' });
+  const label = row.getByLabel('作業名', { exact: true });
+  await label.fill('accepted');
+  await row.getByLabel('費用', { exact: true }).fill('1.25');
+  await page.getByRole('button', { name: 'まとめて保存' }).click();
+  await expect(
+    page.locator('.field-error').filter({ hasText: '費用を訂正してください' }),
+  ).toBeVisible();
+  await expect(label).toBeDisabled();
+  await expect(label).toHaveValue('accepted');
+  const offered = await (
+    await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+      headers: { 'x-xtea-restore': '1' },
+    })
+  ).json();
+  const tampered = await page.request.put(base + '/execute/' + batch.id + '/aggregate', {
+    data: {
+      definitionRevision: 1,
+      key: offered.header.key,
+      revision: offered.revision,
+      header: {},
+      rows: [
+        {
+          operation: 'update',
+          key: offered.rows[0].key,
+          revision: offered.rows[0].revision,
+          values: { LABEL: 'forged' },
+        },
+      ],
+    },
+  });
+  expect(tampered.status()).toBe(422);
+  await row.getByLabel('費用', { exact: true }).fill('2.50');
+  await page.getByRole('button', { name: 'まとめて保存' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
+  await expect(label).toHaveValue('accepted');
+});
+
+test('renamed Web definition keeps rule controls across reload and rejects forged disabled/candidate input', async ({
+  page,
+}) => {
+  const model = recordExecutionFixture('FieldStateBrowser');
+  const rule = model.table.scripts.find(
+    (script) => script.event === 'BU' && script.phase === 'BR()',
+  )!;
+  rule.text += ` ${model.table.id}_STATE.setColor('orange'); ${model.table.id}_STATE.setEnabled(false);
+    ${model.table.id}_STATE.setWarning('変更できません');
+    ${model.table.id}_TITLE.setColor('green');`;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '項目状態' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: model.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: model.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        data: { definitionRevision: 1, values: { ID: 'A', TITLE: 'before', STATE: 'new' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + model.root.id + '/start'),
+  );
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const execution = await (await started).json();
+  const dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
+  const state = dialog.getByLabel('状態', { exact: true });
+  await expect(state).toBeDisabled();
+  await expect(state).toHaveCSS('color', 'rgb(178, 140, 0)');
+  await expect(dialog.getByLabel('件名', { exact: true })).toHaveCSS('color', 'rgb(0, 178, 0)');
+  const source = model.table.id + '.STATE';
+  const forged = await page.request.post(base + '/execute/runs/' + execution.id + '/reply', {
+    data: {
+      stepId: execution.pending.stepId,
+      cancel: false,
+      action: 'save',
+      values: { [source]: 'forged' },
+    },
+  });
+  expect(forged.status()).toBe(422);
+  await page.reload();
+  await expect(
+    page.getByRole('dialog', { name: model.form.name }).getByLabel('状態', { exact: true }),
+  ).toHaveValue('v:0');
+  expect(
+    (await (await page.request.get(base + '/execute/runs/' + execution.id)).json()).pending.dialog
+      .controls[source],
+  ).toMatchObject({ enabled: false, color: 'orange' });
+  const restored = page.getByRole('dialog', { name: model.form.name });
+  await restored.getByLabel('件名', { exact: true }).fill('reject');
+  await restored.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(
+    restored.locator('[role="status"]').filter({ hasText: '変更できません' }),
+  ).toBeVisible();
+  await expect(
+    restored.getByRole('alert').filter({ hasText: 'この件名は登録できません' }).first(),
+  ).toBeVisible();
+});

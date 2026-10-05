@@ -59,7 +59,7 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
   await expect(dialog.getByLabel('状態', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
   await dialog.getByLabel('件名', { exact: true }).fill('reject');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('登録できません');
+  await expect(dialog.getByRole('alert').first()).toContainText('登録できません');
   await page.reload();
   dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
@@ -67,7 +67,7 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
   await dialog.getByLabel('件名', { exact: true }).fill('入力待ちから保存');
   await dialog.getByLabel('状態', { exact: true }).selectOption({ label: 'done' });
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
-  await expect(dialog.getByRole('status')).toContainText('まだ保存していません');
+  await expect(dialog.locator('.success-notice')).toContainText('まだ保存していません');
   await expect(dialog.getByLabel('正確な金額', { exact: true })).toHaveValue(
     '999999999999999999.99',
   );
@@ -79,7 +79,7 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('単票から戻りました');
+  await expect(page.getByRole('status').filter({ hasText: '単票から戻りました' })).toBeVisible();
   const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
   expect(saved.commits).toBe(1);
   expect(saved.result).toMatchObject({

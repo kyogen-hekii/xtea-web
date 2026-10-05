@@ -448,6 +448,7 @@ export const aggregateWriteSchema = z
             values: recordValuesSchema,
             key: recordValuesSchema.optional(),
             revision: z.string().length(64).optional(),
+            rowId: z.string().uuid().optional(),
           })
           .strict(),
       )
@@ -490,6 +491,15 @@ export type ApplicationState = {
   activeDocument: string | null;
   issues: DefinitionIssue[];
 };
+export type AppFieldState = {
+  color: string;
+  enabled: boolean;
+  editable: boolean;
+  error: string;
+  warning: string;
+  invalid: boolean;
+  valueList: string[] | null;
+};
 export type AppRecord = {
   key: RecordValues;
   revision: string;
@@ -499,6 +509,8 @@ export type AppRecord = {
   /** Function key values are captured before read rules change column display values. */
   selectionKeys?: RecordValues;
   fieldChoices?: FieldChoiceMap;
+  /** Rule-owned presentation, scoped to this row and returned with its offered values. */
+  fieldStates?: Record<string, AppFieldState>;
 };
 export type AppPage = {
   records: AppRecord[];

@@ -294,8 +294,32 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           c.req.param('functionId'),
           c.req.valid('json'),
           c.get('runtimeClient'),
+          c.req.header('x-xtea-restore') === '1',
         ),
       ),
+    )
+    .post(
+      '/api/projects/:id/execute/:functionId/aggregate/row',
+      jsonBody(
+        z
+          .object({
+            key: recordValuesSchema,
+            revision: z.string().length(64),
+            rowId: z.string().uuid(),
+            version: z.number().int().positive(),
+            values: recordValuesSchema,
+          })
+          .strict(),
+      ),
+      (c) =>
+        c.json(
+          store.previewAggregateRow(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          ),
+        ),
     )
     .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) =>
       c.json(
