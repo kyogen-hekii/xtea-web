@@ -58,15 +58,15 @@ test('typed values and old snapshots survive a failed save, reload, checkOnly an
   let dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await dialog.getByLabel('件名', { exact: true }).fill('reject');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('登録できません');
+  await expect(dialog.locator('.field-error')).toContainText('登録できません');
   await page.reload();
   dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
   await dialog.getByLabel('件名', { exact: true }).fill('after');
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
-  await expect(dialog.getByRole('status')).toContainText('まだ保存していません');
+  await expect(dialog.locator('.success-notice')).toContainText('まだ保存していません');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('単票から戻りました');
+  await expect(page.getByRole('status').filter({ hasText: '単票から戻りました' })).toBeVisible();
   const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
   expect(saved.result.SAVED_EXACT).toBe('999999999999999999.99');
   expect(errors).toEqual([]);

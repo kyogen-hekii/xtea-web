@@ -46,7 +46,7 @@ test('XF300 header/detail rule colors are per-record; read-only APIs do not crea
     name: '',
     event: 'AR',
     phase: 'AR()',
-    text: `Status_PROJECT_TITLE.setColor('red'); Status_PROJECT_TITLE.setWarning('ignored'); Status_PROJECT_TITLE.setEditable(true);`,
+    text: `Status_PROJECT_TITLE.setColor('red'); Status_PROJECT_TITLE.setWarning('ignored'); Status_PROJECT_TITLE.setError('ignored'); Status_PROJECT_TITLE.setEditable(true); Status_PROJECT_TITLE.setValueList(['hidden']);`,
     attributes: {},
   });
   fn.details[0]!.scripts.push({
@@ -63,6 +63,9 @@ test('XF300 header/detail rule colors are per-record; read-only APIs do not crea
   expect(header.fieldStates!['Status_PROJECT.TITLE']).toMatchObject({
     color: 'red',
     warning: '',
+    error: '',
+    invalid: false,
+    valueList: [],
     editable: false,
   });
   const page = store.applicationDetail(id, fn.id, 'tasks', header.key, {});
@@ -285,7 +288,7 @@ test('XF310 new detail rejects NON_EDITABLE and rule-disabled forged input witho
     phase: 'AR()',
     text: `${prefix}_TASK_LABEL.setEnabled(false);
       ${prefix}_TASK_LABEL.setColor('green');
-      ${prefix}_TASK_COST.setValueList(${prefix}_TASK_SEQ.value === '2' ? ['2.50'] : ['1.25']);`,
+      ${prefix}_TASK_COST.setValueList(${prefix}_TASK_SEQ.value === 2 ? ['2.50'] : ['1.25']);`,
 
     attributes: {},
   });
@@ -330,7 +333,7 @@ test('XF310 retries validate the latest offered choices and editability, not the
     event: 'BU',
     phase: 'AR()',
     attributes: {},
-    text: `var changed=${prefix}_TASK_COST.value === '1.25';
+    text: `var changed=${prefix}_TASK_COST.value === 1.25;
       ${prefix}_TASK_LABEL.setValueList(changed ? ['fresh'] : ['old']);
       ${prefix}_TASK_LABEL.setEnabled(changed);
       if (changed && ${prefix}_TASK_LABEL.value !== 'fresh')
@@ -373,7 +376,7 @@ test('XF310 retry cannot bypass a field newly disabled by failed BU validation',
     event: 'BU',
     phase: 'AR()',
     attributes: {},
-    text: `if (${prefix}_TASK_COST.value === '1.25') {
+    text: `if (${prefix}_TASK_COST.value === 1.25) {
       ${prefix}_TASK_LABEL.setEnabled(false);
       ${prefix}_TASK_COST.setError('retry with corrected cost');
     }`,
@@ -426,7 +429,7 @@ test('XF310 header accepted value survives a detail-rule failure after header di
     event: 'BU',
     phase: 'AR()',
     attributes: {},
-    text: `if (${prefix}_TASK_COST.value === '1.25') ${prefix}_TASK_COST.setError('fix cost');`,
+    text: `if (${prefix}_TASK_COST.value === 1.25) ${prefix}_TASK_COST.setError('fix cost');`,
   });
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, prefix);

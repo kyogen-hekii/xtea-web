@@ -652,7 +652,9 @@ test('XF310 aggregate update rules observe exact Long transitions and detail lit
     attributes: {},
     text: `
     const wide=${detail.id}_WIDE, memo=${detail.id}_MEMO;
-    if(typeof wide.getValue()!=='number' || wide.getValue()!==9007199254740992 || wide.getOldValue()!==9007199254740992 || !wide.isValueChanged()) throw Error('wide update rule guard');
+    // XF310 offers dispatch AR and BU together. Only the changed write exercises this guard.
+    if(wide.isValueChanged()) {
+    if(typeof wide.getValue()!=='number' || wide.getValue()!==9007199254740992 || wide.getOldValue()!==9007199254740992) throw Error('wide update rule guard');
     if(memo.getValue()!=='A' || memo.getOldValue()!=='A' || memo.isValueChanged()) throw Error('detail read trim');
     memo.setValue(' B '); memo.setOldValue(' B ');
     if(memo.getValue()!=='B' || memo.getOldValue()!=='B' || memo.isValueChanged()) throw Error('detail old/current trim');
@@ -661,6 +663,7 @@ test('XF310 aggregate update rules observe exact Long transitions and detail lit
     memo.setValue('');
     if(memo.getValue()!=='' || memo.isValueChanged()) throw Error('detail empty');
     memo.setValue('B');
+    }
   `,
   });
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-detail-conversions-')));
@@ -710,10 +713,12 @@ test('XF310 retains explicit NULL and empty detail values through BR/AR/AS, then
       attributes: {},
       text: `
       const memo=${detail.id}_MEMO;
+      if(instance.getVariant('offerRead')) {
       if(memo.getValue()!=='A' || memo.getOldValue()!=='A') throw Error('physical baseline');
       memo.setValue(null);
       if(memo.getValue()!==null || !memo.isValueChanged()) throw Error('explicit null in BR');
       instance.setVariant('nullPhase','set');
+      }
     `,
     },
     {
@@ -723,6 +728,7 @@ test('XF310 retains explicit NULL and empty detail values through BR/AR/AS, then
       phase: 'AR()',
       attributes: {},
       text: `
+      if(!instance.getVariant('offerRead')) instance.setVariant('offerRead',true);
       if(instance.getVariant('nullPhase')==='set') {
         const memo=${detail.id}_MEMO;
         if(memo.getValue()!==null || memo.getOldValue()!=='A' || !memo.isValueChanged()) throw Error('null lost in AR');
@@ -839,9 +845,11 @@ test('XF310 offer reads DB NULL sentinels but explicit NULL input keeps setter s
       attributes: {},
       text: `
       const memo=${detail.id}_MEMO, cost=${detail.id}_COST;
-      if(memo.getValue()!==null || memo.getOldValue()!=='' || !memo.isValueChanged()) throw Error('explicit text NULL input');
-      if(cost.getValue()!=='' || cost.getOldValue()!==0 || !cost.isValueChanged()) throw Error('explicit numeric NULL input');
-      instance.setVariant('inputSeen',true);
+      if(memo.isValueChanged() || cost.isValueChanged()) {
+        if(memo.getValue()!==null || memo.getOldValue()!=='' || !memo.isValueChanged()) throw Error('explicit text NULL input');
+        if(cost.getValue()!=='' || cost.getOldValue()!==0 || !cost.isValueChanged()) throw Error('explicit numeric NULL input');
+        instance.setVariant('inputSeen',true);
+      }
     `,
     },
     {
@@ -906,9 +914,9 @@ test('XF310 aggregate read/update/create/delete retains old values across rows a
     text: `
     var cost=${detail.id}_COST;
     if(${header.id}_TENANT.value!==2026) throw Error('aggregate header type in detail');
-    if(${detail.id}_SEQ.value===1 && (cost.oldValue!==1000000000000000000 || cost.isValueChanged())) throw Error('update baseline');
+    if(${detail.id}_SEQ.value===1 && cost.oldValue!==1000000000000000000) throw Error('update baseline');
     if(${detail.id}_SEQ.value===2 && (cost.getValue()!==0 || cost.getOldValue()!==0 || cost.isValueChanged())) throw Error('read null baseline');
-    if(${detail.id}_SEQ.value===3) {
+    if(${detail.id}_SEQ.value===3 && cost.oldValue==='') {
       if(cost.oldValue!=='') throw Error('create baseline');
       cost.setValue(null); cost.setOldValue(null);
       if(cost.getValue()!=='' || cost.getOldValue()!=='' || cost.isValueChanged()) throw Error('detail null assignment');

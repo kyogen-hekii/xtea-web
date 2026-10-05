@@ -156,13 +156,13 @@ export const fieldEnvironment = `
     isTooLong() { return this.definition.type==='CHAR' && String(this.value).length>this.definition.size; }
     getDataSourceID() { return this.alias+'_'+this.definition.id; }
     getTableAlias() { return this.alias; } getName() { return this.definition.name; }
-    getError() { return this.kind==='column' ? '' : this.message; }
+    getError() { return ['column','static-header'].includes(this.kind) ? '' : this.message; }
     appendMessage(current,value) {
       if (!value || (this.kind==='screen' && current.includes(value))) return current;
       return current ? current+' '+value : value;
     }
     setError(value) {
-      if (this.kind==='column') return;
+      if (['column','static-header'].includes(this.kind)) return;
       if (typeof value==='boolean') {
         this.invalid=value;
         if (!value) { this.message=''; this.warning=''; }
@@ -171,10 +171,10 @@ export const fieldEnvironment = `
       }
     }
     isError() { return this.invalid; }
-    getWarning() { return this.kind==='column' ? '' : this.warning; }
-    setWarning(value) { if (this.kind!=='column') this.warning=this.appendMessage(this.warning,String(value)); }
-    isEditable() { return this.kind==='column' ? false : this.editable; }
-    setEditable(value) { if (this.kind!=='column') this.editable=!!value && !this.permanent; }
+    getWarning() { return ['column','static-header'].includes(this.kind) ? '' : this.warning; }
+    setWarning(value) { if (!['column','static-header'].includes(this.kind)) this.warning=this.appendMessage(this.warning,String(value)); }
+    isEditable() { return ['column','static-header'].includes(this.kind) ? false : this.editable; }
+    setEditable(value) { if (!['column','static-header'].includes(this.kind)) this.editable=!!value && !this.permanent; }
     isEnabled() { return this.kind==='evaluator' ? true : this.enabled; }
     setEnabled(value) { if (this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
@@ -183,9 +183,9 @@ export const fieldEnvironment = `
       const color=String(value);
       this.color=['black','red','blue','green','orange','magenta'].includes(color)?color:'black';
     }
-    getValueList() { return this.kind==='evaluator' || this.kind==='column' ? [] : this.valueList; }
+    getValueList() { return ['evaluator','column','static-header'].includes(this.kind) ? [] : this.valueList; }
     setValueList(value) {
-      if (this.kind==='evaluator' || this.kind==='column') return;
+      if (['evaluator','column','static-header'].includes(this.kind)) return;
       if (value===null) { this.valueList=null; return; }
       if (!Array.isArray(value) || value.length>1000 || value.some(item=>typeof item!=='string'))
         throw new Error('動的候補は1000件以内の文字列配列で指定してください。');
@@ -208,7 +208,7 @@ export const fieldEnvironment = `
     toJSON() {
       return {value:this.raw,oldValue:['column','static-header'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
         ...(this.kind==='column'?{replyValue:this.columnValue()}:{}),
-        warning:this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
+        warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};
     }
   }

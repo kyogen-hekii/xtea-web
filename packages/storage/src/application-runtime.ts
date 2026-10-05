@@ -278,7 +278,9 @@ function* referenceSteps(
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
   }
   if (assignedSources.length) rules.markDetailInputs(result, assignedSources);
-  if (fn?.type === 'XF100' && event.split(',').includes('AR'))
+  // Only column guest objects are marked; XF300 headers and XF310 detail cells
+  // keep their distinct read/snapshot semantics in ScriptField.load.
+  if (fn && event.split(',').includes('AR'))
     rules.markColumnRead(
       result,
       table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id),
@@ -331,7 +333,7 @@ function* referenceSteps(
           .filter((field) => !field.virtual)
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
-    if (fn?.type === 'XF100' && event.split(',').includes('AR') && row)
+    if (fn && event.split(',').includes('AR') && row)
       rules.markColumnRead(
         result,
         target.fields
@@ -2281,7 +2283,9 @@ function assertAggregateFresh(db: DatabaseSync, frame: AggregateFrame) {
       detailCondition(headerTable, table, detail, offered.header.values),
     );
     if (!query.evaluated) {
-      const raw = db.prepare('SELECT * FROM ' + query.from + query.where).all(...query.params);
+      const statement = db.prepare('SELECT * FROM ' + query.from + query.where);
+      statement.setReadBigInts(true);
+      const raw = statement.all(...query.params);
       const keys = primaryKey(table);
       const fingerprint = (values: RecordValues) =>
         JSON.stringify(keys.map((id) => String(boundValue(table, id, values[id] ?? null))));

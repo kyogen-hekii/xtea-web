@@ -179,7 +179,7 @@ test('batch save rechecks BU after edits and shows rule errors before a successf
     event: 'BU',
     phase: 'AR()',
     attributes: {},
-    text: `var fresh=${prefix}_TASK_COST.value === '1.25';
+    text: `var fresh=${prefix}_TASK_COST.value === 1.25;
       ${prefix}_TASK_LABEL.setValueList(fresh ? ['fresh'] : ['old']);
       if(fresh && ${prefix}_TASK_LABEL.value !== 'fresh')
         ${prefix}_TASK_COST.setError('新しい作業名を選んでください');`,
@@ -280,7 +280,7 @@ test('batch retry accepts an already edited field after BU disables it, but reje
     event: 'BU',
     phase: 'AR()',
     attributes: {},
-    text: `if (${prefix}_TASK_COST.value === '1.25') {
+    text: `if (${prefix}_TASK_COST.value === 1.25) {
       ${prefix}_TASK_LABEL.setEnabled(false);
       ${prefix}_TASK_COST.setError('費用を訂正してください');
     }`,
