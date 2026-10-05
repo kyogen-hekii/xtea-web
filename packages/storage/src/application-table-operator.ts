@@ -6,6 +6,7 @@ import {
   withOperatorReadAuthorization,
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
+import { compileOperatorWrite } from './application-operator-write-sql';
 import { newField, primaryKey, type ModelDocument } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
@@ -23,6 +24,9 @@ export type OperatorRequest = {
   fields: string;
   distinct: boolean;
   sqlText?: string;
+  sqlConstructor?: boolean;
+  resolveTable?: boolean;
+  renderSql?: boolean;
   additionalWhere?: string;
   values?: Record<string, string | number | boolean | null>;
 };
@@ -39,7 +43,8 @@ export function executeTableOperator(
     selectPredicate?: { sql: string; params: SQLInputValue[] };
   } = {},
 ) {
-  if (input.sqlText) {
+  const writeOperation = ['insert', 'update', 'delete'].includes(input.operation.toLowerCase());
+  if (input.sqlText && !writeOperation) {
     if (!/^\s*(?:SELECT|WITH)\b/i.test(input.sqlText))
       throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
     registerQueryFunctions(db);
@@ -77,9 +82,30 @@ export function executeTableOperator(
     );
   }
   const operation = input.operation.toLowerCase();
+  if (
+    writeOperation &&
+    ((input.sqlText?.length ?? 0) > 1_000_000 ||
+      (input.additionalWhere?.length ?? 0) > 100_000 ||
+      input.keys.length > 1_024 ||
+      Object.keys(input.values ?? {}).length > 1_024)
+  )
+    throw new Error('TableOperatorの更新定義がリソース制限を超えました。');
   if (!['select', 'count', 'insert', 'update', 'delete'].includes(operation))
     throw new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation);
-  const table = document.tables.find((item) => item.id === input.table);
+  // Resolve SQL constructors from the validated AST, never a guest regex:
+  // quoted identifiers and SQLite's case-insensitive names are legal here.
+  const explicit =
+    input.sqlText && writeOperation
+      ? compileOperatorWrite(db, document, input.sqlText, operation)
+      : null;
+  if (input.resolveTable && explicit) return explicit.table.id;
+  if (
+    explicit &&
+    !input.sqlConstructor &&
+    explicit.table.id.toUpperCase() !== input.table.toUpperCase()
+  )
+    throw new Error('TableOperator SQL: 操作対象テーブルが一致しません。');
+  const table = explicit?.table ?? document.tables.find((item) => item.id === input.table);
   if (!table) throw new Error('テーブルがありません: ' + input.table);
   const from = quote(physicalTable(db, document.id, table.id));
   const physicalFields = table.fields.filter((item) => !item.virtual);
@@ -128,7 +154,10 @@ export function executeTableOperator(
     }
     return tokens.join(' ');
   }
-  const conditions = input.keys.map((key) => {
+  const renderedConditions: string[] = [];
+  const sqlLiteral = (value: SQLInputValue | null) =>
+    value === null ? 'NULL' : "'" + String(value).replaceAll("'", "''") + "'";
+  const conditions = (input.sqlText && writeOperation ? [] : input.keys).map((key) => {
     const prefix = fragment(key.prefix);
     if (!expectingValue) throw new Error('TableOperatorの条件の間にANDまたはORが必要です。');
     const match = /^(.+?)\s*(<=|>=|<>|!=|=|<|>|\bLIKE)$/i.exec(key.field.trim());
@@ -160,23 +189,38 @@ export function executeTableOperator(
         orderedExpression(column, name) + ' ' + operator + ' ' + orderedExpression(column, '?');
     }
     expectingValue = false;
-    return prefix + ' ' + condition + ' ' + fragment(key.postfix);
+    const postfix = fragment(key.postfix);
+    renderedConditions.push(
+      prefix +
+        ' ' +
+        name +
+        (value === null
+          ? operator === '='
+            ? ' IS NULL'
+            : ' IS NOT NULL'
+          : ' ' +
+            (operator === 'LIKE' ? 'GLOB' : operator) +
+            ' ' +
+            sqlLiteral(params[params.length - 1]!)) +
+        ' ' +
+        postfix,
+    );
+    return prefix + ' ' + condition + ' ' + postfix;
   });
   if (depth || (conditions.length && expectingValue))
     throw new Error('TableOperatorの条件式が完結していません。');
-  if (input.additionalWhere && !['select', 'count'].includes(operation))
-    throw new Error('TableOperatorの更新操作ではaddWhereは未対応です。');
-  const compiledExtra = input.additionalWhere
-    ? compileOperatorRead(
-        db,
-        document,
-        'SELECT * FROM ' +
-          table.id +
-          ' WHERE (' +
-          input.additionalWhere.replace(/^\s*AND\s+/i, '') +
-          ')',
-      )
-    : null;
+  const compiledExtra =
+    input.additionalWhere && !writeOperation
+      ? compileOperatorRead(
+          db,
+          document,
+          'SELECT * FROM ' +
+            table.id +
+            ' WHERE (' +
+            input.additionalWhere.replace(/^\s*AND\s+/i, '') +
+            ')',
+        )
+      : null;
   const extra = compiledExtra?.sql ?? '';
   const unparsed = compiledExtra?.parserFallback ? observeUnparsedDecimalReads(db, document) : null;
   const where =
@@ -202,18 +246,33 @@ export function executeTableOperator(
     ? [...params, ...options.selectPredicate.params]
     : params;
   if (['insert', 'update', 'delete'].includes(operation)) {
-    if (input.additionalWhere) throw new Error('TableOperatorの更新操作ではaddWhereは未対応です。');
-    if (!db.isTransaction)
+    if (!input.renderSql && !db.isTransaction)
       throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
     if (table.attributes.DB) throw new Error('サブDBへの更新はできません。');
     if (input.fields || input.order || input.distinct)
       throw new Error('更新操作に取得列や並べ替えは指定できません。');
-    const entries = Object.entries(input.values ?? {});
-    if (operation === 'insert' && input.keys.length)
+    const extraWrite =
+      input.additionalWhere && !explicit
+        ? compileOperatorWrite(
+            db,
+            document,
+            `DELETE FROM ${quote(table.id)} WHERE (${input.additionalWhere.replace(/^\s*AND\s+/i, '')})`,
+            'delete',
+          )
+        : null;
+    const writeWhere = explicit
+      ? explicit.where
+      : extraWrite?.where
+        ? where
+          ? ' WHERE (' + where.slice(7) + ') AND (' + extraWrite.where.slice(7) + ')'
+          : extraWrite.where
+        : where;
+    const entries = explicit ? [] : Object.entries(input.values ?? {});
+    if (!explicit && operation === 'insert' && input.keys.length)
       throw new Error('Insertには検索キーではなくsetValueOfで値を指定してください。');
-    if (operation === 'delete' && entries.length)
+    if (!explicit && operation === 'delete' && entries.length)
       throw new Error('Deleteには更新値を指定できません。');
-    if (operation !== 'delete' && !entries.length)
+    if (!explicit && operation !== 'delete' && !entries.length)
       throw new Error('登録・更新する値を指定してください。');
     const bound = entries.map(([id, raw]) => {
       const column = field(id);
@@ -225,6 +284,23 @@ export function executeTableOperator(
         value = new Date().toISOString().replace('T', ' ').replace('Z', '');
       return value === null ? null : bindQueryValue(column, value);
     });
+    if (input.renderSql) {
+      const renderedWhere = [
+        renderedConditions.join(' '),
+        extraWrite ? input.additionalWhere!.replace(/^\s*AND\s+/i, '') : '',
+      ]
+        .filter(Boolean)
+        .map((s) => '(' + s + ')')
+        .join(' AND ');
+      const suffix = renderedWhere ? ' WHERE ' + renderedWhere : '';
+      const names = entries.map(([id]) => quote(field(id).id));
+      const values = bound.map(sqlLiteral);
+      return operation === 'insert'
+        ? `INSERT INTO ${quote(table.id)} (${names.join(', ')}) VALUES (${values.join(', ')})`
+        : operation === 'update'
+          ? `UPDATE ${quote(table.id)} SET ${names.map((id, i) => id + ' = ' + values[i]).join(', ')}${suffix}`
+          : `DELETE FROM ${quote(table.id)}${suffix}`;
+    }
     const wire = (row: Record<string, unknown>) =>
       Object.fromEntries(
         Object.entries(row).map(([id, value]) => [
@@ -236,13 +312,72 @@ export function executeTableOperator(
               : String(value),
         ]),
       );
-    const read = db.prepare('SELECT * FROM ' + from + where + ' LIMIT 1001');
-    read.setReadBigInts(true);
-    const before = operation === 'insert' ? [] : read.all(...params).map(wire);
-    if (before.length > 1000)
-      throw new Error('TableOperatorの更新対象が1000件を超えています。条件を絞ってください。');
-    const sql =
+    const started = Date.now();
+    const checkDeadline = () => {
+      if (Date.now() - started > 5_000)
+        throw new Error('TableOperatorの更新実行時間が上限を超えました。');
+    };
+    // SQLite's synchronous API has no progress handler. Bound the database
+    // itself as well as checking time and bytes between iterator steps; never
+    // call .all() before validating the transfer budget.
+    const pages = Number(db.prepare('PRAGMA page_count').get()!.page_count);
+    const pageSize = Number(db.prepare('PRAGMA page_size').get()!.page_size);
+    if (pages * pageSize > 128_000_000)
+      throw new Error('TableOperatorのDBがリソース制限を超えました。');
+    const collect = (iterator: Iterable<Record<string, unknown>>, label: string) => {
+      const rows: Record<string, string | null>[] = [];
+      let bytes = 2; // JSON array brackets; each row adds one comma except the first.
+      for (const raw of iterator) {
+        checkDeadline();
+        if (
+          Object.values(raw).some(
+            (value) =>
+              (typeof value === 'string' &&
+                value.length >
+                  (label === '更新対象' && input.sqlText?.includes('||')
+                    ? 4_000_000
+                    : 16_000_000)) ||
+              (value instanceof Uint8Array && value.byteLength > 12_000_000),
+          )
+        )
+          throw new Error('TableOperatorの' + label + 'がリソース制限を超えました。');
+        const row = wire(raw) as Record<string, string | null>;
+        bytes += JSON.stringify(row).length + (rows.length ? 1 : 0);
+        if (rows.length >= 100_000 || bytes > 16_000_000)
+          throw new Error('TableOperatorの' + label + 'がリソース制限を超えました。');
+        rows.push(row);
+      }
+      checkDeadline();
+      return rows;
+    };
+    const rowidColumn = ['rowid', '_rowid_', 'oid'].find(
+      (id) => !physicalFields.some((f) => f.id.toLowerCase() === id),
+    );
+    if (!rowidColumn) throw new Error('TableOperator: 行識別子を解決できません。');
+    const rowidAlias = '__xtea_rowid_' + randomUUID().replaceAll('-', '');
+    const rowids: SQLInputValue[] = [];
+    const read =
       operation === 'insert'
+        ? null
+        : db.prepare(
+            'SELECT ' + rowidColumn + ' AS ' + quote(rowidAlias) + ', * FROM ' + from + writeWhere,
+          );
+    read?.setReadBigInts(true);
+    const before = read
+      ? collect(
+          (function* () {
+            for (const raw of read.iterate(...(explicit ? [] : params))) {
+              const { [rowidAlias]: rowid, ...record } = raw;
+              rowids.push(rowid as SQLInputValue);
+              yield record;
+            }
+          })(),
+          '更新対象',
+        )
+      : [];
+    const sql =
+      explicit?.sql ??
+      (operation === 'insert'
         ? 'INSERT INTO ' +
           from +
           ' (' +
@@ -251,16 +386,53 @@ export function executeTableOperator(
           entries.map(() => '?').join(',') +
           ')'
         : operation === 'update'
-          ? 'UPDATE ' + from + ' SET ' + entries.map(([id]) => quote(id) + ' = ?').join(',') + where
-          : 'DELETE FROM ' + from + where;
+          ? 'UPDATE ' +
+            from +
+            ' SET ' +
+            entries.map(([id]) => quote(id) + ' = ?').join(',') +
+            writeWhere
+          : 'DELETE FROM ' + from + writeWhere);
     // A caught statement failure must not leave a partial history/version update behind.
     db.exec('SAVEPOINT xtea_operator');
     try {
-      const statement = db.prepare(sql + ' RETURNING *');
-      statement.setReadBigInts(true);
-      const rows = statement.all(...bound, ...(operation === 'insert' ? [] : params)).map(wire);
+      // SQLite materializes the entire RETURNING result before yielding its first
+      // row. Execute one selected row/VALUES tuple per step inside one SAVEPOINT;
+      // no bulk DML can allocate an unbounded result before our budget check.
+      const single =
+        operation === 'insert'
+          ? sql
+          : sql.slice(0, writeWhere ? -writeWhere.length : undefined) +
+            ' WHERE ' +
+            rowidColumn +
+            ' = ?';
+      const statement = explicit?.insertRows ? null : db.prepare(single + ' RETURNING *');
+      statement?.setReadBigInts(true);
+      const rows = collect(
+        (function* () {
+          if (operation === 'insert') {
+            if (explicit?.insertRows) {
+              for (const tuple of explicit.insertRows) {
+                checkDeadline();
+                const one = db.prepare(tuple.sql + ' RETURNING *');
+                one.setReadBigInts(true);
+                yield* one.iterate(...tuple.params);
+              }
+            } else {
+              checkDeadline();
+              yield* statement!.iterate(...bound);
+            }
+          } else {
+            for (const rowid of rowids) {
+              checkDeadline();
+              yield* statement!.iterate(...(explicit?.params ?? bound), rowid);
+            }
+          }
+        })(),
+        '更新結果',
+      );
       const after = operation === 'delete' ? [] : rows;
       for (const row of [...before, ...after]) {
+        checkDeadline();
         const key = JSON.stringify(
           primaryKey(table).map((id) =>
             field(id).type === 'CHAR' ? (row[id]?.trimEnd() ?? null) : (row[id] ?? null),
@@ -280,6 +452,7 @@ export function executeTableOperator(
           JSON.stringify({ table: table.id, rows: before }),
           JSON.stringify({ table: table.id, rows: after }),
         );
+      checkDeadline();
       db.exec('RELEASE xtea_operator');
       return rows.length;
     } catch (error) {

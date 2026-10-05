@@ -700,6 +700,8 @@ export function transformTypedOperatorSql(
   resolvedTables: ReadonlyMap<string, ModelTable> = new Map(
     document.tables.map((table) => [key(table.id), table]),
   ),
+  /** The assignment target is DECIMAL even when the RHS mentions no DECIMAL column. */
+  decimalAssignment = false,
 ): string {
   let ast: Node;
   const nullOrder = encodeNullOrdering(parseDialectAggregateDistinct(text));
@@ -906,7 +908,7 @@ export function transformTypedOperatorSql(
     const projectedKinds: ValueType[] = [];
     let wildcard = false;
     for (const [columnIndex, entry] of (query.columns ?? []).entries()) {
-      const expr = entry.expr as Node;
+      let expr = entry.expr as Node;
       if (
         !entry.as &&
         expr.type === 'column_ref' &&
@@ -914,7 +916,16 @@ export function transformTypedOperatorSql(
         scope.using?.has(key(expr.column))
       )
         entry.as = expr.column;
-      const kind = visitExpr(expr, scope, visitQuery);
+      let kind = visitExpr(expr, scope, visitQuery);
+      // The RHS may have no DECIMAL source column (constant or INTEGER
+      // arithmetic). Its destination still requires exact decimal evaluation.
+      // Leave already transformed DECIMAL expressions alone: re-visiting a
+      // generated xtea_decimal_* function would transform it a second time.
+      if (query === ast && decimalAssignment && columnIndex === 0 && kind !== 'decimal') {
+        entry.expr = exactOperand(expr);
+        expr = entry.expr;
+        kind = 'decimal';
+      }
       if (
         outer &&
         kind === 'decimal' &&
