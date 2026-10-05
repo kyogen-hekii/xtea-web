@@ -5,6 +5,7 @@ import {
   type QuickJSAsyncContext,
   type QuickJSHandle,
 } from 'quickjs-emscripten';
+import { matchesRuleEvent } from './application-rule-events';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
@@ -293,6 +294,19 @@ export class RuleExecution {
     }`).dispose();
   }
 
+  /** Virtual fields assigned by a rule are available to staged read predicates. */
+  assignedSources(scope: RecordValues): string[] {
+    if (!this.vm) return [];
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.eval(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
+      .filter(([,cell]) => cell.columnOrigin === 'set').map(([key]) => key))`);
+    try {
+      return JSON.parse(this.vm.getString(result)) as string[];
+    } finally {
+      result.dispose();
+    }
+  }
+
   states(scope: RecordValues): Record<string, FieldState> {
     if (!this.vm) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -373,8 +387,9 @@ export class RuleExecution {
     scope: RecordValues = {},
     scopeWrites?: RecordValues,
     checkErrors = true,
+    readScope?: 'QUERY' | 'ROW',
   ): RecordValues {
-    const scripts = this.scripts(table, fn, event, phase);
+    const scripts = this.scripts(table, fn, event, phase, readScope);
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
     this.run(scripts, event + '/' + phase);
@@ -391,11 +406,15 @@ export class RuleExecution {
     scope: RecordValues = {},
     scopeWrites?: RecordValues,
     checkErrors = true,
+    readScope?: 'QUERY' | 'ROW',
   ): Promise<RecordValues> {
     if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
-    for (const source of this.sources(this.scripts(table, fn, event, phase), event + '/' + phase)) {
+    for (const source of this.sources(
+      this.scripts(table, fn, event, phase, readScope),
+      event + '/' + phase,
+    )) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       this.unwrap(await this.asyncVm.evalCodeAsync(source.text), source.label).dispose();
       this.evaluators?.assertActive();
@@ -403,15 +422,17 @@ export class RuleExecution {
     return this.collect(table, values, scope, scopeWrites, checkErrors);
   }
 
-  private scripts(table: ModelTable, fn: ModelFunction, event: string, phase: string) {
+  private scripts(
+    table: ModelTable,
+    fn: ModelFunction,
+    event: string,
+    phase: string,
+    readScope?: 'QUERY' | 'ROW',
+  ) {
     return [...table.scripts, ...fn.scripts].filter(
       (script) =>
-        script.attributes.Hold !== 'T' &&
-        script.event
-          .split(';')
-          .map((value) => value.trim())
-          .includes(event) &&
-        (script.phase || '') === phase,
+        matchesRuleEvent(script, event, phase) &&
+        (!readScope || (script.attributes.ReadScope === 'QUERY' ? 'QUERY' : 'ROW') === readScope),
     );
   }
 

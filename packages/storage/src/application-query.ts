@@ -40,11 +40,24 @@ export type EvaluatedQuery = {
   where: string;
   params: SQLInputValue[];
   ordering: string;
+  /** Predicates whose every operand is ready at the given read stage. */
+  matchesAt: (
+    aliases: readonly string[],
+    lateVirtuals: readonly string[],
+  ) => Pick<EvaluatedQuery, 'columns' | 'where' | 'params' | 'ordering'>;
 };
 function fail(message: string): never {
   throw new StorageError(message, 422);
 }
-type Clause = { before: string; after: string; params: SQLInputValue[]; afterRead: boolean };
+type Clause = {
+  before: string;
+  after: string;
+  params: SQLInputValue[];
+  afterRead: boolean;
+  alias: string;
+  source: string;
+  virtual: boolean;
+};
 
 /** Physical predicates narrow candidates; computed predicates run on complete read-event results. */
 export function compileQuery(
@@ -92,6 +105,7 @@ export function compileQuery(
     }
     return {
       field,
+      alias: ref ? ref.alias || ref.target : table.id,
       before: base + '.' + quote(field.id),
       after: quote(column.name),
       afterRead: field.virtual || !!ref,
@@ -199,11 +213,15 @@ export function compileQuery(
       after: predicate(source.after),
       params,
       afterRead: source.afterRead,
+      alias: source.alias,
+      source: filter.source.includes('.') ? filter.source : table.id + '.' + filter.source,
+      virtual: source.field.virtual,
     });
   });
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn), 'xtea_base');
   const before: string[] = [...(parent ? [parent.sql] : []), ...(fixed.sql ? [fixed.sql] : [])];
   const after: string[] = [];
+  const deferredGroups: Clause[][] = [];
   const params: SQLInputValue[] = [...(parent?.params ?? []), ...fixed.params];
   const afterParams: SQLInputValue[] = [];
   const addGroup = (clauses: Clause[]) => {
@@ -212,6 +230,7 @@ export function compileQuery(
     (deferred ? after : before).push(
       '(' + clauses.map((clause) => (deferred ? clause.after : clause.before)).join(' OR ') + ')',
     );
+    if (deferred) deferredGroups.push(clauses);
     (deferred ? afterParams : params).push(...clauses.flatMap((clause) => clause.params));
   };
   groups.forEach((group) => addGroup(group.clauses));
@@ -229,6 +248,9 @@ export function compileQuery(
           after: predicate(source.after),
           params: [query.search!],
           afterRead: source.afterRead,
+          alias: source.alias,
+          source: name.includes('.') ? name : table.id + '.' + name,
+          virtual: source.field.virtual,
         };
       }),
     );
@@ -268,6 +290,23 @@ export function compileQuery(
           where: where(after),
           params: afterParams,
           ordering: ordering.map((item) => item.after).join(', '),
+          matchesAt: (aliases: readonly string[], lateVirtuals: readonly string[]) => {
+            const ready = deferredGroups.filter((group) =>
+              group.every(
+                (clause) =>
+                  aliases.includes(clause.alias) &&
+                  (!clause.virtual || !lateVirtuals.includes(clause.source)),
+              ),
+            );
+            return {
+              columns: [...columns.values()],
+              where: where(
+                ready.map((group) => '(' + group.map((clause) => clause.after).join(' OR ') + ')'),
+              ),
+              params: ready.flatMap((group) => group.flatMap((clause) => clause.params)),
+              ordering: ordering.map((item) => item.after).join(', '),
+            };
+          },
         } satisfies EvaluatedQuery)
       : undefined,
   };

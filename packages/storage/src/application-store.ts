@@ -14,6 +14,7 @@ import {
   type ApplicationState,
   type ModelDocument,
   type ModelKey,
+  type ModelScript,
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
@@ -29,6 +30,36 @@ export const sqlType = (type: string) =>
     : type.includes('BINARY') || type.includes('BIT DATA')
       ? 'BLOB'
       : 'TEXT';
+/** Version-2 read-through migration: old Web detail-BR ran once per query.
+ * Imported XEAF scripts carry EventP; new Web drafts explicitly choose ReadScope.
+ * The normalized target is returned identically to editor and runtime and is
+ * persisted in the next definition revision, leaving historical revisions intact. */
+function hydrateRuleReadTargets(
+  definition: ApplicationDefinition,
+  legacy = true,
+): ApplicationDefinition {
+  for (const document of definition.documents) {
+    const detailTables = new Set(
+      document.functions
+        .filter((fn) => ['XF300', 'XF310'].includes(fn.type))
+        .flatMap((fn) => fn.details.map((detail) => detail.table)),
+    );
+    const hydrate = (scripts: ModelScript[]) => {
+      for (const script of scripts)
+        if (
+          script.event.split(/[,;]/).some((event) => event.trim() === 'BR') &&
+          script.attributes.ReadScope === undefined
+        )
+          script.attributes.ReadScope =
+            legacy && script.attributes.EventP === undefined ? 'QUERY' : 'ROW';
+    };
+    for (const table of document.tables) if (detailTables.has(table.id)) hydrate(table.scripts);
+    for (const fn of document.functions)
+      if (['XF300', 'XF310'].includes(fn.type))
+        for (const detail of fn.details) hydrate(detail.scripts);
+  }
+  return definition;
+}
 export function applicationState(
   db: DatabaseSync,
   initial: ApplicationDefinition,
@@ -54,6 +85,7 @@ export function applicationState(
     ...parsed,
     documents: parsed.documents.map((doc) => hydrateMenuDocument(hydrateSubsystemDocument(doc))),
   };
+  if (state) hydrateRuleReadTargets(definition);
   return {
     revision,
     definition,
@@ -130,10 +162,15 @@ export function saveApplication(
   definition: ApplicationDefinition,
 ): ApplicationState {
   const validated = applicationSchema.parse(definition);
-  const parsed = {
-    ...validated,
-    documents: validated.documents.map((doc) => hydrateMenuDocument(hydrateSubsystemDocument(doc))),
-  };
+  const parsed = hydrateRuleReadTargets(
+    {
+      ...validated,
+      documents: validated.documents.map((doc) =>
+        hydrateMenuDocument(hydrateSubsystemDocument(doc)),
+      ),
+    },
+    false,
+  );
   return transaction(db, () => {
     const current = applicationState(db, initial);
     if (current.revision !== expected)
@@ -325,7 +362,9 @@ export function activeApplication(db: DatabaseSync): { document: ModelDocument; 
       ),
     ),
   );
-  const document = definition.documents.find((item) => item.id === state.document);
+  const document = hydrateRuleReadTargets(definition).documents.find(
+    (item) => item.id === state.document,
+  );
   if (!document) throw new StorageError('実行用の定義が見つかりません。', 500);
   return { document, revision: Number(state.active) };
 }

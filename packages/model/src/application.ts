@@ -770,11 +770,69 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         )
           issue(table.id, '参照先・対応項目を確認してください: ' + reference.id);
       }
+      // Import and Web editing share the same script diagnostics. Keep unknown
+      // phases visible, but do not destroy archived/held original definitions.
+      const diagnoseRules = (scripts: ModelScript[], target: string) => {
+        const phases = new Set([
+          '',
+          'BR()',
+          'AR()',
+          ...table.references.flatMap((ref) => [
+            'BR(' + (ref.alias || ref.target) + ')',
+            'AR(' + (ref.alias || ref.target) + ')',
+          ]),
+          ...(document.functions.some(
+            (fn) => fn.table === table.id && ['XF300', 'XF310'].includes(fn.type),
+          )
+            ? ['AS()']
+            : []),
+        ]);
+        for (const script of scripts) {
+          if (script.attributes.Hold === 'T') continue;
+          for (const event of script.event
+            .split(/[,;]/)
+            .map((part) => part.trim())
+            .filter(Boolean)) {
+            if (!['BR', 'AR', 'BC', 'AC', 'BU', 'AU', 'BD', 'AD'].includes(event)) {
+              issue(target, '未確認のルールイベントを保持しています: ' + event, 'warning');
+              continue;
+            }
+            if (script.phase && !phases.has(script.phase))
+              issue(target, 'ルールの参照先・段階を確認してください: ' + script.phase, 'warning');
+          }
+        }
+      };
+      if (document.kind === 'runtime') diagnoseRules(table.scripts, table.id);
     }
     for (const fn of document.functions) {
       if (document.kind === 'design') continue;
       const table = document.tables.find((item) => item.id === fn.table);
       if (fn.type !== 'XF000' && !table) issue(fn.id, '使用テーブルがありません。');
+      const checkTargets = (scripts: ModelScript[], target: string, owner?: ModelTable) => {
+        const aliases = owner?.references.map((ref) => ref.alias || ref.target) ?? [];
+        for (const script of scripts) {
+          if (script.attributes.Hold === 'T' || fn.type === 'XF000') continue;
+          const phase = /^(?:BR|AR)\((.+)\)$/.exec(script.phase);
+          if (phase && !aliases.includes(phase[1]!))
+            issue(target, 'ルールの参照先を確認してください: ' + script.phase, 'warning');
+          if (script.phase === 'AS()' && !['XF300', 'XF310'].includes(fn.type))
+            issue(target, 'この機能タイプにはAS()の集計段階がありません。', 'warning');
+          if (
+            fn.type === 'XF100' &&
+            script.event
+              .split(/[,;]/)
+              .some((event) => ['BC', 'AC', 'BU', 'AU', 'BD', 'AD'].includes(event.trim()))
+          )
+            issue(target, '一覧では更新イベントを実行できません: ' + script.event, 'warning');
+        }
+      };
+      checkTargets(fn.scripts, fn.id, table);
+      for (const detail of fn.details)
+        checkTargets(
+          detail.scripts,
+          fn.id + '/' + detail.id,
+          document.tables.find((table) => table.id === detail.table),
+        );
       if (fn.type === 'XF200' && fn.attributes.FunctionAfterInsert) {
         const target = document.functions.find(
           (item) => item.id === fn.attributes.FunctionAfterInsert,

@@ -113,7 +113,7 @@ test('read scripts see the header, current row and reference alias in documented
   ).toBe('A:before:A計画:after');
 });
 
-test('unsupported fixed conditions and summary events fail visibly instead of returning incomplete detail data', () => {
+test('unsupported fixed conditions fail visibly while summary events run after detail listing', () => {
   const { store, id, definition } = setup();
   const fn = definition.documents[0]!.functions[1]!;
   fn.details[0]!.attributes.FixedWhere = 'SEQ > (SELECT 1)';
@@ -133,9 +133,10 @@ test('unsupported fixed conditions and summary events fail visibly instead of re
   });
   store.saveApplication(id, 2, definition);
   store.applyApplication(id, 3, 'PLAN');
-  expect(() => store.applicationRecord(id, fn.id, { TENANT: '2026', CODE: 'A' })).toThrow(
-    '実行段階',
-  );
+  expect(() => store.applicationRecord(id, fn.id, { TENANT: '2026', CODE: 'A' })).not.toThrow();
+  expect(() =>
+    store.applicationDetail(id, fn.id, 'tasks', { TENANT: '2026', CODE: 'A' }, {}),
+  ).not.toThrow();
 });
 
 test('older saved versions gain detail metadata without losing the active/draft split, prior versions or records', () => {

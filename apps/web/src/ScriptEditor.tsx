@@ -87,7 +87,7 @@ export function ScriptEditor({
               event: shared ? 'ScriptFunctions' : launcher ? 'execute' : 'BC;BU',
               phase: shared || launcher ? '' : 'BR()',
               text: '',
-              attributes: {},
+              attributes: { ReadScope: 'ROW' },
             },
           ])
         }
@@ -337,6 +337,36 @@ function ScriptPanel({
           />
         </label>
       </div>
+      {script.event.split(/[,;]/).some((event) => event.trim() === 'BR') && (
+        <label>
+          読込前ルールの対象
+          <select
+            aria-label={`${labelPrefix}読込前ルールの対象`}
+            value={script.attributes.ReadScope === 'QUERY' ? 'QUERY' : 'ROW'}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange({ attributes: { ...script.attributes, ReadScope: event.target.value } })
+            }
+          >
+            <option value="ROW">各レコード（原典）</option>
+            <option value="QUERY">検索前に一度（旧Web定義）</option>
+          </select>
+        </label>
+      )}
+      <label className="script-hold">
+        <input
+          type="checkbox"
+          aria-label={`${labelPrefix}ルールを保留`}
+          checked={script.attributes.Hold === 'T'}
+          disabled={disabled}
+          onChange={(event) =>
+            onChange({
+              attributes: { ...script.attributes, Hold: event.target.checked ? 'T' : 'F' },
+            })
+          }
+        />
+        保留中はイベントと実行段階の検査・実行を行いません
+      </label>
       <div className="script-edit-tools">
         <button
           type="button"

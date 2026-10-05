@@ -7,7 +7,7 @@ import type { EvaluatedQuery } from './application-query';
 /** Isolated transient values, using the same typed SQLite comparisons as physical queries. */
 export function selectEvaluated(
   records: AppRecord[],
-  query: EvaluatedQuery,
+  query: Pick<EvaluatedQuery, 'columns' | 'where' | 'params' | 'ordering'>,
   offset: number,
   limit: number,
 ) {

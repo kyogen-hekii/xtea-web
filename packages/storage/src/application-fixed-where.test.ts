@@ -250,7 +250,7 @@ test('header/detail BR scripts can initialize dynamic fixed conditions before th
     name: '',
     event: 'BR',
     phase: '',
-    attributes: {},
+    attributes: { ReadScope: 'QUERY' },
     text: "session.setAttribute('Minimum', '10');",
   });
   store.saveApplication(id, 1, definition);

@@ -6,7 +6,7 @@ export const headerRule = (text: string, event = 'AR', phase = ''): ModelScript 
   name: 'rule',
   event,
   phase,
-  attributes: {},
+  attributes: event === 'BR' ? { ReadScope: 'QUERY' } : {},
   text,
 });
 

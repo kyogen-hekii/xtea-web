@@ -121,7 +121,7 @@ export const evaluatorEnvironment = `
       }
     }
     event(event,phase) { this.withFields(()=>{
-      for (const script of this.table.scripts) if (script.attributes.Hold!=='T' && script.event.split(';').map(value=>value.trim()).includes(event) && script.phase===phase)
+      for (const script of this.table.scripts) if (script.attributes.Hold!=='T' && script.event.split(/[,;]/).map(value=>value.trim()).includes(event) && (!phase || script.phase===phase))
         (0,eval)(script.text);
     }); }
     references(event) {

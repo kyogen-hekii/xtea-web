@@ -56,6 +56,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication } from './application-session';
 import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
+import { hasRuleEvent } from './application-rule-events';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
@@ -228,6 +229,7 @@ function rawRecord(
   if (!row) throw new StorageError('レコードが見つかりません。', 404);
   return row;
 }
+const SKIP_READ_ROW = Symbol('read row excluded before reference stages');
 function references(...args: Parameters<typeof referenceSteps>): RecordValues {
   return runRuleSteps(args[1], referenceSteps(...args));
 }
@@ -246,6 +248,7 @@ function* referenceSteps(
   previousScope?: RecordValues,
   retained = false,
   checkErrors = true,
+  selectedAt?: (scope: RecordValues, alias?: string) => boolean,
 ): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -264,19 +267,18 @@ function* referenceSteps(
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     for (const field of target?.fields ?? [])
-      if (
-        fn?.type !== 'XF200' ||
-        !Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id)
-      )
+      if (!Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id))
         result[(reference.alias || reference.target) + '.' + field.id] = null;
   }
   if (fn && !retained) rules.initialize(table, values, result, previous, previousScope);
-  if (fn?.type === 'XF100' && event === 'AR')
+  if (fn?.type === 'XF100' && event.split(',').includes('AR'))
     rules.markColumnRead(
       result,
       table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id),
     );
   yield* run('BR()');
+  if (selectedAt && !selectedAt(result)) throw SKIP_READ_ROW;
+  let rejectedAfterReference = false;
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
@@ -315,25 +317,38 @@ function* referenceSteps(
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? wire(row[field.id], field.type === 'CHAR')
           : null;
-    if (fn && event === 'AR' && !retained)
+    if (fn && event.split(',').includes('AR') && !retained)
       rules.captureOld(
         result,
         target.fields
           .filter((field) => !field.virtual)
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
-    if (fn?.type === 'XF100' && event === 'AR' && row)
+    if (fn?.type === 'XF100' && event.split(',').includes('AR') && row)
       rules.markColumnRead(
         result,
         target.fields
           .filter((field) => !field.virtual)
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
-    if (row) yield* run('AR(' + (reference.alias || reference.target) + ')');
+    if (row) {
+      yield* run('AR(' + (reference.alias || reference.target) + ')');
+      // The original still dispatches terminal AR() after a reference-stage rejection,
+      // but never reads any later reference for that row.
+      if (selectedAt && !selectedAt(result, reference.alias || reference.target)) {
+        rejectedAfterReference = true;
+        break;
+      }
+    }
   }
   yield* run('AR()');
+  // Existing Web definitions may attach terminal AR/empty and before-write/empty
+  // rules. Dispatch only the exact phase; native reference phases must not replay.
   yield* run('');
   if (fn && checkErrors) rules.assertValid(result, table);
+  // Terminal rules still run for a rejected reference row, but their assignments
+  // must never revive it (the following references were intentionally skipped).
+  if (rejectedAfterReference) throw SKIP_READ_ROW;
   return result;
 }
 export function applicationList(
@@ -396,7 +411,16 @@ function* listRecordSteps(
   preview = false,
   limit = 50,
   fullList = false,
+  readEvents = 'AR',
 ): RuleSteps<AppPage> {
+  if (
+    !preview &&
+    fn.type === 'XF100' &&
+    [...table.scripts, ...fn.scripts].some(
+      (script) => hasRuleEvent(script, 'BR') && script.attributes.ReadScope === 'QUERY',
+    )
+  )
+    yield [table, fn, {}, 'BR', '', undefined, { ...ambient }, undefined, true, 'QUERY'];
   const {
     from: physical,
     where,
@@ -422,6 +446,13 @@ function* listRecordSteps(
   );
   statement.setReadBigInts(true);
   const records: AppRecord[] = [];
+  const lateVirtualCandidates =
+    evaluated?.columns.some((column) => column.field.virtual) &&
+    [...table.scripts, ...fn.scripts].some(
+      (script) => (script.phase === 'AR()' || script.phase === '') && hasRuleEvent(script, 'AR'),
+    )
+      ? evaluated.columns.filter((column) => column.field.virtual).map((column) => column.source)
+      : [];
   const deadline = Date.now() + 10_000;
   // A bounded XF100 block counts primary-source rows, including those rejected after AR.
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
@@ -437,9 +468,72 @@ function* listRecordSteps(
     if (evaluated && fn.type !== 'XF100' && !rules.interactive && Date.now() > deadline)
       fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
     const item = record(db, document, table, row);
-    const values = preview
-      ? yield* referenceSteps(db, rules, document, table, item.values)
-      : yield* readValueSteps(db, rules, document, table, fn, item.values, ambient);
+    // Native lists dispatch BR once per source row, never for a zero-row query.
+    const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
+    // BR sees initialized fields, never the row fetched by the SQL cursor.
+    const readScope: RecordValues = { ...ambient };
+    for (const reference of table.references) {
+      const target = document.tables.find((candidate) => candidate.id === reference.target);
+      for (const field of target?.fields ?? [])
+        readScope[(reference.alias || reference.target) + '.' + field.id] = null;
+    }
+    const prepared = preview
+      ? item.values
+      : yield [table, fn, empty, 'BR', '', undefined, readScope, undefined, true, 'ROW'];
+    for (const field of table.fields.filter((field) => field.virtual))
+      item.values[field.id] = prepared[field.id] ?? null;
+    let values: RecordValues;
+    try {
+      values = preview
+        ? yield* referenceSteps(db, rules, document, table, item.values)
+        : yield* readValueSteps(
+            db,
+            rules,
+            document,
+            table,
+            fn,
+            item.values,
+            ambient,
+            readScope,
+            readEvents,
+            evaluated?.where
+              ? (scope, alias) => {
+                  const available = [
+                    table.id,
+                    ...table.references
+                      .slice(
+                        0,
+                        alias
+                          ? table.references.findIndex(
+                              (ref) => (ref.alias || ref.target) === alias,
+                            ) + 1
+                          : 0,
+                      )
+                      .map((ref) => ref.alias || ref.target),
+                  ];
+                  // A virtual not yet assigned may be calculated at terminal AR().
+                  // Once BR() or AR(alias) assigned it, native selection can test it now.
+                  const assigned = lateVirtualCandidates.length ? rules.assignedSources(scope) : [];
+                  const lateVirtuals = lateVirtualCandidates.filter(
+                    (source) => !assigned.includes(source.replace('.', '_')),
+                  );
+                  const stage = evaluated.matchesAt(available, lateVirtuals);
+                  return (
+                    !stage.where ||
+                    selectEvaluated(
+                      [{ ...item, values: { ...item.values, ...scope } }],
+                      stage,
+                      0,
+                      1,
+                    ).total > 0
+                  );
+                }
+              : undefined,
+          );
+    } catch (error) {
+      if (error === SKIP_READ_ROW) continue;
+      throw error;
+    }
     records.push({
       ...item,
       values,
@@ -927,22 +1021,21 @@ function* readValueSteps(
   input: RecordValues,
   ambient?: RecordValues,
   scope?: RecordValues,
+  readEvents = 'AR',
+  selectedAt?: (scope: RecordValues, alias?: string) => boolean,
 ): RuleSteps<RecordValues> {
   const phases = [
     '',
     'BR()',
     'AR()',
+    ...(['XF300', 'XF310'].includes(fn.type) && fn.table === table.id ? ['AS()'] : []),
     ...table.references.flatMap((ref) => [
       'BR(' + (ref.alias || ref.target) + ')',
       'AR(' + (ref.alias || ref.target) + ')',
     ]),
   ];
   for (const script of [...table.scripts, ...fn.scripts])
-    if (
-      script.attributes.Hold !== 'T' &&
-      script.event.split(';').includes('AR') &&
-      !phases.includes(script.phase)
-    )
+    if (hasRuleEvent(script, 'AR') && !phases.includes(script.phase))
       fail('読取ルールの実行段階は未対応です: ' + script.phase);
   return yield* referenceSteps(
     db,
@@ -952,10 +1045,14 @@ function* readValueSteps(
     input,
     fn,
     ambient,
-    'AR',
+    readEvents,
     input,
     undefined,
     scope,
+    undefined,
+    false,
+    true,
+    selectedAt,
   );
 }
 function loadHeader(...args: Parameters<typeof loadHeaderSteps>): AppRecord {
@@ -968,6 +1065,7 @@ function* loadHeaderSteps(
   table: ModelTable,
   fn: ModelFunction,
   key: RecordValues,
+  readEvents = 'AR',
 ): RuleSteps<AppRecord> {
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
@@ -995,7 +1093,17 @@ function* loadHeaderSteps(
     item.values[field.id] = prepared[field.id] ?? null;
   return {
     ...item,
-    values: yield* readValueSteps(db, rules, document, table, fn, item.values, undefined, scope),
+    values: yield* readValueSteps(
+      db,
+      rules,
+      document,
+      table,
+      fn,
+      item.values,
+      undefined,
+      scope,
+      readEvents,
+    ),
     fieldChoices: screenChoices(db, document, table, fn),
   };
 }
@@ -1324,6 +1432,22 @@ export class HeaderInvocation {
   private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage> {
     const { document, fn, headerTable, table, detail } = this.detailCtx();
     const scoped = detailFunction(fn, detail);
+    const prequeryBr = detailPrequeryBr(table, scoped, detail);
+    if (prequeryBr)
+      await this.rules.evaluateAsync(
+        table,
+        scoped,
+        {},
+        'BR',
+        '',
+        undefined,
+        {
+          ...this.header.values,
+        },
+        undefined,
+        true,
+        'QUERY',
+      );
     const parameters = this.rules.parameterMap();
     const filters = Object.fromEntries(
       detail.filters
@@ -1335,9 +1459,6 @@ export class HeaderInvocation {
           return [field.source, value == null ? null : String(value)];
         }),
     );
-    await this.rules.evaluateAsync(table, scoped, {}, 'BR', '', undefined, {
-      ...this.header.values,
-    });
     const page = await runRuleStepsAsync(
       this.rules,
       listRecordSteps(
@@ -1354,7 +1475,19 @@ export class HeaderInvocation {
         },
         detailCondition(headerTable, table, detail, this.header.values),
         this.header.values,
+        false,
+        50,
+        false,
       ),
+    );
+    await this.rules.evaluateAsync(
+      headerTable,
+      fn,
+      localValues(headerTable, this.header.values),
+      'AR',
+      'AS()',
+      undefined,
+      this.header.values,
     );
     this.queries.set(this.tab, { ...query });
     this.pages.set(this.tab, page);
@@ -1446,6 +1579,13 @@ function detailCondition(
     ),
   };
 }
+// ReadScope is an authored definition target. Query rules run once before SQL;
+// row rules run on initialized cells for each fetched row, including mixed sets.
+function detailPrequeryBr(table: ModelTable, fn: ModelFunction, detail: ModelDetail): boolean {
+  return [...table.scripts, ...detail.scripts].some(
+    (script) => hasRuleEvent(script, 'BR') && script.attributes.ReadScope === 'QUERY',
+  );
+}
 function detailFunction(fn: ModelFunction, detail: ModelDetail): ModelFunction {
   return {
     ...fn,
@@ -1469,8 +1609,21 @@ export function applicationDetail(
     return withRules(db, document, fn, (rules) => {
       const header = loadHeader(db, rules, document, headerTable, fn, key);
       const scoped = detailFunction(fn, detail);
-      rules.evaluate(table, scoped, {}, 'BR', '', undefined, { ...header.values });
-      return listRecords(
+      const prequeryBr = detailPrequeryBr(table, scoped, detail);
+      if (prequeryBr)
+        rules.evaluate(
+          table,
+          scoped,
+          {},
+          'BR',
+          '',
+          undefined,
+          { ...header.values },
+          undefined,
+          true,
+          'QUERY',
+        );
+      const page = listRecords(
         db,
         rules,
         document,
@@ -1479,7 +1632,13 @@ export function applicationDetail(
         query,
         detailCondition(headerTable, table, detail, header.values),
         header.values,
+        false,
+        50,
+        false,
       );
+      if (fn.type === 'XF300')
+        runScopedRule(db, rules, document, headerTable, fn, header.values, 'AR', 'AS()');
+      return page;
     });
   });
 }
@@ -1569,8 +1728,7 @@ function* prepareWriteSteps(
   const event = operation === 'create' ? 'C' : operation === 'update' ? 'U' : 'D';
   for (const script of [...table.scripts, ...fn.scripts])
     if (
-      script.attributes.Hold !== 'T' &&
-      script.event.split(';').some((value) => ['B' + event, 'A' + event].includes(value)) &&
+      hasRuleEvent(script, 'B' + event) &&
       ![
         '',
         'BR()',
@@ -1583,13 +1741,6 @@ function* prepareWriteSteps(
       ].includes(script.phase)
     )
       fail('このイベントの実行段階は未対応です: ' + script.phase);
-  for (const script of [...table.scripts, ...fn.scripts])
-    if (
-      script.attributes.Hold !== 'T' &&
-      script.event.split(';').includes('A' + event) &&
-      script.phase
-    )
-      fail('更新後ルールの実行段階は未対応です: ' + script.phase);
   const scopeWrites: RecordValues = {};
   scope = yield* referenceSteps(
     db,
@@ -1792,10 +1943,25 @@ function loadAggregate(
   key: RecordValues,
 ): AppAggregate {
   const { document, revision, fn, table, headerTable, detail } = aggregateContext(db, functionId);
-  const header = loadHeader(db, rules, document, headerTable, fn, key);
-  runScopedRule(db, rules, document, headerTable, fn, header.values, 'BU', 'AR()');
+  const header = runRuleSteps(
+    rules,
+    loadHeaderSteps(db, rules, document, headerTable, fn, key, 'AR,BU'),
+  );
   const scoped = detailFunction(fn, detail);
-  rules.evaluate(table, scoped, {}, 'BR', '', undefined, { ...header.values });
+  const prequeryBr = detailPrequeryBr(table, scoped, detail);
+  if (prequeryBr)
+    rules.evaluate(
+      table,
+      scoped,
+      {},
+      'BR',
+      '',
+      undefined,
+      { ...header.values },
+      undefined,
+      true,
+      'QUERY',
+    );
   const rows = listRecords(
     db,
     rules,
@@ -1807,10 +1973,10 @@ function loadAggregate(
     header.values,
     false,
     1000,
+    false,
+    'AR,BU',
   ).records;
-  for (const row of rows)
-    runScopedRule(db, rules, document, table, scoped, row.values, 'BU', 'AR()');
-  runScopedRule(db, rules, document, headerTable, fn, header.values, 'BU', 'AS()');
+  runScopedRule(db, rules, document, headerTable, fn, header.values, 'AR,BU', 'AS()');
   return {
     header,
     rows,

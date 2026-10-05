@@ -335,6 +335,33 @@ test('header and detail rules suspend through input and child calls, retaining o
   expect(state.result?.READ_COUNT).toBe(2);
 });
 
+test('XF300 AR/AS input pauses after summary and resumes once per search', async () => {
+  const f = setup((m) =>
+    m.header.scripts.push(
+      headerRule(
+        `
+    var n=(instance.getVariant('summaryCount')||0)+1;
+    instance.setVariant('summaryCount',n);
+    session.getInputDialog().request('summary '+n);
+    instance.returnMap.put('SUMMARY_COUNT',n);
+  `,
+        'AR',
+        'AS()',
+      ),
+    ),
+  );
+  let state = await f.start();
+  expect(state.pending?.dialog.title).toBe('summary 1');
+  state = await f.reply(state, {});
+  dialog(state);
+  state = await f.reply(state, { action: 'headerQuery', query: { search: 'missing' } });
+  expect(state.pending?.dialog.title).toBe('summary 2');
+  state = await f.reply(state, {});
+  dialog(state);
+  state = await f.reply(state, { cancel: true });
+  expect(state.result?.SUMMARY_COUNT).toBe(2);
+});
+
 test('a failing detail rule aborts the frame and rolls back writes instead of reusing a partially mutated VM', async () => {
   const f = setup((m) =>
     m.header.details[0]!.scripts.push(
