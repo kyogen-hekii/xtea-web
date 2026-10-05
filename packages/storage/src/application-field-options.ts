@@ -38,7 +38,10 @@ export function userVariantChoices(db: DatabaseSync, document: ModelDocument, id
   const items = rows.map((row) => {
     if (row.KBUSERKUBUN == null || row.TXUSERKUBUN == null)
       throw new StorageError('区分コード・名称のNULLを確認してください: ' + id, 422);
-    return { value: String(row.KBUSERKUBUN).trim(), label: String(row.TXUSERKUBUN).trim() };
+    return {
+      value: String(row.KBUSERKUBUN).trim(),
+      label: String(row.TXUSERKUBUN).trim(),
+    };
   });
   if (new Set(items.map((item) => item.value)).size !== items.length)
     throw new StorageError('区分コードが重複しています: ' + id, 422);
@@ -51,15 +54,19 @@ export function userVariantDescription(
   id: unknown,
   value: unknown,
 ) {
+  const table = userVariantTable(db, document);
+  if (id == null || value == null || id === '' || value === '') return '';
   const rows = db
     .prepare(
       'SELECT TXUSERKUBUN FROM ' +
-        userVariantTable(db, document) +
+        table +
         ' WHERE rtrim(IDUSERKUBUN)=? AND rtrim(KBUSERKUBUN)=? LIMIT 2',
     )
     .all(String(id), String(value));
   if (rows.length > 1) throw new StorageError('区分コードが重複しています: ' + String(id), 422);
-  return String(rows[0]?.TXUSERKUBUN ?? '').trim();
+  if (rows.length && rows[0]!.TXUSERKUBUN == null)
+    throw new StorageError('区分名称のNULLを確認してください: ' + String(id), 422);
+  return rows.length ? String(rows[0]!.TXUSERKUBUN).trim() : '';
 }
 
 export function fieldChoices(
@@ -84,7 +91,10 @@ export function fieldChoices(
     kind: option.kind,
     items: items.map((item) => {
       const value = normalizeFieldValue(field, item.value)!;
-      return { ...item, value: field.type === 'CHAR' ? value.trimEnd() : value };
+      return {
+        ...item,
+        value: field.type === 'CHAR' ? value.trimEnd() : value,
+      };
     }),
   };
 }

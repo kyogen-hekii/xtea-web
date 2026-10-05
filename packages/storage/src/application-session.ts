@@ -227,8 +227,76 @@ export function sessionApi(
       ? /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
       : format === 'HH:MM:SS' && /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/.test(text);
   };
+  const rateNumber = (raw: unknown, label: string) => {
+    const text = String(raw ?? '').trim();
+    const value = Math.fround(Number(text));
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(value))
+      throw new Error(label + ' の数値を確認してください。');
+    return value;
+  };
+  const rateKey = (currency: unknown, year: unknown, type: unknown) => {
+    if (typeof currency !== 'string' || !currency || typeof type !== 'string')
+      throw new Error('通貨コード・レート区分を確認してください。');
+    if (typeof year !== 'number' || !Number.isInteger(year) || year < 1 || year > 9999)
+      throw new Error('会計年度を確認してください。');
+    return {
+      currency,
+      year,
+      column: type === 'TTB' ? 'VLRATEB' : type === 'TTS' ? 'VLRATES' : 'VLRATEM',
+    };
+  };
+  const systemCurrency = (currency: string) => {
+    const configured = variant('SYSTEM_CURRENCY');
+    return configured !== undefined && currency === String(configured.TXVALUE ?? '').trim();
+  };
+  const rateRows = (attribute: string, currency: string, year: number, sequence?: number) => {
+    const table = controlTable(db, document, attribute, [
+      'KBCURRENCY',
+      'DTNEND',
+      'VLRATEM',
+      'VLRATEB',
+      'VLRATES',
+      ...(sequence === undefined ? [] : ['DTMSEQ']),
+    ]);
+    if (!table) throw new Error(attribute + 'が設定されていません。');
+    const rows = db
+      .prepare(
+        'SELECT VLRATEM,VLRATEB,VLRATES FROM ' +
+          table +
+          ' WHERE rtrim(KBCURRENCY)=? AND DTNEND=?' +
+          (sequence === undefined ? '' : ' AND DTMSEQ=?') +
+          ' LIMIT 2',
+      )
+      .all(currency, year, ...(sequence === undefined ? [] : [sequence]));
+    if (rows.length > 1)
+      throw new Error(attribute + ' のレートが重複しています: ' + currency + '/' + year);
+    return rows[0];
+  };
+  const annualRate = (currency: unknown, year: unknown, type: unknown) => {
+    const key = rateKey(currency, year, type);
+    if (systemCurrency(key.currency)) return 1;
+    const row = rateRows('ExchangeRateAnnualTable', key.currency, key.year);
+    if (!row) throw new Error('年為替レートが見つかりません: ' + key.currency + '/' + key.year);
+    return rateNumber(row[key.column], '年為替レート');
+  };
+  const monthlyRate = (currency: unknown, year: unknown, sequence: unknown, type: unknown) => {
+    const key = rateKey(currency, year, type);
+    if (
+      typeof sequence !== 'number' ||
+      !Number.isInteger(sequence) ||
+      sequence < 1 ||
+      sequence > 12
+    )
+      throw new Error('会計月度を確認してください。');
+    if (systemCurrency(key.currency)) return 1;
+    const row = rateRows('ExchangeRateMonthlyTable', key.currency, key.year, sequence);
+    const value = row ? rateNumber(row[key.column], '月為替レート') : 0;
+    return value === 0 ? annualRate(key.currency, key.year, type) : value;
+  };
   const taxAmount = (input: unknown, amount: unknown, category?: unknown) => {
     if (input == null || input === '') return 0;
+    if (typeof input !== 'string' || !/^(?:\d{8}|\d{4}[-/]\d{2}[-/]\d{2})(?:[ T].*)?$/.test(input))
+      throw new Error('税額の日付形式を確認してください。');
     const date = iso(dateParts(input));
     const integer = Number(amount);
     if (!Number.isInteger(integer) || integer < -2147483648 || integer > 2147483647)
@@ -236,24 +304,36 @@ export function sessionApi(
     const columns = ['DTSTART', 'VLTAXRATE', ...(category === undefined ? [] : ['KBKAZEI'])];
     const table = controlTable(db, document, 'TaxTable', columns);
     if (!table) throw new Error('TaxTableが設定されていません。');
+    // Validate every row, not just the chosen row: an invalid start date must not
+    // silently disappear from the effective-date ordering (DATE or CHAR in imports).
     const rows = db
       .prepare(
-        'SELECT DTSTART, VLTAXRATE FROM ' +
+        'SELECT DTSTART,VLTAXRATE FROM ' +
           table +
-          ' WHERE DTSTART <= ?' +
-          (category === undefined ? '' : ' AND rtrim(KBKAZEI) = ?') +
-          ' ORDER BY DTSTART DESC LIMIT 2',
+          (category === undefined ? '' : ' WHERE rtrim(KBKAZEI)=?') +
+          ' LIMIT 100001',
       )
-      .all(date, ...(category === undefined ? [] : [String(category).trimEnd()]));
-    if (!rows.length) return 0;
-    if (rows.length > 1 && rows[0]!.DTSTART === rows[1]!.DTSTART)
+      .all(...(category === undefined ? [] : [String(category).trimEnd()]));
+    if (rows.length > 100000) throw new Error('税率の件数が上限を超えています。');
+    const eligible = rows
+      .map((row) => {
+        if (row.DTSTART == null) throw new Error('税率の開始日がNULLです。');
+        // Source replaces hyphens only. Do not let the shared date parser's
+        // permissive digit extraction turn corrupt CHAR values into valid dates.
+        const start = String(row.DTSTART).trimEnd();
+        if (!/^(?:\d{8}|\d{4}-\d{2}-\d{2})$/.test(start))
+          throw new Error('税率の開始日形式を確認してください: ' + start);
+        return { row, start: iso(dateParts(start)) };
+      })
+      .filter((entry) => entry.start <= date)
+      .sort((a, b) => b.start.localeCompare(a.start));
+    if (!eligible.length) return 0;
+    if (eligible.length > 1 && eligible[0]!.start === eligible[1]!.start)
       throw new Error('同じ開始日の税率が複数あります。課税区分を指定してください。');
-    const text = String(rows[0]!.VLTAXRATE).trim();
-    const rate = Math.fround(Number(text));
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(rate))
-      throw new Error('税率の数値を確認してください。');
-    // The original API uses int * float, then floor/ceil toward zero and Java's int cast.
-    const result = Math.trunc(Math.fround(Math.fround(integer) * rate));
+    const rate = rateNumber(eligible[0]!.row.VLTAXRATE, '税率');
+    // Java branches on the amount sign (not on the sign of the product).
+    const product = Math.fround(Math.fround(integer) * rate);
+    const result = integer >= 0 ? Math.floor(product) : Math.ceil(product);
     return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
   };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
@@ -293,6 +373,12 @@ export function sessionApi(
     getSystemVariantInteger: (id) => numericVariant(id, true),
     getSystemVariantFloat: (id) => numericVariant(id, false),
     getTaxAmount: taxAmount,
+    getAnnualExchangeRate: annualRate,
+    getMonthlyExchangeRate: (currency, yearOrDate, sequenceOrType, type) => {
+      if (type !== undefined) return monthlyRate(currency, yearOrDate, sequenceOrType, type);
+      const period = fiscal(yearOrDate);
+      return monthlyRate(currency, period.year, period.sequence, sequenceOrType);
+    },
     getToday: (...args) =>
       args.length ? formatCivilDate(dateParts(localDate()), args[0]) : localDate(),
     getTodayTime: (format) => {
