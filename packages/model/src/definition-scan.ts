@@ -6,6 +6,7 @@ import {
 } from './application';
 import { caseInsensitiveSpans } from './modeler-search';
 import { headerCallTarget } from './header-controls';
+import { menuOptionIdentity } from './menu';
 
 /** Paths are draft-local; identity and value are rechecked before navigation or writes. */
 export type ScanEntry = {
@@ -100,7 +101,7 @@ export function definitionScanEntries(doc: ModelDocument, scope: ScanScope = 'al
     menu.options?.forEach((option, j) =>
       add(
         [...p, 'options', j, 'optionName'],
-        `${owner}/option:${option.functionId && menu.options?.filter((o) => o.functionId === option.functionId).length === 1 ? option.functionId : JSON.stringify({ ...option, index: undefined, attributes: { ...option.attributes, Index: undefined } })}`,
+        `${owner}/option:${menuOptionIdentity(option) ?? (option.functionId && menu.options?.filter((o) => o.functionId === option.functionId).length === 1 ? option.functionId : JSON.stringify({ ...option, index: undefined, attributes: { ...option.attributes, Index: undefined } }))}`,
         'OptionName',
         option.optionName ?? '',
         'menu',

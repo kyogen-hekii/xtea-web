@@ -237,7 +237,9 @@ export const modelDocumentSchema = z
     menus: z.array(
       z
         .object({
-          id,
+          /** Native imports may contain an empty ID; keep it for correction in Editor. */
+          id: z.string().max(MODEL_ID_MAX_LENGTH),
+          sourceNodeId: z.string().max(256).optional(),
           name: z.string().max(240),
           functions: z.array(id),
           helpUrl: z.string().max(20000).optional(),
@@ -248,6 +250,9 @@ export const modelDocumentSchema = z
               z
                 .object({
                   functionId: z.string().max(MODEL_ID_MAX_LENGTH),
+                  sourceNodeId: z.string().max(256).optional(),
+                  /** Web-authored stable identity; never an application FunctionID or slot. */
+                  identity: z.string().uuid().optional(),
                   index: z.string().max(64).optional(),
                   optionName: z.string().max(240).optional(),
                   attributes: attributes.optional(),
@@ -840,6 +845,9 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       )
         issue(relation.id, '関連線のテーブルがありません。');
     for (const menu of document.menus) {
+      if (!menu.id) issue(menu.id, 'メニュー ID が空です。', 'warning');
+      if (document.menus.filter((item) => item.id === menu.id).length > 1)
+        issue(menu.id, 'メニュー ID が重複しています。', 'warning');
       if (menu.helpUrl && !safeMenuHelpUrl(menu.helpUrl))
         issue(
           menu.id,

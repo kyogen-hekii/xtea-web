@@ -1,6 +1,7 @@
 import {
   modelDocumentSchema,
   hydrateSubsystemDocument,
+  hydrateMenuDocument,
   nativeDefinitionsOf,
   nativeDefinitionsSchema,
   nativeDefinitionDescriptors,
@@ -11,10 +12,79 @@ import {
   classificationKinds,
   resolveDesignFunctionProvenance,
   type ModelDocument,
+  type MenuEntry,
   type XmlNode,
 } from '@xtea/model';
 
 /** Replace managed child slots only. Unknown siblings and mixed text retain their positions. */
+function overlayMenus(document: ModelDocument, root: XmlNode) {
+  const original = root.children.filter((node) => node.name === 'Menu');
+  const used = new Set<string>();
+  const businessIds = new Set<string>();
+  const result: XmlNode[] = [];
+  for (const menu of document.menus) {
+    if (!menu.id || businessIds.has(menu.id)) throw new Error('Duplicate or empty native Menu ID');
+    businessIds.add(menu.id);
+    const candidates = menu.sourceNodeId
+      ? original.filter((node) => node.id === menu.sourceNodeId)
+      : original.filter((node) => node.id === `web-Menu:${menu.id}`);
+    if (candidates.length > 1 || (menu.sourceNodeId && candidates.length !== 1))
+      throw new Error('Missing or ambiguous native Menu owner');
+    const node = candidates[0] ?? {
+      id: `web-Menu:${menu.id}`,
+      name: 'Menu',
+      path: '',
+      text: '',
+      children: [],
+      attributes: {},
+    };
+    if (
+      used.has(node.id) ||
+      (!candidates.length && root.children.some((child) => child.id === node.id))
+    )
+      throw new Error('Duplicate native Menu identity');
+    used.add(node.id);
+    node.attributes = { ...node.attributes, ...menu.attributes, ID: menu.id, Name: menu.name };
+    if (menu.helpUrl !== undefined) node.attributes.HelpURL = menu.helpUrl;
+    const oldOptions = node.children.filter((child) => child.name === 'Option');
+    const entries: MenuEntry[] =
+      menu.options ??
+      menu.functions.map((functionId, index) => ({ functionId, index: String(index) }));
+    const usedOptions = new Set<string>();
+    const options = entries.map((entry, index) => {
+      const source = entry.sourceNodeId
+        ? oldOptions.find((child) => child.id === entry.sourceNodeId)
+        : oldOptions.find(
+            (child) => child.id === `web-Option:${node.id}:${entry.identity ?? index}`,
+          );
+      if (entry.sourceNodeId && !source) throw new Error('Missing native Option owner');
+      const id = source?.id ?? `web-Option:${node.id}:${entry.identity ?? index}`;
+      if (usedOptions.has(id) || (!source && node.children.some((child) => child.id === id)))
+        throw new Error('Duplicate native Option identity');
+      usedOptions.add(id);
+      const option: XmlNode = source ?? {
+        id,
+        name: 'Option',
+        path: '',
+        text: '',
+        children: [],
+        attributes: {},
+      };
+      option.attributes = {
+        ...option.attributes,
+        ...entry.attributes,
+        FunctionID: entry.functionId,
+      };
+      if (entry.index !== undefined) option.attributes.Index = entry.index;
+      if (entry.optionName !== undefined) option.attributes.OptionName = entry.optionName;
+      return option;
+    });
+    reconcile(node, new Set(oldOptions.map((child) => child.id)), options);
+    result.push(node);
+  }
+  reconcile(root, new Set(original.map((node) => node.id)), result);
+}
+
 function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
   const old = parent.children;
   let cursor = 0;
@@ -42,7 +112,7 @@ function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
  */
 export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
   const document = resolveDesignFunctionProvenance(
-    hydrateSubsystemDocument(modelDocumentSchema.parse(input)),
+    hydrateMenuDocument(hydrateSubsystemDocument(modelDocumentSchema.parse(input)), true),
   );
   if (document.kind !== 'design') throw new Error('Native definitions require a design document');
   const root: XmlNode = document.sourceTree
@@ -250,6 +320,7 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
       if (Object.hasOwn(fn.attributes, attribute))
         node.attributes[attribute] = fn.attributes[attribute]!;
   }
+  overlayMenus(document, root);
   overlaySubsystems(document, root);
   // Classification references on projected Table/Function owners are canonical too.
   // Never select a native node by a duplicate business ID.

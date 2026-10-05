@@ -2,6 +2,9 @@ import { ButtonEditor } from './ButtonEditor';
 import { useEffect, useState } from 'react';
 import {
   newFunction,
+  menuEntries,
+  editableMenuEntries,
+  withMenuEntries,
   definitionSearchKey,
   resolveDefinitionSearchMatch,
   type DefinitionSearchMatch,
@@ -472,7 +475,12 @@ export function DefinitionEditor({
           <pre>{JSON.stringify(inspectedTable, null, 2)}</pre>
         </section>
       )}
-      <MenuEditor document={document} busy={busy} onChange={onChange} />
+      <MenuEditor
+        document={document}
+        busy={busy}
+        onChange={onChange}
+        onNavigate={(id) => setSelected(id)}
+      />
       <div className="editor-create">
         <select
           id="definition-table-select"
@@ -773,36 +781,41 @@ export function DefinitionEditor({
               onChange={(buttons) => replace({ ...fn, buttons })}
             />
             <h3>メニューへの登録</h3>
-            {menus.map((menu) => (
-              <label key={menu.id} className="check-label">
+            {menus.map((menu, menuIndex) => (
+              <label key={menu.sourceNodeId ?? `menu:${menuIndex}`} className="check-label">
                 <input
                   type="checkbox"
-                  checked={menu.functions.includes(fn.id)}
-                  onChange={(event) =>
+                  checked={menuEntries(menu).some((entry) => entry.functionId === fn.id)}
+                  onChange={(event) => {
+                    const options = editableMenuEntries(menu);
                     onChange({
                       ...document,
                       menus: menus.map((item) =>
-                        item.id === menu.id
-                          ? {
-                              ...menu,
-                              functions: event.target.checked
-                                ? [...menu.functions, fn.id]
-                                : menu.functions.filter((id) => id !== fn.id),
-                              ...(menu.options
-                                ? {
-                                    options: event.target.checked
-                                      ? [
-                                          ...menu.options,
-                                          { functionId: fn.id, index: String(menu.options.length) },
-                                        ]
-                                      : menu.options.filter((entry) => entry.functionId !== fn.id),
-                                  }
-                                : {}),
-                            }
-                          : item,
+                        item !== menu
+                          ? item
+                          : withMenuEntries(
+                              menu,
+                              event.target.checked
+                                ? [
+                                    ...options,
+                                    {
+                                      functionId: fn.id,
+                                      identity: crypto.randomUUID(),
+                                      index: String(
+                                        Math.max(
+                                          -1,
+                                          ...options
+                                            .map((entry) => Number(entry.index))
+                                            .filter(Number.isSafeInteger),
+                                        ) + 1,
+                                      ),
+                                    },
+                                  ]
+                                : options.filter((entry) => entry.functionId !== fn.id),
+                            ),
                       ),
-                    })
-                  }
+                    });
+                  }}
                 />
                 {menu.name}
               </label>

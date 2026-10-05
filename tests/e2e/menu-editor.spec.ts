@@ -106,10 +106,14 @@ test('imported unsafe/broken menu references remain visible but never launch', a
     buffer: Buffer.from(JSON.stringify(state.definition)),
   });
   await expect(page.getByRole('alert').filter({ hasText: '安全なhttp(s)' })).toBeVisible();
-  await expect(page.locator('.menu-editor-card li')).toContainText('機能定義なし');
+  await expect(page.locator('.menu-editor-card .menu-entry-list > li')).toContainText(
+    '機能定義なし',
+  );
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await page.reload();
-  await expect(page.locator('.menu-editor-card li')).toContainText('機能定義なし');
+  await expect(page.locator('.menu-editor-card .menu-entry-list > li')).toContainText(
+    '機能定義なし',
+  );
   const persisted = await (await page.request.get(route)).json();
   expect(
     persisted.definition.documents.find((item: { kind: string }) => item.kind === 'runtime')

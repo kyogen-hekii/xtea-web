@@ -454,6 +454,7 @@ export function applicationFromLegacy(
             })
             .map(({ option }) => ({
               functionId: option.attributes.FunctionID ?? '',
+              sourceNodeId: option.id,
               ...(option.attributes.Index === undefined ? {} : { index: option.attributes.Index }),
               ...(option.attributes.OptionName === undefined
                 ? {}
@@ -462,6 +463,7 @@ export function applicationFromLegacy(
             }));
           return {
             id: menu.id,
+            sourceNodeId: node.id,
             name: menu.name,
             functions: options.map((entry) => entry.functionId).filter(Boolean),
             options,

@@ -1,4 +1,4 @@
-import type { ModelButton, ModelDocument } from '@xtea/model';
+import { menuOptionIdentity, type ModelButton, type ModelDocument } from '@xtea/model';
 
 export type EditorBookmarkNode = { owner: string; value: unknown; label: string };
 /** Number is optional in canonical definitions. An unnumbered button can still be addressed
@@ -72,10 +72,19 @@ export function editorBookmarkNodes(doc: ModelDocument): EditorBookmarkNode[] {
   for (const menu of unique(doc.menus, (m) => m.id)) {
     const parent = `menu:${menu.id}`;
     add(parent, menu, 'メニュー');
-    // Native Index belongs to the *slot* and changes on moveMenuEntry. FunctionID addresses
-    // the logical option only when unique. Duplicate/empty references have no stable identity.
-    for (const option of unique(menu.options ?? [], (o) => o.functionId))
-      add(`${parent}/option:${option.functionId}`, option, 'メニュー項目');
+    // Source/Web identity addresses duplicates and blanks; keep the old unique FunctionID
+    // address as a compatibility alias after promoting a legacy option on edit. Never guess
+    // a duplicate target.
+    for (const option of menu.options ?? []) {
+      const identity = menuOptionIdentity(option);
+      if (identity && menu.options!.filter((o) => menuOptionIdentity(o) === identity).length === 1)
+        add(`${parent}/option:${identity}`, option, 'メニュー項目');
+      if (
+        option.functionId &&
+        menu.options!.filter((o) => o.functionId === option.functionId).length === 1
+      )
+        add(`${parent}/option:${option.functionId}`, option, 'メニュー項目');
+    }
   }
   for (const table of unique(doc.tables, (t) => t.id)) {
     const parent = `table:${table.id}`;
@@ -106,5 +115,13 @@ export function resolveEditorBookmarkNode(
   doc: ModelDocument,
   owner: string,
 ): EditorBookmarkNode | undefined {
-  return editorBookmarkNodes(doc).find((node) => node.owner === owner);
+  const node = editorBookmarkNodes(doc).find((node) => node.owner === owner);
+  if (node) return node;
+  // Migrate pre-identity unique FunctionID bookmarks without adding duplicate new targets.
+  const match = /^menu:([^/]+)\/option:([^/]+)$/.exec(owner);
+  if (!match || match[2]!.startsWith('source:') || match[2]!.startsWith('web:')) return undefined;
+  const menus = doc.menus.filter((menu) => menu.id === match[1]);
+  if (menus.length !== 1) return undefined;
+  const options = menus[0]!.options?.filter((option) => option.functionId === match[2]);
+  return options?.length === 1 ? { owner, value: options[0], label: 'メニュー項目' } : undefined;
 }

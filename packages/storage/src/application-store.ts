@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 import {
   applicationSchema,
   hydrateSubsystemDocument,
+  hydrateMenuDocument,
   validateApplication,
   primaryKey,
   dataColumnSchema,
@@ -47,7 +48,10 @@ export function applicationState(
     : initial;
   // Legacy revisions stored groups as {id,name}; project source attributes on read,
   // and persist the enriched canonical shape only when the next revision is saved.
-  const definition = { ...parsed, documents: parsed.documents.map(hydrateSubsystemDocument) };
+  const definition = {
+    ...parsed,
+    documents: parsed.documents.map((doc) => hydrateMenuDocument(hydrateSubsystemDocument(doc))),
+  };
   return {
     revision,
     definition,
@@ -124,7 +128,10 @@ export function saveApplication(
   definition: ApplicationDefinition,
 ): ApplicationState {
   const validated = applicationSchema.parse(definition);
-  const parsed = { ...validated, documents: validated.documents.map(hydrateSubsystemDocument) };
+  const parsed = {
+    ...validated,
+    documents: validated.documents.map((doc) => hydrateMenuDocument(hydrateSubsystemDocument(doc))),
+  };
   return transaction(db, () => {
     const current = applicationState(db, initial);
     if (current.revision !== expected)

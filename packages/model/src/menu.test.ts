@@ -25,9 +25,10 @@ test('legacy empty/single menus do not move; moving native options keeps metadat
   const moved = moveMenuEntry(menu, 1, -1);
   expect(moved.functions).toEqual(['B', 'A']);
   expect(moved.options).toEqual([
-    { ...menu.options![1], index: '05' },
-    { ...menu.options![0], index: '09' },
+    { ...menu.options![1], index: '05', identity: expect.any(String) },
+    { ...menu.options![0], index: '09', identity: expect.any(String) },
   ]);
+  expect(moved.options![0]!.identity).not.toBe(moved.options![1]!.identity);
   expect(menuEntries(menu)).toEqual(menu.options);
   expect(menuEntries(single)).toEqual([{ functionId: 'F' }]);
 });

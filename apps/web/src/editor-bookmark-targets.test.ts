@@ -35,6 +35,32 @@ describe('Editor bookmark identities', () => {
     doc.menus[0]!.options!.splice(1, 1);
     expect(resolveEditorBookmarkNode(doc, owner)).toBeUndefined();
   });
+  it('addresses imported and authored duplicate/blank menu options independently through edits and deletion', () => {
+    const doc = newDocument('runtime', 'doc', 'draft');
+    doc.menus = [
+      {
+        id: 'M',
+        name: 'menu',
+        functions: ['A', 'A'],
+        options: [
+          { functionId: 'A', sourceNodeId: 'source:1', index: '10' },
+          { functionId: 'A', sourceNodeId: 'source:2', index: '20' },
+          { functionId: '', identity: '13304fd4-4d6e-4d6b-b724-7a90b8510cf9', index: '30' },
+        ],
+      },
+    ];
+    const owner = 'menu:M/option:source:source:2';
+    expect(resolveEditorBookmarkNode(doc, owner)?.value).toBe(doc.menus[0]!.options![1]);
+    expect(
+      resolveEditorBookmarkNode(doc, 'menu:M/option:web:13304fd4-4d6e-4d6b-b724-7a90b8510cf9')
+        ?.value,
+    ).toBe(doc.menus[0]!.options![2]);
+    doc.menus[0]!.options![1]!.functionId = '';
+    doc.menus[0]!.options!.reverse();
+    expect(resolveEditorBookmarkNode(doc, owner)?.value).toBe(doc.menus[0]!.options![1]);
+    doc.menus[0]!.options!.splice(1, 1);
+    expect(resolveEditorBookmarkNode(doc, owner)).toBeUndefined();
+  });
   it('bookmarks unnumbered buttons by stable action/metadata through caption rename, reorder and deletion', () => {
     const doc = newDocument('runtime', 'doc', 'draft');
     const table = newTable('T', 'table', 0);

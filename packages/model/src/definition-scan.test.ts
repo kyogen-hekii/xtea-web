@@ -95,6 +95,27 @@ describe('native Editor draft scan', () => {
       applyDefinitionScan(doc, previewDefinitionScan(doc, '東京', 'x'.repeat(241))),
     ).toBeNull();
   });
+  it('keeps authored duplicate and empty option scan owners distinct across slot changes', () => {
+    const doc = fixture();
+    const options = doc.menus[0]!.options!;
+    options[0] = { ...options[0]!, identity: '13304fd4-4d6e-4d6b-b724-7a90b8510cf9' };
+    options.push({
+      identity: 'bd042850-9522-4c9d-987f-bb92a8056501',
+      functionId: '',
+      optionName: '東京',
+    });
+    const owners = definitionScanEntries(doc)
+      .filter((entry) => entry.attribute === 'OptionName')
+      .map((entry) => entry.owner);
+    expect(new Set(owners).size).toBe(2);
+    options[0]!.index = '99';
+    options.reverse();
+    expect(
+      definitionScanEntries(doc)
+        .filter((entry) => entry.attribute === 'OptionName')
+        .map((entry) => entry.owner),
+    ).toEqual(owners.reverse());
+  });
   it('rejects moved menu matches, synchronizes screen option captions and fails closed for invalid syntax', () => {
     const doc = fixture();
     doc.menus[0]!.options!.push({ functionId: 'other', optionName: 'other' });
@@ -106,7 +127,9 @@ describe('native Editor draft scan', () => {
     const moved = { ...doc, menus: [moveMenuEntry(doc.menus[0]!, 0, 1)] };
     expect(resolveScanHit(moved, movedHit)).toBe(false);
     expect(
-      definitionScanEntries(moved).some((entry) => entry.owner === 'menu:M/option:target'),
+      definitionScanEntries(moved).some(
+        (entry) => entry.owner === `menu:M/option:web:${moved.menus[0]!.options![1]!.identity}`,
+      ),
     ).toBe(true);
     expect(hit).toBeUndefined();
     const fn = newFunction('FN', doc.tables[0]!, 'XF100');
