@@ -61,7 +61,7 @@ test('associate, replace, reorder, detach, instructions, narrow display, inverse
   await list.getByRole('button', { name: /Spool/ }).click();
   await expect(page.getByLabel('入出力の配置情報')).toContainText('layout');
   await page.getByRole('button', { name: '機能定義へ移動（入出力を表示）' }).click();
-  await expect(page.getByLabel('入出力を選択')).toHaveValue(/.+/);
+  await expect(page.getByLabel('入出力を選択', { exact: true })).toHaveValue(/.+/);
   await expect(page.getByLabel('選択した入出力の詳細')).toContainText('IOSpool');
   await expect(page.getByRole('list', { name: '利用業務一覧' })).toContainText('act');
   await page
