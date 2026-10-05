@@ -60,10 +60,10 @@
       "id": "M03",
       "area": "Modeler",
       "title": "部門・業務種別・テーブル種別・機能種別",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "分類を追加変更し参照元へ反映、使用中削除を検査する",
-      "remaining": "条件3のRole/Task所有者画面への移動・直接編集はM22、設計Function所有者画面はM25のinspector実装待ち。辞書編集・割当・参照保護は統合済み。重複Table IDの移動は誤遷移せず拒否する。",
+      "remaining": "配布原版の4辞書編集・参照伝播・説明改行・所有者移動の正常/失敗系とWindows/Mac比較は未検証。重複Table IDの移動は安全に拒否する。",
       "sources": [
         "modeler/help/System.HTML"
       ],
@@ -72,17 +72,18 @@
         "apps/web/src/ModelerClassifications.tsx",
         "packages/legacy-import/src/native-export.ts",
         "docs/tasks/M03.md",
-        "docs/review/reports/M03-57dd67c.md"
+        "docs/review/reports/M03-57dd67c.md",
+        "docs/review/reports/M03-e2e74c2.md"
       ],
       "verification": {
-        "status": "partial-tests",
+        "status": "implemented-tests",
         "relatedTests": [
           "packages/legacy-import/src/modeler-classifications.test.ts",
           "packages/storage/src/application-classifications.test.ts",
           "tests/e2e/modeler-classifications.spec.ts",
           "tests/e2e/modeler-classifications-identity.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "全5条件を統合・独立レビュー済み。full gate e85ce3732b2c.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -542,18 +543,28 @@
       "id": "M23",
       "area": "Modeler",
       "title": "業務手順の条件・アクション階層",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P11",
       "acceptance": "条件分岐・順序・部分木複写を保持し手順を表示する",
-      "remaining": "プロトコルツリー",
+      "remaining": "配布原版の階層・移動・取消・複写・復旧とWindows/Mac比較は未検証。旧9アクション複写上限の撤廃は明記したWeb差分。",
       "sources": [
         "modeler/help/Role.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "apps/web/src/ModelerProtocol.tsx",
+        "packages/model/src/modeler-protocol.ts",
+        "packages/legacy-import/src/native-export.ts",
+        "docs/tasks/M23.md",
+        "docs/review/reports/M23-a9249d7.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "implemented-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/modeler-protocol.test.ts",
+          "packages/storage/src/application-modeler-protocol.test.ts",
+          "tests/e2e/modeler-protocol.spec.ts"
+        ],
+        "note": "全5条件を統合・独立レビュー済み。full gate e85ce3732b2c.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -608,19 +619,29 @@
       "id": "M26",
       "area": "Modeler",
       "title": "機能呼出・呼出元・利用業務の階層",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P11",
       "acceptance": "トリガー付き呼出を登録し逆参照と階層を導く",
-      "remaining": "呼出グラフと逆参照",
+      "remaining": "配布原版の呼出編集・逆参照・循環/欠落・外部機能集計・保存復旧とWindows/Mac比較は未検証。",
       "sources": [
         "modeler/help/Function.HTML",
         "modeler/help/Subsystem.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "apps/web/src/ModelerFunctionLinks.tsx",
+        "packages/model/src/modeler-function-links.ts",
+        "packages/model/src/modeler-subsystems.ts",
+        "docs/tasks/M26.md",
+        "docs/review/reports/M26-64b1999.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "implemented-tests",
+        "relatedTests": [
+          "packages/legacy-import/src/modeler-function-links.test.ts",
+          "packages/model/src/modeler-subsystems.test.ts",
+          "tests/e2e/modeler-function-links.spec.ts"
+        ],
+        "note": "全5条件を統合・独立レビュー済み。full gate e85ce3732b2c.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
@@ -987,19 +1008,29 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "メニュー項目・表示順・表題・ヘルプを登録する",
-      "remaining": "位置・権限・先読み・呼出階層",
+      "remaining": "条件6の利用可能メニュー認可はS12の認証・利用者grantモデル待ち。Driver moduleのruntime preloadは共有runtime adapter未実装でblocked（Editor設定保存・参照診断は実装済み）。認可後の機能起動/子呼出検査と副作用のない事前準備へ接続する。",
       "sources": [
         "driver/help/Menu.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/MenuEditor.tsx",
+        "apps/web/src/DefinitionEditor.tsx",
+        "packages/model/src/menu.ts",
+        "packages/legacy-import/src/native-export.ts",
+        "docs/tasks/E05.md",
+        "docs/review/reports/E05-aff3386.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/legacy-import/src/menu-overlay.test.ts",
+          "packages/storage/src/menu.test.ts",
+          "apps/web/src/editor-bookmark-targets.test.ts",
+          "packages/model/src/definition-scan.test.ts",
+          "tests/e2e/editor-menus.spec.ts",
+          "tests/e2e/menu-editor.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "条件1–5を統合・独立レビュー済み。条件6依存は未解決。full gate e85ce3732b2c.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
