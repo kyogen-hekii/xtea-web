@@ -57,7 +57,12 @@ export function promptTarget(document: ModelDocument, call: PromptCall, _allowMu
   const returned =
     fn.attributes.ParmType === 'COLUMNS'
       ? [...selectionColumnSources(fn, table)]
-      : functionKeyFields(fn, table);
+      : [
+          ...functionKeyFields(fn, table),
+          ...(fn.buttons.some((button) => button.action === 'RETURN_ROWS')
+            ? selectionColumnSources(fn, table)
+            : []),
+        ];
   for (const pair of call.get)
     if (!returned.includes(pair.from) && !call.put.some((put) => put.to === pair.from))
       throw new Error('呼び出し先から返信されない項目です: ' + pair.from);

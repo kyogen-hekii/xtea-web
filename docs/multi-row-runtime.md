@@ -48,3 +48,5 @@ TypeScript/lint/format/ビルド成功。既存のJSサイズ警告のみ。390p
 追加: callFunctionで開く一覧の祖先/MENUへの返信、型別のMap伝播、NULLボタンは[戻り先と空値返信](return-routing-runtime.md)で実装/比較した。上記の直前呼出元だけという初期制限は解除済み。
 
 2026-10-05 R06レビュー修正（R07 RV-02と同じ原因）: 上記の「小数をJS Numberへ変換しない」「Webの精度を保つ差」「通常XF100未統合」は旧実装の記録。現在は[単一選択の共通アダプター](single-selection-runtime.md)が列を返信時のみLong/Double相当へ箱詰めし、RETURN_ROWSの文字列を生成する。元DB値と一覧表示用の列文字列はそのまま保持。原版RETURN_ROWS比較の注入Mapは文字列であり、実際のSQL読取から作る数値列Mapの証拠と混同しない。
+
+XF200の項目PROMPT_CALLはスクリプトのcallFunctionとは別契約。原版`XF200.java`の項目ボタン(3795–3820)は呼出時に自己IDをRETURN_TOへ設定し、戻り後はコード00だけを項目交換する。`returnTo`/`closeFunction`(884–912)では非自己宛の子RETURN_TOはMENUのみ親Mapへコピーし、その他の宛先は閉じるだけ。自己宛は親MapからRETURN_TOを消す。閉じる際のRETURN_CODEは00の場合だけEDIT→21、ADD→11へ変更し、DISPLAYの00と既存の非00を保つ。`application-record-prompt.test.ts`はこの親Map・モード別終了コード、複数返信10の非交換とNULL後の入力保持を検査する。旧PromptButtonの入口と数値変換はR06統合後に同じ条件で再検証する。

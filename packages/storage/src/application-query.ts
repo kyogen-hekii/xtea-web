@@ -144,7 +144,9 @@ export function compileQuery(
       /^(?:EQ|SCAN|GENERIC|GE|GT|LE|LT|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
     try {
       const call = promptCall(filter.options);
-      if (call) promptTarget(document, call);
+      // Validate definition exchange independently of the client-only PromptButton.
+      // A legacy filter remains searchable by direct input when its multi-row button is disabled.
+      if (call) promptTarget(document, call, true);
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error));
     }

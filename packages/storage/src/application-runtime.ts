@@ -699,6 +699,11 @@ export class RecordInvocation {
 
   async open() {
     const { document, fn, table } = this.ctx;
+    // XF200 sets the initial return code from its panel mode before opening the record.
+    this.rules.replaceReturnMap({
+      ...this.rules.returnMap(),
+      RETURN_CODE: this.mode === 'DISPLAY' ? '00' : this.mode === 'EDIT' ? '21' : '11',
+    });
     const input: RecordValues = {};
     for (const field of table.fields) {
       const source = table.id + '.' + field.id;
@@ -891,12 +896,15 @@ export class RecordInvocation {
     if (action === 'prompt') {
       const call = promptCall(field.options);
       if (!call) fail('項目のプロンプト定義がありません: ' + source);
-      const target = promptTarget(document, call);
+      const target = promptTarget(document, call, true);
       return {
         functionId: target.fn.id,
         allowNull: target.fn.buttons.some((button) => button.action === 'NULL'),
         title: target.fn.name,
-        parameters: promptParameters(call, (name) => this.scope[name]),
+        parameters: {
+          ...promptParameters(call, (name) => this.scope[name]),
+          RETURN_TO: fn.id,
+        },
       };
     }
     const reference = table.references.find((ref) =>
@@ -1037,6 +1045,31 @@ export class RecordInvocation {
     for (const field of table.fields)
       if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
     return fn.attributes.InitialMsg || '登録しました。次の内容を入力してください。';
+  }
+
+  promptReturnTo(target: string) {
+    const returned = this.rules.returnMap();
+    if (target === this.ctx.fn.id) {
+      delete returned.RETURN_TO;
+      this.rules.replaceReturnMap(returned);
+      return false;
+    }
+    if (target === 'MENU') {
+      returned.RETURN_TO = 'MENU';
+      this.rules.replaceReturnMap(returned);
+    }
+    return true;
+  }
+
+  // XF200.closeFunction changes only code 00 in EDIT/ADD; cancelWithMessage is
+  // a different operation and deliberately overwrites the code (including DISPLAY).
+  closed() {
+    const returned = { ...this.rules.returnMap(), ...this.savedKey };
+    if (returned.RETURN_CODE === '00') {
+      if (this.mode === 'EDIT') returned.RETURN_CODE = '21';
+      else if (this.mode === 'ADD' || this.mode === 'COPY') returned.RETURN_CODE = '11';
+    }
+    return returned;
   }
 
   cancelled() {

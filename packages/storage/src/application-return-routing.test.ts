@@ -162,7 +162,7 @@ test.each(
   },
 );
 
-test('a record accepts RETURN_TO and NULL prompt values while retaining input and the child commit after cancellation', async () => {
+test('a self-returning NULL prompt clears the parent RETURN_TO while retaining input and the child commit after cancellation', async () => {
   const f = executionFixture('NullPrompt');
   const form = f.document.functions.find((fn) => fn.type === 'XF200')!;
   const list = f.document.functions.find((fn) => fn.type === 'XF100')!;
@@ -199,7 +199,9 @@ test('a record accepts RETURN_TO and NULL prompt values while retaining input an
   expect(state.commits).toBe(1);
   state = await s.reply(state, { cancel: true });
   expect(state.status, state.error).toBe('completed');
-  expect(state.result).toMatchObject({ RETURN_TO: 'MENU', RETURN_CODE: '11' });
+  // XF200.returnTo(self) removes even an incoming MENU destination from its own map.
+  expect(state.result).toMatchObject({ RETURN_CODE: '11' });
+  expect(state.result?.RETURN_TO).toBeUndefined();
   const rows = s.store.applicationList(s.id, list.id, {}, 'owner');
   expect(rows.total).toBe(1);
   expect(rows.records[0]!.key).toEqual({ ID: '1' });

@@ -691,9 +691,22 @@ export class ScriptExecution {
             const source = reply.source ?? '';
             const target = frame.selection(action, source);
             if (action === 'prompt') {
-              // A real XF100 prompt has the same close/commit contract as callFunction.
+              // XF200's field button supplies RETURN_TO=self. RETURN_ROWS therefore closes
+              // immediately with code 10, but only code 00 exchanges fields (XF200 source).
               const result = await this.invoke(target.functionId, target.parameters, depth + 1);
               this.guard();
+              const route = result.returnMap.RETURN_TO;
+              if (route != null && String(route) !== '') {
+                // XF200.returnTo only copies MENU into the caller's map. Other destinations
+                // close the record without forwarding the child's destination; self clears it.
+                if (frame.promptReturnTo(String(route))) {
+                  this.endBoundary(attempt);
+                  this.endBoundary(boundary);
+                  released = true;
+                  return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
+                }
+                delete result.returnMap.RETURN_TO;
+              }
               frame.applySelection(action, source, result.returnMap);
               this.endBoundary(attempt);
               message = '';

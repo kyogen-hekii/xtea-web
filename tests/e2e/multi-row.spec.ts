@@ -1,5 +1,132 @@
 import { test, expect } from '@playwright/test';
 import { multiRowFixture } from '../fixtures/multi-row';
+import { promptFixture } from '../fixtures/prompt';
+
+test('a Web-created record prompt closes RETURN_ROWS to its caller without exchanging code-10 columns', async ({
+  page,
+}) => {
+  const definition = promptFixture('Selected'),
+    doc = definition.documents[0]!;
+  const table = doc.tables[1]!,
+    projectTable = doc.tables[0]!;
+  const lookup = doc.functions.find((fn) => fn.id === 'Selected_SELECT')!;
+  lookup.attributes.ParmType = 'KEYS';
+  lookup.buttons = [
+    { caption: '選択行を返す', action: 'RETURN_ROWS' },
+    { caption: '空値を返す', action: 'NULL' },
+  ];
+  const form = doc.functions.find((fn) => fn.id === 'Selected_TASK_EDIT')!;
+  form.fields.find((field) => field.source === table.id + '.OWNER')!.options =
+    `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_PUT(${table.id}.YEAR),PROMPT_CALL_TO_PUT_TO(${projectTable.id}.TENANT),PROMPT_CALL_TO_GET(${projectTable.id}.TITLE),PROMPT_CALL_TO_GET_TO(${table.id}.LABEL)`;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '複数プロンプト' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: doc.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const code of ['A', 'B'])
+    expect(
+      (
+        await page.request.post(base + '/execute/Selected_PROJECT_EDIT/records', {
+          data: {
+            definitionRevision: 1,
+            values: { TENANT: '2026', CODE: code, TITLE: code + '計画' },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: /Selected_TASK_EDIT/ }).click();
+  await page.getByRole('button', { name: '新規登録', exact: true }).click();
+  let record = page.getByRole('dialog');
+  await record.getByLabel('所属年度', { exact: true }).fill('2026');
+  await record.getByLabel('作業番号', { exact: true }).fill('1');
+  await record.getByLabel('作業名', { exact: true }).fill('draft');
+  await record.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
+  let prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await page.reload();
+  prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await prompt
+    .getByRole('checkbox', { name: /行を選択/ })
+    .first()
+    .check();
+  await prompt
+    .getByRole('checkbox', { name: /行を選択/ })
+    .nth(1)
+    .check();
+  await prompt.getByRole('button', { name: '選択行を返す' }).click();
+  record = page.getByRole('dialog', { name: '作業編集', exact: true });
+  await expect(record.getByLabel('作業名', { exact: true })).toHaveValue('draft');
+  await record.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
+  prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
+  await prompt.getByRole('button', { name: '空値を返す' }).click();
+  await expect(record.getByLabel('作業名', { exact: true })).toHaveValue('draft'); // KEYS NULL leaves TITLE alone
+  await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  const saved = await (await page.request.get(base + '/execute/Selected_TASK_EDIT/records')).json();
+  expect(saved.records).toHaveLength(0);
+});
+
+test('legacy filter and aggregate PromptButtons diagnose unsupported multi-row targets instead of opening a dead end', async ({
+  page,
+}) => {
+  const definition = promptFixture('LegacyRows'),
+    doc = definition.documents[0]!;
+  const lookup = doc.functions.find((fn) => fn.id === 'LegacyRows_SELECT')!;
+  lookup.buttons = [{ action: 'RETURN_ROWS', caption: '行を返す' }];
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '旧画面の診断' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: doc.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const filter = page.getByRole('button', { name: '選択コードを検索して選択' });
+  await expect(filter).toBeDisabled();
+  await expect(filter).toHaveAttribute('title', /共通実行画面/);
+  await page.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(page.getByLabel('検索条件 選択コード')).toBeVisible();
+  expect(
+    (
+      await page.request.post(base + '/execute/LegacyRows_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'A計画' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/LegacyRows_TASK_EDIT/records', {
+        data: {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'draft', COST: '1.0' },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.getByRole('button', { name: /LegacyRows_BATCH/ }).click();
+  await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
+  const row = page.getByRole('region', { name: '明細行 1', exact: true });
+  const aggregatePrompt = row.getByRole('button', { name: '作業名を検索して選択' });
+  await expect(aggregatePrompt).toBeDisabled();
+  await expect(aggregatePrompt).toHaveAttribute('title', /共通実行画面/);
+});
 
 test('an imported list returns selected rows across pages and resumes its caller after reload', async ({
   page,
