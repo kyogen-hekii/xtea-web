@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
@@ -60,6 +61,7 @@ import {
   bindSession,
   newRuntimeSession,
   runtimeApplication,
+  runtimeSession,
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
@@ -97,6 +99,7 @@ export class ProjectStore {
       project: string;
       client: string;
       frame: AggregateFrame;
+      sessionBaseline: RuntimeSession;
       expires: number;
     }
   >();
@@ -672,15 +675,17 @@ export class ProjectStore {
     if (this.aggregateFrames.size >= 100)
       throw new StorageError('一括編集の入力待ちは100件までです。', 409);
     const active = this.activeApplication(id, owner);
-    const session = this.sessions.get(owner + ':' + id)!;
+    const sessionBaseline = structuredClone(this.sessions.get(owner + ':' + id)!);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     try {
-      bindSession(db, session, active.document);
+      // A suspended editor must not mutate the published session before its save.
+      bindSession(db, structuredClone(sessionBaseline), active.document);
       const frame = new AggregateFrame(db, functionId, key);
       this.aggregateFrames.set(frameKey, {
         project: id,
         client: owner,
         frame,
+        sessionBaseline,
         expires: Date.now() + 600000,
       });
       return structuredClone(frame.snapshot);
@@ -723,8 +728,23 @@ export class ProjectStore {
     }
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+    // Reject a stale frame rather than replacing session changes committed by a
+    // different invocation while this editor was open. The frame remains available
+    // for the user to copy input into a freshly loaded editor.
+    const currentSession = this.sessions.get(owner + ':' + id);
+    if (
+      this.runningProjects.has(id) ||
+      !currentSession ||
+      !isDeepStrictEqual(structuredClone(currentSession), entry.sessionBaseline)
+    )
+      throw new StorageError(
+        'セッションが別の処理で変更されました。一括編集画面を読み直してください。',
+        409,
+      );
     // Validation failures retain the same guest fields and offer for correction/retry.
     const result = entry.frame.write(input);
+    // Publish this isolated frame's attributes only after its DB commit.
+    this.sessions.set(owner + ':' + id, structuredClone(runtimeSession(entry.frame.db)));
     this.aggregateFrames.delete(key);
     entry.frame.close();
     this.invalidateListingCache(id);

@@ -906,6 +906,9 @@ export class ScriptExecution {
         throw new Error(
           String(result.returnMap.RETURN_MESSAGE ?? '呼び出した処理が失敗しました。'),
         );
+      // Session attributes are in-memory state, not JDBC writes: a successful
+      // read-only XF000 may publish them on ordinary close. Failed runs still
+      // restore the latest committed checkpoint in the catch path below.
       if (this.dirty)
         throw new Error(
           '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',

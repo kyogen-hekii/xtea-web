@@ -1,11 +1,19 @@
 import { test, expect } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newField, validateApplication, type AggregateWrite, type AppAggregate } from '@xtea/model';
+import {
+  newField,
+  newFunction,
+  validateApplication,
+  type AggregateWrite,
+  type AppAggregate,
+} from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier } from './application-store';
 
 function setup(prefix = 'PLAN', rows = 2) {
   const root = mkdtempSync(join(tmpdir(), 'xtea-header-'));
@@ -778,35 +786,138 @@ test('XF310 aggregate AU failure rolls back Evaluator effects, aggregate rows, h
         side.setValueOf('BatchRule_NOTE_REF','A');
         side.setValueOf('BatchRule_NOTE_TEXT','side effect');
         if (side.insert() !== 1) throw new Error('Evaluator write failed');
-        throw new Error('reject aggregate after Evaluator write');
+        if (BatchRule_PROJECT_TITLE.value === 'changed') {
+          session.setAttribute('marker','uncommitted');
+          throw new Error('reject aggregate after Evaluator write');
+        }
+        session.setAttribute('marker','committed');
       `,
     },
   ];
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, 'BatchRule');
   const key = { TENANT: '2026', CODE: 'A' };
-  const before = store.applicationAggregate(id, 'BatchRule_BATCH', key);
+  const owner = 'batch-owner';
+  const before = store.applicationAggregate(id, 'BatchRule_BATCH', key, owner);
   const input = batchInput(before);
   input.header = { TITLE: 'changed' };
   input.rows[0]!.values = { LABEL: 'changed' };
   input.rows[1]!.operation = 'delete';
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  const table = (id: string) => quoteIdentifier(physicalTable(db, 'BatchRule', id));
+  const snapshot = () => ({
+    history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: db
+      .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
+      .all(),
+    headers: db
+      .prepare('SELECT * FROM ' + table('BatchRule_PROJECT') + ' ORDER BY TENANT,CODE')
+      .all(),
+    details: db
+      .prepare('SELECT * FROM ' + table('BatchRule_TASK') + ' ORDER BY YEAR,OWNER,SEQ')
+      .all(),
+    notes: db.prepare('SELECT * FROM ' + table('BatchRule_NOTE') + ' ORDER BY DAY').all(),
+  });
+  try {
+    const initial = snapshot();
+    expect(store.activeApplication(id, owner).session.attributes.marker).toBeUndefined();
+    expect(() => store.writeApplicationAggregate(id, 'BatchRule_BATCH', input, owner)).toThrow(
+      'reject aggregate after Evaluator write',
+    );
+    expect(store.activeApplication(id, owner).session.attributes.marker).toBeUndefined();
+    const retained = store.applicationAggregate(id, 'BatchRule_BATCH', key, owner, true);
+    expect(retained.header.values['BatchRule_PROJECT.TITLE']).toBe('changed');
+    expect(retained.rows[0]!.values['BatchRule_TASK.LABEL']).toBe('changed');
+    expect(snapshot()).toEqual(initial);
+    const retry = batchInput(before);
+    retry.header = { TITLE: 'saved' };
+    retry.rows[0]!.values = { LABEL: 'saved' };
+    retry.rows[1]!.operation = 'delete';
+    expect(store.writeApplicationAggregate(id, 'BatchRule_BATCH', retry, owner).updated).toBe(true);
+    expect(store.activeApplication(id, owner).session.attributes.marker).toBe('committed');
+    expect(store.activeApplication(id, 'other-owner').session.attributes.marker).toBeUndefined();
+    const after = snapshot();
+    expect(after.headers).not.toEqual(initial.headers);
+    expect(after.details).not.toEqual(initial.details);
+    expect(after.notes).not.toEqual(initial.notes);
+    expect(after.history.length).toBeGreaterThan(initial.history.length);
+    expect(after.versions).not.toEqual(initial.versions);
+  } finally {
+    db.close();
+  }
+});
+
+test('a suspended aggregate cannot overwrite another committed invocation’s session', async () => {
+  const { store, id, root, definition } = setup('BatchSession');
+  const document = definition.documents[0]!;
+  const rootFunction = newFunction('BatchSession_Commit', document.tables[0]!, 'XF000');
+  rootFunction.scripts = [
+    {
+      id: 'session-commit',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: "session.setAttribute('marker','kept'); instance.commit();",
+    },
+  ];
+  document.functions.push(rootFunction);
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'BatchSession');
+  const owner = 'same-owner';
+  const key = { TENANT: '2026', CODE: 'A' };
+  const before = store.applicationAggregate(id, 'BatchSession_BATCH', key, owner);
   const db = openDatabase(join(root, id, 'data.sqlite3'));
   const snapshot = () => ({
     history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
     versions: db
       .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
       .all(),
+    headers: db
+      .prepare(
+        'SELECT * FROM ' +
+          quoteIdentifier(physicalTable(db, 'BatchSession', 'BatchSession_PROJECT')) +
+          ' ORDER BY TENANT,CODE',
+      )
+      .all(),
   });
-  const initial = snapshot();
-  expect(() => store.writeApplicationAggregate(id, 'BatchRule_BATCH', input)).toThrow(
-    'reject aggregate after Evaluator write',
-  );
-  expect(store.applicationAggregate(id, 'BatchRule_BATCH', key)).toEqual(before);
-  expect(() => store.applicationRecord(id, 'BatchRule_NOTE_EDIT', { DAY: '2026-10-05' })).toThrow(
-    '見つかりません',
-  );
-  expect(snapshot()).toEqual(initial);
-  db.close();
+  try {
+    const committed = await store.startExecution(
+      id,
+      rootFunction.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: {},
+      },
+      owner,
+    );
+    expect(committed.status, committed.error).toBe('completed');
+    expect(committed.commits).toBe(1);
+    expect(store.activeApplication(id, owner).session.attributes.marker).toBe('kept');
+    const baseline = snapshot();
+    const stale = batchInput(before);
+    stale.header = { TITLE: 'stale edit' };
+    expect(() => store.writeApplicationAggregate(id, 'BatchSession_BATCH', stale, owner)).toThrow(
+      'セッションが別の処理で変更',
+    );
+    expect(store.activeApplication(id, owner).session.attributes.marker).toBe('kept');
+    expect(snapshot()).toEqual(baseline);
+    // The old offer survives for copying, but must not be saved over the newer session.
+    expect(store.applicationAggregate(id, 'BatchSession_BATCH', key, owner, true)).toEqual(before);
+    const fresh = store.applicationAggregate(id, 'BatchSession_BATCH', key, owner);
+    const input = batchInput(fresh);
+    input.header = { TITLE: 'fresh edit' };
+    expect(store.writeApplicationAggregate(id, 'BatchSession_BATCH', input, owner).updated).toBe(
+      true,
+    );
+    expect(store.activeApplication(id, owner).session.attributes.marker).toBe('kept');
+    expect(snapshot().headers).not.toEqual(baseline.headers);
+    expect(snapshot().versions).not.toEqual(baseline.versions);
+    expect(snapshot().history.length).toBeGreaterThan(baseline.history.length);
+  } finally {
+    db.close();
+  }
 });
 
 test('aggregate revisions detect child edits, phantom additions, and delete/recreate even with identical values', () => {

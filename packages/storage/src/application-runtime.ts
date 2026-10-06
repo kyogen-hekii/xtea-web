@@ -55,7 +55,7 @@ import {
   type ExecuteQuery,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { runtimeApplication } from './application-session';
+import { runtimeApplication, runtimeSession } from './application-session';
 import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent } from './application-rule-events';
@@ -2163,10 +2163,13 @@ export class AggregateFrame {
   ) {
     const { document, fn } = aggregateContext(db, functionId);
     this.rules = new RuleExecution(db, document, fn.id);
+    const session = runtimeSession(db);
+    const checkpoint = structuredClone(session);
     try {
       this.snapshot = transaction(db, () => loadAggregate(db, this.rules, functionId, key));
       this.offer = structuredClone(this.snapshot);
     } catch (error) {
+      Object.assign(session, checkpoint);
       this.close();
       throw error;
     }
@@ -2241,9 +2244,15 @@ export class AggregateFrame {
     // Only validated user input may become the baseline for a newly disabled field.
     // Keep the original snapshot intact for revision/membership conflict detection.
     const accepted = structuredClone(this.offer);
+    // SQLite rolls back rows, versions and history; session attributes are in memory
+    // on the same bound object published to this owner. Restore that object on a
+    // failed attempt while retaining the frame/offer for a corrected retry.
+    const session = runtimeSession(this.db);
+    const checkpoint = structuredClone(session);
     try {
       return writeApplicationAggregate(this.db, this.functionId, input, this, accepted);
     } catch (error) {
+      Object.assign(session, checkpoint);
       this.offer.header.values = accepted.header.values;
       for (let index = 0; index < this.offer.rows.length; index++)
         this.offer.rows[index]!.values = accepted.rows[index]!.values;
