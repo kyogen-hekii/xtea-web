@@ -75,6 +75,41 @@ test('XF300 header/detail rule colors are per-record; read-only APIs do not crea
   ]);
 });
 
+test('synchronous XF300 detail reuses Internal Script within its tab and returns to uncached header rules', () => {
+  const { store, id, definition } = setup('SyncCache', 2);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === 'SyncCache_INQUIRY')!;
+  fn.details[0]!.scripts.push({
+    id: 'detail-cache',
+    name: 'detail-cache',
+    event: 'AR',
+    phase: 'AR()',
+    attributes: {},
+    text: `
+      instance.executeScript("instance.setVariant('detailRuns',(instance.getVariant('detailRuns')||0)+1)");
+      instance.executeScript("instance.setVariant('detailRuns',100)");
+      instance.returnMap.put('DETAIL_RUNS',instance.getVariant('detailRuns'));
+    `,
+  });
+  fn.scripts.push({
+    id: 'header-cache',
+    name: 'header-cache',
+    event: 'AR',
+    phase: 'AS()',
+    attributes: {},
+    text: `
+      instance.executeScript("instance.setVariant('headerRuns',1)");
+      instance.executeScript("instance.setVariant('headerRuns',2)");
+      instance.returnMap.put('HEADER_RUNS',instance.getVariant('headerRuns'));
+      if(instance.getVariant('headerRuns')!==2 || instance.getVariant('detailRuns')!==4)
+        throw Error('header/detail script namespace');
+    `,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, 'SyncCache');
+  const page = store.applicationDetail(id, fn.id, 'tasks', { TENANT: '2026', CODE: 'A' }, {});
+  expect(page.records).toHaveLength(2);
+});
+
 test('header details use ordered key mappings, scoped search, stable pages and unrelated tab schemas', () => {
   const { store, id, definition } = setup('Renamed', 52);
   expect(validateApplication(definition)).toEqual([]);
@@ -222,6 +257,61 @@ function batchInput(snapshot: AppAggregate): AggregateWrite {
     })),
   };
 }
+test('XF310 aggregate owner retains dynamic global and field identity across preview, rejected write and retry', () => {
+  const prefix = 'AggregateVM';
+  const { store, id, definition } = setup(prefix, 1);
+  const fn = definition.documents[0]!.functions.find((item) => item.id === prefix + '_BATCH')!;
+  fn.scripts.push({
+    id: 'hold',
+    name: 'hold',
+    event: 'AR',
+    phase: 'AR()',
+    attributes: {},
+    text: `
+    if(instance.getVariant('headerField')==='') {
+      instance.setVariant('headerField',${prefix}_PROJECT_TITLE);
+      instance.executeScript("var aggregateGlobal=19");
+    }
+  `,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'verify',
+    name: 'verify',
+    event: 'BU',
+    phase: 'BR()',
+    attributes: {},
+    text: `
+    if(instance.getVariant('headerField').value!=='A計画' || aggregateGlobal!==19)
+      throw Error('aggregate VM lost');
+    var n=(instance.getVariant('tries')||0)+1;
+    instance.setVariant('tries',n);
+    if(${prefix}_TASK_LABEL.value==='reject') ${prefix}_TASK_LABEL.setError('rejected once');
+  `,
+  });
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, prefix);
+  const key = { TENANT: '2026', CODE: 'A' };
+  const offer = store.applicationAggregate(id, fn.id, key);
+  const preview = store.previewAggregateRow(id, fn.id, {
+    key,
+    revision: offer.revision,
+    rowId: '00000000-0000-4000-8000-000000000009',
+    version: 1,
+    values: { SEQ: '3', LABEL: 'preview' },
+  });
+  expect(preview.values[prefix + '_TASK.LABEL']).toBe('preview');
+  const failed = batchInput(offer);
+  failed.rows[0]!.values = { LABEL: 'reject' };
+  expect(() => store.writeApplicationAggregate(id, fn.id, failed)).toThrow('rejected once');
+  const restored = store.applicationAggregate(id, fn.id, key, undefined, true);
+  const accepted = batchInput(restored);
+  accepted.rows[0]!.values = { LABEL: 'accepted' };
+  expect(store.writeApplicationAggregate(id, fn.id, accepted).updated).toBe(true);
+  expect(store.applicationAggregate(id, fn.id, key).rows[0]!.values[prefix + '_TASK.LABEL']).toBe(
+    'accepted',
+  );
+});
+
 test('XF310 offers per-row controls and rejects forged locked or non-candidate values', () => {
   for (const prefix of ['BatchStateA', 'BatchStateB']) {
     const { store, id, definition } = setup(prefix);

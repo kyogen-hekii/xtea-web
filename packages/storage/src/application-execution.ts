@@ -208,8 +208,10 @@ export class ScriptExecution {
       this.offeredOrder.clear();
     }
     this.selectionQuery = queryKey;
+    // A new search resets row scopes, not the XF100 invocation. Keep its VM, variants,
+    // compiled scripts and globals until the selection function actually returns.
     const freshRules =
-      !continuation && !selectionDialog.referenceId
+      !selectionDialog.referenceId && !this.selectionRules
         ? new RuleExecution(this.db, this.document, selectionDialog.functionId)
         : undefined;
     this.db.exec('SAVEPOINT xtea_selection');
@@ -232,7 +234,7 @@ export class ScriptExecution {
               ...query,
               parameters: JSON.stringify(pending.dialog.parameters),
             },
-            freshRules ?? this.selectionRules,
+            this.selectionRules ?? freshRules,
             true,
           );
       const all =
@@ -284,10 +286,7 @@ export class ScriptExecution {
         this.offeredOrder.set(key, combined.offset + index);
       }
       this.db.exec('RELEASE xtea_selection');
-      if (freshRules) {
-        this.selectionRules?.close();
-        this.selectionRules = freshRules;
-      }
+      if (freshRules) this.selectionRules = freshRules;
       if (changes() !== before) this.dirty = true;
       // A GET of the suspended run must not re-execute read rules just to redraw the last page.
       pending.dialog.page = combined;
@@ -1144,7 +1143,6 @@ export class ScriptExecution {
               this.selectionPage = undefined;
               this.selectionAllPage = undefined;
               this.selectionAllRefresh = undefined;
-              this.closeSelectionRules();
               this.selectionReadCount = 0;
               this.selectionReadKey = '';
               this.offered.clear();

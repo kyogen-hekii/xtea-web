@@ -49,7 +49,7 @@ export function executionFixture(prefix = 'Flow') {
     prefix + '_Child',
     '入力して更新',
     `
-    if(instance.getVariant('LOCAL') !== null) throw new Error('変数が混線した');
+    if(instance.getVariant('LOCAL') !== '') throw new Error('変数が混線した');
     var input=session.getInputDialog(); input.setMessage('数量と説明を入力してください。');
     var number=input.addField('数量','NUMERIC',0,'COUNT'); number.setSize(8); number.setValue(3);
     var note=input.addField('説明','KANJI',1,'NOTE'); note.setSize(100); note.setValue(instance.parmMap.get('GREETING'));

@@ -79,6 +79,58 @@ const counters = (m: ReturnType<typeof headerTabsFixture>) => {
   );
 };
 
+test('XF300 retains header field variant and dynamic global across tabs, searches and child return', async () => {
+  const f = setup((m) => {
+    m.header.attributes.HeaderFunction = m.childId;
+    m.header.scripts.push(
+      headerRule(`
+      if(instance.getVariant('headerField')==='') {
+        instance.setVariant('headerField',${m.headerTableId}_TITLE);
+        instance.executeScript("var retainedHeaderGlobal=31");
+      }
+      if(instance.getVariant('headerField')!==instance.getFieldObjectByID('${m.headerTableId}','TITLE') || retainedHeaderGlobal!==31)
+        throw Error('header VM lost');
+    `),
+    );
+    m.details[0]!.scripts.push(
+      headerRule(
+        `
+      if(instance.getVariant('headerField').value!=='parent title' || retainedHeaderGlobal!==31)
+        throw Error('detail lost header field/global');
+      var n=(instance.getVariant('detailReads')||0)+1;
+      instance.setVariant('detailReads',n);
+      instance.executeScript(n===1 ? "var tabTag='task'" : "tabTag='changed'");
+      if(tabTag!=='task') throw Error('detail compiled script not reused');
+      instance.returnMap.put('DETAIL_READS',n);
+    `,
+        'BR',
+      ),
+    );
+    m.details[1]!.scripts.push(
+      headerRule(
+        `
+      instance.executeScript("tabTag='log'");
+      if(tabTag!=='log') throw Error('detail tab cache shared');
+    `,
+        'BR',
+      ),
+    );
+  });
+  f.seed(0, { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'task row' });
+  let state = await f.start({ CHILD_CODE: '00' });
+  expect(dialog(state).page?.records).toHaveLength(1);
+  state = await f.reply(state, { action: 'headerQuery', query: { search: 'task' } });
+  state = await f.reply(state, { action: 'headerTab', source: 'log' });
+  state = await f.reply(state, { action: 'headerQuery', query: {} });
+  state = await f.reply(state, { action: 'headerTab', source: 'task' });
+  state = await f.reply(state, { action: 'headerButton', source: '0' });
+  expect(dialog(state).message).toBe('child result');
+  state = await f.reply(state, { action: 'headerQuery', query: {} });
+  const done = await f.reply(state, { cancel: true });
+  expect(done.status, done.error).toBe('completed');
+  expect(Number(done.result?.DETAIL_READS)).toBeGreaterThanOrEqual(3);
+});
+
 test('the initial listing reads only the first readable tab and defers editable-filter tabs', async () => {
   const f = setup((m) => {
     counters(m);

@@ -146,6 +146,139 @@ test('XF000 suspends nested original-style scripts without replay and publishes 
   }
 }, 20000);
 
+test('XF000 executeScript suspends in its own VM and resumes with retained global and variant', async () => {
+  const dynamic = `
+    var liveGlobal=17;
+    instance.setVariant('live',{value:liveGlobal});
+    if(instance.getFieldObjectByID('ANY','FIELD')!==null) throw Error('XF000 has no field bindings');
+    var dialog=session.getInputDialog();dialog.addField('Label','KANJI');
+    if(dialog.request('Dynamic input')!==0) instance.cancelWithMessage('cancelled');
+    instance.returnMap.put('DYNAMIC',instance.getVariant('live').value+1);
+  `;
+  const { store, id, start } = fixture(
+    'DynamicRoot',
+    `
+    instance.executeScript(${JSON.stringify(dynamic)});
+    if(liveGlobal!==17 || instance.getVariant('live').value!==17) throw Error('lost VM');
+    instance.returnMap.put('RESUMED',instance.returnMap.get('DYNAMIC'));
+  `,
+  );
+  const first = await start();
+  expect(first.status, first.error).toBe('waiting');
+  expect(first.pending?.dialog.title).toBe('Dynamic input');
+  const done = await store.replyExecution(
+    id,
+    first.id,
+    {
+      stepId: first.pending!.stepId,
+      cancel: false,
+      values: {},
+    },
+    'owner',
+  );
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.RESUMED).toBe(18);
+});
+
+test('XF100 search and child relist keep variants and dynamic globals until function exit', async () => {
+  const create = (prefix = 'SearchVM') => {
+    const m = selectionExecutionFixture(prefix);
+    m.selection.scripts.push({
+      id: 'retained',
+      name: 'retained',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `
+        var count=(instance.getVariant('runs')||0)+1;
+        if(count===1) instance.executeScript("var retainedGlobal=41");
+        if(retainedGlobal!==41) throw Error('search lost dynamic global');
+        instance.setVariant('runs',count);
+        ${m.table.id}_NOTE.setValue(String(count));
+      `,
+    });
+    return m;
+  };
+  const { store, id, start } = fixture('SearchVM', undefined, create);
+  const first = await start();
+  expect(first.status, first.error).toBe('waiting');
+  const step = first.pending!.stepId;
+  const readCount = (search: string) => {
+    const page = store.queryExecution(id, first.id, step, { search }, 'owner');
+    expect(page.records).toHaveLength(1);
+    return Number(page.records[0]!.values['SearchVM_Rows.NOTE']);
+  };
+  expect(readCount('')).toBe(1);
+  expect(readCount('対象')).toBe(2);
+  expect(readCount('')).toBe(3);
+  const ended = await store.replyExecution(
+    id,
+    first.id,
+    { stepId: step, cancel: true, values: {} },
+    'owner',
+  );
+  expect(ended.status, ended.error).toBe('completed');
+  const other = await start();
+  expect(other.status, other.error).toBe('waiting');
+  expect(
+    store.queryExecution(id, other.id, other.pending!.stepId, {}, 'owner').records.length,
+  ).toBe(1);
+  await store.replyExecution(
+    id,
+    other.id,
+    { stepId: other.pending!.stepId, cancel: true, values: {} },
+    'owner',
+  );
+});
+
+test('XF100 relists after detail child return without discarding its script VM', async () => {
+  const create = (prefix = 'ChildRelist') => {
+    const m = selectionExecutionFixture(prefix);
+    m.selection.attributes.DetailFunction = m.child.id;
+    m.child.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','10');";
+    m.selection.scripts.push({
+      id: 'hold',
+      name: 'hold',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `
+      var n=(instance.getVariant('reads')||0)+1;
+      if(n===1) instance.executeScript("var childRelistGlobal=23");
+      if(childRelistGlobal!==23) throw Error('relist lost VM');
+      instance.setVariant('reads',n);
+    `,
+    });
+    return m;
+  };
+  const { store, id, start } = fixture('ChildRelist', undefined, create);
+  let state = await start();
+  const first = store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
+  expect(first.records).toHaveLength(1);
+  state = await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: state.pending!.stepId,
+      cancel: false,
+      values: {},
+      selection: { key: first.records[0]!.key, revision: first.records[0]!.revision },
+    },
+    'owner',
+  );
+  expect(state.status, state.error).toBe('waiting');
+  expect(
+    store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner').records,
+  ).toHaveLength(1);
+  state = await store.replyExecution(
+    id,
+    state.id,
+    { stepId: state.pending!.stepId, cancel: true, values: {} },
+    'owner',
+  );
+  expect(state.status, state.error).toBe('completed');
+});
+
 test('script selection sees staged writes, returns server columns, and commits both tables after input', async () => {
   for (const prefix of ['Select', 'Different']) {
     const { store, id, model, start, rows } = fixture(prefix, undefined, selectionExecutionFixture);

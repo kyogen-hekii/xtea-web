@@ -1206,6 +1206,7 @@ export class HeaderInvocation {
 
   async read() {
     const { document, fn, table } = this.ctx;
+    this.rules.setDynamicTab(null);
     this.header = await runRuleStepsAsync(
       this.rules,
       loadHeaderSteps(this.db, this.rules, document, table, fn, this.key, 'AR', this.headerScope),
@@ -1471,6 +1472,7 @@ export class HeaderInvocation {
 
   private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage> {
     const { document, fn, headerTable, table, detail } = this.detailCtx();
+    this.rules.setDynamicTab(this.tab);
     const scoped = detailFunction(fn, detail);
     const prequeryBr = detailPrequeryBr(table, scoped, detail);
     if (prequeryBr)
@@ -1520,6 +1522,7 @@ export class HeaderInvocation {
         false,
       ),
     );
+    this.rules.setDynamicTab(null);
     await this.rules.evaluateAsync(
       headerTable,
       fn,
@@ -1648,6 +1651,9 @@ export function applicationDetail(
     const { document, fn, headerTable, table, detail } = detailContext(db, functionId, detailId);
     return withRules(db, document, fn, (rules) => {
       const header = loadHeader(db, rules, document, headerTable, fn, key);
+      // Native XF300 switches from header bindings to the current detail tab before
+      // query/row rules, then returns to uncached header evaluation after the list.
+      if (fn.type === 'XF300') rules.setDynamicTab(detail.id);
       const scoped = detailFunction(fn, detail);
       const prequeryBr = detailPrequeryBr(table, scoped, detail);
       if (prequeryBr)
@@ -1676,8 +1682,10 @@ export function applicationDetail(
         50,
         false,
       );
-      if (fn.type === 'XF300')
+      if (fn.type === 'XF300') {
+        rules.setDynamicTab(null);
         runScopedRule(db, rules, document, headerTable, fn, header.values, 'AR', 'AS()');
+      }
       return page;
     });
   });

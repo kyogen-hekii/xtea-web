@@ -157,6 +157,266 @@ test('BR, reference phases and AR share field identities, variants, old snapshot
   }
 });
 
+test('dynamic scripts retain VM bindings, variants, field identities and exception continuation by bound function type', () => {
+  for (const type of ['XF100', 'XF200', 'XF300', 'XF310'] as const) {
+    const f = setup('Dynamic' + type);
+    try {
+      const fn = newFunction('Renamed_' + type, f.row, type);
+      f.document.functions.push(fn);
+      bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+      const source = f.row.id + '_LABEL';
+      const scope = { [f.row.id + '.LABEL']: 'before' };
+      let values: Record<string, string | null> = { ID: 'A', LABEL: 'before' };
+      const rules = new RuleExecution(f.db, f.document, fn.id);
+      try {
+        const evaluate = () => {
+          values = rules.evaluate(f.row, fn, values, 'AR', 'AR()', undefined, scope);
+        };
+        fn.scripts = [
+          script(
+            'AR',
+            'AR()',
+            `
+          if(instance.getVariant('missing')!=='') throw Error('missing variant');
+          if(instance.getFieldObjectByID('${f.row.id}','LABEL')!==${source}) throw Error('lookup');
+          if(instance.getFieldObjectByID('${f.row.id}','ABSENT')!==null) throw Error('unknown field');
+          instance.executeScript("${source}.setValue('from dynamic'); var dynamicGlobal=41; function dynamicHelper(){return dynamicGlobal+1}");
+          instance.setVariant('cell',${source});
+          instance.setVariant('nil',null);
+        `,
+          ),
+        ];
+        rules.initialize(f.row, { ID: 'A', LABEL: 'before' }, scope);
+        evaluate();
+        fn.scripts = [
+          script(
+            'AR',
+            'AR()',
+            `
+          if(instance.getVariant('nil')!==null || instance.getVariant('cell')!==${source}) throw Error('retained object');
+          if(dynamicHelper()!==42 || ${source}.value!=='from dynamic') throw Error('dynamic binding');
+          instance.executeScript("${source}.setWarning('dynamic warning')");
+        `,
+          ),
+        ];
+        evaluate();
+        expect(rules.states(scope)[source]?.warning).toBe(
+          ['XF100', 'XF300'].includes(type) ? '' : 'dynamic warning',
+        );
+        fn.scripts = [
+          script(
+            'AR',
+            'AR()',
+            `instance.executeScript("throw new Error('dynamic failure')"); instance.setVariant('continued',true)`,
+          ),
+        ];
+        evaluate();
+        expect(rules.states(scope)[source]).toBeDefined();
+        fn.scripts = [
+          script(
+            'AR',
+            'AR()',
+            `if(instance.getVariant('cell')!==${source} || instance.getVariant('continued')!==true) throw Error('VM lost on dynamic exception')`,
+          ),
+        ];
+        evaluate();
+      } finally {
+        rules.close();
+      }
+      const fresh = new RuleExecution(f.db, f.document, fn.id);
+      try {
+        fn.scripts = [
+          script(
+            'AR',
+            'AR()',
+            `if(instance.getVariant('cell')!=='') throw Error('leaked variant')`,
+          ),
+        ];
+        fresh.evaluate(f.row, fn, { ID: 'B', LABEL: 'second' }, 'AR', 'AR()');
+      } finally {
+        fresh.close();
+      }
+    } finally {
+      f.db.close();
+    }
+  }
+});
+
+test('XF100 Internal Script reuses its first successful text; XF200 retries fresh text; cancellation unwinds', () => {
+  const f = setup('CacheContract');
+  try {
+    bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+    for (const fn of [f.list, f.form]) {
+      const rules = new RuleExecution(f.db, f.document, fn.id);
+      const scope = { [f.row.id + '.LABEL']: 'before' };
+      const run = (text: string) => {
+        fn.scripts = [script('AR', 'AR()', text)];
+        rules.evaluate(f.row, fn, { ID: 'A', LABEL: 'before' }, 'AR', 'AR()', undefined, scope);
+      };
+      try {
+        run(
+          `instance.executeScript("instance.setVariant('count',(instance.getVariant('count')||0)+1)")`,
+        );
+        run(
+          `instance.executeScript("instance.setVariant('count',100)"); instance.returnMap.put('COUNT',instance.getVariant('count'))`,
+        );
+        expect(rules.returnMap().COUNT).toBe(fn.type === 'XF100' ? 2 : 100);
+        run(
+          `instance.executeScript("throw Error('ignored')"); instance.returnMap.put('SURVIVED','yes')`,
+        );
+        expect(rules.returnMap().SURVIVED).toBe('yes');
+        if (fn.type === 'XF200') {
+          // A failed (uncached) call cannot poison the next execution.
+          run(
+            `instance.executeScript("instance.setVariant('count',101)"); instance.returnMap.put('COUNT',instance.getVariant('count'))`,
+          );
+          expect(rules.returnMap().COUNT).toBe(101);
+        }
+        if (fn.type === 'XF200')
+          expect(() => run(`instance.executeScript("instance.cancelWithMessage('stop')")`)).toThrow(
+            'stop',
+          );
+      } finally {
+        rules.close();
+      }
+    }
+    const fresh = new RuleExecution(f.db, f.document, f.list.id);
+    try {
+      const run = (text: string) => {
+        f.list.scripts = [script('AR', 'AR()', text)];
+        fresh.evaluate(f.row, f.list, { ID: 'A', LABEL: 'before' }, 'AR', 'AR()');
+      };
+      run(`instance.executeScript("throw Error('first failed')")`);
+      run(`instance.executeScript("instance.returnMap.put('RETRIED','yes')")`);
+      expect(fresh.returnMap().RETRIED).toBe('yes');
+    } finally {
+      fresh.close();
+    }
+    const nested = new RuleExecution(f.db, f.document, f.form.id);
+    try {
+      const inner = `instance.cancelWithMessage('stop')`;
+      const middle = `instance.executeScript(${JSON.stringify(inner)}); instance.setVariant('innerAfter',true)`;
+      const outer = `instance.executeScript(${JSON.stringify(middle)}); instance.setVariant('middleAfter',true)`;
+      f.form.scripts = [
+        script(
+          'AR',
+          'AR()',
+          `instance.executeScript(${JSON.stringify(outer)}); instance.setVariant('continued',true)`,
+        ),
+      ];
+      expect(() =>
+        nested.evaluate(f.row, f.form, { ID: 'A', LABEL: 'before' }, 'AR', 'AR()'),
+      ).toThrow('stop');
+      f.form.scripts = [
+        script(
+          'AR',
+          'AR()',
+          `
+        instance.returnMap.put('AFTER', [instance.getVariant('innerAfter'),instance.getVariant('middleAfter'),instance.getVariant('continued')]);
+        instance.executeScript("throw Error('ordinary failure')");
+        instance.returnMap.put('RECOVERED',true);
+      `,
+        ),
+      ];
+      nested.evaluate(f.row, f.form, { ID: 'A', LABEL: 'before' }, 'AR', 'AR()');
+      expect(nested.returnMap()).toMatchObject({ AFTER: ['', '', ''], RECOVERED: true });
+    } finally {
+      nested.close();
+    }
+    const cancelled = new RuleExecution(f.db, f.document, f.list.id);
+    try {
+      f.list.scripts = [
+        script('AR', 'AR()', `instance.executeScript("instance.cancelWithMessage('stop')")`),
+      ];
+      expect(() =>
+        cancelled.evaluate(f.row, f.list, { ID: 'A', LABEL: 'before' }, 'AR', 'AR()'),
+      ).toThrow('stop');
+    } finally {
+      cancelled.close();
+    }
+  } finally {
+    f.db.close();
+  }
+});
+
+test('dynamic scripts on actual XF100 list and XF200 record reads isolate rows and requests', () => {
+  for (const prefix of ['ImportedStyle', 'WebRenamed']) {
+    const f = setup(prefix);
+    try {
+      f.row.scripts = [
+        script(
+          'AR',
+          'AR()',
+          `
+        var field=instance.getFieldObjectByID('${f.row.id}','LABEL');
+        if(field!==${f.row.id}_LABEL) throw Error('field lookup');
+        if(instance.getVariant('first')==='') instance.setVariant('first',field);
+        instance.executeScript("${f.row.id}_LABEL.value=String(${f.row.id}_LABEL.value)+' via dynamic'");
+        if(instance.getVariant('first')==null) throw Error('variant missing');
+      `,
+        ),
+      ];
+      const definition = f.store.application(f.id).definition;
+      definition.documents[0]!.tables.find((table) => table.id === f.row.id)!.scripts =
+        f.row.scripts;
+      f.store.saveApplication(f.id, 1, definition);
+      f.store.applyApplication(f.id, 2, f.document.id);
+      const list = f.store.applicationList(f.id, f.list.id, {});
+      expect(list.records.map((r) => r.replyValues?.[f.row.id + '.LABEL'])).toEqual([
+        'before via dynamic',
+        'second via dynamic',
+      ]);
+      expect(
+        f.store.applicationRecord(f.id, f.form.id, { ID: 'A' }).values[f.row.id + '.LABEL'],
+      ).toBe('before via dynamic');
+    } finally {
+      f.db.close();
+    }
+  }
+});
+
+test('imported runtime rules use the same dynamic adapter after definition rename and reapply', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-instance-import-')));
+  const file = {
+    name: 'foreign.xeaf',
+    base64: Buffer.from(`<System Name="Foreign"><Table ID="DOC" Name="Document">
+      <Field ID="ID" Name="Key" Type="VARCHAR" Size="8" Nullable="F"/>
+      <Field ID="LABEL" Name="Label" Type="VARCHAR" Size="40"/>
+      <Key Type="PK" Fields="ID"/></Table>
+      <Function ID="EDIT" Name="Editor" Type="XF200" PrimaryTable="DOC"/>
+    </System>`).toString('base64'),
+  };
+  const id = store.importLegacy({ name: 'Foreign', files: [file] }).id;
+  const state = store.application(id);
+  const definition = state.definition;
+  const doc = definition.documents[0]!;
+  doc.functions[0]!.id = 'RENAMED_EDIT';
+  doc.tables[0]!.scripts.push(
+    script(
+      'AR',
+      'AR()',
+      `
+    if(instance.getVariant('unassigned')!=='') throw Error('wrong absent variant');
+    instance.executeScript("DOC_LABEL.setValue('imported dynamic')");
+    if(instance.getFieldObjectByID('DOC','LABEL')!==DOC_LABEL) throw Error('imported binding');
+  `,
+    ),
+  );
+  const saved = store.saveApplication(id, state.revision, definition);
+  store.applyApplication(id, saved.revision, doc.id);
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  try {
+    db.prepare(
+      'INSERT INTO ' + quote(physicalTable(db, doc.id, 'DOC')) + ' (ID,LABEL) VALUES (?,?)',
+    ).run('A', 'before');
+    expect(store.applicationRecord(id, 'RENAMED_EDIT', { ID: 'A' }).values['DOC.LABEL']).toBe(
+      'imported dynamic',
+    );
+  } finally {
+    db.close();
+  }
+});
+
 test('XF100 synchronous read-rule Evaluator preview, failure and caller rollback share one DB boundary', () => {
   const f = setup('ListEval', (row, owner) => {
     row.scripts = [

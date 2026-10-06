@@ -139,9 +139,10 @@ export class RuleExecution {
       let __cells=Object.create(null);
       const __scopes=Object.create(null);
       const __headerCells=Object.create(null);
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters)}
+      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type)}
       ${scriptDialogEnvironment}
       function __activate(id,entries) {
+        if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
         for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
         __cells=__scopes[id] ??= Object.create(null);
         for (const spec of Object.values(entries)) {
@@ -193,6 +194,12 @@ export class RuleExecution {
       this.ids.set(scope, id);
     }
     return id;
+  }
+
+  /** Select the XF300 detail-tab compiled-script namespace without replacing its VM. */
+  setDynamicTab(tab: string | null) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.eval(`__dynamicTab=${JSON.stringify(tab)}`).dispose();
   }
 
   /** Retain a row's bindings when host code replaces its values object. */

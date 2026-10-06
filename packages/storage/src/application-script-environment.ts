@@ -6,6 +6,7 @@ export function scriptHostEnvironment(
   functionId: string,
   methods: string[],
   parameters: Record<string, unknown> = {},
+  functionType = 'XF000',
 ): string {
   return `
     ${fieldEnvironment}
@@ -52,6 +53,34 @@ export function scriptHostEnvironment(
       toJSON() { return this.data; }
     }
     const __variants = new ScriptMap();
+    const __functionType = ${JSON.stringify(functionType)};
+    const __compiledDynamic = new Map();
+    let __dynamicTab = null;
+    let __dynamicCancel = false;
+    let __dynamicDepth = 0;
+    // XF100 caches its first successfully evaluated Internal Script; XF300 caches one
+    // per detail tab, but not for the header. All evaluations use the current VM/bindings.
+    const __runDynamicScript = (text) => {
+      if (__dynamicDepth===0) __dynamicCancel=false;
+      __dynamicDepth++;
+      try {
+        if (String(text)==='') return;
+        const cache = __functionType==='XF100' ? 'list' : __functionType==='XF300' && __dynamicTab!==null ? 'detail:'+__dynamicTab : null;
+        const source = cache!==null && __compiledDynamic.has(cache) ? __compiledDynamic.get(cache) : String(text);
+        try {
+          const value = (0,eval)(source);
+          if (cache!==null && !__compiledDynamic.has(cache)) __compiledDynamic.set(cache,source);
+          return value;
+        } catch (error) {
+          // Ordinary ScriptException is swallowed by the Driver. A Web cancellation must
+          // propagate through *all* nested dynamic calls to unwind the owning invocation.
+          if (__dynamicCancel) throw error;
+          if (__functionType==='XF000') __xteaControl('status',String(error));
+        }
+      } finally {
+        if (--__dynamicDepth===0) __dynamicCancel=false;
+      }
+    };
     const __parameters = JSON.parse(${JSON.stringify(JSON.stringify(parameters))});
     const __xteaControl = (action,...args) => JSON.parse(__control(JSON.stringify({action,args})));
     const instance = {
@@ -62,11 +91,15 @@ export function scriptHostEnvironment(
       getParmMap() { return this.parmMap; }, getReturnMap() { return this.returnMap; },
       createTableOperator: (operation,table) => new TableOperator(operation,table),
       createTableEvaluator: (table) => new TableEvaluator(table),
-      cancelWithMessage: (message) => { __xteaControl('cancel',String(message)); },
-      getFieldObjectByID: (table,field) => __cells[table+'_'+field],
-      setVariant: (key,value) => { __variants.put(key,value); }, getVariant: (key) => __variants.get(key),
+      cancelWithMessage: (message) => {
+        try { __xteaControl('cancel',String(message)); }
+        catch (error) { __dynamicCancel=true; throw error; }
+      },
+      getFieldObjectByID: (table,field) => __functionType==='XF000' ? null : (__cells[String(table)+'_'+String(field)] ?? null),
+      setVariant: (key,value) => { __variants.put(key,value); },
+      getVariant: (key) => __variants.containsKey(key) ? __variants.get(key) : '',
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
-      executeScript: (text) => (0,eval)(String(text)),
+      executeScript: (text) => __runDynamicScript(text),
       callFunction(id) {
         const child=__xteaControl('call',String(id),this.parmMap.toJSON());
         this.parmMap.clear(); this.parmMap.putAll(child.parameters);
