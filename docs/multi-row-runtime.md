@@ -46,3 +46,5 @@ TypeScript/lint/format/ビルド成功。既存のJSサイズ警告のみ。390p
 原版の複数行比較b9e4402、列値比較b365789、複数行実装2532707、NULL/参照値の実装2398456。M1全体の完了を意味しない。
 
 追加: callFunctionで開く一覧の祖先/MENUへの返信、型別のMap伝播、NULLボタンは[戻り先と空値返信](return-routing-runtime.md)で実装/比較した。上記の直前呼出元だけという初期制限は解除済み。
+
+2026-10-05 R06レビュー修正（R07 RV-02と同じ原因）: 上記の「小数をJS Numberへ変換しない」「Webの精度を保つ差」「通常XF100未統合」は旧実装の記録。現在は[単一選択の共通アダプター](single-selection-runtime.md)が列を返信時のみLong/Double相当へ箱詰めし、RETURN_ROWSの文字列を生成する。元DB値と一覧表示用の列文字列はそのまま保持。原版RETURN_ROWS比較の注入Mapは文字列であり、実際のSQL読取から作る数値列Mapの証拠と混同しない。

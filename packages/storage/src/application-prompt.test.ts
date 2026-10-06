@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { mkdtempSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -9,6 +10,8 @@ import {
   promptResult,
   promptTarget,
   selectionReturn,
+  isLongTransfer,
+  xf100ReturnColumn,
 } from '@xtea/model';
 import { promptFixture } from '../../../tests/fixtures/prompt';
 import { ProjectStore } from './index';
@@ -45,7 +48,7 @@ test('renamed applications exchange qualified columns, hidden values, composite 
   expect(result.filterDefaults?.['0']).toBe('2026');
   const returned = selectionReturn(fn, table, result.records[1]!, parameters);
   expect(returned).toMatchObject({
-    'RENAMED_PROJECT.TENANT': '2026',
+    'RENAMED_PROJECT.TENANT': 2026,
     'RENAMED_PROJECT.CODE': 'B',
     RETURN_CODE: '00',
   });
@@ -60,6 +63,144 @@ test('renamed applications exchange qualified columns, hidden values, composite 
   expect(original.LABEL).toBe('未保存');
   expect(promptResult(call, { ...returned, RETURN_CODE: '99' })).toEqual({});
   expect(store.applicationList(id, form.id, {}).total).toBe(0);
+});
+
+test('prompt exchange retains exact boxed Long transfer, 00 NULL and native 10 no-apply semantics', () => {
+  const f = setup('PROMPT_LONG');
+  const fn = f.document.functions.find((entry) => entry.id === 'PROMPT_LONG_SELECT')!;
+  fn.attributes.DetailFunction = 'PROMPT_LONG_TASK_EDIT';
+  fn.buttons.push({ caption: '選択行を返信', action: 'RETURN_ROWS' });
+  fn.buttons.push({ caption: '空値', action: 'NULL' });
+  const call = promptCall(
+    f.document.functions.find((entry) => entry.id === 'PROMPT_LONG_TASK_EDIT')!.fields[1]!.options,
+  )!;
+  expect(promptTarget(f.document, call).fn).toBe(fn);
+  const long = xf100ReturnColumn('BIGINT', '9007199254740993');
+  expect(isLongTransfer(long)).toBe(true);
+  expect(
+    promptResult(
+      { functionId: fn.id, put: [], get: [{ from: 'VALUE', to: 'TARGET' }] },
+      { VALUE: long, RETURN_CODE: '00' },
+    ),
+  ).toEqual({ TARGET: '9007199254740993' });
+  expect(
+    promptResult(
+      { functionId: fn.id, put: [], get: [{ from: 'VALUE', to: 'TARGET' }] },
+      { VALUE: 'a<ListSeparator>b', RETURN_CODE: '10' },
+    ),
+  ).toEqual({});
+  // XF300 filters exchange any normal non-99 return, unlike XF200 fields.
+  const map = { functionId: fn.id, put: [], get: [{ from: 'VALUE', to: 'TARGET' }] };
+  expect(
+    promptResult(
+      map,
+      { VALUE: 'a<ListSeparator>b', RETURN_CODE: '10' },
+      undefined,
+      undefined,
+      'non99',
+    ),
+  ).toEqual({ TARGET: 'a<ListSeparator>b' });
+  expect(
+    promptResult(map, { VALUE: 'keep', RETURN_CODE: '01' }, undefined, undefined, 'non99'),
+  ).toEqual({ TARGET: 'keep' });
+  expect(
+    promptResult(map, { VALUE: 'ignore', RETURN_CODE: '99' }, undefined, undefined, 'non99'),
+  ).toEqual({});
+  expect(
+    promptResult(
+      { functionId: fn.id, put: [], get: [{ from: 'VALUE', to: 'TARGET' }] },
+      { VALUE: 0, RETURN_CODE: '00' },
+    ),
+  ).toEqual({ TARGET: '0' });
+});
+
+test('root XF100 filter prompt is retained, validates source, and cannot replay or cross clients', async () => {
+  const f = setup('RootNested');
+  const list = f.document.functions[0]!;
+  const state = await f.store.startExecution(
+    f.id,
+    list.id,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    },
+    'owner',
+  );
+  const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+  expect(page.records.length).toBeGreaterThan(1);
+  const input = {
+    stepId: state.pending!.stepId,
+    cancel: false,
+    action: 'selectionPrompt' as const,
+    source: list.filters[1]!.source,
+    values: { '0': '2026', '1': '' },
+  };
+  expect(() =>
+    f.store.replyExecution(f.id, state.id, { ...input, source: list.filters[0]!.source }, 'owner'),
+  ).toThrow('呼び出せません');
+  expect(() =>
+    f.store.replyExecution(f.id, state.id, { ...input, values: { '2': 'forged' } }, 'owner'),
+  ).toThrow('不正');
+  expect(() => f.store.replyExecution(f.id, state.id, input, 'intruder')).toThrow();
+  const child = await f.store.replyExecution(f.id, state.id, input, 'owner');
+  expect(child.pending?.dialog.kind).toBe('selection');
+  expect(child.pending?.dialog.kind === 'selection' && child.pending.dialog.functionId).toBe(
+    'RootNested_SELECT',
+  );
+  expect(() =>
+    f.store.replyExecution(
+      f.id,
+      state.id,
+      { ...input, values: { ...input.values, '1': 'A' } },
+      'owner',
+    ),
+  ).toThrow('異なる');
+  const choices = f.store.queryExecution(f.id, state.id, child.pending!.stepId, {}, 'owner');
+  const chosen = choices.records.find((record) => record.key.CODE === 'B')!;
+  const parent = await f.store.replyExecution(
+    f.id,
+    state.id,
+    {
+      stepId: child.pending!.stepId,
+      cancel: false,
+      values: {},
+      selection: { key: chosen.key, revision: chosen.revision },
+    },
+    'owner',
+  );
+  expect(parent.pending?.dialog.kind).toBe('selection');
+  expect(parent.pending?.dialog.kind === 'selection' && parent.pending.dialog.functionId).toBe(
+    list.id,
+  );
+  expect(
+    parent.pending?.dialog.kind === 'selection' &&
+      JSON.parse(parent.pending.dialog.lastQuery!.filters!)['1'],
+  ).toBe('B');
+  expect(
+    f.store.queryExecution(
+      f.id,
+      state.id,
+      parent.pending!.stepId,
+      {
+        filters:
+          parent.pending?.dialog.kind === 'selection'
+            ? parent.pending.dialog.lastQuery?.filters
+            : undefined,
+      },
+      'owner',
+    ).records,
+  ).toHaveLength(1);
+  expect(
+    (
+      await f.store.replyExecution(
+        f.id,
+        state.id,
+        { stepId: parent.pending!.stepId, cancel: true, values: {} },
+        'owner',
+      )
+    ).status,
+  ).toBe('completed');
 });
 
 test('call arguments initialize filters; locked conditions, fixed scope, reset, injection and unknown arguments are enforced', () => {

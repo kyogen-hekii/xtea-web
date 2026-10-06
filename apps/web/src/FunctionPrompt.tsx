@@ -19,11 +19,13 @@ import {
   type PromptCall,
   type RecordValues,
   type ExecutionReply,
+  type ScriptParameters,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { useFieldChoices } from './FieldChoices';
+import { ScriptLauncher } from './ScriptLauncher';
 
 const PromptDepth = createContext(0);
 
@@ -33,6 +35,8 @@ export function PromptButton({
   options,
   caption,
   disabled,
+  callerFunctionId,
+  exchangeMode = '00',
   read,
   onApply,
 }: {
@@ -41,6 +45,8 @@ export function PromptButton({
   options: string;
   caption: string;
   disabled?: boolean;
+  callerFunctionId?: string;
+  exchangeMode?: '00' | 'non99';
   read: (source: string) => string | null | undefined;
   onApply: (values: RecordValues) => void;
 }) {
@@ -50,6 +56,7 @@ export function PromptButton({
     fn: ModelFunction;
     table: ModelTable;
     parameters: RecordValues;
+    revision: number;
   }>();
   const [error, setError] = useState('');
   let call: PromptCall | undefined;
@@ -73,13 +80,20 @@ export function PromptButton({
         onClick={() => {
           setError('');
           try {
-            setOpened({
-              call: call!,
-              ...promptTarget(document, call!),
-              parameters: promptParameters(call!, read),
-            });
-          } catch (error) {
-            setError(errorMessage(error));
+            const target = promptTarget(document, call!);
+            const parameters = {
+              ...promptParameters(call!, read),
+              ...(callerFunctionId ? { RETURN_TO: callerFunctionId } : {}),
+            };
+            // Fetch the active revision at the moment of invocation, not the design revision.
+            // The server also verifies ownership and the supplied revision on start.
+            void api.api.projects[':id'].execute
+              .$get({ param: { id } })
+              .then(readResponse)
+              .then(({ revision }) => setOpened({ call: call!, ...target, parameters, revision }))
+              .catch((cause) => setError(errorMessage(cause)));
+          } catch (cause) {
+            setError(errorMessage(cause));
           }
         }}
       >
@@ -94,16 +108,32 @@ export function PromptButton({
       {opened &&
         createPortal(
           <PromptDepth value={depth + 1}>
-            <FunctionPrompt
+            <ScriptLauncher
               id={id}
               document={document}
               fn={opened.fn}
-              table={opened.table}
+              definitionRevision={opened.revision}
               parameters={opened.parameters}
+              autoStart
+              embedded
               onClose={() => setOpened(undefined)}
-              onReturn={(returned) => {
-                onApply(promptResult(opened.call, returned));
-                setOpened(undefined);
+              onFinished={(state) => {
+                try {
+                  if (state.status === 'completed' && state.result) {
+                    const mapped = promptResult(
+                      opened.call,
+                      state.result,
+                      document,
+                      opened.fn,
+                      exchangeMode,
+                    );
+                    if (Object.keys(mapped).length) onApply(mapped);
+                  }
+                  setOpened(undefined);
+                } catch (cause) {
+                  setError(errorMessage(cause));
+                  setOpened(undefined);
+                }
               }}
             />
           </PromptDepth>,
@@ -128,6 +158,7 @@ export function FunctionPrompt({
   onSelect,
   onSelectRows,
   onReturnNull,
+  onFilterPrompt,
   selected = [],
   message,
   busy = false,
@@ -139,7 +170,7 @@ export function FunctionPrompt({
   table: ModelTable;
   parameters: RecordValues;
   onClose: () => void;
-  onReturn: (returned: RecordValues) => void;
+  onReturn: (returned: ScriptParameters) => void;
   loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
   initialPage?: AppPage;
   initialQuery?: ExecuteQuery;
@@ -147,6 +178,7 @@ export function FunctionPrompt({
   onSelect?: (record: AppRecord) => Promise<void>;
   onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
   onReturnNull?: () => void;
+  onFilterPrompt?: (source: string, values: RecordValues) => void;
   selected?: NonNullable<ExecutionReply['selections']>;
   message?: string;
   busy?: boolean;
@@ -300,10 +332,12 @@ export function FunctionPrompt({
           id={id}
           document={document}
           table={table}
+          callerFunctionId={fn.id}
           fields={fn.filters}
           values={filters}
           defaults={page?.filterDefaults ?? metadata?.filterDefaults}
           choices={page?.fieldChoices ?? metadata?.fieldChoices}
+          onPrompt={onFilterPrompt}
           onChange={(values) => {
             setFilters(values);
             setOffset(0);
@@ -390,7 +424,10 @@ export function FunctionPrompt({
                             onClick={async () => {
                               try {
                                 if (onSelect) await onSelect(record);
-                                else onReturn(selectionReturn(fn, table, record, parameters));
+                                else
+                                  onReturn(
+                                    selectionReturn(fn, table, record, parameters, document),
+                                  );
                               } catch (error) {
                                 setError(errorMessage(error));
                               }

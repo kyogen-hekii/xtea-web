@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   fieldChoiceLabel,
   primaryKey,
@@ -342,6 +342,7 @@ export function DetailTable({
   onToggle,
   executionPage,
   onQuery,
+  onPrompt,
   initialQuery = emptyDetailQuery,
 }: {
   id: string;
@@ -358,6 +359,7 @@ export function DetailTable({
   onToggle?: (record: AppRecord) => void;
   executionPage?: AppPage;
   onQuery?: (query: ExecuteQuery) => void;
+  onPrompt?: (source: string, values: RecordValues) => void;
   initialQuery?: ExecuteQuery;
 }) {
   const [localPage, setPage] = useState<AppPage>();
@@ -370,6 +372,15 @@ export function DetailTable({
   );
   const [direction, setDirection] = useState<'asc' | 'desc'>(initialQuery.direction ?? 'asc');
   const [error, setError] = useState('');
+  const restoredFilters = useRef(initialQuery.filters);
+  // A child prompt changes the retained header query while this detail input stays mounted.
+  // Synchronize just its filters, rather than remounting and losing search focus/drafts.
+  useEffect(() => {
+    if (!onQuery || restoredFilters.current === initialQuery.filters) return;
+    restoredFilters.current = initialQuery.filters;
+    setFilterValues(JSON.parse(initialQuery.filters ?? '{}'));
+    setOffset(Number(initialQuery.offset ?? 0));
+  }, [initialQuery.filters, initialQuery.offset, onQuery]);
   const table = document.tables.find((item) => item.id === detail.table);
   useEffect(() => {
     let live = true;
@@ -443,11 +454,13 @@ export function DetailTable({
         id={id}
         document={document}
         table={table}
+        callerFunctionId={fn.id}
+        promptReturnMode="non99"
         fields={detail.filters}
         values={filterValues}
         defaults={page?.filterDefaults}
         choices={page?.fieldChoices}
-        promptsDisabled={!!onQuery}
+        onPrompt={onPrompt}
         onChange={(values) => {
           setFilterValues(values);
           setOffset(0);

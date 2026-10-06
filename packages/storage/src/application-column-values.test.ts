@@ -1,5 +1,6 @@
 import { test, expect } from 'vitest';
 import { readFileSync, mkdtempSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newDocument, newTable, newField, newFunction } from '@xtea/model';
@@ -14,7 +15,13 @@ const original = JSON.parse(
     'utf8',
   ),
 );
-function setup(mode: string, prefix = 'Columns') {
+function setup(
+  mode: string,
+  prefix = 'Columns',
+  selection = false,
+  detail = false,
+  detailScript?: string,
+) {
   const document = newDocument('runtime', prefix, '一覧のNULL');
   const table = newTable(prefix + '_Rows', '対象');
   table.fields = [
@@ -29,6 +36,7 @@ function setup(mode: string, prefix = 'Columns') {
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   const fn = newFunction(prefix + '_List', table, 'XF100');
+  if (selection) fn.attributes.ParmType = 'COLUMNS';
   if (mode.startsWith('set'))
     fn.scripts = [
       {
@@ -49,6 +57,26 @@ function setup(mode: string, prefix = 'Columns') {
     ];
   document.tables = [table];
   document.functions = [fn];
+  if (detail) {
+    const child = newFunction(prefix + '_Detail', table, 'XF000');
+    child.table = '';
+    child.scripts = [
+      {
+        id: 'numeric',
+        name: 'numeric',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text:
+          detailScript ??
+          `var n=instance.parmMap.get('${table.id}.F4');
+        if(typeof n!=='number' || n!==1e18)throw new Error('numeric caller value is not boxed Double');
+        instance.returnMap.put('VALUE',n);instance.returnMap.put('RETURN_TO','OUTER');`,
+      },
+    ];
+    fn.attributes.DetailFunction = child.id;
+    document.functions.push(child);
+  }
   document.menus = [{ id: 'menu', name: 'menu', functions: [fn.id] }];
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-columns-')));
   const id = store.create({ name: prefix }).id;
@@ -89,7 +117,7 @@ function setup(mode: string, prefix = 'Columns') {
       db.close();
     }
   };
-  return { store, id, fn, table, snapshot };
+  return { store, id, fn, table, physical, snapshot };
 }
 
 test.each([
@@ -120,7 +148,135 @@ test.each([
   expect(f.snapshot()).toEqual(before);
 });
 
-test('reference columns distinguish a NULL row, a missing row and a rule assignment across rows', () => {
+test.each(['initialize', 'read-null', 'read-value', 'set-null'])(
+  'single-selection API keeps column type and virtual values: %s',
+  async (mode) => {
+    const f = setup(mode, 'Selected_' + mode.replace('-', '_'), true);
+    const state = await f.store.startExecution(
+      f.id,
+      f.fn.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      },
+      'owner',
+    );
+    const row = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner')
+      .records[0]!;
+    const done = await f.store.replyExecution(
+      f.id,
+      state.id,
+      {
+        stepId: state.pending!.stepId,
+        cancel: false,
+        values: {},
+        selection: { key: row.key, revision: row.revision },
+      },
+      'owner',
+    );
+    expect(done.status, done.error).toBe('completed');
+    for (const [index, type] of types.entries()) {
+      const source = f.table.id + '.F' + index;
+      const native = original.binary.xf100ColumnValues.find(
+        (entry: { type: string; mode: string }) => entry.type === type && entry.mode === mode,
+      );
+      expect(done.result?.[source], type + '/' + mode).toBe(native.value);
+      if (mode === 'read-value' && type === 'DECIMAL')
+        expect(row.replyValues?.[source]).toBe(native.input); // DB/display text remains exact.
+    }
+    expect(f.snapshot()[0]?.F4).toBe(
+      mode === 'read-value' ? '999999999999999999.99' : mode === 'initialize' ? undefined : null,
+    );
+  },
+);
+
+test('a detail child receives a boxed numeric column without changing stored decimal text', async () => {
+  const f = setup('read-value', 'NumericDetail', true, true);
+  const state = await f.store.startExecution(
+    f.id,
+    f.fn.id,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    },
+    'owner',
+  );
+  const row = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner')
+    .records[0]!;
+  const done = await f.store.replyExecution(
+    f.id,
+    state.id,
+    {
+      stepId: state.pending!.stepId,
+      cancel: false,
+      values: {},
+      selection: { key: row.key, revision: row.revision },
+    },
+    'owner',
+  );
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ VALUE: 1e18, RETURN_TO: 'OUTER' });
+  expect(f.snapshot()[0]?.F4).toBe('999999999999999999.99');
+});
+
+test('XF100 Long retains boxed identity while ordinary JS arithmetic uses source Double coercion', async () => {
+  const f = setup(
+    'read-value',
+    'ExactLong',
+    true,
+    true,
+    `const n=instance.parmMap.get('ExactLong_Rows.F3');
+     if (typeof n !== 'object' || String(n) !== '9007199254740993') throw Error('Long lost identity');
+     instance.returnMap.put('COPIED',n);
+     instance.returnMap.put('SUM',n+1);
+     instance.returnMap.put('DIVIDED',n/2);
+     instance.returnMap.put('GREATER',n>9007199254740992);
+     instance.returnMap.put('RETURN_TO','OUTER');`,
+  );
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  db.prepare('UPDATE ' + f.physical + ' SET F3=?').run('9007199254740993');
+  db.close();
+  const state = await f.store.startExecution(
+    f.id,
+    f.fn.id,
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+  const row = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner')
+    .records[0]!;
+  expect(row.replyValues?.[f.table.id + '.F3']).toBe('9007199254740993');
+  const done = await f.store.replyExecution(
+    f.id,
+    state.id,
+    {
+      stepId: state.pending!.stepId,
+      cancel: false,
+      values: {},
+      selection: { key: row.key, revision: row.revision },
+    },
+    'owner',
+  );
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({
+    COPIED: { $xteaLong: '9007199254740993' },
+    SUM: 9007199254740992,
+    DIVIDED: 4503599627370496,
+    GREATER: false,
+  });
+  const verify = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  expect(
+    (
+      verify.prepare('SELECT CAST(F3 AS TEXT) AS value FROM ' + f.physical).get() as {
+        value: string;
+      }
+    ).value,
+  ).toBe('9007199254740993');
+  verify.close();
+});
+
+test('reference columns distinguish a NULL row, a missing row and a rule assignment across rows', async () => {
   const document = newDocument('runtime', 'References', '参照列のNULL');
   const owner = newTable('Owners', '参照先');
   owner.fields = [
@@ -202,6 +358,37 @@ test('reference columns distinguish a NULL row, a missing row and a rule assignm
     ]);
     expect(db.prepare('SELECT * FROM ' + rows + ' ORDER BY ID').all()).toEqual(before);
     expect(db.prepare('SELECT AMOUNT FROM ' + owners).get()?.AMOUNT).toBeNull();
+    fn.attributes.ParmType = 'COLUMNS';
+    // The applied definition is a snapshot: update it through the same Web editor save/apply path.
+    const updated = store.application(id);
+    updated.definition.documents[0]!.functions[0]!.attributes.ParmType = 'COLUMNS';
+    store.saveApplication(id, updated.revision, updated.definition);
+    store.applyApplication(id, updated.revision + 1, document.id);
+    const state = await store.startExecution(
+      id,
+      fn.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: updated.revision + 1,
+        parameters: {},
+      },
+      'owner',
+    );
+    const offered = store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
+    const chosen = offered.records.find((record) => record.key.ID === 'C')!;
+    const done = await store.replyExecution(
+      id,
+      state.id,
+      {
+        stepId: state.pending!.stepId,
+        cancel: false,
+        values: {},
+        selection: { key: chosen.key, revision: chosen.revision },
+      },
+      'owner',
+    );
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ 'owner.LABEL': 'fallback', 'owner.AMOUNT': '' });
   } finally {
     db.close();
   }

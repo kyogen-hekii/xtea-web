@@ -506,6 +506,8 @@ export type AppRecord = {
   values: RecordValues;
   /** Column return values may normalize DB NULLs without replacing stored/displayed values. */
   replyValues?: RecordValues;
+  /** Numeric columns read from physical SQL NULL retain String "0"/"0.0", not boxed numbers. */
+  replyReadNulls?: string[];
   /** Function key values are captured before read rules change column display values. */
   selectionKeys?: RecordValues;
   fieldChoices?: FieldChoiceMap;

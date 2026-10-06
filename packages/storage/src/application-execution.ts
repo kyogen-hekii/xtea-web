@@ -7,7 +7,14 @@ import {
   scriptDialogSchema,
   scriptParametersSchema,
   promptTarget,
+  promptCall,
+  promptParameters,
+  promptResult,
+  isLongTransfer,
+  optionTokens,
+  filterInitialValue,
   selectionReturn,
+  selectionDetailParameters,
   multipleSelectionReturn,
   nullSelectionReturn,
   type AppRecord,
@@ -426,8 +433,11 @@ export class ScriptExecution {
         if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
         else if (input.action === 'headerButton') this.headerFrame!.button(input.source ?? '');
         else if (input.action === 'headerQuery' && input.query)
-          this.headerFrame!.validateTab(dialog.tab);
-        else if (input.action === 'headerRow' && input.selection)
+          this.headerFrame!.validateFilterQuery(input.query);
+        else if (input.action === 'headerPrompt') {
+          this.headerFrame!.filterPrompt(input.source ?? '', input.values);
+          Object.assign(values, input.values);
+        } else if (input.action === 'headerRow' && input.selection)
           this.headerFrame!.validateRow(input.selection);
         else if (input.action === 'headerRows' && input.selections?.length)
           this.headerFrame!.validateRows(input.selections);
@@ -435,7 +445,41 @@ export class ScriptExecution {
           this.headerFrame!.validateCheck(input.selection);
         else throw new StorageError('この見出し・明細画面では実行できない操作です。', 422);
       }
-      if (dialog.kind === 'selection' && dialog.multiple && input.action !== 'returnNull') {
+      if (dialog.kind === 'selection' && input.action === 'selectionPrompt') {
+        const fn = this.document.functions.find((item) => item.id === dialog.functionId);
+        const field = fn?.filters.find((item) => item.source === input.source);
+        if (
+          !fn ||
+          dialog.referenceId ||
+          !field ||
+          optionTokens(field.options).some((item) =>
+            ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(item),
+          ) ||
+          !promptCall(field.options)
+        )
+          throw new StorageError('この一覧の検索条件から候補を呼び出せません。', 422);
+        for (const [index, value] of Object.entries(input.values)) {
+          const filter = fn.filters[Number(index)];
+          if (!/^\d+$/.test(index) || !filter || (value !== null && typeof value !== 'string'))
+            throw new StorageError('検索条件への引数が不正です。', 422);
+          if (
+            optionTokens(filter.options).some((option) =>
+              ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+            )
+          ) {
+            const fixed =
+              dialog.metadata?.filterDefaults?.[index] ?? filterInitialValue(filter.options);
+            if (value !== (fixed ?? ''))
+              throw new StorageError('変更できない検索条件です: ' + filter.source, 422);
+          }
+        }
+        Object.assign(values, input.values);
+      }
+      if (
+        dialog.kind === 'selection' &&
+        dialog.multiple &&
+        !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
+      ) {
         if (
           input.action !== 'returnRows' ||
           !input.selections?.length ||
@@ -461,7 +505,7 @@ export class ScriptExecution {
           true,
         );
         try {
-          Object.assign(values, multipleSelectionReturn(fn, table, selected));
+          Object.assign(values, multipleSelectionReturn(fn, table, selected, this.document));
         } catch (error) {
           throw new StorageError(
             error instanceof Error ? error.message : '複数行を返信できません。',
@@ -469,7 +513,11 @@ export class ScriptExecution {
           );
         }
       }
-      if (dialog.kind === 'selection' && !dialog.multiple && input.action !== 'returnNull') {
+      if (
+        dialog.kind === 'selection' &&
+        !dialog.multiple &&
+        !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
+      ) {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
           throw new StorageError('候補を再検索して行を選び直してください。', 409);
@@ -484,7 +532,7 @@ export class ScriptExecution {
             },
             true,
           );
-          Object.assign(values, selectionReturn(fn, table, row, dialog.parameters));
+          Object.assign(values, selectionReturn(fn, table, row, dialog.parameters, this.document));
         }
       }
       if (
@@ -624,9 +672,11 @@ export class ScriptExecution {
         if (
           action === 'returnRows' ||
           action === 'returnNull' ||
+          action === 'selectionPrompt' ||
           action === 'headerTab' ||
           action === 'headerButton' ||
           action === 'headerQuery' ||
+          action === 'headerPrompt' ||
           action === 'headerRow' ||
           action === 'headerRows' ||
           action === 'headerCheck'
@@ -799,6 +849,38 @@ export class ScriptExecution {
           message = '';
           continue;
         }
+        if (reply.action === 'headerPrompt') {
+          const target = frame.filterPrompt(reply.source!, reply.values);
+          const attempt = this.boundary();
+          const failedBefore = this.failedChild;
+          frame.retainFilterInput(target);
+          try {
+            const result = await this.invoke(target.functionId, target.parameters, depth + 1);
+            this.guard();
+            if (this.failedChild !== failedBefore)
+              throw new Error(
+                String(result.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+              );
+            const close = frame.applyFilterPrompt(target, result.returnMap);
+            this.endBoundary(attempt);
+            if (close) {
+              const returned = frame.result();
+              this.endBoundary(boundary);
+              if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+              return returned;
+            }
+            message = String(result.returnMap.RETURN_MESSAGE ?? '');
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            if (this.stopped) throw error;
+            this.failedChild = failedBefore;
+            message =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+            this.state.logs.push(message);
+          }
+          continue;
+        }
         if (reply.action === 'headerCheck' && reply.selection) {
           frame.toggleCheck(reply.selection);
           message = '';
@@ -902,18 +984,19 @@ export class ScriptExecution {
       this.db.exec('BEGIN IMMEDIATE');
       const result = await this.invoke(this.state.functionId, this.parameters, 0);
       this.guard();
-      if (this.failedChild || result.returnMap.RETURN_CODE === '99')
+      if (this.failedChild || (result.returnMap.RETURN_CODE === '99' && !result.normalErrorReturn))
         throw new Error(
           String(result.returnMap.RETURN_MESSAGE ?? '呼び出した処理が失敗しました。'),
         );
       // Session attributes are in-memory state, not JDBC writes: a successful
       // read-only XF000 may publish them on ordinary close. Failed runs still
       // restore the latest committed checkpoint in the catch path below.
-      if (this.dirty)
+      if (this.dirty && result.returnMap.RETURN_CODE !== '99')
         throw new Error(
           '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
         );
       endTransaction(this.db, false);
+      if (result.returnMap.RETURN_CODE === '99') this.resetSession();
       this.publishSession(structuredClone(this.session));
       this.state = {
         ...this.state,
@@ -1021,7 +1104,11 @@ export class ScriptExecution {
     functionId: string,
     parameters: ScriptParameters,
     depth: number,
-  ): Promise<{ parameters: ScriptParameters; returnMap: ScriptParameters }> {
+  ): Promise<{
+    parameters: ScriptParameters;
+    returnMap: ScriptParameters;
+    normalErrorReturn?: boolean;
+  }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
@@ -1036,17 +1123,25 @@ export class ScriptExecution {
           .filter((field) => Object.hasOwn(parameters, field.source))
           .map((field) => {
             const value = parameters[field.source];
-            if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
+            if (
+              value !== null &&
+              !isLongTransfer(value) &&
+              !['string', 'number', 'boolean'].includes(typeof value)
+            )
               throw new Error(
                 '検索条件への引数は文字列・数値・真偽値にしてください: ' + field.source,
               );
-            return [field.source, value === null ? null : String(value)];
+            return [
+              field.source,
+              value === null ? null : isLongTransfer(value) ? value.$xteaLong : String(value),
+            ];
           }),
       );
       let returned: ScriptParameters = { ...parameters, RETURN_CODE: '00' };
       let selected: NonNullable<ExecutionReply['selections']> = [];
       let message = '';
       let repeated = false;
+      let normalErrorReturn = false;
       // A detail child can open another XF100 prompt. Suspend, rather than close, the outer
       // listing frame so its offers, VM and last page survive the nested call/return.
       const outer = {
@@ -1094,12 +1189,83 @@ export class ScriptExecution {
             repeated,
           );
           if (reply.cancel) {
-            this.commit();
-            return { parameters, returnMap: returned };
+            if (returned.RETURN_CODE !== '99') this.commit();
+            return { parameters, returnMap: returned, normalErrorReturn };
+          }
+          if (reply.action === 'selectionPrompt') {
+            const field = fn.filters.find((item) => item.source === reply.source)!;
+            const call = promptCall(field.options)!;
+            const target = promptTarget(this.document, call);
+            const current = reply.values;
+            const sent = promptParameters(call, (source) => {
+              const index = fn.filters.findIndex((filter) => filter.source === source);
+              return index < 0 ? undefined : (current[String(index)] as string | null | undefined);
+            });
+            const attempt = this.boundary();
+            const failedBefore = this.failedChild;
+            let mapped: ReturnType<typeof promptResult>;
+            try {
+              const child = await this.invoke(target.fn.id, sent, depth + 1);
+              this.guard();
+              if (this.failedChild !== failedBefore || child.returnMap.RETURN_CODE === '99')
+                throw new Error(
+                  String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+                );
+              mapped = promptResult(call, child.returnMap, this.document, target.fn);
+              this.endBoundary(attempt);
+            } catch (error) {
+              this.endBoundary(attempt, true);
+              if (this.stopped) throw error;
+              this.failedChild = failedBefore;
+              message =
+                '候補の呼出を終了しました: ' +
+                (error instanceof Error ? error.message : String(error));
+              this.state.logs.push(message);
+              repeated = true;
+              continue;
+            }
+            if (Object.keys(mapped).length) {
+              const filters = { ...current };
+              for (const [index, item] of fn.filters.entries())
+                if (
+                  Object.hasOwn(mapped, item.source) &&
+                  !optionTokens(item.options).some((option) =>
+                    ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+                  )
+                )
+                  filters[String(index)] = mapped[item.source]!;
+              this.selectionLastQuery = Object.assign({}, this.selectionLastQuery, {
+                filters: JSON.stringify(filters),
+                offset: 0,
+                more: undefined,
+                refresh: randomUUID(),
+              });
+              this.selectionPage = undefined;
+              this.selectionAllPage = undefined;
+              this.selectionAllRefresh = undefined;
+              this.selectionReadCount = 0;
+              this.selectionReadKey = '';
+              this.offered.clear();
+              this.offeredOrder.clear();
+              selected = [];
+              this.closeSelectionRules();
+              repeated = false;
+            } else repeated = true;
+            message = '';
+            continue;
           }
           if (fn.attributes.DetailFunction && reply.selection && reply.action !== 'returnNull') {
             const attempt = this.boundary();
             const failedBefore = this.failedChild;
+            const row = this.offered.get(this.rowKey(reply.selection.key));
+            // The reply was validated against the offered revision before suspending this frame.
+            const childParameters = selectionDetailParameters(
+              fn,
+              promptTarget(this.document, { functionId, put: [], get: [] }, true).table,
+              row!,
+              parameters,
+              this.document,
+            );
             const parentOffers = this.offered;
             const parentOrder = this.offeredOrder;
             const parentQuery = this.selectionQuery;
@@ -1107,13 +1273,9 @@ export class ScriptExecution {
             this.offeredOrder = new Map();
             let child;
             try {
-              child = await this.invoke(
-                fn.attributes.DetailFunction,
-                { ...parameters, ...reply.values },
-                depth + 1,
-              );
+              child = await this.invoke(fn.attributes.DetailFunction, childParameters, depth + 1);
               this.guard();
-              if (this.failedChild !== failedBefore || child.returnMap.RETURN_CODE === '99')
+              if (this.failedChild !== failedBefore)
                 throw new Error(
                   String(child.returnMap.RETURN_MESSAGE ?? '子の処理が失敗しました。'),
                 );
@@ -1134,9 +1296,14 @@ export class ScriptExecution {
               this.selectionQuery = parentQuery;
             }
             const route = child.returnMap.RETURN_TO;
-            if (route && String(route) !== functionId) {
-              this.commit();
-              return { parameters, returnMap: child.returnMap };
+            if (route != null) {
+              returned = { ...returned, ...child.returnMap };
+              normalErrorReturn = child.returnMap.RETURN_CODE === '99';
+              if (String(route) === functionId) delete returned.RETURN_TO;
+              else if (String(route)) {
+                if (child.returnMap.RETURN_CODE !== '99') this.commit();
+                return { parameters, returnMap: returned, normalErrorReturn };
+              }
             }
             message = String(child.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
             // Native XF100 relists only for create/update/delete return codes. A normal
@@ -1171,7 +1338,7 @@ export class ScriptExecution {
           returned = { ...returned, ...reply.values };
           if (!multiple || reply.action === 'returnNull') {
             this.commit();
-            return { parameters, returnMap: returned };
+            return { parameters, returnMap: returned, normalErrorReturn };
           }
           selected = reply.selections!;
           const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
@@ -1284,7 +1451,7 @@ export class ScriptExecution {
       for (const script of scripts)
         (await evaluate(script.text, script.name || script.id)).dispose();
       const output = await evaluate(
-        'JSON.stringify({parameters:instance.parmMap,returnMap:instance.returnMap})',
+        '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap})',
         'result',
       );
       try {

@@ -27,6 +27,8 @@ test('imported definitions use generic forms, reference selection, copying, conf
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
+  // The root XF100 is now a retained selection frame; edit through the defined XF200 menu entry.
+  await page.getByRole('button', { name: /AF012/ }).click();
   await page.getByRole('button', { name: '新規登録', exact: true }).click();
   await page.getByLabel('部門コード', { exact: true }).fill('WEB');
   await page.getByLabel('部門名', { exact: true }).fill('Web管理部');
@@ -34,7 +36,7 @@ test('imported definitions use generic forms, reference selection, copying, conf
   await page.getByLabel('参照先を検索', { exact: true }).fill('テスト');
   await page.getByRole('button', { name: /00001 \/ テスト担当/ }).click();
   await page.getByRole('button', { name: '保存する', exact: true }).click();
-  await page.getByRole('button', { name: '検索', exact: true }).click();
+  await page.getByRole('button', { name: '再読み込み', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'Web管理部', exact: true })).toBeVisible();
   await page
     .getByRole('row')
@@ -90,7 +92,11 @@ test('imported definitions use generic forms, reference selection, copying, conf
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await expect(page.getByRole('heading', { name: '変更した一覧', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '検索', exact: true }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: '変更した一覧' })
+    .getByRole('button', { name: '検索', exact: true })
+    .click();
   await expect(page.getByRole('columnheader', { name: '組織名', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

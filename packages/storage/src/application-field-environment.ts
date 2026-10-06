@@ -207,7 +207,7 @@ export const fieldEnvironment = `
     }
     toJSON() {
       return {value:this.raw,oldValue:['column','static-header'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
-        ...(this.kind==='column'?{replyValue:this.columnValue()}:{}),
+        ...(this.kind==='column'?{replyValue:this.columnValue(),columnOrigin:this.columnOrigin}:{}),
         warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};
     }

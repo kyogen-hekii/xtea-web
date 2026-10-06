@@ -251,6 +251,7 @@ export function AggregateEditor({
             <div className="aggregate-header form-fields">
               <Fields
                 choices={choices.value?.header}
+                callerFunctionId={fn.id}
                 id={id}
                 document={document}
                 table={headerTable}
@@ -338,6 +339,7 @@ export function AggregateEditor({
                     <div className="aggregate-row-fields form-fields">
                       <Fields
                         choices={choices.value?.details[detail.id]}
+                        callerFunctionId={fn.id}
                         id={id}
                         document={document}
                         table={table!}
@@ -409,6 +411,7 @@ export function AggregateEditor({
 }
 
 function Fields({
+  callerFunctionId,
   id,
   document,
   table,
@@ -421,6 +424,7 @@ function Fields({
   onChange,
   choices,
 }: {
+  callerFunctionId: string;
   id: string;
   document: ModelDocument;
   table: ModelTable;
@@ -507,6 +511,7 @@ function Fields({
           )}
           <PromptButton
             id={id}
+            callerFunctionId={callerFunctionId}
             document={document}
             options={item.options}
             caption={caption}

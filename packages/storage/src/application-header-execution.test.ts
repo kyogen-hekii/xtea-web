@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   headerRestrictions,
+  newFunction,
   headerButtons,
   headerCallTarget,
   headerRowCall,
@@ -18,6 +19,8 @@ import {
 import { headerExecutionFixture, headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
+import { HeaderInvocation } from './application-runtime';
+import { bindSession, newRuntimeSession } from './application-session';
 
 function setup(
   change?: (model: ReturnType<typeof headerExecutionFixture>) => void,
@@ -68,6 +71,215 @@ function dialog(state: ExecutionState) {
   if (state.pending?.dialog.kind !== 'header') throw new Error('Expected header');
   return state.pending.dialog;
 }
+test('retained XF300 prompt exchanges 10 and NULL, preserves tab and rejects replay, forged/locked fields', async () => {
+  const f = setup((m) => {
+    const lookup = newFunction(m.document.id + '_LOOKUP', m.table, 'XF100');
+    lookup.attributes.ParmType = 'COLUMNS';
+    lookup.filters = [
+      { source: m.table.id + '.TENANT', caption: '年度', visible: true, options: 'NON_EDITABLE' },
+    ];
+    lookup.buttons.push(
+      { caption: '複数を返信', action: 'RETURN_ROWS' },
+      { caption: '空値', action: 'NULL' },
+    );
+    m.document.functions.push(lookup);
+    m.header.details[0]!.filters = [
+      {
+        source: m.rows.id + '.YEAR',
+        caption: '年度',
+        visible: false,
+        options: 'HIDDEN,VALUE(2026)',
+      },
+      {
+        source: m.rows.id + '.LABEL',
+        caption: '作業名',
+        visible: true,
+        options: `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_PUT(${m.rows.id}.YEAR),PROMPT_CALL_TO_PUT_TO(${m.table.id}.TENANT),PROMPT_CALL_TO_GET(${m.table.id}.CODE),PROMPT_CALL_TO_GET_TO(${m.rows.id}.LABEL)`,
+      },
+    ];
+  });
+  let state = await f.start();
+  state = await f.reply(state, {
+    action: 'headerQuery',
+    query: { filters: '{"0":"2026","1":""}' },
+  });
+  const initial = dialog(state);
+  const offeredPage = initial.page;
+  const source = f.rows.id + '.LABEL';
+  expect(() =>
+    f.reply(state, { action: 'headerQuery', query: { filters: '{"0":"2027"}' } }),
+  ).toThrow('変更できない');
+  const input = { action: 'headerPrompt' as const, source, values: { '0': '2026', '1': '' } };
+  expect(() => f.reply(state, { ...input, source: f.rows.id + '.YEAR' })).toThrow('呼び出せません');
+  expect(() => f.reply(state, { ...input, values: { '0': '2027', '1': '' } })).toThrow(
+    '変更できない',
+  );
+  expect(() => f.reply(state, { ...input, values: { '2': 'forged' } })).toThrow('不正');
+  const parentStep = state.pending!.stepId;
+  state = await f.reply(state, input);
+  expect(state.pending?.dialog.kind).toBe('selection');
+  expect(() =>
+    f.store.replyExecution(
+      f.id,
+      state.id,
+      {
+        stepId: parentStep,
+        cancel: false,
+        action: 'headerPrompt',
+        source,
+        values: { '0': '2026', '1': 'forged' },
+      },
+      'owner',
+    ),
+  ).toThrow('異なる');
+  const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+  expect(page.records).toHaveLength(1);
+  state = await f.reply(state, {
+    action: 'returnRows',
+    selections: [{ key: page.records[0]!.key, revision: page.records[0]!.revision }],
+    values: {},
+  });
+  expect(dialog(state).tab).toBe(initial.tab);
+  expect(JSON.parse(dialog(state).query.filters ?? '{}')['1']).toBe('A');
+  expect(dialog(state).header.key).toEqual(initial.header.key);
+  state = await f.reply(state, {
+    action: 'headerPrompt',
+    source,
+    values: { '0': '2026', '1': 'unsearched draft' },
+  });
+  expect(state.pending?.dialog.kind).toBe('selection');
+  state = await f.reply(state, { cancel: true });
+  expect(JSON.parse(dialog(state).query.filters ?? '{}')['1']).toBe('unsearched draft');
+  expect(dialog(state).page).toEqual(offeredPage);
+  state = await f.reply(state, {
+    action: 'headerPrompt',
+    source,
+    values: { '0': '2026', '1': 'unsearched draft' },
+  });
+  state = await f.reply(state, { action: 'returnNull', values: {} });
+  expect(dialog(state).tab).toBe(initial.tab);
+  expect(JSON.parse(dialog(state).query.filters ?? '{}')['1']).toBe('');
+  state = await f.reply(state, { cancel: true });
+  expect(state.status, state.error).toBe('completed');
+});
+
+test('XF300 retains an unsearched filter draft and offered page after a child mapping exception', async () => {
+  const f = setup((m) => {
+    const lookup = newFunction(m.document.id + '_FAIL_LOOKUP', m.table, 'XF100');
+    lookup.attributes.ParmType = 'COLUMNS';
+    lookup.attributes.DetailFunction = m.child.id;
+    m.child.scripts[0]!.text += `instance.returnMap.put('RETURN_TO','${m.header.id}');
+      instance.returnMap.put('${m.table.id}.CODE',{invalid:'type'});`;
+    m.document.functions.push(lookup);
+    m.header.details[0]!.filters = [
+      {
+        source: m.rows.id + '.LABEL',
+        caption: '作業名',
+        visible: true,
+        options: `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_GET(${m.table.id}.CODE),PROMPT_CALL_TO_GET_TO(${m.rows.id}.LABEL)`,
+      },
+    ];
+  }, 'HeaderFailDraft');
+  let state = await f.start();
+  state = await f.reply(state, { action: 'headerQuery', query: { filters: '{"0":"searched"}' } });
+  const before = dialog(state);
+  state = await f.reply(state, {
+    action: 'headerPrompt',
+    source: f.rows.id + '.LABEL',
+    values: { '0': 'unsent draft' },
+  });
+  const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+  state = await f.reply(state, {
+    selection: { key: page.records[0]!.key, revision: page.records[0]!.revision },
+  });
+  expect(dialog(state).message).toContain('受け取る項目の値を確認してください');
+  expect(JSON.parse(dialog(state).query.filters ?? '{}')['0']).toBe('unsent draft');
+  expect(dialog(state).page).toEqual(before.page);
+  expect(dialog(state).tab).toBe(before.tab);
+  state = await f.reply(state, { cancel: true });
+  expect(state.status, state.error).toBe('completed');
+});
+
+test('XF300 filter prompt 99 does not exchange but forwards child MENU route', async () => {
+  const f = setup((m) => {
+    const lookup = newFunction(m.document.id + '_MENU_LOOKUP', m.table, 'XF100');
+    lookup.attributes.DetailFunction = m.child.id;
+    lookup.attributes.ParmType = 'COLUMNS';
+    lookup.attributes.ParmAdditional = 'CHILD_CODE:99';
+    m.child.scripts[0]!.text += "instance.returnMap.put('RETURN_TO','MENU');";
+    m.document.functions.push(lookup);
+    m.header.details[0]!.filters = [
+      {
+        source: m.rows.id + '.LABEL',
+        caption: '作業名',
+        visible: true,
+        options: `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_GET(${m.table.id}.CODE),PROMPT_CALL_TO_GET_TO(${m.rows.id}.LABEL)`,
+      },
+    ];
+  }, 'HeaderRoute');
+  let state = await f.start();
+  state = await f.reply(state, { action: 'headerQuery', query: { filters: '{"0":"draft"}' } });
+  expect(state.status, state.error).toBe('waiting');
+  state = await f.reply(state, {
+    action: 'headerPrompt',
+    source: f.rows.id + '.LABEL',
+    values: { '0': 'draft' },
+  });
+  const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+  state = await f.reply(state, {
+    selection: { key: page.records[0]!.key, revision: page.records[0]!.revision },
+  });
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result?.RETURN_TO).toBe('MENU');
+  expect(state.result?.[f.rows.id + '.LABEL']).toBeUndefined();
+});
+
+test('XF300 filter prompt consumes self, copies MENU and preserves parent map for other routes', async () => {
+  const f = setup((m) => {
+    const lookup = newFunction(m.document.id + '_LOOKUP', m.table, 'XF100');
+    lookup.attributes.ParmType = 'COLUMNS';
+    m.document.functions.push(lookup);
+    m.header.details[0]!.filters = [
+      {
+        source: m.rows.id + '.LABEL',
+        caption: '作業名',
+        visible: true,
+        options: `PROMPT_CALL(${lookup.id}),PROMPT_CALL_TO_GET(${m.table.id}.CODE),PROMPT_CALL_TO_GET_TO(${m.rows.id}.LABEL)`,
+      },
+    ];
+  }, 'HeaderPromptRoutes');
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+  const frame = new HeaderInvocation(db, f.header.id, {
+    TENANT: 2026,
+    CODE: 'A',
+    RETURN_TO: 'incoming',
+  });
+  try {
+    await frame.rules.enableAsync(async () => null);
+    await frame.open();
+    const target = frame.filterPrompt(f.rows.id + '.LABEL', { '0': 'draft' });
+    frame.retainFilterInput(target);
+    for (const [route, expected, closes] of [
+      ['', 'incoming', false],
+      ['other-function', 'incoming', true],
+      [f.header.id, undefined, false],
+      ['MENU', 'MENU', true],
+    ] as const) {
+      frame.rules.replaceReturnMap({ RETURN_CODE: '20', RETURN_TO: 'incoming', KEEP: 'parent' });
+      expect(frame.applyFilterPrompt(target, { RETURN_CODE: '10', RETURN_TO: route })).toBe(closes);
+      expect(frame.rules.returnMap()).toEqual({
+        RETURN_CODE: '20',
+        KEEP: 'parent',
+        ...(expected === undefined ? {} : { RETURN_TO: expected }),
+      });
+    }
+  } finally {
+    frame.rules.close();
+    db.close();
+  }
+});
+
 test.each([false, true])(
   'XF300 Evaluator preview, close/99 boundary, history and revision (RETURN_CODE=99: %s)',
   async (abort) => {

@@ -66,7 +66,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByRole('cell', { name: 'read' })).toBeVisible();
-  expect(queries).toBe(2);
+  expect(queries).toBe(3); // first listing, direct observer, then post-edit listing
 });
 
 test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN choices without listing', async ({
@@ -136,14 +136,14 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
   let directReads = 0;
   let heldReads = 0;
   page.on('request', (request) => {
-    if (request.method() === 'GET' && request.url().includes('/execute/' + f.list.id + '/records'))
-      directReads++;
     if (
       request.method() === 'POST' &&
       request.url().includes('/runs/') &&
       request.url().endsWith('/query')
-    )
+    ) {
+      directReads++;
       heldReads++;
+    }
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
@@ -162,6 +162,11 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
   await expect(page.getByRole('cell', { name: 'A_FALSE' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'A_TRUE' })).toHaveCount(0);
   expect(directReads).toBe(1);
+  await page
+    .getByRole('dialog', { name: f.list.name })
+    .getByRole('button', { name: '閉じて戻る', exact: true })
+    .click();
+  heldReads = 0;
   await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: f.list.name });

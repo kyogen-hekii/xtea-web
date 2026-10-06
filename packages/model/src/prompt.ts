@@ -9,6 +9,7 @@ import {
   type RecordValues,
 } from './application';
 import type { ScriptParameters } from './execution';
+import { javaDoubleString } from './header-controls';
 
 export type PromptCall = {
   functionId: string;
@@ -47,15 +48,10 @@ export function promptCall(options: string): PromptCall | undefined {
   return { functionId, put: mapping('PUT'), get: mapping('GET') };
 }
 
-export function promptTarget(document: ModelDocument, call: PromptCall, allowMultiple = false) {
+export function promptTarget(document: ModelDocument, call: PromptCall, _allowMultiple = false) {
   const fn = document.functions.find((item) => item.id === call.functionId);
   if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
   if (fn.type !== 'XF100') throw new Error('このプロンプトの機能タイプは未対応です: ' + fn.type);
-  if (
-    !allowMultiple &&
-    (fn.attributes.DetailFunction || fn.buttons.some((button) => button.action === 'RETURN_ROWS'))
-  )
-    throw new Error('詳細呼び出し・複数行返信を含むプロンプトは未対応です。');
   const table = document.tables.find((item) => item.id === fn.table);
   if (!table) throw new Error('プロンプトの使用テーブルがありません。');
   const returned =
@@ -76,6 +72,7 @@ export function multipleSelectionReturn(
   fn: ModelFunction,
   table: ModelTable,
   records: AppRecord[],
+  document?: ModelDocument,
 ): RecordValues {
   const sources = selectionColumnSources(fn, table);
   const returned: RecordValues = {};
@@ -86,7 +83,18 @@ export function multipleSelectionReturn(
       if (!Object.hasOwn(values, source)) throw new Error('返信する列がありません: ' + source);
       if (values[source] === null)
         throw new Error('ルールがNULLを設定した列は原版でも複数行返信できません: ' + source);
-      value += (value ? '<ListSeparator>' : '') + values[source];
+      const column = xf100ReturnColumn(
+        sourceType(document, table, source),
+        values[source] ?? null,
+        record.replyReadNulls?.includes(source) ?? false,
+      );
+      value +=
+        (value ? '<ListSeparator>' : '') +
+        (typeof column === 'number'
+          ? javaDoubleStringIfFloat(sourceType(document, table, source), column)
+          : typeof column === 'object' && column !== null
+            ? column.$xteaLong
+            : column);
     }
     returned[source] = value;
   }
@@ -159,17 +167,77 @@ export function promptParameters(
   );
 }
 
+/** XF100 columnMap holds boxed Long/Double (not decimal SQL text); SQL NULL numeric
+ * sentinels and explicit rule-null/empty remain strings. Never rewrite the stored row. */
+export function isLongTransfer(value: unknown): value is { $xteaLong: string } {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 1 &&
+    typeof (value as { $xteaLong?: unknown }).$xteaLong === 'string' &&
+    /^-?(?:0|[1-9]\d*)$/.test((value as { $xteaLong: string }).$xteaLong) &&
+    BigInt((value as { $xteaLong: string }).$xteaLong) >= -9223372036854775808n &&
+    BigInt((value as { $xteaLong: string }).$xteaLong) <= 9223372036854775807n
+  );
+}
+
+export function xf100ReturnColumn(
+  type: string,
+  raw: string | null,
+  readNull = false,
+): string | number | { $xteaLong: string } | null {
+  if (raw === null || raw === '') return raw;
+  if (['INTEGER', 'SMALLINT', 'BIGINT'].includes(type)) {
+    if (readNull) return raw;
+    const number = Number(raw);
+    // A JSON number loses Long identity beyond 2^53. Use a reserved, validated transfer
+    // envelope at the execution boundary; the guest revives it as an exact bigint.
+    return /^[-+]?\d+$/.test(raw) &&
+      !Number.isSafeInteger(number) &&
+      BigInt(raw) >= -9223372036854775808n &&
+      BigInt(raw) <= 9223372036854775807n
+      ? { $xteaLong: BigInt(raw).toString() }
+      : /^[-+]?\d+$/.test(raw) && Number.isSafeInteger(number)
+        ? number
+        : raw;
+  }
+  if (['DOUBLE', 'DECIMAL', 'FLOAT', 'DOUBLE PRECISION', 'NUMERIC', 'REAL'].includes(type)) {
+    if (readNull) return raw;
+    const number = Number(raw);
+    return Number.isFinite(number) ? number : raw;
+  }
+  return raw;
+}
+
+function sourceType(document: ModelDocument | undefined, table: ModelTable, source: string) {
+  return document
+    ? (sourceField(document, table, source)?.field.type ?? '')
+    : (table.fields.find((field) => field.id === source.split('.').at(-1))?.type ?? '');
+}
+
+function javaDoubleStringIfFloat(type: string, value: number) {
+  return ['DOUBLE', 'DECIMAL', 'FLOAT', 'DOUBLE PRECISION', 'NUMERIC', 'REAL'].includes(type)
+    ? javaDoubleString(value)
+    : String(value);
+}
+
 export function selectionReturn(
   fn: ModelFunction,
   table: ModelTable,
   record: AppRecord,
-  parameters: RecordValues = {},
-): RecordValues {
+  parameters: ScriptParameters = {},
+  document?: ModelDocument,
+): ScriptParameters {
   const entries =
     fn.attributes.ParmType === 'COLUMNS'
       ? [...selectionColumnSources(fn, table)].map((source) => [
           source,
-          (record.replyValues ?? record.values)[source] ?? null,
+          xf100ReturnColumn(
+            sourceType(document, table, source),
+            (record.replyValues ?? record.values)[source] ?? null,
+            record.replyReadNulls?.includes(source) ?? false,
+          ),
         ])
       : functionKeyFields(fn, table).map((key) => [
           key,
@@ -181,16 +249,52 @@ export function selectionReturn(
   return { ...parameters, ...Object.fromEntries(entries), RETURN_CODE: '00' };
 }
 
-export function promptResult(call: PromptCall, returned: ScriptParameters): RecordValues {
-  if (returned.RETURN_CODE !== '00') return {};
+/** XF100.processRow constructs a fresh row map, applies ParmAdditional, then overlays
+ * the caller's parmMap (including RETURN_TO). Unlike the row reply this does not send
+ * RETURN_CODE=00 to the child. StringTokenizer discards empty segments. */
+export function selectionDetailParameters(
+  fn: ModelFunction,
+  table: ModelTable,
+  record: AppRecord,
+  caller: ScriptParameters,
+  document?: ModelDocument,
+): ScriptParameters {
+  const row = selectionReturn(fn, table, record, {}, document);
+  delete row.RETURN_CODE;
+  const additional: ScriptParameters = {};
+  for (const token of String(fn.attributes.ParmAdditional ?? '').split(';')) {
+    const parts = token.split(':').filter(Boolean);
+    if (parts.length === 2) additional[parts[0]!] = parts[1]!;
+  }
+  return { ...row, ...additional, ...caller };
+}
+
+export function promptResult(
+  call: PromptCall,
+  returned: ScriptParameters,
+  document?: ModelDocument,
+  fn?: ModelFunction,
+  accepted: '00' | 'non99' = '00',
+): RecordValues {
+  if (accepted === 'non99' ? returned.RETURN_CODE === '99' : returned.RETURN_CODE !== '00')
+    return {};
   return Object.fromEntries(
     call.get
       .filter(({ from }) => returned[from] != null)
       .map(({ from, to }) => {
         const value = returned[from];
-        if (!['string', 'number', 'boolean'].includes(typeof value))
+        if (!['string', 'number', 'boolean'].includes(typeof value) && !isLongTransfer(value))
           throw new Error('受け取る項目の値を確認してください: ' + from);
-        return [to, String(value)];
+        const table = document?.tables.find((item) => item.id === fn?.table);
+        const type = table ? sourceType(document, table, from) : '';
+        return [
+          to,
+          isLongTransfer(value)
+            ? value.$xteaLong
+            : typeof value === 'number'
+              ? javaDoubleStringIfFloat(type, value)
+              : String(value),
+        ];
       }),
   );
 }

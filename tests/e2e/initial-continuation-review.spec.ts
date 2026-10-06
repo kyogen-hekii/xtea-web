@@ -50,21 +50,24 @@ test('direct zero-count pagination retains all read effects until an explicit re
     .getByRole('button', { name: '閉じて戻る', exact: true })
     .click();
   await page.getByRole('button', { name: new RegExp(f.observer.id) }).click();
-  await page.getByRole('button', { name: '検索', exact: true }).click();
-  await expect(page.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '次へ', exact: true }).click();
-  await expect(page.getByRole('cell', { name: 'row52' })).toBeVisible();
+  let direct = page.getByRole('dialog', { name: f.observer.name });
+  await direct.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(direct.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
+  await direct.getByRole('button', { name: '次へ', exact: true }).click();
+  await expect(direct.getByRole('cell', { name: 'row52' })).toBeVisible();
+  // The retained read VM is uncommitted until this XF100 closes; pagination is only a slice.
   expect(
     (await (await page.request.get(base + '/execute')).json()).session.attributes.ReadTimes,
-  ).toBe('1');
-  await page.getByRole('button', { name: '再読み込み' }).click();
-  await expect(page.getByRole('cell', { name: 'row52' })).toBeVisible();
-  await expect
-    .poll(
-      async () =>
-        (await (await page.request.get(base + '/execute')).json()).session.attributes.ReadTimes,
-    )
-    .toBe('2');
+  ).toBeUndefined();
+  await page.reload();
+  direct = page.getByRole('dialog', { name: f.observer.name });
+  await expect(direct.getByRole('cell', { name: 'row52' })).toBeVisible();
+  await direct.getByRole('button', { name: '再検索' }).click();
+  await expect(direct.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
+  await direct.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  expect(
+    (await (await page.request.get(base + '/execute')).json()).session.attributes.ReadTimes,
+  ).toBe('2');
 });
 
 test('direct read blocks retain one VM and globally sort evaluated rows', async ({ page }) => {

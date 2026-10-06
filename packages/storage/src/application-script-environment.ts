@@ -17,11 +17,11 @@ export function scriptHostEnvironment(
       constructor(operation, table) { this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=String(operation); const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; } else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
       addKeyValue(...args) {
         this.sqlText='';
-        if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
-        else if (args.length === 4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
+        if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1] instanceof LongBox?args[1].toString():args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
+        else if (args.length === 4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2] instanceof LongBox?args[2].toString():args[2],postfix:String(args[3])});
         else throw new Error('addKeyValueは2個または4個の引数で指定してください。');
       }
-      setValueOf(key,value) { this.sqlText=''; this.values[key]=value; }
+      setValueOf(key,value) { this.sqlText=''; this.values[key]=value instanceof LongBox?value.toString():value; }
       addValue(key,value) { this.setValueOf(key,value); }
       setOrderBy(value) { this.sqlText=''; this.order=String(value); }
       setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
@@ -81,8 +81,28 @@ export function scriptHostEnvironment(
         if (--__dynamicDepth===0) __dynamicCancel=false;
       }
     };
-    const __parameters = JSON.parse(${JSON.stringify(JSON.stringify(parameters))});
-    const __xteaControl = (action,...args) => JSON.parse(__control(JSON.stringify({action,args})));
+    // JSON's numeric channel cannot represent Java Long beyond 2^53. Keep the
+    // envelope on the wire and restore a native exact integer inside QuickJS.
+    // Nashorn's boxed java.lang.Long retains its exact toString()/Map identity, but
+    // arithmetic with JS Number operands uses numeric coercion (Double precision).
+    // A native bigint changes +, / and typeof across the safe-integer boundary.
+    class LongBox {
+      constructor(text) { this.text=text; }
+      toString() { return this.text; }
+      valueOf() { return Number(this.text); }
+      [Symbol.toPrimitive](hint) { return hint==='string' ? this.text : Number(this.text); }
+    }
+    const __decodeLong = (key,value) => value && typeof value==='object' &&
+      !Array.isArray(value) && Object.keys(value).length===1 &&
+      typeof value.$xteaLong==='string' && /^-?(?:0|[1-9]\\d*)$/.test(value.$xteaLong) &&
+      BigInt(value.$xteaLong)>=-9223372036854775808n &&
+      BigInt(value.$xteaLong)<=9223372036854775807n ? new LongBox(value.$xteaLong) : value;
+    const __encodeLong = (key,value) => value instanceof LongBox ?
+      {$xteaLong:value.text} : value;
+    const __parse = text => JSON.parse(text,__decodeLong);
+    const __stringify = value => JSON.stringify(value,__encodeLong);
+    const __parameters = __parse(${JSON.stringify(JSON.stringify(parameters))});
+    const __xteaControl = (action,...args) => __parse(__control(__stringify({action,args})));
     const instance = {
       functionID: ${JSON.stringify(functionId)},
       parmMap: new ScriptMap(__parameters),
@@ -115,7 +135,7 @@ export function scriptHostEnvironment(
       }
     });
     for (const name of ${JSON.stringify(methods)}) {
-      session[name] = (...args) => JSON.parse(__session(JSON.stringify({name,args})));
+      session[name] = (...args) => __parse(__session(__stringify({name,args})));
     }
     Object.defineProperties(session, {
       today: { get: () => session.getToday() },

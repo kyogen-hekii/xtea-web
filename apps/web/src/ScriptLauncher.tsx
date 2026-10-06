@@ -315,6 +315,15 @@ export function ScriptLauncher({
             if (!busy) reply(true);
           }}
           onReturn={() => undefined}
+          onFilterPrompt={(source, values) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                action: 'selectionPrompt',
+                source,
+                values,
+              });
+          }}
           onSelect={select}
           onReturnNull={
             selection.allowNull ? () => reply(false, undefined, 'returnNull') : undefined
@@ -366,6 +375,15 @@ export function ScriptLauncher({
           busy={busy}
           error={error}
           onQuery={queryHeader}
+          onPrompt={(source, values) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                action: 'headerPrompt',
+                source,
+                values,
+              });
+          }}
           onTab={(tab) => reply(false, undefined, 'headerTab', tab)}
           onButton={(button) => reply(false, undefined, 'headerButton', button)}
           onRow={(row) =>

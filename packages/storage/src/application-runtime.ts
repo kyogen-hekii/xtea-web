@@ -19,6 +19,9 @@ import {
   promptTarget,
   promptParameters,
   promptResult,
+  optionTokens,
+  filterInitialValue,
+  isLongTransfer,
   detailKeyMapping,
   functionFixedWhere,
   functionKeyFields,
@@ -575,6 +578,7 @@ function* listRecordSteps(
       ...(!preview && fn.type === 'XF100'
         ? {
             replyValues: rules.columnReplyValues(values),
+            replyReadNulls: rules.columnReadNulls(values),
             selectionKeys: Object.fromEntries(
               functionKeyFields(fn, table).map((key) => [
                 key,
@@ -700,9 +704,9 @@ export class RecordInvocation {
       const source = table.id + '.' + field.id;
       const value = this.parameters[source] ?? this.parameters[field.id];
       if (value != null) {
-        if (!['string', 'number', 'boolean'].includes(typeof value))
+        if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
           fail('項目への引数を確認してください: ' + source);
-        input[field.id] = String(value);
+        input[field.id] = isLongTransfer(value) ? value.$xteaLong : String(value);
         this.supplied.add(source);
       } else input[field.id] = null;
     }
@@ -913,7 +917,7 @@ export class RecordInvocation {
     let mapped: RecordValues;
     if (action === 'prompt') {
       const call = promptCall(fn.fields.find((field) => field.source === source)!.options)!;
-      mapped = promptResult(call, returned);
+      mapped = promptResult(call, returned, document, promptTarget(document, call).fn);
     } else {
       const ref = table.references.find((ref) => ref.id === selection.referenceId)!;
       const target = document.tables.find((table) => table.id === ref.target)!;
@@ -1196,9 +1200,12 @@ export class HeaderInvocation {
     this.key = Object.fromEntries(
       keys.map((key) => {
         const value = parameters[table.id + '.' + key] ?? parameters[key];
-        if (value == null || !['string', 'number', 'boolean'].includes(typeof value))
+        if (
+          value == null ||
+          (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
+        )
           fail('見出しキーを呼出引数に指定してください: ' + key);
-        return [key, String(value)];
+        return [key, isLongTransfer(value) ? value.$xteaLong : String(value)];
       }),
     );
     this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key });
@@ -1432,6 +1439,135 @@ export class HeaderInvocation {
     return Boolean(target) && target !== this.ctx.fn.id;
   }
 
+  validateFilterQuery(query: ExecuteQuery) {
+    this.validateTab(this.tab);
+    const detail = this.ctx.fn.details.find((item) => item.id === this.tab)!;
+    let filters: unknown;
+    try {
+      filters = JSON.parse(query.filters ?? '{}');
+    } catch {
+      fail('検索条件の形式が不正です。');
+    }
+    if (!filters || typeof filters !== 'object' || Array.isArray(filters))
+      fail('検索条件の形式が不正です。');
+    for (const [index, value] of Object.entries(filters)) {
+      if (
+        !/^(?:0|[1-9]\d*)$/.test(index) ||
+        !detail.filters[Number(index)] ||
+        (value !== null && typeof value !== 'string')
+      )
+        fail('検索条件への引数が不正です。');
+      const field = detail.filters[Number(index)]!;
+      if (
+        optionTokens(field.options).some((option) =>
+          ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+        )
+      ) {
+        const fixed =
+          this.pages.get(this.tab)?.filterDefaults?.[index] ?? filterInitialValue(field.options);
+        if (value !== (fixed ?? '')) fail('変更できない検索条件です: ' + field.source);
+      }
+    }
+  }
+
+  /** The XF300 filter component sends its current tab's filter values and a self RETURN_TO.
+   * Validate every supplied index before entering a child; a browser cannot change locked
+   * or hidden filters by forging a reply. The parent query/page and rule VM stay alive. */
+  filterPrompt(source: string, values: ScriptParameters) {
+    this.validateTab(this.tab);
+    const { document, fn } = this.ctx;
+    const detail = fn.details.find((item) => item.id === this.tab)!;
+    const matching = detail.filters.filter((field) => field.source === source);
+    if (
+      matching.length !== 1 ||
+      !promptCall(matching[0]!.options) ||
+      optionTokens(matching[0]!.options).some((option) =>
+        ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+      )
+    )
+      fail('この明細の検索条件から候補を呼び出せません。');
+    const previous: RecordValues = JSON.parse(this.queries.get(this.tab)?.filters ?? '{}');
+    const supplied: RecordValues = {};
+    for (const [index, value] of Object.entries(values)) {
+      if (
+        !/^(?:0|[1-9]\d*)$/.test(index) ||
+        !detail.filters[Number(index)] ||
+        (value !== null && typeof value !== 'string')
+      )
+        fail('検索条件への引数が不正です。');
+      const field = detail.filters[Number(index)]!;
+      const options = optionTokens(field.options);
+      if (options.some((option) => ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option))) {
+        const fixed =
+          previous[index] ??
+          this.pages.get(this.tab)?.filterDefaults?.[index] ??
+          filterInitialValue(field.options);
+        if (value !== (fixed ?? '')) fail('変更できない検索条件です: ' + field.source);
+      }
+      supplied[index] = value as string | null;
+    }
+    const call = promptCall(matching[0]!.options)!;
+    const target = promptTarget(document, call);
+    const parameters = {
+      ...promptParameters(call, (name) => {
+        const index = detail.filters.findIndex((filter) => filter.source === name);
+        if (index < 0) return undefined;
+        if (Object.hasOwn(supplied, String(index))) return supplied[String(index)];
+        return (
+          previous[String(index)] ??
+          this.pages.get(this.tab)?.filterDefaults?.[String(index)] ??
+          filterInitialValue(detail.filters[index]!.options)
+        );
+      }),
+      RETURN_TO: fn.id,
+    };
+    return { functionId: target.fn.id, parameters, call, supplied, tab: this.tab };
+  }
+
+  /** Preserve the parent editor's unsent filter draft before suspending it. A child cancel,
+   * normal 99, or exception cannot restore a stale query or re-read the offered page. */
+  retainFilterInput(target: ReturnType<HeaderInvocation['filterPrompt']>) {
+    const query = this.queries.get(target.tab) ?? {};
+    const previous = JSON.parse(query.filters ?? '{}') as RecordValues;
+    this.queries.set(target.tab, {
+      ...query,
+      filters: JSON.stringify({ ...previous, ...target.supplied }),
+    });
+  }
+
+  applyFilterPrompt(
+    target: ReturnType<HeaderInvocation['filterPrompt']>,
+    returned: ScriptParameters,
+  ) {
+    const { document, fn } = this.ctx;
+    const detail = fn.details.find((item) => item.id === target.tab)!;
+    const selected = promptTarget(document, target.call);
+    const mapped = promptResult(target.call, returned, document, selected.fn, 'non99');
+    const previous = JSON.parse(this.queries.get(target.tab)?.filters ?? '{}') as RecordValues;
+    const filters = { ...previous };
+    for (const [index, field] of detail.filters.entries()) {
+      if (
+        Object.hasOwn(mapped, field.source) &&
+        !optionTokens(field.options).some((option) =>
+          ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+        )
+      )
+        filters[String(index)] = mapped[field.source]!;
+    }
+    if (Object.keys(mapped).length) {
+      const query = this.queries.get(target.tab) ?? {};
+      this.queries.set(target.tab, { ...query, filters: JSON.stringify(filters), offset: 0 });
+    }
+    const route = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
+    if (route) {
+      const map = this.rules.returnMap();
+      if (route === fn.id) delete map.RETURN_TO;
+      else if (route === 'MENU') map.RETURN_TO = 'MENU';
+      this.rules.replaceReturnMap(map);
+    }
+    return Boolean(route) && route !== fn.id;
+  }
+
   async selectTab(id: string) {
     this.validateTab(id);
     this.tab = id;
@@ -1464,6 +1600,7 @@ export class HeaderInvocation {
   }
 
   async query(query: ExecuteQuery): Promise<AppPage> {
+    this.validateFilterQuery(query);
     // Browser/API searches remain forbidden for disabled tabs. Internal original-driver flows use
     // listTab instead because processRow lists its selected tab without an enabled check.
     this.validateTab(this.tab);
@@ -1496,9 +1633,16 @@ export class HeaderInvocation {
         .filter((field) => Object.hasOwn(parameters, field.source))
         .map((field) => {
           const value = parameters[field.source];
-          if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
+          if (
+            value !== null &&
+            !isLongTransfer(value) &&
+            !['string', 'number', 'boolean'].includes(typeof value)
+          )
             fail('明細検索の引数が不正です: ' + field.source);
-          return [field.source, value == null ? null : String(value)];
+          return [
+            field.source,
+            value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value),
+          ];
         }),
     );
     const page = await runRuleStepsAsync(

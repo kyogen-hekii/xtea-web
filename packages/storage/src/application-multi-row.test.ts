@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExecutionState, ExecutionReply } from '@xtea/model';
+import { javaDoubleString, type ExecutionState, type ExecutionReply } from '@xtea/model';
 import { multiRowFixture } from '../../../tests/fixtures/multi-row';
 import { ProjectStore } from './index';
 
@@ -41,7 +41,7 @@ const select = (records: { key: Record<string, string | null>; revision: string 
   records.map(({ key, revision }) => ({ key, revision }));
 
 test.each(['Multi', 'Different'])(
-  'RETURN_ROWS returns implicit keys/hidden columns in display order with exact decimals (%s)',
+  'RETURN_ROWS boxes float columns at the reply boundary without changing stored decimals (%s)',
   async (prefix) => {
     const f = setup(prefix);
     let state = await f.start();
@@ -61,9 +61,11 @@ test.each(['Multi', 'Different'])(
       CONTEXT: 'keep',
       [f.f.table.id + '.ID']: '1<ListSeparator>3',
       [f.f.table.id + '.LABEL']: 'row1<ListSeparator>row3',
-      [f.f.table.id + '.AMOUNT']: '999999999999999999.99<ListSeparator>0.00',
+      [f.f.table.id + '.AMOUNT']: '1.0E18<ListSeparator>0.0',
     });
     expect(state.result).not.toHaveProperty('RETURN_TO');
+    const raw = f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').records[0]!;
+    expect(raw.replyValues?.[f.f.table.id + '.AMOUNT']).toBe('999999999999999999.99');
     expect(await f.reply(previous, input)).toEqual(state);
     expect(f.store.applicationList(f.id, f.f.selection.id, {}, 'owner').total).toBe(3);
   },
@@ -109,7 +111,16 @@ test.each(['two', 'empty-values', 'self', 'repeat'])(
         )
         .map(([key, value]) => [key.replace(f.f.table.id + '.', 'ROWS.'), value]),
     );
-    expect(actual).toEqual(expected.afterExit);
+    // The native probe injected a String columnMap rather than running XF100_Column's
+    // SQL read. With a real column, the original boxes Double before RETURN_ROWS.
+    const originalAmount = String(expected.afterExit['ROWS.AMOUNT']);
+    expect(actual).toEqual({
+      ...expected.afterExit,
+      'ROWS.AMOUNT': originalAmount
+        .split('<ListSeparator>')
+        .map((part) => javaDoubleString(Number(part)))
+        .join('<ListSeparator>'),
+    });
   },
 );
 

@@ -20,6 +20,9 @@ export function MetadataFilters({
   defaults,
   choices,
   promptsDisabled = false,
+  callerFunctionId,
+  promptReturnMode,
+  onPrompt,
   onChange,
 }: {
   id: string;
@@ -30,6 +33,9 @@ export function MetadataFilters({
   defaults?: RecordValues;
   choices?: FieldChoiceMap;
   promptsDisabled?: boolean;
+  callerFunctionId?: string;
+  promptReturnMode?: '00' | 'non99';
+  onPrompt?: (source: string, values: RecordValues) => void;
   onChange: (values: RecordValues) => void;
 }) {
   if (!fields.length) return null;
@@ -96,33 +102,57 @@ export function MetadataFilters({
                 onChange={(event) => onChange({ ...values, [index]: event.target.value })}
               />
             )}
-            <PromptButton
-              id={id}
-              document={document}
-              options={item.options}
-              caption={caption}
-              disabled={
-                promptsDisabled ||
-                options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
-              }
-              read={(source) => {
-                const index = fields.findIndex((field) => field.source === source);
-                return index < 0 ? undefined : current(index);
-              }}
-              onApply={(mapped) => {
-                const next = { ...values };
-                fields.forEach((field, index) => {
-                  if (
-                    Object.hasOwn(mapped, field.source) &&
-                    !optionTokens(field.options).some((option) =>
-                      ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(option),
-                    )
+            {onPrompt && options.some((option) => option.startsWith('PROMPT_CALL')) ? (
+              <button
+                type="button"
+                className="button secondary small"
+                aria-label={caption + 'を検索して選択'}
+                disabled={
+                  promptsDisabled ||
+                  options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
+                }
+                onClick={() =>
+                  onPrompt(
+                    item.source,
+                    Object.fromEntries(
+                      fields.map((_, index) => [String(index), current(index) ?? '']),
+                    ),
                   )
-                    next[String(index)] = mapped[field.source]!;
-                });
-                onChange(next);
-              }}
-            />
+                }
+              >
+                検索して選択
+              </button>
+            ) : (
+              <PromptButton
+                id={id}
+                document={document}
+                options={item.options}
+                caption={caption}
+                callerFunctionId={callerFunctionId}
+                exchangeMode={promptReturnMode}
+                disabled={
+                  promptsDisabled ||
+                  options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
+                }
+                read={(source) => {
+                  const index = fields.findIndex((field) => field.source === source);
+                  return index < 0 ? undefined : current(index);
+                }}
+                onApply={(mapped) => {
+                  const next = { ...values };
+                  fields.forEach((field, index) => {
+                    if (
+                      Object.hasOwn(mapped, field.source) &&
+                      !optionTokens(field.options).some((option) =>
+                        ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(option),
+                      )
+                    )
+                      next[String(index)] = mapped[field.source]!;
+                  });
+                  onChange(next);
+                }}
+              />
+            )}
             {promptsDisabled && options.some((option) => option.startsWith('PROMPT_CALL')) && (
               <small className="muted">
                 この呼出経路の候補画面は未対応です。値を直接入力してください。

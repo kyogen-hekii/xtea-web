@@ -26,3 +26,5 @@ Web試験はSQLiteで扱う8型（上表からDOUBLEを除く）を対象にす�
 Webは従来の小数精度保持契約に従って入力された小数文字列を保ち、Java Doubleの精度落ちは再現していない。この差を全機能互換の残件として残す。数値型/指数表記の完全一致、DOUBLEの物理DDL、BYTEA/CLOB、列API全体の寿命、単一行返信への適用も別の残件。
 
 検証箇所: `packages/storage/src/application-column-values.test.ts`、`application-multi-row.test.ts`、`tests/e2e/multi-row.spec.ts`。
+
+2026-10-05補足: この節の小数値差と「単一行返信への適用は残件」は記載当時の状態。現在は単一行/複数行共通の返信アダプターで、非NULLの数値列をJava Long/Double相当の値に箱詰めし、元のDB十進数と一覧表示文字列を変更しない。元比較器のRETURN_ROWS試験は行Mapへ**文字列を直接注入**したもので、実DB列読取を通すときのDouble変換の証拠とは別。詳細と残る安全整数外のLong制限は[単一選択](../single-selection-runtime.md)。

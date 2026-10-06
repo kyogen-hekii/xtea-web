@@ -37,11 +37,13 @@ export function ApplicationRunner({
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [ended, setEnded] = useState(false);
   const [functionId, setFunctionId] = useState('');
+  const [chosenFunction, setChosenFunction] = useState(false);
   const [parameters, setParameters] = useState<RecordValues>();
   const [history, setHistory] = useState<{ id: string; key?: RecordValues }[]>([]);
   function navigate(next: string, key?: RecordValues) {
     setHistory([...history, { id: functionId, key: parameters }]);
     setFunctionId(next);
+    setChosenFunction(true);
     setParameters(key);
   }
   function back() {
@@ -68,6 +70,7 @@ export function ApplicationRunner({
         if (live) {
           setActive(result);
           setFunctionId(result.execution?.functionId ?? result.document.functions[0]?.id ?? '');
+          setChosenFunction(false);
         }
       })
       .catch((error) => {
@@ -195,6 +198,7 @@ export function ApplicationRunner({
                 onClick={() => {
                   if (!item) return;
                   setFunctionId(item.id);
+                  setChosenFunction(true);
                   setParameters(undefined);
                   setHistory([]);
                   setMenuMessage('');
@@ -220,9 +224,7 @@ export function ApplicationRunner({
                 </button>
               )}
               {fn.type === 'XF000' ||
-              (fn.type === 'XF100' &&
-                (fn.attributes.ProcessRowIfOnlyOne === 'T' ||
-                  (!!fn.attributes.InitialReadCount && fn.attributes.InitialReadCount !== '0'))) ||
+              fn.type === 'XF100' ||
               active.execution?.functionId === fn.id ? (
                 <ScriptLauncher
                   key={fn.id}
@@ -232,9 +234,7 @@ export function ApplicationRunner({
                   definitionRevision={active.revision}
                   parameters={parameters}
                   autoStart={
-                    fn.type === 'XF100' &&
-                    (active.execution?.functionId !== fn.id ||
-                      !['running', 'waiting'].includes(active.execution.status))
+                    fn.type === 'XF100' && chosenFunction && active.execution?.functionId !== fn.id
                   }
                   initialState={
                     active.execution?.functionId === fn.id &&
@@ -438,6 +438,7 @@ function FunctionRunner({
         id={id}
         document={document}
         table={table}
+        callerFunctionId={fn.id}
         fields={fn.filters}
         values={filterValues}
         defaults={page?.filterDefaults ?? prepared.value?.filterMetadata?.filterDefaults}

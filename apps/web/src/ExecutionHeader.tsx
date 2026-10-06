@@ -5,6 +5,7 @@ import {
   type AppRecord,
   type HeaderDialog,
   type ExecuteQuery,
+  type RecordValues,
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { DetailTable } from './HeaderDetailRunner';
@@ -18,6 +19,7 @@ export function ExecutionHeader({
   busy,
   error,
   onQuery,
+  onPrompt,
   onTab,
   onButton,
   onRow,
@@ -31,6 +33,7 @@ export function ExecutionHeader({
   busy: boolean;
   error: string;
   onQuery: (query: ExecuteQuery) => void;
+  onPrompt: (source: string, values: RecordValues) => void;
   onTab: (tab: string) => void;
   onButton: (button: string) => void;
   onRow: (row: AppRecord) => void;
@@ -150,6 +153,7 @@ export function ExecutionHeader({
                 headerKey={dialog.header.key}
                 executionPage={dialog.page}
                 onQuery={search}
+                onPrompt={onPrompt}
                 initialQuery={dialog.query}
                 openWhen={dialog.rowMode !== 'none' && !selectable}
                 openLabel={dialog.rowMode === 'call' ? '行の処理を開く' : 'この行で閉じて戻る'}

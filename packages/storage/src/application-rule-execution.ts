@@ -31,6 +31,7 @@ export type RuleControl = (input: { action: string; args: unknown[] }) => Promis
 const quickJS = await getQuickJS();
 type FieldState = {
   replyValue?: string | number | boolean | null;
+  columnOrigin?: 'read' | 'set' | 'initialize';
   value: string | number | boolean | null;
   oldValue: string | number | boolean | null;
   error: string;
@@ -357,6 +358,15 @@ export class RuleExecution {
     }`).dispose();
   }
 
+  /** XF100's physical SQL NULL sets a string sentinel, unlike an initialized numeric zero. */
+  columnReadNulls(scope: RecordValues): string[] {
+    const fields = this.states(scope);
+    return Object.keys(scope).filter((source) => {
+      const field = fields[source.replace('.', '_')];
+      return field?.columnOrigin === 'read' && field.value === null;
+    });
+  }
+
   columnReplyValues(scope: RecordValues): RecordValues {
     const fields = this.states(scope);
     return Object.fromEntries(
@@ -418,7 +428,7 @@ export class RuleExecution {
 
   parameterMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval('JSON.stringify(instance.parmMap)');
+    const result = this.eval('__stringify(instance.parmMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
     } finally {
@@ -429,20 +439,20 @@ export class RuleExecution {
   replaceParameters(parameters: ScriptParameters) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
-      `instance.parmMap.clear(); instance.parmMap.putAll(${JSON.stringify(parameters)});`,
+      `instance.parmMap.clear(); instance.parmMap.putAll(__parse(${JSON.stringify(JSON.stringify(parameters))}));`,
     ).dispose();
   }
 
   replaceReturnMap(values: ScriptParameters) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
-      `instance.returnMap.clear(); instance.returnMap.putAll(${JSON.stringify(values)});`,
+      `instance.returnMap.clear(); instance.returnMap.putAll(__parse(${JSON.stringify(JSON.stringify(values))}));`,
     ).dispose();
   }
 
   returnMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval('JSON.stringify(instance.returnMap)');
+    const result = this.eval('__stringify(instance.returnMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
     } finally {
