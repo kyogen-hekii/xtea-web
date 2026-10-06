@@ -114,15 +114,51 @@ test('prompt exchange retains exact boxed Long transfer, 00 NULL and native 10 n
   ).toEqual({ TARGET: '0' });
 });
 
-test('root XF100 filter prompt is retained, validates source, and cannot replay or cross clients', async () => {
+test('KEYS prompt with RETURN_ROWS validates both unqualified NULL keys and qualified return columns', () => {
+  const f = setup('KeysMulti');
+  const lookup = f.document.functions.find((fn) => fn.id === 'KeysMulti_SELECT')!;
+  lookup.attributes.ParmType = 'KEYS';
+  lookup.buttons.push({ action: 'RETURN_ROWS', caption: '返信' });
+  const call = {
+    functionId: lookup.id,
+    put: [],
+    get: [
+      { from: 'CODE', to: 'KEY' },
+      { from: 'KeysMulti_PROJECT.TITLE', to: 'LABEL' },
+    ],
+  };
+  expect(promptTarget(f.document, call).fn).toBe(lookup);
+  expect(() =>
+    promptTarget(f.document, { ...call, get: [{ from: 'ABSENT', to: 'LABEL' }] }),
+  ).toThrow('返信されない');
+});
+
+test('root XF100 filter prompt retains the parent VM, validates source, and cannot replay or cross clients', async () => {
   const f = setup('RootNested');
-  const list = f.document.functions[0]!;
+  const definition = f.store.application(f.id).definition;
+  const list = definition.documents[0]!.functions[0]!;
+  list.scripts.push({
+    id: 'retained-prompt-vm',
+    name: 'retained-prompt-vm',
+    event: 'AR',
+    phase: 'AR()',
+    attributes: {},
+    text: `
+      var reads=(instance.getVariant('reads')||0)+1;
+      if(reads===1) instance.executeScript("var promptParentGlobal=17");
+      if(promptParentGlobal!==17) throw Error('lost prompt parent VM');
+      instance.setVariant('reads',reads);
+      RootNested_PROJECT_TITLE.setValue(String(reads));
+    `,
+  });
+  f.store.saveApplication(f.id, 1, definition);
+  f.store.applyApplication(f.id, 2, f.document.id);
   const state = await f.store.startExecution(
     f.id,
     list.id,
     {
       requestId: randomUUID(),
-      definitionRevision: 1,
+      definitionRevision: 2,
       parameters: {},
     },
     'owner',
@@ -177,20 +213,22 @@ test('root XF100 filter prompt is retained, validates source, and cannot replay 
     parent.pending?.dialog.kind === 'selection' &&
       JSON.parse(parent.pending.dialog.lastQuery!.filters!)['1'],
   ).toBe('B');
-  expect(
-    f.store.queryExecution(
-      f.id,
-      state.id,
-      parent.pending!.stepId,
-      {
-        filters:
-          parent.pending?.dialog.kind === 'selection'
-            ? parent.pending.dialog.lastQuery?.filters
-            : undefined,
-      },
-      'owner',
-    ).records,
-  ).toHaveLength(1);
+  const restored = f.store.queryExecution(
+    f.id,
+    state.id,
+    parent.pending!.stepId,
+    {
+      filters:
+        parent.pending?.dialog.kind === 'selection'
+          ? parent.pending.dialog.lastQuery?.filters
+          : undefined,
+    },
+    'owner',
+  ).records;
+  expect(restored).toHaveLength(1);
+  expect(restored[0]!.replyValues?.['RootNested_PROJECT.TITLE']).toBe(
+    String(page.records.length + 1),
+  );
   expect(
     (
       await f.store.replyExecution(

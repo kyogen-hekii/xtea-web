@@ -1261,7 +1261,6 @@ export class ScriptExecution {
               this.offered.clear();
               this.offeredOrder.clear();
               selected = [];
-              this.closeSelectionRules();
               repeated = false;
             } else repeated = true;
             message = '';

@@ -76,13 +76,16 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
   expect(saved.records).toHaveLength(0);
 });
 
-test('legacy filter and aggregate PromptButtons diagnose unsupported multi-row targets instead of opening a dead end', async ({
+test('filter and aggregate multi-row prompts execute and preserve drafts on code 10', async ({
   page,
 }) => {
   const definition = promptFixture('LegacyRows'),
     doc = definition.documents[0]!;
   const lookup = doc.functions.find((fn) => fn.id === 'LegacyRows_SELECT')!;
-  lookup.buttons = [{ action: 'RETURN_ROWS', caption: '行を返す' }];
+  lookup.buttons = [
+    { action: 'RETURN_ROWS', caption: '行を返す' },
+    { action: 'NULL', caption: '空値を返す' },
+  ];
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '旧画面の診断' } })
   ).json();
@@ -97,12 +100,6 @@ test('legacy filter and aggregate PromptButtons diagnose unsupported multi-row t
       })
     ).ok(),
   ).toBe(true);
-  await page.goto('/#/projects/' + project.id + '/run');
-  const filter = page.getByRole('button', { name: '選択コードを検索して選択' });
-  await expect(filter).toBeDisabled();
-  await expect(filter).toHaveAttribute('title', /共通実行画面/);
-  await page.getByRole('button', { name: '検索', exact: true }).click();
-  await expect(page.getByLabel('検索条件 選択コード')).toBeVisible();
   expect(
     (
       await page.request.post(base + '/execute/LegacyRows_PROJECT_EDIT/records', {
@@ -120,12 +117,37 @@ test('legacy filter and aggregate PromptButtons diagnose unsupported multi-row t
       })
     ).ok(),
   ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const root = page.getByRole('dialog', { name: 'プロジェクト一覧', exact: true });
+  await root.getByRole('button', { name: '検索', exact: true }).click();
+  await root.getByLabel('検索条件 選択コード').fill('draft');
+  await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
+  const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await prompt.getByRole('checkbox', { name: /行を選択/ }).check();
+  await prompt.getByRole('button', { name: '行を返す', exact: true }).click();
+  await expect(prompt.getByRole('status').filter({ hasText: '選択内容を確定' })).toBeVisible();
+  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(prompt).toHaveCount(0);
+  await expect(root.getByLabel('検索条件 選択コード')).toHaveValue('draft');
+  await root.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(root).toHaveCount(0);
   await page.getByRole('button', { name: /LegacyRows_BATCH/ }).click();
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
   const row = page.getByRole('region', { name: '明細行 1', exact: true });
   const aggregatePrompt = row.getByRole('button', { name: '作業名を検索して選択' });
-  await expect(aggregatePrompt).toBeDisabled();
-  await expect(aggregatePrompt).toHaveAttribute('title', /共通実行画面/);
+  await expect(aggregatePrompt).toBeEnabled();
+  await aggregatePrompt.click();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await prompt.getByRole('checkbox', { name: /行を選択/ }).check();
+  await prompt.getByRole('button', { name: '行を返す', exact: true }).click();
+  await expect(prompt).toHaveCount(0);
+  await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('draft');
+  const saved = await (
+    await page.request.get(base + '/execute/LegacyRows_TASK_EDIT/records')
+  ).json();
+  expect(saved.records[0].values['LegacyRows_TASK.LABEL']).toBe('draft');
 });
 
 test('an imported list returns selected rows across pages and resumes its caller after reload', async ({
