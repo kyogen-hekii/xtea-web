@@ -9,7 +9,7 @@ Use the wrapper for a self-contained worker task. Provide objective, owned paths
 
 Choose `read` for review/investigation or `write` for implementation. Read mode allows only `read,grep,find,ls`; it cannot run tests or shell commands. This is a tool restriction, **not an OS filesystem sandbox**. Write mode additionally allows `powershell` on Windows (`bash` elsewhere), `edit`, and `write`. The wrapper disables extension, skill, template, and theme discovery in both modes; repository context files remain enabled. Ask the coordinator to run checks unavailable to a read reviewer.
 
-New sessions require exact `--model provider/model` (or exact model ID) and `--effort off|minimal|low|medium|high|xhigh|max`. Follow project role assignments. For xtea-web, use the `worker`, `reviewer`, and `escalation` run settings of the xtea-orchestrator skill (defaults GPT-6-Sol `high` workers, GPT-6-Astra `low` review, GPT-6-Sol `high` escalation). Do not invent provider prefixes or silently substitute models. These roles do not authorize additional workers or recursive delegation.
+New sessions require exact `--model provider/model` (or exact model ID) and `--effort off|minimal|low|medium|high|xhigh|max`. Follow project role assignments. For xtea-web, use the `worker`, `reviewer`, and `escalation` run settings of the xtea-orchestrator skill (defaults GPT-6.1-sol `high` workers, GPT-6-Astra `low` review, GPT-6.1-sol `x-high` escalation). Do not invent provider prefixes or silently substitute models. These roles do not authorize additional workers or recursive delegation.
 
 PowerShell example, from the assigned worktree (replace the model ID with its configured exact ID):
 
