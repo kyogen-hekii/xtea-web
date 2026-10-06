@@ -1661,10 +1661,10 @@
       "id": "R06",
       "area": "実行画面・呼出",
       "title": "XF100の単一選択とKEYS/COLUMNS",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "選択項目を呼出元へ型とNULLを保持して返す",
-      "remaining": "詳細呼出・追加パラメータ・全モード、Java数値型、読取イベント全体の状態/01/99、通常ルート一覧の共通実行への統合",
+      "remaining": "未提供help本文、配布版GUIの全イベント/モード/失敗/メッセージとWindows/Macの原版比較。実装受入はdocs/review/reports/R06-a1bee642.md。未対応子型は各所有runtime項目で追跡する。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Instance.HTML"
@@ -1673,7 +1673,14 @@
         "packages/storage/src/application-runtime.ts",
         "docs/selection-exit-runtime.md",
         "docs/inventory/driver-selection-exit-reference.md",
-        "docs/inventory/driver-selection-exit-reference.json"
+        "docs/inventory/driver-selection-exit-reference.json",
+        "docs/single-selection-runtime.md",
+        "packages/model/src/prompt.ts",
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "apps/web/src/ApplicationRunner.tsx",
+        "apps/web/src/ScriptLauncher.tsx",
+        "docs/review/reports/R06-a1bee642.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1681,9 +1688,17 @@
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-selection-exit.test.ts",
           "packages/storage/src/application-record-prompt.test.ts",
-          "tests/e2e/execution.spec.ts"
+          "tests/e2e/execution.spec.ts",
+          "packages/storage/src/application-single-selection.test.ts",
+          "packages/storage/src/application-column-values.test.ts",
+          "packages/storage/src/application-long-transfer.test.ts",
+          "packages/storage/src/application-filter-prompt.test.ts",
+          "packages/storage/src/application-header-execution.test.ts",
+          "tests/e2e/single-selection.spec.ts",
+          "tests/e2e/single-selection-interactive.spec.ts",
+          "tests/e2e/header-prompt.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。 単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、共有確定、親rollback・再送・全体中止を照合。項目PROMPT_CALLを同じXF100呼出へ接続した。全イベント/型/数値オブジェクトの互換は未完了。"
+        "note": "全6実装条件と独立レビューはdocs/review/reports/R06-a1bee642.md。統合full gate .scratch/gate/66c7ba710532.json PASS。原版12ケース等の過去比較と今回のsource-backed実装試験を区別し、help本文/配布GUI/全型失敗/Mac比較は未完了。Long未演算値は正確に転送し、通常算術は原典のNumber強制変換に従う。"
       },
       "compatibility": "unverified"
     },
@@ -1691,14 +1706,16 @@
       "id": "R07",
       "area": "実行画面・呼出",
       "title": "XF100の複数選択・NULL戻り",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "RETURN_ROWSとNULLの返却規則を処理する",
-      "remaining": "他型/多段プロンプトのRETURN_TO、単独一覧への統合、詳細付き一覧、単票PROMPT_CALLの複数行返却、全型のNULL/Java数値文字列化。小数精度保持と旧Double丸めの差が残る。",
+      "remaining": "未提供help本文、配布版GUIの全型/NULL/数値/多段/失敗系およびWindows/Mac比較。実装受入はdocs/review/reports/R07-3cb543df.md。ADR0006は同値Java8浮動小数点文字差のみ許容。未対応所有runtimeは別項目で追跡する。",
       "sources": [
         "driver/help/Function100.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R07-3cb543df.md",
+        "docs/tasks/R07-implementation.md",
         "docs/inventory/driver-column-value-reference.md",
         "docs/inventory/driver-column-value-reference.json",
         "packages/storage/src/application-field-environment.ts",
@@ -1717,6 +1734,12 @@
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
+          "packages/storage/src/application-filter-prompt.test.ts",
+          "packages/storage/src/application-header-execution.test.ts",
+          "packages/storage/src/application-long-transfer.test.ts",
+          "packages/storage/src/application-prompt.test.ts",
+          "tests/e2e/prompt.spec.ts",
+          "tests/e2e/header-prompt.spec.ts",
           "packages/storage/src/application-column-values.test.ts",
           "packages/storage/src/application-multi-row.test.ts",
           "tests/e2e/multi-row.spec.ts",
@@ -1726,7 +1749,7 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/execution.spec.ts"
         ],
-        "note": "RETURN_ROWS6ケースと列の型/NULL63ケースを原版2版で比較。Webは対応する8物理型のNULL/空文字/初期化/代入、欠損参照、元データ不変と画面の複数返信を検証。DOUBLE物理型/数値のJava型と文字列の完全一致・全GUIは未確認。142項目全体やM1の完了証拠ではない。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。 単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、共有確定、親rollback・再送・全体中止を照合。項目PROMPT_CALLを同じXF100呼出へ接続した。全イベント/型/数値オブジェクトの互換は未完了。"
+        "note": "全6実装条件と独立レビューはdocs/review/reports/R07-3cb543df.md。統合full gate .scratch/gate/66c7ba710532.json PASS。XF200の00限定、XF100/XF300のnon99交換、KEYS/RETURN_ROWS返却元、DetailFunction優先、親Map/取消/数値/NULL/所有者/再送を試験。原版6/63/16ケースの過去比較は関連証拠であり、今回の全GUI/全型/失敗/Mac互換性を証明しない。"
       },
       "compatibility": "unverified"
     },
@@ -2611,11 +2634,14 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
-      "remaining": "通常単票・候補選択・ルールからの子呼出/対話をまたいで状態を保持。他画面型の寿命、全型/全APIと原版全条件比較は残る。",
+      "remaining": "XF110実行寿命は所有runtime R20未実装に依存。XF310共通対話内の入力待ち/子呼出寿命は所有runtime R22未実装に依存。既存XF000/100/200/300とAggregateFrameの状態/動的実行は統合済み。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
+        "docs/instance-state-runtime.md",
+        "docs/review/reports/S05-68c7c4e6.md",
+        "packages/storage/src/application-script-environment.ts",
         "packages/storage/src/application-rules.ts",
         "docs/rule-execution-runtime.md",
         "packages/storage/src/application-rule-execution.ts",
@@ -2637,9 +2663,14 @@
           "packages/storage/src/application-record-prompt.test.ts",
           "tests/e2e/record-prompt.spec.ts",
           "packages/storage/src/application-record-rule-call.test.ts",
-          "tests/e2e/record-rule-call.spec.ts"
+          "tests/e2e/record-rule-call.spec.ts",
+          "packages/storage/src/application-execution.test.ts",
+          "packages/storage/src/application-header-tabs.test.ts",
+          "packages/storage/src/header-detail.test.ts",
+          "packages/storage/src/application-filter-prompt.test.ts",
+          "tests/e2e/instance-state.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。"
+        "note": "既存経路の全条件、残る2所有runtime依存、独立レビューはdocs/review/reports/S05-68c7c4e6.md。統合full gate .scratch/gate/66c7ba710532.json PASS。VM/field/variant寿命、同期/保持XF300 tab cache、入れ子取消、通常動的例外、import/renameとブラウザ復元を試験。help本文/原版GUI/再起動/Mac比較は未完了。"
       },
       "compatibility": "unverified"
     },
@@ -2749,7 +2780,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
-      "remaining": "全型のフレーム、未確定終了の原版差、マルチユーザー境界",
+      "remaining": "XF110呼出の取引境界はR20、XF310共通対話呼出の取引境界はR22の所有runtime未実装に依存。外部sub-DB原子性は接続/共有取引/復旧設計待ち（S08/S07と同依存）。既存共通呼出/aggregate保存/所有者境界は統合済み。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -2777,7 +2808,10 @@
         "docs/inventory/driver-selection-exit-reference.md",
         "docs/inventory/driver-selection-exit-reference.json",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "packages/storage/src/index.ts",
+        "docs/nested-transactions-runtime.md",
+        "docs/review/reports/S09-770cabc0.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2801,9 +2835,13 @@
           "packages/storage/src/application-selection-exit.test.ts",
           "tests/e2e/execution.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
-          "tests/e2e/header-execution.spec.ts"
+          "tests/e2e/header-execution.spec.ts",
+          "packages/storage/src/application-nested-transactions.test.ts",
+          "packages/storage/src/application-execution-quota.test.ts",
+          "packages/storage/src/header-detail.test.ts",
+          "tests/e2e/nested-transactions.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。 単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、共有確定、親rollback・再送・全体中止を照合。項目PROMPT_CALLを同じXF100呼出へ接続した。全イベント/型/数値オブジェクトの互換は未完了。 2026-09-20: 終了99では共有commitをしない。子のSAVEPOINT、子commit後の失敗、未確定取消、読取ルール失敗によるフレーム終了を検証。子例外時の原版DB全履歴一致は未検証で、Webの回復契約として明示した。"
+        "note": "既存経路の全条件、所有runtime/sub-DB依存、独立レビューはdocs/review/reports/S09-770cabc0.md。統合full gate .scratch/gate/66c7ba710532.json PASS。別接続DB/履歴/revision/session、確定後取消、aggregate失敗/同frame retry/旧session拒否、所有者/project/再送quotaと採番snapshot復旧を試験。原版GUI/全型/未確定終了差/Mac比較は未完了。"
       },
       "compatibility": "unverified"
     },
