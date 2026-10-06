@@ -1,4 +1,4 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 import {
   copyFileSync,
   existsSync,
@@ -22,6 +22,7 @@ import { getNextNumber, setNextNumber } from './application-numbering';
 import { migrateLegacyNumbering } from './numbering-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { recoverNumbering } from './numbering-journal';
 
 function setup(
   prefix = 'Sequence',
@@ -459,6 +460,33 @@ function initializer(...args: string[]) {
     child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr))));
   });
 }
+
+test('recovery inspects identity, checkpoint and active definition in one snapshot without accepting an unassociated numbered DB', () => {
+  const { db } = setup('RecoverySnapshot');
+  // The committed pre-first-apply state: unused sidecar exists, but no association/active app.
+  db.exec('DROP TABLE xtea_numbering_identity; UPDATE xtea_application SET active=NULL WHERE id=1');
+  const prepare = db.prepare.bind(db);
+  const reads: { sql: string; transaction: boolean }[] = [];
+  const spy = vi.spyOn(db, 'prepare').mockImplementation((sql) => {
+    reads.push({ sql, transaction: db.isTransaction });
+    return prepare(sql);
+  });
+  try {
+    recoverNumbering(db);
+    expect(reads.some((read) => read.sql.includes('SELECT active, document'))).toBe(true);
+    // Autocommit inspection could straddle another process's atomic first apply.
+    expect(reads.every((read) => read.transaction)).toBe(true);
+    expect(db.isTransaction).toBe(false);
+    spy.mockRestore();
+    db.exec('UPDATE xtea_application SET active=1 WHERE id=1');
+    // This is now genuinely corrupt, not a mixed view of a concurrent apply; still reject it.
+    expect(() => recoverNumbering(db)).toThrow('関連付け');
+    expect(db.isTransaction).toBe(false);
+  } finally {
+    spy.mockRestore();
+    db.close();
+  }
+});
 
 test('initial journal identity is single across processes, including simultaneous first apply', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-initializers-'));

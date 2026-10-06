@@ -521,7 +521,19 @@ export class ProjectStore {
     }
     if (this.runningProjects.has(id))
       throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
-    if (this.executions.size >= 100)
+    if ([...this.executions.values()].filter((entry) => !entry.finishedAt).length >= 100)
+      throw new StorageError(
+        '同時に実行できる処理の上限です。入力待ちの処理を終了してください。',
+        409,
+      );
+    // Replay history belongs to its authenticated project/owner. Completed runs in
+    // unrelated applications must not prevent a fresh invocation, or be evicted
+    // early and lose the ten-minute replay guarantee to make room for it.
+    if (
+      [...this.executions.values()].filter(
+        (entry) => entry.project === id && entry.client === client,
+      ).length >= 100
+    )
       throw new StorageError('処理履歴の上限です。しばらく待ってから実行してください。', 409);
     const design = this.application(id);
     const active = this.activeApplication(id, client);

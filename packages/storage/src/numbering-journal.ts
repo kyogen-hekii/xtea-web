@@ -34,9 +34,18 @@ const location = (db: DatabaseSync) => {
 export const numberingJournalPath = (db: DatabaseSync) => location(db) + '.numbers';
 /** Provision the journal before publishing a numbered application definition. */
 export function ensureNumberingJournal(db: DatabaseSync): string {
-  const { log, id } = journal(numberingJournalPath(db), false);
-  log.close();
-  return id;
+  // Serialize provisioners in the same main-before-journal lock order as reservations.
+  const own = !db.isTransaction;
+  if (own) db.exec('BEGIN IMMEDIATE');
+  try {
+    const { log, id } = journal(numberingJournalPath(db), false);
+    log.close();
+    if (own) db.exec('COMMIT');
+    return id;
+  } catch (error) {
+    if (own && db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }
 const appliedChanges = new WeakMap<DatabaseSync, number>();
 export const numberingChanges = (db: DatabaseSync) => appliedChanges.get(db) ?? 0;
@@ -191,6 +200,33 @@ function activeNumbering(db: DatabaseSync): boolean {
 }
 
 export function recoverNumbering(db: DatabaseSync, readOnly = false) {
+  if (!db.location()) return;
+  // Identity, checkpoint and active definition must describe one main-DB snapshot.
+  // Separate autocommit reads can straddle a concurrent first apply and falsely
+  // report an active numbered definition without its (atomically committed) identity.
+  const own = !db.isTransaction;
+  if (!own) {
+    recoverNumberingSnapshot(db, readOnly, true);
+    return;
+  }
+  db.exec('BEGIN');
+  try {
+    const needsReplay = recoverNumberingSnapshot(db, readOnly, false);
+    db.exec('COMMIT');
+    if (needsReplay) {
+      // Ordinary observers need no writer lock. Only pending reservations need one;
+      // recheck the entire snapshot after acquiring it, before replaying anything.
+      db.exec('BEGIN IMMEDIATE');
+      recoverNumberingSnapshot(db, readOnly, true);
+      db.exec('COMMIT');
+    }
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function recoverNumberingSnapshot(db: DatabaseSync, readOnly: boolean, allowReplay: boolean) {
   const database = db.location();
   if (!database) return;
   const identityExists = db
@@ -221,7 +257,6 @@ export function recoverNumbering(db: DatabaseSync, readOnly = false) {
     log.close();
     failure('確定記録の識別子がDBと一致しません。');
   }
-  let own = false;
   try {
     // Old numbered DBs without either durable association cannot establish which
     // journal was used before a crash. Never silently accept a substituted empty log.
@@ -229,13 +264,8 @@ export function recoverNumbering(db: DatabaseSync, readOnly = false) {
       failure('適用中の採番定義と記録の関連付けがありません。復元または移行を確認してください。');
     if (!pending(db, log, id).length) return;
     if (readOnly) failure('未反映の確定記録があります。書込接続で復旧してから読み取ってください。');
-    own = !db.isTransaction;
-    if (own) db.exec('BEGIN IMMEDIATE');
+    if (!allowReplay) return true;
     replay(db, log, id);
-    if (own) db.exec('COMMIT');
-  } catch (error) {
-    if (own && db.isTransaction) db.exec('ROLLBACK');
-    throw error;
   } finally {
     log.close();
   }
