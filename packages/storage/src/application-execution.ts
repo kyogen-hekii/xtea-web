@@ -10,6 +10,8 @@ import {
   promptCall,
   promptParameters,
   promptResult,
+  xf100SelectionMode,
+  xf100ReturnTo,
   isLongTransfer,
   optionTokens,
   filterInitialValue,
@@ -145,7 +147,11 @@ export class ScriptExecution {
     const changes = () =>
       Number(this.db.prepare('SELECT total_changes() AS n').get()!.n) - numberingChanges(this.db);
     const before = changes();
-    const multiple = pending.dialog.multiple === true;
+    const multiple =
+      !selectionDialog.referenceId &&
+      xf100SelectionMode(
+        this.document.functions.find((fn) => fn.id === selectionDialog.functionId)!,
+      ) === 'multiple';
     const queryKey = JSON.stringify([
       query.search ?? '',
       query.filters ?? '',
@@ -348,12 +354,13 @@ export class ScriptExecution {
     }
     if (
       fn?.attributes.ProcessRowIfOnlyOne !== 'T' ||
+      xf100SelectionMode(fn) === 'none' ||
       dialog.referenceId ||
       page.records.length !== 1
     )
       return;
     const row = page.records[0]!;
-    if (dialog.multiple) {
+    if (xf100SelectionMode(fn) === 'multiple') {
       dialog.selected = [{ key: row.key, revision: row.revision }];
       return;
     }
@@ -406,6 +413,10 @@ export class ScriptExecution {
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
+    const rowMode =
+      dialog.kind === 'selection' && !dialog.referenceId
+        ? xf100SelectionMode(this.document.functions.find((fn) => fn.id === dialog.functionId)!)
+        : 'single';
     const values: ScriptParameters = {};
     if (!input.cancel) {
       if (input.action === 'returnNull') {
@@ -482,9 +493,17 @@ export class ScriptExecution {
         }
         Object.assign(values, input.values);
       }
+      if (dialog.kind === 'selection' && input.action === 'returnRows' && rowMode !== 'multiple')
+        throw new StorageError('この一覧では複数行返信を実行できません。', 422);
       if (
         dialog.kind === 'selection' &&
-        dialog.multiple &&
+        rowMode === 'none' &&
+        !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
+      )
+        throw new StorageError('この一覧では行選択が無効です。', 422);
+      if (
+        dialog.kind === 'selection' &&
+        rowMode === 'multiple' &&
         !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
       ) {
         if (
@@ -522,7 +541,7 @@ export class ScriptExecution {
       }
       if (
         dialog.kind === 'selection' &&
-        !dialog.multiple &&
+        rowMode !== 'multiple' &&
         !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
       ) {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
@@ -1137,7 +1156,8 @@ export class ScriptExecution {
     if (fn.type === 'XF300') return this.header(functionId, parameters, depth);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
-      const multiple = fn.buttons.some((button) => button.action === 'RETURN_ROWS');
+      const rowMode = xf100SelectionMode(fn);
+      const multiple = rowMode === 'multiple';
       const filters = Object.fromEntries(
         fn.filters
           .filter((field) => Object.hasOwn(parameters, field.source))
@@ -1195,6 +1215,7 @@ export class ScriptExecution {
           const reply = await this.dialog(
             {
               kind: 'selection',
+              rowMode,
               multiple,
               allowNull: fn.buttons.some((button) => button.action === 'NULL'),
               selected,
@@ -1228,21 +1249,36 @@ export class ScriptExecution {
               ...(reply.values as RecordValues),
             };
             this.selectionFilterDraft = current;
-            const sent = promptParameters(call, (source) => {
-              const index = fn.filters.findIndex((filter) => filter.source === source);
-              return index < 0 ? undefined : (current[String(index)] as string | null | undefined);
-            });
+            const sent = {
+              ...promptParameters(call, (source) => {
+                const index = fn.filters.findIndex((filter) => filter.source === source);
+                return index < 0
+                  ? undefined
+                  : (current[String(index)] as string | null | undefined);
+              }),
+              RETURN_TO: functionId,
+            };
             const attempt = this.boundary();
             const failedBefore = this.failedChild;
             let mapped: ReturnType<typeof promptResult>;
             try {
               const child = await this.invoke(target.fn.id, sent, depth + 1);
               this.guard();
-              if (this.failedChild !== failedBefore || child.returnMap.RETURN_CODE === '99')
+              if (this.failedChild !== failedBefore)
                 throw new Error(
                   String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
                 );
-              mapped = promptResult(call, child.returnMap, this.document, target.fn);
+              // XF100's filter caller routes first, without adopting the child's map/code.
+              // Normal 99 still routes; it only suppresses GET exchange. Exceptions differ.
+              const routed = xf100ReturnTo(functionId, returned, child.returnMap.RETURN_TO);
+              returned = routed.returnMap;
+              if (routed.close) {
+                this.endBoundary(attempt);
+                if (returned.RETURN_CODE !== '99') this.commit();
+                return { parameters, returnMap: returned, normalErrorReturn };
+              }
+              mapped = promptResult(call, child.returnMap, this.document, target.fn, 'non99');
+              message = String(child.returnMap.RETURN_MESSAGE ?? '');
               this.endBoundary(attempt);
             } catch (error) {
               this.endBoundary(attempt, true);
@@ -1255,17 +1291,20 @@ export class ScriptExecution {
               repeated = true;
               continue;
             }
-            if (Object.keys(mapped).length) {
-              this.selectionFilterDraft = undefined;
-              const filters = { ...current };
-              for (const [index, item] of fn.filters.entries())
-                if (
-                  Object.hasOwn(mapped, item.source) &&
-                  !optionTokens(item.options).some((option) =>
-                    ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
-                  )
+            const filters = { ...current };
+            let exchanged = false;
+            for (const [index, item] of fn.filters.entries())
+              if (
+                Object.hasOwn(mapped, item.source) &&
+                !optionTokens(item.options).some((option) =>
+                  ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
                 )
-                  filters[String(index)] = mapped[item.source]!;
+              ) {
+                filters[String(index)] = mapped[item.source]!;
+                exchanged = true;
+              }
+            if (exchanged) {
+              this.selectionFilterDraft = undefined;
               this.selectionLastQuery = Object.assign({}, this.selectionLastQuery, {
                 filters: JSON.stringify(filters),
                 offset: 0,
@@ -1282,10 +1321,9 @@ export class ScriptExecution {
               selected = [];
               repeated = false;
             } else repeated = true;
-            message = '';
             continue;
           }
-          if (fn.attributes.DetailFunction && reply.selection && reply.action !== 'returnNull') {
+          if (rowMode === 'detail' && reply.selection && reply.action !== 'returnNull') {
             const attempt = this.boundary();
             const failedBefore = this.failedChild;
             const row = this.offered.get(this.rowKey(reply.selection.key));
@@ -1304,7 +1342,7 @@ export class ScriptExecution {
             this.offeredOrder = new Map();
             let child;
             try {
-              child = await this.invoke(fn.attributes.DetailFunction, childParameters, depth + 1);
+              child = await this.invoke(fn.attributes.DetailFunction!, childParameters, depth + 1);
               this.guard();
               if (this.failedChild !== failedBefore)
                 throw new Error(
@@ -1330,8 +1368,9 @@ export class ScriptExecution {
             if (route != null) {
               returned = { ...returned, ...child.returnMap };
               normalErrorReturn = child.returnMap.RETURN_CODE === '99';
-              if (String(route) === functionId) delete returned.RETURN_TO;
-              else if (String(route)) {
+              const routed = xf100ReturnTo(functionId, returned, route);
+              returned = routed.returnMap;
+              if (routed.close) {
                 if (child.returnMap.RETURN_CODE !== '99') this.commit();
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
@@ -1372,9 +1411,9 @@ export class ScriptExecution {
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           selected = reply.selections!;
-          const target = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
-          if (target === functionId) delete returned.RETURN_TO;
-          else if (target) {
+          const routed = xf100ReturnTo(functionId, returned, returned.RETURN_TO);
+          returned = routed.returnMap;
+          if (routed.close) {
             this.commit();
             return { parameters, returnMap: returned };
           }

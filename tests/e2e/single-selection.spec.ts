@@ -27,6 +27,7 @@ test('direct XF100 list calls detail and returns to its retained filtered page',
     },
   ];
   list.attributes.DetailFunction = child.id;
+  list.buttons.push({ action: 'RETURN_ROWS', caption: '選択行を返信' });
   list.attributes.InitialReadCount = '0';
   f.document.functions.push(list, child);
   const { project } = await (
@@ -58,6 +59,8 @@ test('direct XF100 list calls detail and returns to its retained filtered page',
   await page.getByRole('button', { name: new RegExp(list.id) }).click();
   const dialog = page.getByRole('dialog', { name: list.name });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '選択行を返信' })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
   await dialog.getByRole('button', { name: 'この行を選択' }).first().click();
   await expect(dialog.getByText('詳細から戻りました')).toBeVisible();

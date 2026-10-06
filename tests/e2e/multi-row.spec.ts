@@ -77,7 +77,7 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
   expect(saved.records).toHaveLength(0);
 });
 
-test('filter and aggregate multi-row prompts execute and preserve drafts on code 10', async ({
+test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserves its draft', async ({
   page,
 }) => {
   const definition = promptFixture('LegacyRows'),
@@ -136,14 +136,13 @@ test('filter and aggregate multi-row prompts execute and preserve drafts on code
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt.getByRole('checkbox', { name: /行を選択/ }).check();
   await prompt.getByRole('button', { name: '行を返す', exact: true }).click();
-  await expect(prompt.getByRole('status').filter({ hasText: '選択内容を確定' })).toBeVisible();
-  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
-  await expect(prompt).toHaveCount(0);
-  await expect(root.getByLabel('検索条件 選択コード')).toHaveValue('draft');
+  await expect(prompt).toHaveCount(0); // XF100 filter supplies RETURN_TO=caller, including code10.
+  await expect(root.getByLabel('検索条件 選択コード')).toHaveValue('A');
+  await expect(root.getByRole('cell', { name: 'A計画', exact: true })).toBeVisible();
   await page.clock.pauseAt(new Date('2026-10-06T00:01:00Z'));
   await page.clock.runFor(220);
   await expect(root.getByRole('cell', { name: 'A計画', exact: true })).toBeVisible();
-  expect(parentQueries).toBe(0);
+  expect(parentQueries).toBe(1); // Successful GET relists exactly once; no redundant child close.
   await page.clock.resume();
   await root.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(root).toHaveCount(0);
@@ -202,6 +201,7 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
     },
   ];
   lookup.attributes.DetailFunction = child.id;
+  lookup.buttons.push({ action: 'RETURN_ROWS', caption: '行を返す' });
   doc.functions.push(child);
   const { project } = await (
     await page.request.post('/api/projects', {
@@ -259,6 +259,8 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
   await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
   await page.clock.resume();
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(0);
+  await expect(prompt.getByRole('button', { name: '行を返す', exact: true })).toBeDisabled();
   await prompt.getByRole('button', { name: 'この行を選択' }).click();
   await expect(prompt).toHaveCount(0);
   await expect(

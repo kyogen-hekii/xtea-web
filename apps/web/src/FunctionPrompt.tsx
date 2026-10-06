@@ -8,6 +8,7 @@ import {
   promptResult,
   selectionReturn,
   xf100ListsOnOpen,
+  xf100SelectionMode,
   nullSelectionReturn,
   sourceField,
   type AppPage,
@@ -187,6 +188,8 @@ export function FunctionPrompt({
   externalError?: string;
 }) {
   const parameterKey = JSON.stringify(parameters);
+  const rowMode = xf100SelectionMode(fn);
+  const multiple = rowMode === 'multiple';
   const prepared = useFieldChoices(id, fn.id, 0, !loadPage, parameters);
   const metadata = initialMetadata ?? prepared.value?.filterMetadata;
   const [page, setPage] = useState<AppPage | undefined>(initialPage);
@@ -247,6 +250,7 @@ export function FunctionPrompt({
           if (live) {
             setPage(value);
             if (
+              multiple &&
               onSelectRows &&
               fn.attributes.ProcessRowIfOnlyOne === 'T' &&
               !value.hasMore &&
@@ -293,9 +297,13 @@ export function FunctionPrompt({
     <Modal title={fn.name} onClose={close} busy={busy}>
       <div className="function-prompt" data-runtime-prompt>
         <p className="muted">
-          {onSelectRows
+          {multiple
             ? '返信する行にチェックを付けてください。検索条件や並び順を変えると選択を解除します。'
-            : '行を選ぶと、呼び出し元の処理に戻ります。'}
+            : rowMode === 'detail'
+              ? '行を選ぶと、詳細処理を開きます。'
+              : rowMode === 'none'
+                ? 'この一覧では行選択が無効です。'
+                : '行を選ぶと、呼び出し元の処理に戻ります。'}
         </p>
         {loadPage && (
           <p className="muted">この一覧を閉じると、この処理でそれまでに行った変更が確定します。</p>
@@ -340,6 +348,7 @@ export function FunctionPrompt({
           values={filters}
           defaults={page?.filterDefaults ?? metadata?.filterDefaults}
           choices={page?.fieldChoices ?? metadata?.fieldChoices}
+          promptReturnMode="non99"
           onPrompt={onFilterPrompt}
           onChange={(values) => {
             setFilters(values);
@@ -395,11 +404,11 @@ export function FunctionPrompt({
                         </td>
                       ))}
                       <td className="prompt-selection">
-                        {onSelectRows ? (
+                        {multiple ? (
                           <input
                             type="checkbox"
                             aria-label={'行を選択 ' + Object.values(record.key).join(' / ')}
-                            disabled={busy}
+                            disabled={busy || !onSelectRows}
                             checked={selectedRows.some(
                               (row) => rowKey(row.key) === rowKey(record.key),
                             )}
@@ -423,7 +432,9 @@ export function FunctionPrompt({
                             type="button"
                             aria-label="この行を選択"
                             className="button secondary small"
-                            disabled={busy}
+                            disabled={
+                              busy || rowMode === 'none' || (rowMode === 'detail' && !onSelect)
+                            }
                             onClick={async () => {
                               try {
                                 if (onSelect) await onSelect(record);
@@ -481,6 +492,7 @@ export function FunctionPrompt({
                           })
                           .then(readResponse);
                     if (
+                      multiple &&
                       onSelectRows &&
                       fn.attributes.ProcessRowIfOnlyOne === 'T' &&
                       !next.hasMore &&
@@ -560,14 +572,22 @@ export function FunctionPrompt({
               {fn.buttons.find((button) => button.action === 'NULL')?.caption || '空値を返信'}
             </button>
           )}
-          {onSelectRows && (
+          {fn.buttons.some((button) => button.action === 'RETURN_ROWS') && (
             <>
-              <span className="muted">{selectedRows.length}件を選択</span>
+              {multiple && <span className="muted">{selectedRows.length}件を選択</span>}
               <button
                 type="button"
                 className="button primary"
-                disabled={busy || !page || !selectedRows.length || selectedRows.length > 200}
-                onClick={() => void onSelectRows(selectedRows)}
+                disabled={
+                  busy ||
+                  !multiple ||
+                  !onSelectRows ||
+                  !page ||
+                  !selectedRows.length ||
+                  selectedRows.length > 200
+                }
+                title={rowMode === 'detail' ? '行から詳細処理を開いてください。' : undefined}
+                onClick={() => void onSelectRows?.(selectedRows)}
               >
                 {fn.buttons.find((button) => button.action === 'RETURN_ROWS')?.caption ||
                   '選択した行を返信'}
@@ -578,7 +598,7 @@ export function FunctionPrompt({
             .filter(
               (button) =>
                 button.action !== 'EXIT' &&
-                !(onSelectRows && button.action === 'RETURN_ROWS') &&
+                button.action !== 'RETURN_ROWS' &&
                 !((onReturnNull || !loadPage) && button.action === 'NULL'),
             )
             .map((button, index) => (

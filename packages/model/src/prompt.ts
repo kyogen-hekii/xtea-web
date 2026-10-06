@@ -17,6 +17,28 @@ export type PromptCall = {
   get: { from: string; to: string }[];
 };
 
+export type XF100SelectionMode = 'single' | 'multiple' | 'detail' | 'none';
+
+/** XF100.java:548–575,2084–2175: DetailFunction (including NONE) precedes RETURN_ROWS. */
+export function xf100SelectionMode(
+  fn: Pick<ModelFunction, 'attributes' | 'buttons'>,
+): XF100SelectionMode {
+  const detail = fn.attributes.DetailFunction ?? '';
+  if (detail === 'NONE') return 'none';
+  if (detail !== '') return 'detail';
+  return fn.buttons.some((button) => button.action === 'RETURN_ROWS') ? 'multiple' : 'single';
+}
+
+/** XF100.returnTo (821–831) operates on the caller's map, not the child's map.
+ * A filter prompt does not putAll(child); processRow does, before calling this helper. */
+export function xf100ReturnTo(functionId: string, returnMap: ScriptParameters, target: unknown) {
+  const route = target == null ? '' : String(target);
+  const returned = { ...returnMap };
+  if (route === functionId) delete returned.RETURN_TO;
+  else if (route === 'MENU') returned.RETURN_TO = 'MENU';
+  return { returnMap: returned, close: route !== '' && route !== functionId };
+}
+
 /** The four ordered exchange lists are independent of table/reference names. */
 export function promptCall(options: string): PromptCall | undefined {
   const tokens = optionTokens(options).filter((token) => token.startsWith('PROMPT_CALL'));
@@ -59,6 +81,7 @@ export function promptTarget(document: ModelDocument, call: PromptCall, _allowMu
       ? [...selectionColumnSources(fn, table)]
       : [
           ...functionKeyFields(fn, table),
+          // RETURN_ROWS payload sources are a union even if DetailFunction takes row-mode precedence.
           ...(fn.buttons.some((button) => button.action === 'RETURN_ROWS')
             ? selectionColumnSources(fn, table)
             : []),

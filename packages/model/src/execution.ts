@@ -8,6 +8,7 @@ import {
   type ExecuteQuery,
 } from './application';
 import type { FieldChoiceMap } from './field-options';
+import type { XF100SelectionMode } from './prompt';
 
 export const scriptParametersSchema = z.record(z.string().max(128), z.json());
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
@@ -129,6 +130,9 @@ export type ScriptDialog =
       kind: 'selection';
       functionId: string;
       referenceId?: string;
+      /** Source-backed XF100 row behavior; reference pickers use single selection. */
+      rowMode?: XF100SelectionMode;
+      /** Derived from rowMode=multiple, never from RETURN_ROWS presence alone. */
       multiple?: boolean;
       allowNull?: boolean;
       selected?: { key: RecordValues; revision: string }[];

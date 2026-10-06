@@ -92,7 +92,7 @@ test('prompt exchange retains exact boxed Long transfer, 00 NULL and native 10 n
       { VALUE: 'a<ListSeparator>b', RETURN_CODE: '10' },
     ),
   ).toEqual({});
-  // XF300 filters exchange any normal non-99 return, unlike XF200 fields.
+  // XF100/XF300 filters exchange any normal non-99 return, unlike XF200 fields.
   const map = { functionId: fn.id, put: [], get: [{ from: 'VALUE', to: 'TARGET' }] };
   expect(
     promptResult(
@@ -244,7 +244,7 @@ test('root XF100 filter prompt retains the parent VM, validates source, and cann
   ).toBe('completed');
 });
 
-test.each(['cancel', 'code10', 'mapping-error'] as const)(
+test.each(['cancel', 'code99', 'exception', 'mapping-error', 'no-values'] as const)(
   'root XF100 retains unsent filters, its offered page and VM after prompt %s',
   async (outcome) => {
     const f = setup('DraftRoot');
@@ -273,8 +273,7 @@ test.each(['cancel', 'code10', 'mapping-error'] as const)(
         `,
       },
     ];
-    if (outcome === 'code10') lookup.buttons.push({ action: 'RETURN_ROWS', caption: '返信' });
-    if (outcome === 'mapping-error') {
+    if (outcome !== 'cancel') {
       const child = newFunction('DraftRoot_INVALID', doc.tables[0]!, 'XF000');
       child.scripts = [
         {
@@ -283,8 +282,12 @@ test.each(['cancel', 'code10', 'mapping-error'] as const)(
           event: 'execute',
           phase: '',
           attributes: {},
-          text: `instance.returnMap.put('RETURN_TO','${list.id}');
-            instance.returnMap.put('DraftRoot_PROJECT.CODE',{invalid:'value'});`,
+          text:
+            outcome === 'exception'
+              ? "throw Error('prompt child exception');"
+              : `instance.returnMap.put('RETURN_TO','${list.id}');
+            instance.returnMap.put('RETURN_CODE','${outcome === 'code99' ? '99' : '00'}');
+            instance.returnMap.put('DraftRoot_PROJECT.CODE',${outcome === 'mapping-error' ? "{invalid:'value'}" : outcome === 'no-values' ? 'null' : "'B'"});`,
         },
       ];
       lookup.attributes.DetailFunction = child.id;
@@ -325,12 +328,11 @@ test.each(['cancel', 'code10', 'mapping-error'] as const)(
     if (outcome !== 'cancel') {
       const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
       const row = { key: page.records[0]!.key, revision: page.records[0]!.revision };
-      state = await reply(
-        state,
-        outcome === 'code10' ? { action: 'returnRows', selections: [row] } : { selection: row },
-      );
-      if (outcome === 'code10') {
-        expect(state.pending?.dialog.message).toContain('選択内容を確定');
+      state = await reply(state, { selection: row });
+      if (outcome === 'exception') {
+        if (state.pending?.dialog.kind !== 'selection') throw Error(state.error);
+        expect(state.pending.dialog.functionId).toBe(lookup.id);
+        expect(state.pending.dialog.message).toContain('prompt child exception');
         state = await reply(state, { cancel: true });
       }
     } else state = await reply(state, { cancel: true });

@@ -422,7 +422,8 @@ export function definitionInspection(document: ModelDocument): {
       'FunctionAfterInsert',
       'BatchRecordFunction',
     ] as const)
-      use('function', fn.attributes[key] ?? '', loc, key);
+      if (!(key === 'DetailFunction' && fn.type === 'XF100' && fn.attributes[key] === 'NONE'))
+        use('function', fn.attributes[key] ?? '', loc, key);
     fn.headerKeys.forEach((id, i) => field(fn.table, id, loc, `headerKeys[${i + 1}]`));
     const keyFields = fn.attributes.KeyFields ?? '';
     if (keyFields) fieldList(keyFields, fn.table, loc, 'KeyFields');

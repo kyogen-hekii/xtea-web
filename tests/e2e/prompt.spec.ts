@@ -25,7 +25,10 @@ test('legacy field prompt runs detail and NULL through the retained selection re
     },
   ];
   lookup.attributes.DetailFunction = detail.id;
-  lookup.buttons.push({ caption: '空値を返信', action: 'NULL' });
+  lookup.buttons.push(
+    { caption: '空値を返信', action: 'NULL' },
+    { caption: '選択行を返信', action: 'RETURN_ROWS' },
+  );
   document.functions.push(detail);
   expect(
     (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
@@ -54,6 +57,8 @@ test('legacy field prompt runs detail and NULL through the retained selection re
   await form.getByRole('button', { name: '所属コードを検索して選択' }).click();
   const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(0);
+  await expect(prompt.getByRole('button', { name: '選択行を返信' })).toBeDisabled();
   const childReturn = page.waitForResponse(
     (response) =>
       response.url().endsWith('/reply') && !!response.request().postDataJSON()?.selection,

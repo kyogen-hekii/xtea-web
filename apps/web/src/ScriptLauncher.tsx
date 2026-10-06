@@ -9,6 +9,7 @@ import type {
   ExecutionReply,
   ScriptParameters,
 } from '@xtea/model';
+import { xf100SelectionMode } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
@@ -158,13 +159,17 @@ export function ScriptLauncher({
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '候補を読み込めませんでした。');
       const queriedSelection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
+      const queriedFunction = document.functions.find(
+        (item) => item.id === queriedSelection?.functionId,
+      );
       if (
         queriedSelection &&
-        document.functions.find((item) => item.id === queriedSelection.functionId)?.attributes
-          .ProcessRowIfOnlyOne === 'T' &&
+        !queriedSelection.referenceId &&
+        queriedFunction &&
+        queriedFunction.attributes.ProcessRowIfOnlyOne === 'T' &&
         !data.hasMore &&
         data.records?.length === 1 &&
-        !selection?.multiple
+        ['single', 'detail'].includes(xf100SelectionMode(queriedFunction))
       ) {
         // The server consumed this step during the read; retrieve the next dialog/result.
         const next = await request('/runs/' + state?.id, 'GET');
@@ -325,14 +330,20 @@ export function ScriptLauncher({
                 values,
               });
           }}
-          onSelect={select}
+          onSelect={
+            ['single', 'detail'].includes(
+              selection.rowMode ?? xf100SelectionMode(selectionFunction),
+            )
+              ? select
+              : undefined
+          }
           onReturnNull={
             selection.allowNull ? () => reply(false, undefined, 'returnNull') : undefined
           }
           selected={selection.selected}
           message={selection.message}
           onSelectRows={
-            selection.multiple
+            (selection.rowMode ?? xf100SelectionMode(selectionFunction)) === 'multiple'
               ? async (selections) => {
                   await act('/runs/' + state!.id + '/reply', 'POST', {
                     stepId: pending.stepId,

@@ -428,7 +428,7 @@ test('malformed nested source nodes preserve canonical inspection and provenance
   }
 });
 
-test('empty definitions disclose scope; NONE tab and blank targets are not missing', () => {
+test('empty definitions disclose scope; NONE list/tab and blank targets are not missing', () => {
   const doc = diagnosticFixture();
   doc.functions = [];
   doc.menus = [];
@@ -438,5 +438,15 @@ test('empty definitions disclose scope; NONE tab and blank targets are not missi
   next.functions[1]!.details[0]!.attributes.DetailFunction = 'NONE';
   expect(
     definitionDiagnostics(next).some((item) => item.path === 'details[TAB].DetailFunction'),
+  ).toBe(false);
+  const list = newFunction('DisabledList', next.tables[0]!, 'XF100');
+  list.attributes.DetailFunction = 'NONE';
+  list.buttons.push({ action: 'RETURN_ROWS', caption: 'rows' });
+  next.functions.push(list);
+  expect(definitionUsages(next).some((item) => item.id === 'NONE')).toBe(false);
+  expect(
+    definitionDiagnostics(next).some(
+      (item) => item.location.id === list.id && item.path === 'DetailFunction',
+    ),
   ).toBe(false);
 });
