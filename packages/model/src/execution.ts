@@ -135,6 +135,8 @@ export type ScriptDialog =
       /** Last explicitly loaded page, retained with the suspended invocation across browser reloads. */
       page?: AppPage;
       lastQuery?: ExecuteQuery;
+      /** Unsearched filter input retained while a filter prompt suspends this list. */
+      filterDraft?: RecordValues;
       /** Prepared without listing rows or executing list read rules. */
       metadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices'> & { diagnostic?: string };
       title: string;

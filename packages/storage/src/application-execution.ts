@@ -23,6 +23,7 @@ import {
   type ModelDocument,
   type ScriptParameters,
   type ScriptDialog,
+  type RecordValues,
 } from '@xtea/model';
 import { scriptHostEnvironment } from './application-script-environment';
 import { scriptDialogEnvironment } from './application-script-dialogs';
@@ -76,6 +77,7 @@ export class ScriptExecution {
   private selectionAllPage?: ReturnType<typeof applicationList>;
   private selectionAllRefresh?: string;
   private selectionLastQuery?: Parameters<typeof applicationList>[2];
+  private selectionFilterDraft?: RecordValues;
   private selectionReadCount = 0;
   private selectionReadKey = '';
   private selectionRules?: RuleExecution;
@@ -154,8 +156,10 @@ export class ScriptExecution {
     const continuation = query.more === true && !pending.dialog.referenceId;
     // Identical requests are redraw/retry, not another source block. A new refresh
     // token still starts a new search even when all other conditions match.
-    if (this.selectionPage && isDeepStrictEqual(query, this.selectionLastQuery))
+    if (this.selectionPage && isDeepStrictEqual(query, this.selectionLastQuery)) {
+      this.selectionFilterDraft = selectionDialog.filterDraft = undefined;
       return this.selectionPage;
+    }
     if (continuation) {
       if (
         !this.selectionPage ||
@@ -179,6 +183,7 @@ export class ScriptExecution {
       this.selectionLastQuery = query;
       selectionDialog.page = page;
       selectionDialog.lastQuery = query;
+      this.selectionFilterDraft = selectionDialog.filterDraft = undefined;
       this.autoProcessSingleRow(stepId, selectionDialog, page);
       return page;
     }
@@ -208,6 +213,7 @@ export class ScriptExecution {
       selectionDialog.lastQuery = query;
       this.selectionPage = page;
       this.selectionLastQuery = query;
+      this.selectionFilterDraft = selectionDialog.filterDraft = undefined;
       return page;
     }
     if ((!multiple && !continuation) || this.selectionQuery !== queryKey) {
@@ -300,6 +306,7 @@ export class ScriptExecution {
       pending.dialog.lastQuery = query;
       this.selectionPage = combined;
       this.selectionLastQuery = query;
+      this.selectionFilterDraft = selectionDialog.filterDraft = undefined;
       this.selectionAllPage = all;
       this.selectionAllRefresh = all ? query.refresh : undefined;
       this.selectionReadCount = combined.readCount ?? page.records.length;
@@ -1166,6 +1173,7 @@ export class ScriptExecution {
         selectionAllPage: this.selectionAllPage,
         selectionAllRefresh: this.selectionAllRefresh,
         selectionLastQuery: this.selectionLastQuery,
+        selectionFilterDraft: this.selectionFilterDraft,
         selectionReadCount: this.selectionReadCount,
         selectionReadKey: this.selectionReadKey,
         suppressAutoOnNextRead: this.suppressAutoOnNextRead,
@@ -1178,6 +1186,7 @@ export class ScriptExecution {
       this.selectionAllPage = undefined;
       this.selectionAllRefresh = undefined;
       this.selectionLastQuery = undefined;
+      this.selectionFilterDraft = undefined;
       this.selectionReadCount = 0;
       this.selectionReadKey = '';
       this.suppressAutoOnNextRead = false;
@@ -1191,6 +1200,7 @@ export class ScriptExecution {
               selected,
               page: this.selectionPage,
               lastQuery: this.selectionLastQuery,
+              filterDraft: this.selectionFilterDraft,
               metadata: applicationFilterMetadata(this.db, functionId, JSON.stringify(filters)),
               functionId,
               parameters: filters,
@@ -1209,7 +1219,15 @@ export class ScriptExecution {
             const field = fn.filters.find((item) => item.source === reply.source)!;
             const call = promptCall(field.options)!;
             const target = promptTarget(this.document, call);
-            const current = reply.values;
+            // The validated live inputs are not the last executed query. Preserve them
+            // before suspending the parent, including no-apply returns and mapping errors.
+            // Keep its page/offers/read generation and retained rule VM untouched.
+            const current: RecordValues = {
+              ...JSON.parse(this.selectionLastQuery?.filters ?? '{}'),
+              ...this.selectionFilterDraft,
+              ...(reply.values as RecordValues),
+            };
+            this.selectionFilterDraft = current;
             const sent = promptParameters(call, (source) => {
               const index = fn.filters.findIndex((filter) => filter.source === source);
               return index < 0 ? undefined : (current[String(index)] as string | null | undefined);
@@ -1238,6 +1256,7 @@ export class ScriptExecution {
               continue;
             }
             if (Object.keys(mapped).length) {
+              this.selectionFilterDraft = undefined;
               const filters = { ...current };
               for (const [index, item] of fn.filters.entries())
                 if (

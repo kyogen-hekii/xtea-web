@@ -266,6 +266,7 @@ test('runnable definition: reordering fields after apply keeps stored values and
   await page.getByRole('button', { name: '入力画面を作る', exact: true }).click();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
   await page.getByRole('button', { name: '新規登録', exact: true }).click();
   await page.getByLabel('識別子', { exact: true }).fill('PC-01');
   await page.getByLabel('品名', { exact: true }).fill('業務用パソコン');
@@ -281,12 +282,14 @@ test('runnable definition: reordering fields after apply keeps stored values and
   // 並替だけの版を適用する。列は名前で結び付くため、既存値・キーが入れ替わらないこと。
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
   await expect(page.getByRole('cell', { name: '業務用パソコン', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '編集', exact: true }).click();
   await page.getByLabel('品名', { exact: true }).fill('改訂パソコン');
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: '改訂パソコン', exact: true })).toBeVisible();
   await page.reload();
+  await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
   await expect(page.getByRole('cell', { name: '改訂パソコン', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

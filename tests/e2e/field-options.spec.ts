@@ -145,6 +145,14 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
   await page.getByLabel('検索条件 確認済み').selectOption({ label: '指定なし' });
   await expect(page.getByRole('cell', { name: '最後', exact: true })).toBeVisible();
   await page.reload();
+  const restored = page.getByRole('dialog', { name: model.list.name, exact: true });
+  await expect(restored.getByLabel('検索条件 確認済み').locator('option:checked')).toHaveText(
+    '指定なし',
+  );
+  await expect(restored.getByRole('cell', { name: '受付', exact: true })).toBeVisible();
+  await expect(restored.getByRole('cell', { name: '最後', exact: true })).toBeVisible();
+  await restored.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(restored).toHaveCount(0);
   await page.getByRole('button', { name: /BrowserChoices_Edit/ }).click();
   await expect(page.getByRole('cell', { name: '受付', exact: true })).toBeVisible();
 });

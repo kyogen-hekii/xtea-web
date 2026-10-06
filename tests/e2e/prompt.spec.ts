@@ -20,7 +20,8 @@ test('legacy field prompt runs detail and NULL through the retained selection re
       event: 'execute',
       phase: '',
       attributes: {},
-      text: `instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_MESSAGE','child returned');`,
+      text: `instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_MESSAGE','child returned');
+        instance.setProcessLog(JSON.stringify(instance.returnMap));`,
     },
   ];
   lookup.attributes.DetailFunction = detail.id;
@@ -48,12 +49,35 @@ test('legacy field prompt runs detail and NULL through the retained selection re
   await page.getByRole('button', { name: '新規登録', exact: true }).click();
   const form = page.getByRole('dialog', { name: '作業編集を登録' });
   await form.getByLabel('所属年度', { exact: true }).fill('2026');
+  await form.getByLabel('所属コード', { exact: true }).fill('draft');
+  await form.getByLabel('作業名', { exact: true }).fill('unsaved');
   await form.getByRole('button', { name: '所属コードを検索して選択' }).click();
   const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  const childReturn = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/reply') && !!response.request().postDataJSON()?.selection,
+  );
   await prompt.getByRole('button', { name: 'この行を選択' }).click();
-  await expect(prompt.getByRole('status').filter({ hasText: 'child returned' })).toBeVisible();
-  await expect(prompt.getByRole('button', { name: '空値を返信' })).toBeEnabled();
+  const returned = await (await childReturn).json();
+  expect(returned).toMatchObject({
+    status: 'waiting',
+    pending: { dialog: { kind: 'record', functionId: 'DETAILPROMPT_TASK_EDIT' } },
+  });
+  expect(returned.logs.map((line: string) => JSON.parse(line))).toContainEqual(
+    expect.objectContaining({
+      RETURN_CODE: '20',
+      RETURN_MESSAGE: 'child returned',
+      RETURN_TO: 'DETAILPROMPT_TASK_EDIT',
+    }),
+  );
+  // XF200 PROMPT_CALL supplies RETURN_TO=self, so the detail return closes the lookup.
+  // Code 20 must not exchange fields; reopen to exercise the independent NULL/00 path.
+  await expect(prompt).toHaveCount(0);
+  await expect(form.getByLabel('所属コード', { exact: true })).toHaveValue('draft');
+  await expect(form.getByLabel('所属年度', { exact: true })).toHaveValue('2026');
+  await expect(form.getByLabel('作業名', { exact: true })).toHaveValue('unsaved');
+  await form.getByRole('button', { name: '所属コードを検索して選択' }).click();
   await prompt.getByRole('button', { name: '空値を返信' }).click();
   await expect(prompt).toHaveCount(0);
   await expect(form.getByLabel('所属コード', { exact: true })).toHaveValue('');
@@ -109,9 +133,23 @@ test('legacy field prompt exposes multiple-selection without applying native cod
     .getByRole('checkbox', { name: /^行を選択/ })
     .first()
     .check();
+  const multipleReturn = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/reply') &&
+      response.request().postDataJSON()?.action === 'returnRows',
+  );
   await prompt.getByRole('button', { name: '選択行を返信' }).click();
-  await expect(prompt.getByRole('status').filter({ hasText: '選択内容を確定' })).toBeVisible();
-  await prompt.getByRole('button', { name: '閉じて戻る' }).click();
+  expect(await (await multipleReturn).json()).toMatchObject({
+    status: 'waiting',
+    commits: 1,
+    pending: {
+      dialog: {
+        kind: 'record',
+        functionId: 'MULPROMPT_TASK_EDIT',
+        values: { 'MULPROMPT_TASK.OWNER': 'draft', 'MULPROMPT_TASK.YEAR': '2026' },
+      },
+    },
+  });
   await expect(prompt).toHaveCount(0);
   await expect(form.getByLabel('所属コード', { exact: true })).toHaveValue('draft');
   await form.getByRole('button', { name: '所属コードを検索して選択' }).click();

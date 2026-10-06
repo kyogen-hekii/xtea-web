@@ -91,8 +91,24 @@ test('native definitions open header tabs from a list, edit a child and retain p
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const definition = headerDetailFixture();
-  definition.documents[0]!.functions[1]!.details[0]!.filters = [
+  const inquiry = definition.documents[0]!.functions[1]!;
+  inquiry.details[0]!.filters = [
     { source: 'PLAN_TASK.LABEL', caption: '作業名', options: 'SCAN', visible: true },
+  ];
+  // This scenario needs automatic listing on tab selection and after child writes.
+  for (const detail of inquiry.details) detail.attributes.InitialListing = 'T';
+  // Native ADD forwards the header parmMap, not guessed header/detail field aliases.
+  // The definition itself initializes its differently named child foreign keys.
+  definition.documents[0]!.functions.find((fn) => fn.id === 'PLAN_TASK_EDIT')!.scripts = [
+    {
+      id: 'parent-defaults',
+      name: 'parent-defaults',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(instance.parmMap.get('TENANT')!=null) PLAN_TASK_YEAR.value=instance.parmMap.get('TENANT');
+      if(instance.parmMap.get('CODE')!=null) PLAN_TASK_OWNER.value=instance.parmMap.get('CODE');`,
+    },
   ];
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '見出し明細の検証' } })
@@ -145,10 +161,12 @@ test('native definitions open header tabs from a list, edit a child and retain p
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const list = page.getByRole('dialog', { name: 'プロジェクト一覧', exact: true });
   await page
     .getByRole('row')
     .filter({ hasText: 'Aのプロジェクト' })
-    .getByRole('button', { name: '詳細を開く', exact: true })
+    .getByRole('button', { name: 'この行を選択', exact: true })
     .click();
   await expect(
     page.getByRole('heading', { name: 'プロジェクトの詳細', exact: true }),
@@ -160,8 +178,9 @@ test('native definitions open header tabs from a list, edit a child and retain p
   await page.getByRole('tab', { name: '作業', exact: true }).click();
   await page
     .getByRole('tabpanel', { name: '作業', exact: true })
-    .getByRole('button', { name: '詳細を開く', exact: true })
+    .getByRole('button', { name: '行の処理を開く', exact: true })
     .click();
+  await page.getByRole('dialog').getByRole('button', { name: '編集する', exact: true }).click();
   await page.getByRole('dialog').getByLabel('作業名', { exact: true }).fill('明細画面から更新');
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: '明細画面から更新', exact: true })).toBeVisible();
@@ -182,6 +201,11 @@ test('native definitions open header tabs from a list, edit a child and retain p
   );
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: '.scratch/header-detail-desktop.png', fullPage: true });
+  await page.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(list).toBeVisible();
+  await expect(list.getByRole('cell', { name: 'Aのプロジェクト', exact: true })).toBeVisible();
+  await list.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByRole('button', { name: /プロジェクトの詳細.*PLAN_INQUIRY/ }).click();
   await expect(

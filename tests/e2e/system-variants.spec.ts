@@ -47,6 +47,10 @@ test('Web-created control metadata drives guest updates and persists across brow
   await page.getByRole('button', { name: /Read settings.*OtherSettings_view/ }).click();
   await expect(page.getByRole('cell', { name: '<CURRENT>/reports', exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: /Read settings.*OtherSettings_view/ }).click();
-  await expect(page.getByRole('cell', { name: '<CURRENT>/reports', exact: true })).toBeVisible();
+  const restored = page.getByRole('dialog', { name: viewer.name, exact: true });
+  await expect(
+    restored.getByRole('cell', { name: '<CURRENT>/reports', exact: true }),
+  ).toBeVisible();
+  await restored.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(restored).toHaveCount(0);
 });

@@ -12,6 +12,9 @@ import {
   selectionReturn,
   isLongTransfer,
   xf100ReturnColumn,
+  newFunction,
+  type ExecutionReply,
+  type ExecutionState,
 } from '@xtea/model';
 import { promptFixture } from '../../../tests/fixtures/prompt';
 import { ProjectStore } from './index';
@@ -240,6 +243,123 @@ test('root XF100 filter prompt retains the parent VM, validates source, and cann
     ).status,
   ).toBe('completed');
 });
+
+test.each(['cancel', 'code10', 'mapping-error'] as const)(
+  'root XF100 retains unsent filters, its offered page and VM after prompt %s',
+  async (outcome) => {
+    const f = setup('DraftRoot');
+    const definition = f.store.application(f.id).definition;
+    const doc = definition.documents[0]!;
+    const list = doc.functions[0]!;
+    const lookup = doc.functions.find((fn) => fn.id === 'DraftRoot_SELECT')!;
+    list.scripts = [
+      {
+        id: 'retain',
+        name: 'retain',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: `
+          var n=(instance.getVariant('readCount')||0)+1;
+          if(n===1) {
+            instance.executeScript("var parentBinding=17");
+            DraftRoot_PROJECT_TITLE.marker=17;
+            instance.setVariant('field',DraftRoot_PROJECT_TITLE);
+          }
+          if(parentBinding!==17 || instance.getVariant('field').marker!==17)
+            throw Error('parent VM or field recreated');
+          instance.setVariant('readCount',n);
+          DraftRoot_PROJECT_TITLE.value=String(n);
+        `,
+      },
+    ];
+    if (outcome === 'code10') lookup.buttons.push({ action: 'RETURN_ROWS', caption: '返信' });
+    if (outcome === 'mapping-error') {
+      const child = newFunction('DraftRoot_INVALID', doc.tables[0]!, 'XF000');
+      child.scripts = [
+        {
+          id: 'invalid',
+          name: 'invalid',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `instance.returnMap.put('RETURN_TO','${list.id}');
+            instance.returnMap.put('DraftRoot_PROJECT.CODE',{invalid:'value'});`,
+        },
+      ];
+      lookup.attributes.DetailFunction = child.id;
+      doc.functions.push(child);
+    }
+    f.store.saveApplication(f.id, 1, definition);
+    f.store.applyApplication(f.id, 2, doc.id);
+    const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+      f.store.replyExecution(
+        f.id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          ...input,
+        },
+        'owner',
+      );
+    let state = await f.store.startExecution(
+      f.id,
+      list.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: {},
+      },
+      'owner',
+    );
+    const query = { filters: '{"0":"2026","1":""}', refresh: 'before-prompt' };
+    const offered = f.store.queryExecution(f.id, state.id, state.pending!.stepId, query, 'owner');
+    expect(offered.records).toHaveLength(3);
+    state = await reply(state, {
+      action: 'selectionPrompt',
+      source: list.filters[1]!.source,
+      values: { '0': '2026', '1': 'unsearched draft' },
+    });
+    if (outcome !== 'cancel') {
+      const page = f.store.queryExecution(f.id, state.id, state.pending!.stepId, {}, 'owner');
+      const row = { key: page.records[0]!.key, revision: page.records[0]!.revision };
+      state = await reply(
+        state,
+        outcome === 'code10' ? { action: 'returnRows', selections: [row] } : { selection: row },
+      );
+      if (outcome === 'code10') {
+        expect(state.pending?.dialog.message).toContain('選択内容を確定');
+        state = await reply(state, { cancel: true });
+      }
+    } else state = await reply(state, { cancel: true });
+    if (state.pending?.dialog.kind !== 'selection') throw Error(state.error);
+    expect(state.pending.dialog.functionId).toBe(list.id);
+    expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsearched draft' });
+    expect(state.pending.dialog.lastQuery).toEqual(query); // The draft was never searched.
+    expect(state.pending.dialog.page).toBe(offered); // Neither recreated nor re-read.
+    expect(f.store.executionState(f.id, state.id, 'owner').pending?.dialog).toBe(
+      state.pending.dialog,
+    );
+    if (outcome === 'mapping-error')
+      expect(state.pending.dialog.message).toContain('候補の呼出を終了しました');
+    const reread = f.store.queryExecution(
+      f.id,
+      state.id,
+      state.pending.stepId,
+      { ...query, refresh: 'explicit-new-search' },
+      'owner',
+    );
+    expect(reread.records.map((row) => row.replyValues?.['DraftRoot_PROJECT.TITLE'])).toEqual([
+      '4',
+      '5',
+      '6',
+    ]); // Retained global/variant/field reference, new row scopes/read generation.
+    expect(state.pending.dialog.filterDraft).toBeUndefined();
+    await f.store.cancelExecution(f.id, state.id, 'owner');
+  },
+);
 
 test('call arguments initialize filters; locked conditions, fixed scope, reset, injection and unknown arguments are enforced', () => {
   const { store, id } = setup();

@@ -19,6 +19,8 @@ test('creates a model, designs screens, applies it and edits real data through t
   await page.getByRole('button', { name: '入力画面を作る', exact: true }).click();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  // The generated XF100 has no DetailFunction: CRUD belongs to the generated XF200.
+  await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
   await page.getByRole('button', { name: '新規登録', exact: true }).click();
   await page.getByLabel('識別子', { exact: true }).fill('PC-01');
   await page.getByLabel('品名', { exact: true }).fill('業務用パソコン');
@@ -28,6 +30,7 @@ test('creates a model, designs screens, applies it and edits real data through t
   await page.getByLabel('品名', { exact: true }).fill('持ち出し用パソコン');
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await page.reload();
+  await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
   await expect(page.getByRole('cell', { name: '持ち出し用パソコン', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'モデルを設計', exact: true }).click();
   await expect(page.locator('.model-table-name').getByText('備品', { exact: true })).toBeVisible();

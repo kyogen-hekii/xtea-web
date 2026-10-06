@@ -154,6 +154,7 @@ export function FunctionPrompt({
   loadPage,
   initialPage,
   initialQuery,
+  initialFilters,
   initialMetadata,
   onSelect,
   onSelectRows,
@@ -174,6 +175,7 @@ export function FunctionPrompt({
   loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
   initialPage?: AppPage;
   initialQuery?: ExecuteQuery;
+  initialFilters?: RecordValues;
   initialMetadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices'> & { diagnostic?: string };
   onSelect?: (record: AppRecord) => Promise<void>;
   onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
@@ -193,6 +195,7 @@ export function FunctionPrompt({
   const restored = useRef(!!initialPage);
   const [search, setSearch] = useState(initialQuery?.search ?? '');
   const [filters, setFilters] = useState<RecordValues>(() => {
+    if (initialFilters) return initialFilters;
     try {
       const value: unknown = JSON.parse(initialQuery?.filters ?? '{}');
       return value && typeof value === 'object' && !Array.isArray(value)

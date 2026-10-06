@@ -308,6 +308,7 @@ export function ScriptLauncher({
           loadPage={loadSelection}
           initialPage={selection.page}
           initialQuery={selection.lastQuery}
+          initialFilters={selection.filterDraft}
           initialMetadata={selection.metadata}
           busy={busy}
           externalError={error}

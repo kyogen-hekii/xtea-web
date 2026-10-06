@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { newFunction } from '@xtea/model';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { promptFixture } from '../fixtures/prompt';
 
@@ -121,9 +122,17 @@ test('filter and aggregate multi-row prompts execute and preserve drafts on code
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const root = page.getByRole('dialog', { name: 'プロジェクト一覧', exact: true });
   await root.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(root.getByRole('cell', { name: 'A計画', exact: true })).toBeVisible();
+  let parentQueries = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/query') && request.postDataJSON()?.query.parameters === '{}')
+      parentQueries++;
+  });
+  await page.clock.pauseAt(new Date('2026-10-06T00:00:00Z'));
   await root.getByLabel('検索条件 選択コード').fill('draft');
   await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
   const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+  await page.clock.resume();
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt.getByRole('checkbox', { name: /行を選択/ }).check();
   await prompt.getByRole('button', { name: '行を返す', exact: true }).click();
@@ -131,6 +140,11 @@ test('filter and aggregate multi-row prompts execute and preserve drafts on code
   await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(prompt).toHaveCount(0);
   await expect(root.getByLabel('検索条件 選択コード')).toHaveValue('draft');
+  await page.clock.pauseAt(new Date('2026-10-06T00:01:00Z'));
+  await page.clock.runFor(220);
+  await expect(root.getByRole('cell', { name: 'A計画', exact: true })).toBeVisible();
+  expect(parentQueries).toBe(0);
+  await page.clock.resume();
   await root.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(root).toHaveCount(0);
   await page.getByRole('button', { name: /LegacyRows_BATCH/ }).click();
@@ -148,6 +162,120 @@ test('filter and aggregate multi-row prompts execute and preserve drafts on code
     await page.request.get(base + '/execute/LegacyRows_TASK_EDIT/records')
   ).json();
   expect(saved.records[0].values['LegacyRows_TASK.LABEL']).toBe('draft');
+});
+
+test('root XF100 unsearched drafts survive prompt cancel, reload and mapping error without rereading its page or VM', async ({
+  page,
+}) => {
+  const definition = promptFixture('BrowserDraft');
+  const doc = definition.documents[0]!;
+  const list = doc.functions[0]!;
+  const lookup = doc.functions.find((fn) => fn.id === 'BrowserDraft_SELECT')!;
+  list.scripts = [
+    {
+      id: 'retain',
+      name: 'retain',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `var n=(instance.getVariant('reads')||0)+1;
+      if(n===1) {
+        instance.executeScript("var parentBinding=17");
+        BrowserDraft_PROJECT_TITLE.marker=17;
+        instance.setVariant('field',BrowserDraft_PROJECT_TITLE);
+      }
+      if(parentBinding!==17 || instance.getVariant('field').marker!==17)
+        throw Error('parent VM or field recreated');
+      instance.setVariant('reads',n); BrowserDraft_PROJECT_TITLE.value='read '+n;`,
+    },
+  ];
+  const child = newFunction('BrowserDraft_INVALID', doc.tables[0]!, 'XF000');
+  child.scripts = [
+    {
+      id: 'invalid',
+      name: 'invalid',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.returnMap.put('RETURN_TO','${list.id}');
+      instance.returnMap.put('BrowserDraft_PROJECT.CODE',{invalid:'value'});`,
+    },
+  ];
+  lookup.attributes.DetailFunction = child.id;
+  doc.functions.push(child);
+  const { project } = await (
+    await page.request.post('/api/projects', {
+      data: { name: 'Root filter drafts' },
+    })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: doc.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/BrowserDraft_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'offered' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const root = page.getByRole('dialog', { name: list.name, exact: true });
+  await root.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
+  let parentQueries = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/query') && request.postDataJSON()?.query.parameters === '{}')
+      parentQueries++;
+  });
+  await page.clock.pauseAt(new Date('2026-10-06T00:00:00Z'));
+  const input = root.getByLabel('検索条件 選択コード');
+  await input.fill('unsent before cancel');
+  await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
+  const prompt = page.getByRole('dialog', { name: lookup.name, exact: true });
+  await prompt.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(prompt).toHaveCount(0);
+  await expect(input).toHaveValue('unsent before cancel');
+  await page.clock.runFor(220);
+  await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
+  expect(parentQueries).toBe(0);
+  await page.reload();
+  await expect(input).toBeEnabled();
+  await expect(input).toHaveValue('unsent before cancel');
+  await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
+  await input.fill('unsent before error');
+  await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
+  await page.clock.resume();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await prompt.getByRole('button', { name: 'この行を選択' }).click();
+  await expect(prompt).toHaveCount(0);
+  await expect(
+    root.getByRole('status').filter({ hasText: '候補の呼出を終了しました' }),
+  ).toBeVisible();
+  await expect(input).toHaveValue('unsent before error');
+  await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
+  await page.clock.pauseAt(new Date('2026-10-06T00:01:00Z'));
+  await page.clock.runFor(220); // A restored unsent draft must not schedule a parent read.
+  expect(parentQueries).toBe(0);
+  await root.getByRole('button', { name: '初期条件に戻す' }).click();
+  await root.getByRole('button', { name: '再検索', exact: true }).click();
+  await page.clock.resume();
+  await expect(root.getByRole('cell', { name: 'read 2', exact: true })).toBeVisible();
+  expect(parentQueries).toBe(1); // Explicit search resumes the same retained field/variant/global.
+  await root.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(root).toHaveCount(0);
 });
 
 test('an imported list returns selected rows across pages and resumes its caller after reload', async ({

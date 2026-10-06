@@ -25,6 +25,7 @@ test('session startup supplies the displayed date filter and ending a session re
   }
   const first = (await (await page.request.get(base + '/execute')).json()).session;
   await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const filter = page.getByRole('textbox', { name: '検索条件 開始日' });
   await expect(filter).toHaveValue('2028-02-29');
   await page.getByRole('button', { name: '検索', exact: true }).click();
@@ -34,9 +35,12 @@ test('session startup supplies the displayed date filter and ending a session re
   await expect(page.getByRole('cell', { name: '初期条件より前', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '初期条件に戻す' }).click();
   await expect(filter).toHaveValue('2028-02-29');
+  await page.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'セッションを終了', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'セッションを終了しました' })).toBeVisible();
   await page.getByRole('button', { name: 'アプリを開く', exact: true }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await expect(filter).toHaveValue('2028-02-29');
   const restarted = (await (await page.request.get(base + '/execute')).json()).session;
   expect(restarted.id).not.toBe(first.id);
