@@ -1891,11 +1891,15 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "COPY・連続作成・作成後機能を引数付きで実行する",
-      "remaining": "基本複写・連続追加・登録後機能を保持する実行に接続。キー付きADD、明細内連番、全型/全引数と原版GUIの比較は残る。",
+      "remaining": "キー付きADD・複写・明細内連番・連続追加と対応4型の後続処理は統合済み。残る実装条件: XF110/XF290/XF310/XF390後続呼出はR20/R21/R22の共通呼出ランタイム待ち。原版GUI・配布版差・Mac比較は未検証。",
       "sources": [
         "driver/help/Function200.HTML"
       ],
       "implementationEvidence": [
+        "packages/storage/src/application-detail-numbering.ts",
+        "packages/storage/src/application-record-detail-numbering.test.ts",
+        "docs/tasks/R13.md",
+        "docs/review/reports/R13-1dc7c336.md",
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
@@ -2203,12 +2207,18 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "比較・前方一致・部分一致・連続OR・グループANDを評価する",
-      "remaining": "REFLECT・IGNORE_IF_ZEROと全型",
+      "remaining": "既存XF100/XF300/XF310読取の比較・グループ・REFLECT・公開ソースのIGNORE_IF_ZERO契約は統合済み。残る実装条件: XF110/XF390フィルタはR20/R21の所有ランタイム待ち。配布版1.3.36/ヘルプ本文・Mac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML"
       ],
       "implementationEvidence": [
+        "packages/model/src/filter-operands.ts",
+        "packages/model/src/filter-time.ts",
+        "packages/storage/src/application-filter-groups.test.ts",
+        "tests/e2e/filter-groups.spec.ts",
+        "docs/filter-groups-runtime.md",
+        "docs/review/reports/R25-51c4c198.md",
         "packages/storage/src/application-query.ts",
         "docs/query-runtime.md"
       ],
@@ -2228,12 +2238,18 @@
       "status": "partial",
       "workPackage": "P09",
       "acceptance": "固定値・セッション・ユーザ属性と保存検索値を復元する",
-      "remaining": "USER_ATTRIBUTEとユーザ別検索履歴",
+      "remaining": "初期値・USER_ATTRIBUTE trusted resolver・ユーザ別SQLite履歴・スクリプトAPI・既存画面接続は統合済み。残る実装条件: 本番の認証済み利用者の結合とブラウザー利用者別履歴はS12認証モデル待ち。配布版・Mac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/System.HTML"
       ],
       "implementationEvidence": [
+        "packages/storage/src/application-filter-history.ts",
+        "packages/storage/src/application-filter-history.test.ts",
+        "tests/e2e/filter-history.spec.ts",
+        "tests/e2e/filter-boolean-integration.spec.ts",
+        "docs/filter-history-runtime.md",
+        "docs/review/reports/R26-0fb76d62.md",
         "packages/storage/src/application-runtime.ts"
       ],
       "verification": {
@@ -2249,17 +2265,27 @@
       "id": "R27",
       "area": "実行画面・呼出",
       "title": "PROMPT_LIST0/1/2候補選択",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P06",
       "acceptance": "前方一致・省略可・強制選択を区別する",
-      "remaining": "現在はトークン受理のみで候補UIはない",
+      "remaining": "SQLiteのPROMPT_LIST0/1/2候補・入力補助・任意/必須選択とXF100/XF300画面接続は統合済み。残る条件: 外部/副DB候補はI04アダプター待ち。仮想SQL候補は実行可能な式の原典契約未確定で明示拒否。配布版/Mac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/storage/src/application-prompt-list.ts",
+        "apps/web/src/PromptListFilter.tsx",
+        "docs/prompt-list-runtime.md",
+        "docs/review/reports/R27-26b78051.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-prompt-list.test.ts",
+          "packages/storage/src/application-prompt-list-edge.test.ts",
+          "tests/e2e/prompt-list.spec.ts",
+          "tests/e2e/filter-boolean-integration.spec.ts"
+        ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
