@@ -53,7 +53,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
       attributes: {},
       text: `
     if(instance.parmMap.size()!==4 || instance.parmMap.get('target.YEAR')!==2026 || instance.parmMap.get('.YEAR')!==2026 || String(instance.parmMap.get('EXACT'))!=='9007199254740993') throw Error('typed mapping lost');
-    var dialog=session.getInputDialog();var field=dialog.addField('送信値','KANJI',0,'TEXT');field.setValue(String(instance.parmMap.get('EXACT'))+':'+instance.parmMap.get('TAG'));
+    var dialog=session.getInputDialog();var field=dialog.addField('送信値','KANJI',0,'TEXT');field.setSize(64);field.setValue(String(instance.parmMap.get('EXACT'))+':'+instance.parmMap.get('TAG'));
     dialog.request('列リンク');instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_MESSAGE','表示してはいけない');`,
     },
   ];
@@ -179,6 +179,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
     .focus();
   await page.keyboard.press('Enter');
   const linkDialog = page.getByRole('dialog', { name: '列リンク', exact: true });
+  await expect(linkDialog.getByLabel('送信値', { exact: true })).toHaveAttribute('maxlength', '64');
   await expect(linkDialog.getByLabel('送信値', { exact: true })).toHaveValue('9007199254740993:A');
   await linkDialog.getByRole('button', { name: '確定', exact: true }).click();
   listing = page.getByRole('dialog', { name: list.name, exact: true });

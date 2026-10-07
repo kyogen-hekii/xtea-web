@@ -68,7 +68,9 @@ test('ordinary record button CALL suspends input and grandchild, reloads, and re
   await parent.getByLabel('件名', { exact: true }).fill('unsaved draft');
   await parent.getByRole('button', { name: '呼出 normal', exact: true }).click();
   const input = page.getByRole('dialog', { name: '保持中の入力', exact: true });
+  await expect(input.getByLabel('子の回答', { exact: true })).toHaveAttribute('maxlength', '40');
   await input.getByLabel('子の回答', { exact: true }).fill('browser answer');
+  await expect(input.getByLabel('子の回答', { exact: true })).toHaveValue('browser answer');
   await input.getByRole('button', { name: '確定', exact: true }).click();
   const child = page.getByRole('dialog', { name: f.child.name, exact: true });
   await expect(child).toBeVisible();

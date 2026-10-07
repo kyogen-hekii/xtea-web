@@ -33,7 +33,7 @@ export function callLifetimeFixture(prefix = 'Lifetime') {
     if(scenario==='99') { instance.returnMap.put('RETURN_CODE','99'); }
     else {
       var held={marker:'same'}; instance.setVariant('held',held);
-      var input=session.getInputDialog(); var field=input.addField('子の回答','KANJI');
+      var input=session.getInputDialog(); var field=input.addField('子の回答','KANJI'); field.setSize(40);
       input.request('保持中の入力'); var answer=field.getValue();
       instance.parmMap.clear(); instance.callFunction('${f.child.id}');
       if(held!==instance.getVariant('held')) throw new Error('VM replaced');
