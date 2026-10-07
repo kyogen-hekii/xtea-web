@@ -9,10 +9,10 @@ import {
   type ScreenField,
   type FieldChoiceMap,
   type PromptListMap,
-} from "@xtea/model";
-import { PromptButton } from "./FunctionPrompt";
-import { ChoiceSelect } from "./FieldChoices";
-import { PromptListFilter } from "./PromptListFilter";
+} from '@xtea/model';
+import { PromptButton } from './FunctionPrompt';
+import { ChoiceSelect } from './FieldChoices';
+import { PromptListFilter } from './PromptListFilter';
 
 export function MetadataFilters({
   id,
@@ -39,62 +39,52 @@ export function MetadataFilters({
   promptLists?: PromptListMap;
   promptsDisabled?: boolean;
   callerFunctionId?: string;
-  promptReturnMode?: "00" | "non99";
+  promptReturnMode?: '00' | 'non99';
   onPrompt?: (source: string, values: RecordValues) => void;
   onChange: (values: RecordValues) => void;
 }) {
   if (!fields.length) return null;
   const current = (index: number) => {
     if (Object.hasOwn(values, String(index))) return values[String(index)];
-    const initial =
-      defaults?.[String(index)] ?? filterInitialValue(fields[index]!.options);
-    return /^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(initial) ? "" : initial;
+    const initial = defaults?.[String(index)] ?? filterInitialValue(fields[index]!.options);
+    return /^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(initial) ? '' : initial;
   };
   const update = (next: RecordValues) =>
     onChange({
-      ...Object.fromEntries(
-        fields.map((_, index) => [String(index), current(index) ?? ""]),
-      ),
+      ...Object.fromEntries(fields.map((_, index) => [String(index), current(index) ?? ''])),
       ...next,
     });
   return (
-    <div
-      className="metadata-filters"
-      role="group"
-      aria-label="定義された検索条件"
-    >
+    <div className="metadata-filters" role="group" aria-label="定義された検索条件">
       {fields.map((item, index) => {
         const options = optionTokens(item.options);
-        if (options.includes("HIDDEN")) return null;
+        if (options.includes('HIDDEN')) return null;
         const caption =
-          item.caption ||
-          sourceField(document, table, item.source)?.field.name ||
-          item.source;
+          item.caption || sourceField(document, table, item.source)?.field.name || item.source;
         const definition = sourceField(document, table, item.source)?.field;
         const expectsChoices =
-          definition?.type === "BOOLEAN" ||
-          optionTokens(definition?.attributes.TypeOptions ?? "").some(
-            (option) => /^(VALUES|KUBUN|BOOLEAN)\(.+\)$/.test(option),
+          definition?.type === 'BOOLEAN' ||
+          optionTokens(definition?.attributes.TypeOptions ?? '').some((option) =>
+            /^(VALUES|KUBUN|BOOLEAN)\(.+\)$/.test(option),
           );
         const operand = filterOperand(item.options);
         const labels: Record<string, string> = {
-          EQ: "一致",
-          NE: "不一致",
-          REFLECT: "列に反映（絞り込みなし）",
-          SCAN: "含む",
-          GENERIC: "前方一致",
-          GE: "以上",
-          GT: "より大きい",
-          LE: "以下",
-          LT: "より小さい",
+          EQ: '一致',
+          NE: '不一致',
+          REFLECT: '列に反映（絞り込みなし）',
+          SCAN: '含む',
+          GENERIC: '前方一致',
+          GE: '以上',
+          GT: 'より大きい',
+          LE: '以下',
+          LT: 'より小さい',
         };
-        const initial =
-          defaults?.[String(index)] ?? filterInitialValue(item.options);
+        const initial = defaults?.[String(index)] ?? filterInitialValue(item.options);
         const unresolved = /^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(initial);
         const value = Object.hasOwn(values, String(index))
           ? values[String(index)]
           : unresolved
-            ? ""
+            ? ''
             : initial;
         return (
           <label key={index}>
@@ -105,76 +95,60 @@ export function MetadataFilters({
                 caption={caption}
                 value={
                   !Object.hasOwn(values, String(index)) &&
-                  value === "" &&
-                  promptLists[String(index)]!.mode !== "boolean"
+                  value === '' &&
+                  promptLists[String(index)]!.mode !== 'boolean'
                     ? undefined
                     : value
                 }
-                disabled={options.some((option) =>
-                  ["NON_EDITABLE", "NO_EDIT"].includes(option),
-                )}
+                disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
                 onChange={(value) => onChange({ ...values, [index]: value })}
               />
             ) : options.some((option) => /^PROMPT_LIST[012]$/.test(option)) ? (
-              <select aria-label={"検索条件 " + caption} disabled>
+              <select aria-label={'検索条件 ' + caption} disabled>
                 <option>候補を読み込んでいます</option>
               </select>
-            ) : choices?.[item.source] && operand === "EQ" ? (
+            ) : choices?.[item.source] && operand === 'EQ' ? (
               <ChoiceSelect
                 choices={choices[item.source]!}
-                aria-label={"検索条件 " + caption}
+                aria-label={'検索条件 ' + caption}
                 value={
                   !Object.hasOwn(values, String(index)) &&
-                  value === "" &&
-                  choices[item.source]!.kind !== "boolean"
+                  value === '' &&
+                  choices[item.source]!.kind !== 'boolean'
                     ? null
                     : value
                 }
-                disabled={options.some((option) =>
-                  ["NON_EDITABLE", "NO_EDIT"].includes(option),
-                )}
+                disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
                 emptyLabel="指定なし"
                 onChange={(value) => update({ ...values, [index]: value })}
               />
-            ) : expectsChoices && operand === "EQ" ? (
-              <select aria-label={"検索条件 " + caption} disabled>
+            ) : expectsChoices && operand === 'EQ' ? (
+              <select aria-label={'検索条件 ' + caption} disabled>
                 <option>候補を読み込んでいます</option>
               </select>
             ) : (
               <input
-                aria-label={"検索条件 " + caption}
-                value={value ?? ""}
-                disabled={options.some((option) =>
-                  ["NON_EDITABLE", "NO_EDIT"].includes(option),
-                )}
-                placeholder={
-                  unresolved ? "初期値を取得できていません" : "指定なし"
-                }
-                onChange={(event) =>
-                  update({ ...values, [index]: event.target.value })
-                }
+                aria-label={'検索条件 ' + caption}
+                value={value ?? ''}
+                disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
+                placeholder={unresolved ? '初期値を取得できていません' : '指定なし'}
+                onChange={(event) => update({ ...values, [index]: event.target.value })}
               />
             )}
-            {onPrompt &&
-            options.some((option) => option.startsWith("PROMPT_CALL")) ? (
+            {onPrompt && options.some((option) => option.startsWith('PROMPT_CALL')) ? (
               <button
                 type="button"
                 className="button secondary small"
-                aria-label={caption + "を検索して選択"}
+                aria-label={caption + 'を検索して選択'}
                 disabled={
                   promptsDisabled ||
-                  options.some((option) =>
-                    ["NON_EDITABLE", "NO_EDIT"].includes(option),
-                  )
+                  options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
                 }
                 onClick={() =>
                   onPrompt(
                     item.source,
                     Object.fromEntries(
-                      fields.map((_, index) => [
-                        String(index),
-                        current(index) ?? "",
-                      ]),
+                      fields.map((_, index) => [String(index), current(index) ?? '']),
                     ),
                   )
                 }
@@ -191,14 +165,10 @@ export function MetadataFilters({
                 exchangeMode={promptReturnMode}
                 disabled={
                   promptsDisabled ||
-                  options.some((option) =>
-                    ["NON_EDITABLE", "NO_EDIT"].includes(option),
-                  )
+                  options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
                 }
                 read={(source) => {
-                  const index = fields.findIndex(
-                    (field) => field.source === source,
-                  );
+                  const index = fields.findIndex((field) => field.source === source);
                   return index < 0 ? undefined : current(index);
                 }}
                 onApply={(mapped) => {
@@ -207,7 +177,7 @@ export function MetadataFilters({
                     if (
                       Object.hasOwn(mapped, field.source) &&
                       !optionTokens(field.options).some((option) =>
-                        ["HIDDEN", "NON_EDITABLE", "NO_EDIT"].includes(option),
+                        ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(option),
                       )
                     )
                       next[String(index)] = mapped[field.source]!;
@@ -216,20 +186,15 @@ export function MetadataFilters({
                 }}
               />
             )}
-            {promptsDisabled &&
-              options.some((option) => option.startsWith("PROMPT_CALL")) && (
-                <small className="muted">
-                  この呼出経路の候補画面は未対応です。値を直接入力してください。
-                </small>
-              )}
+            {promptsDisabled && options.some((option) => option.startsWith('PROMPT_CALL')) && (
+              <small className="muted">
+                この呼出経路の候補画面は未対応です。値を直接入力してください。
+              </small>
+            )}
           </label>
         );
       })}
-      <button
-        className="button subtle small"
-        type="button"
-        onClick={() => onChange({})}
-      >
+      <button className="button subtle small" type="button" onClick={() => onChange({})}>
         初期条件に戻す
       </button>
     </div>
