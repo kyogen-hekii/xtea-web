@@ -2297,13 +2297,19 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "渡す値・戻す値・取消・保護項目を一貫して処理する",
-      "remaining": "単票では同じ取引へ接続。XF100以外・InputDialog/多段プロンプト・一覧/一括編集の実行統合・汎用RETURN_TOは残る。",
+      "remaining": "利用可能な単票・一覧フィルター・InputDialog・多段プロンプトの保持実行と入力交換は統合済み。未実装owner依存: XF110 R09–R11、XF290 R15–R16、XF390 R23–R24、保持XF310 R20–R22（旧aggregate経路は保持実行ではない）。owner完成後に同じ交換契約へ接続する。配布版/GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function200.HTML",
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R28-321c68f6.md",
+        "packages/model/src/input-prompt.ts",
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-input-prompt.test.ts",
+        "packages/storage/src/application-prompt-exchange.test.ts",
+        "tests/e2e/prompt-exchange.spec.ts",
         "packages/model/src/prompt.ts",
         "apps/web/src/FunctionPrompt.tsx",
         "docs/prompt-runtime.md",
@@ -2329,12 +2335,16 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "保持する単票ルールからXF000/100/200・入力/選択肢/チェックリストへ接続し、XF100複数返信/NULLと3段呼出のRETURN_TO・MENU復帰を追加。他型/同期経路、ボタンCALL、多段候補、全イベントは残る。 XF300の共通呼出と読取対話を追加したが、全6型・通常経路の一本化は未了。",
+      "remaining": "XF000/100/200/300の通常起動・CALL・中断再開・共有取引・RETURN_TOは統合済み。未実装の保持owner依存: XF110 R09–R11、XF290 R15–R16、XF390 R23–R24、XF310 R20–R22。owner完成後に共通フレームへ接続する。配布版の全イベント/失敗比較とMac確認は未検証。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R29-4794260a.md",
+        "docs/r29-call-lifetime-runtime.md",
+        "packages/storage/src/application-call-lifetime.test.ts",
+        "tests/e2e/call-lifetime.spec.ts",
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
@@ -2396,11 +2406,19 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
-      "remaining": "Java Map互換と全予約キー",
+      "remaining": "共有Map/予約引数と通常XF000/100/200/300の契約は統合済み。未実装owner依存: 保持XF310/CALL_TO_ADD R20–R22、XF110 R09–R11、XF290出力/FILE_NAME R15–R16、XF390 R23–R24、XF000タイマー/コンソールの消費・反復 R02。配布版全型/失敗比較とMac確認は未検証。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R30-074115da.md",
+        "docs/argument-contracts-runtime.md",
+        "packages/storage/src/application-map-environment.ts",
+        "packages/storage/src/application-map-transfer.ts",
+        "packages/storage/src/application-argument-contracts.ts",
+        "packages/storage/src/application-argument-contracts.test.ts",
+        "packages/storage/src/application-argument-review.test.ts",
+        "tests/e2e/argument-contracts.spec.ts",
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
@@ -2463,13 +2481,20 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "定義したボタンと無効指定を全画面型で適用する",
-      "remaining": "DISABLED_*・全操作とフォーカス",
+      "remaining": "利用可能画面の定義由来キー/無効操作/フォーカスは統合済み。未実装owner依存: XF310保持制限 R20・行追加/子返信 R21・削除/採番/AS R22、XF110 R09–R11、XF290 R15–R16、XF390 R23–R24、Excel OUTPUT R32、許可済みローカル/相対help resolver S26/I07。原版キー操作とMac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R31-f77f25b3.md",
+        "apps/web/src/runtime-controls.tsx",
+        "packages/model/src/function-keys.ts",
+        "apps/web/src/runtime-controls.test.tsx",
+        "packages/model/src/function-keys.test.ts",
+        "packages/storage/src/application-keyboard-controls.test.ts",
+        "tests/e2e/keyboard-controls.spec.ts",
         "packages/storage/src/application-runtime.ts",
         "docs/header-execution-runtime.md",
         "docs/inventory/driver-header-execution-reference.md"
