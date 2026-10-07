@@ -460,6 +460,7 @@ function FunctionRunner({
         values={filterValues}
         defaults={page?.filterDefaults ?? prepared.value?.filterMetadata?.filterDefaults}
         choices={page?.fieldChoices ?? prepared.value?.filterMetadata?.fieldChoices}
+        promptLists={page?.filterPromptLists ?? prepared.value?.filterMetadata?.filterPromptLists}
         onChange={(values) => {
           setFilterValues(values);
           setRemember(true);

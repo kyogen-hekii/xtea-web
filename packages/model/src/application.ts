@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
+import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
 import { editorSystemSchema } from './editor-system';
@@ -534,6 +535,7 @@ export type AppPage = {
   offset: number;
   limit: number;
   filterDefaults?: RecordValues;
+  filterPromptLists?: PromptListMap;
   fieldChoices?: FieldChoiceMap;
   /** Source rows consumed by this read (not the number passing evaluated filters). */
   readCount?: number;

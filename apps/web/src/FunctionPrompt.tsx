@@ -184,7 +184,9 @@ export function FunctionPrompt({
   initialPage?: AppPage;
   initialQuery?: ExecuteQuery;
   initialFilters?: RecordValues;
-  initialMetadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices'> & { diagnostic?: string };
+  initialMetadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices' | 'filterPromptLists'> & {
+    diagnostic?: string;
+  };
   onSelect?: (record: AppRecord) => Promise<void>;
   onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
   onReturnNull?: () => void;
@@ -429,6 +431,7 @@ export function FunctionPrompt({
           values={filters}
           defaults={page?.filterDefaults ?? metadata?.filterDefaults}
           choices={page?.fieldChoices ?? metadata?.fieldChoices}
+          promptLists={page?.filterPromptLists ?? metadata?.filterPromptLists}
           promptReturnMode="non99"
           onPrompt={onFilterPrompt}
           onChange={(values) => {

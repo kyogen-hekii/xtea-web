@@ -1,5 +1,5 @@
 import { useEffect, useState, type SelectHTMLAttributes } from 'react';
-import type { FieldChoices, FieldChoiceMap, RecordValues } from '@xtea/model';
+import type { FieldChoices, FieldChoiceMap, RecordValues, PromptListMap } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 
 export function useFieldChoices(
@@ -17,6 +17,7 @@ export function useFieldChoices(
     filterMetadata?: {
       filterDefaults?: RecordValues;
       fieldChoices?: FieldChoiceMap;
+      filterPromptLists?: PromptListMap;
       diagnostic?: string;
     };
   }>();

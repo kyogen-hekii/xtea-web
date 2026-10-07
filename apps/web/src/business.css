@@ -749,6 +749,33 @@
 .function-prompt .metadata-filters {
   margin: 0;
 }
+.prompt-list-assist {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.prompt-list-assist [role='listbox'] {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow: auto;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px #0002;
+}
+.prompt-list-assist [role='option'] {
+  display: block;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.prompt-list-assist [role='option']:hover,
+.prompt-list-assist [role='option'][aria-selected='true'] {
+  background: #eaf3ee;
+}
 .function-prompt label {
   display: grid;
   gap: 6px;

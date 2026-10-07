@@ -8,9 +8,11 @@ import {
   type RecordValues,
   type ScreenField,
   type FieldChoiceMap,
+  type PromptListMap,
 } from '@xtea/model';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect } from './FieldChoices';
+import { PromptListFilter } from './PromptListFilter';
 
 export function MetadataFilters({
   id,
@@ -20,6 +22,7 @@ export function MetadataFilters({
   values,
   defaults,
   choices,
+  promptLists,
   promptsDisabled = false,
   callerFunctionId,
   promptReturnMode,
@@ -33,6 +36,7 @@ export function MetadataFilters({
   values: RecordValues;
   defaults?: RecordValues;
   choices?: FieldChoiceMap;
+  promptLists?: PromptListMap;
   promptsDisabled?: boolean;
   callerFunctionId?: string;
   promptReturnMode?: '00' | 'non99';
@@ -85,7 +89,19 @@ export function MetadataFilters({
         return (
           <label key={index}>
             {caption} <small>{labels[operand]}</small>
-            {choices?.[item.source] && operand === 'EQ' ? (
+            {promptLists?.[String(index)] ? (
+              <PromptListFilter
+                list={promptLists[String(index)]!}
+                caption={caption}
+                value={!Object.hasOwn(values, String(index)) && value === '' ? undefined : value}
+                disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
+                onChange={(value) => onChange({ ...values, [index]: value })}
+              />
+            ) : options.some((option) => /^PROMPT_LIST[012]$/.test(option)) ? (
+              <select aria-label={'検索条件 ' + caption} disabled>
+                <option>候補を読み込んでいます</option>
+              </select>
+            ) : choices?.[item.source] && operand === 'EQ' ? (
               <ChoiceSelect
                 choices={choices[item.source]!}
                 aria-label={'検索条件 ' + caption}
@@ -168,9 +184,6 @@ export function MetadataFilters({
               <small className="muted">
                 この呼出経路の候補画面は未対応です。値を直接入力してください。
               </small>
-            )}
-            {options.some((option) => option.startsWith('PROMPT_LIST')) && (
-              <small className="muted">値を直接指定できます。候補一覧は準備中です。</small>
             )}
           </label>
         );

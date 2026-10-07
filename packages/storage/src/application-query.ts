@@ -33,6 +33,7 @@ import {
 } from './application-filter-history';
 import { compileFixedWhere } from './application-fixed-where';
 import { normalizeFieldValue } from './application-record-values';
+import { filterPromptLists, promptListValue } from './application-prompt-list';
 
 export type RuntimeQuery = {
   search?: string;
@@ -173,6 +174,8 @@ export function compileQuery(
   const filterDefaults: Record<string, string> = {};
   const reflections: RecordValues = {};
   const saved = fn.type === 'XF100' ? getFilterValueMap(db, document, fn.id) : {};
+  const filterLists = filterPromptLists(db, document, table, fn);
+  let unavailableRequired = false;
   fn.filters.forEach((filter, index) => {
     const tokens = optionTokens(filter.options);
     validateFilterDefault(filter.options);
@@ -197,7 +200,7 @@ export function compileQuery(
     // HIDDEN is locked against HTTP edits, but remains native-editable. Its initial
     // value (including restored history) belongs to the server-owned invocation snapshot.
     const nativeEditable = !tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT'].includes(token));
-    let initial =
+    let rawInitial =
       !hasValue || locked
         ? nativeEditable && Object.hasOwn(query.initialFilters ?? {}, String(index))
           ? (query.initialFilters![String(index)] ?? '')
@@ -210,18 +213,29 @@ export function compileQuery(
     if (
       (!hasValue || locked) &&
       !Object.hasOwn(query.initialFilters ?? {}, String(index)) &&
-      initial === '' &&
+      rawInitial === '' &&
       historyEligible(document, table, fn, index)
     )
-      initial = saved[filter.source] ?? '';
+      rawInitial = saved[filter.source] ?? '';
+    const list = filterLists[String(index)];
+    const initial = promptListValue(
+      list,
+      rawInitial,
+      rawInitial !== '' || ((!hasValue || locked) && Object.hasOwn(parameters, filter.source)),
+    );
     if (!hasValue || locked) filterDefaults[String(index)] = initial;
-    const value = hasValue ? (supplied[String(index)] ?? '') : initial;
+    const value = hasValue ? promptListValue(list, supplied[String(index)] ?? '', true) : initial;
+    // Empty required lists are usable metadata, but must never broaden a search to all rows.
+    if (list?.mode === 'required' && !list.items.length) {
+      unavailableRequired = true;
+      return;
+    }
     const fieldOption = fieldOptionDefinition(source.field);
     const explicitEmptyBoolean =
       value === '' &&
       (!hasValue || supplied[String(index)] === '') &&
-      fieldOption?.kind === 'boolean' &&
-      fieldOption.values.includes('');
+      ((list?.mode === 'boolean' && list.items.some((item) => item.value === '')) ||
+        (fieldOption?.kind === 'boolean' && fieldOption.values.includes('')));
     if (locked) {
       if (hasValue && value !== initial) fail('変更不可の検索条件です: ' + filter.source);
       if (!value && !explicitEmptyBoolean)
@@ -312,7 +326,11 @@ export function compileQuery(
     });
   });
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn), 'xtea_base');
-  const before: string[] = [...(parent ? [parent.sql] : []), ...(fixed.sql ? [fixed.sql] : [])];
+  const before: string[] = [
+    ...(parent ? [parent.sql] : []),
+    ...(fixed.sql ? [fixed.sql] : []),
+    ...(unavailableRequired ? ['0=1'] : []),
+  ];
   const after: string[] = [];
   const deferredGroups: Clause[][] = [];
   const params: SQLInputValue[] = [...(parent?.params ?? []), ...fixed.params];
@@ -381,6 +399,7 @@ export function compileQuery(
     ordering: (needsEvaluation ? keyOrder : ordering).map((item) => item.before).join(', '),
     filterDefaults,
     reflections,
+    filterPromptLists: filterLists,
     evaluated: needsEvaluation
       ? ({
           columns: [...columns.values()],

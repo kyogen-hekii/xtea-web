@@ -1,0 +1,112 @@
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  promptListDefinition,
+  driverPromptTrim,
+  sourceField,
+  type ModelDocument,
+  type ModelTable,
+  type ModelFunction,
+  type PromptListMap,
+} from '@xtea/model';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { normalizeFieldValue } from './application-record-values';
+import { userVariantChoices } from './application-field-options';
+import { StorageError } from './errors';
+
+function fail(message: string): never {
+  throw new StorageError(message, 422);
+}
+
+/** Never accepts a caller-provided table/alias/options; ownership comes from the active function. */
+export function filterPromptLists(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+): PromptListMap {
+  const result: PromptListMap = {};
+  fn.filters.forEach((filter, index) => {
+    const resolved = sourceField(document, table, filter.source);
+    if (!resolved) fail('候補の検索項目がありません: ' + filter.source);
+    let definition;
+    try {
+      definition = promptListDefinition(resolved.field, filter.options);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+    if (!definition) return;
+    const qualifier = filter.source.includes('.') ? filter.source.split('.')[0]! : table.id;
+    if (
+      qualifier !== table.id &&
+      table.references.filter((ref) => (ref.alias || ref.target) === qualifier).length !== 1
+    )
+      fail('候補一覧の参照別名が一意ではありません: ' + filter.source);
+    let items;
+    if (definition.source === 'kubun') {
+      // Unlike record-form choices, the original filter preserves duplicate codes and empty lists.
+      items = userVariantChoices(db, document, definition.id, true);
+    } else if (definition.source === 'values' || definition.source === 'boolean') {
+      items = definition.values.map((value, index) => ({
+        value,
+        label: definition.source === 'boolean' ? (index ? 'いいえ' : 'はい') : value,
+      }));
+    } else {
+      if (resolved.table.attributes.DB || resolved.field.virtual)
+        fail('候補一覧の外部DB・仮想項目は未対応です: ' + filter.source);
+      if (definition.mode !== 'assist' && (qualifier === table.id || !resolved.reference))
+        fail('PROMPT_LIST1/2には参照項目、KUBUNまたはVALUESを指定してください: ' + filter.source);
+      const column = quote(resolved.field.id);
+      const statement = db.prepare(
+        'SELECT ' +
+          (definition.mode === 'assist' ? 'DISTINCT ' : '') +
+          column +
+          ' AS value FROM ' +
+          quote(physicalTable(db, document.id, resolved.table.id)) +
+          ' ORDER BY ' +
+          column +
+          ' LIMIT 1001',
+      );
+      statement.setReadBigInts(true);
+      const rows = statement.all();
+      if (rows.length > 1000)
+        fail('候補は1000件までです。候補を省略せず処理を中止しました: ' + filter.source);
+      // XFTableOperator.getValueOf maps SQL NULL to ""; labels use Java String.trim().
+      items = rows.map((row) => {
+        const value = row.value == null ? '' : driverPromptTrim(String(row.value));
+        return { value, label: value };
+      });
+    }
+    if (items.length > 1000) fail('候補は1000件までです: ' + filter.source);
+    result[String(index)] = {
+      mode: definition.mode,
+      source: definition.source,
+      items: items
+        .filter((item) => definition.mode !== 'required' || item.value !== '')
+        .map((item) => {
+          const value =
+            item.value === ''
+              ? ''
+              : normalizeFieldValue({ ...resolved.field, nullable: true }, item.value)!;
+          return { ...item, value: resolved.field.type === 'CHAR' ? value.trimEnd() : value };
+        }),
+    };
+  });
+  return result;
+}
+
+/** Shared by all query paths, including retained dialogs and XF300 tab searches. */
+export function promptListValue(list: PromptList | undefined, value: string, explicit: boolean) {
+  if (!list || list.mode === 'assist') return value;
+  if (!explicit && value === '') {
+    return list.mode === 'required' ? (list.items[0]?.value ?? '') : '';
+  }
+  if ((list.mode === 'optional' || list.mode === 'boolean') && value === '') return '';
+  if (
+    (list.mode === 'required' && value === '') ||
+    !list.items.some((item) => item.value === value)
+  )
+    fail('定義された候補から選択してください。');
+  return value;
+}
+
+type PromptList = PromptListMap[string];

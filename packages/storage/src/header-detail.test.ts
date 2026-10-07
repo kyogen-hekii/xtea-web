@@ -1074,6 +1074,10 @@ test('saving a newer draft after only the active version is migrated never reuse
 });
 test('metadata filters honor literal defaults, consecutive OR groups and AND ranges without escaping the parent', () => {
   const { store, id, definition } = setup();
+  // A primary-table PROMPT_LIST1 needs VALUES/KUBUN; record lists are reference-only.
+  definition.documents[0]!.tables[1]!.fields.find(
+    (field) => field.id === 'OWNER',
+  )!.attributes.TypeOptions = 'VALUES(A;B)';
   const detail = definition.documents[0]!.functions[1]!.details[0]!;
   const filter = (source: string, options: string) => ({
     source,

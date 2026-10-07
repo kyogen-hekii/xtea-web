@@ -325,6 +325,7 @@ export function DetailTable({
         values={filterValues}
         defaults={page?.filterDefaults}
         choices={page?.fieldChoices}
+        promptLists={page?.filterPromptLists}
         onPrompt={onPrompt}
         onChange={(values) => {
           setFilterValues(values);

@@ -151,7 +151,9 @@ export type ScriptDialog =
       /** Unsearched filter input retained while a filter prompt suspends this list. */
       filterDraft?: RecordValues;
       /** Prepared without listing rows or executing list read rules. */
-      metadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices'> & { diagnostic?: string };
+      metadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices' | 'filterPromptLists'> & {
+        diagnostic?: string;
+      };
       title: string;
       message: string;
       options: string[];

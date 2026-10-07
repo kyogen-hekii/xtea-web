@@ -83,6 +83,7 @@ import { automaticDetailNumber } from './application-detail-numbering';
 import { tableFieldChoices, validateFieldChoices } from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
+import { filterPromptLists as preparePromptLists } from './application-prompt-list';
 
 /** The original XF300 frame holds 20 detail arrays; a larger definition fails like the original. */
 const MAX_DETAIL_TABS = 20;
@@ -123,7 +124,11 @@ function filterPreparation(
   parameters: string,
 ) {
   try {
-    return { filterDefaults: compileQuery(db, document, table, fn, { parameters }).filterDefaults };
+    const prepared = compileQuery(db, document, table, fn, { parameters });
+    return {
+      filterDefaults: prepared.filterDefaults,
+      filterPromptLists: prepared.filterPromptLists,
+    };
   } catch (error) {
     // An editable unresolved default is recoverable in the held selector. Keep the diagnostic
     // visible but do not substitute an empty value, nor bypass locked/hidden filter validation.
@@ -141,7 +146,11 @@ function filterPreparation(
           /(?:^|,)(?:NON_EDITABLE|NO_EDIT|HIDDEN)(?:,|$)/.test(filter.options),
       )
     )
-      return { filterDefaults: {} as Record<string, string>, diagnostic: error.message };
+      return {
+        filterDefaults: {} as Record<string, string>,
+        filterPromptLists: preparePromptLists(db, document, table, fn),
+        diagnostic: error.message,
+      };
     throw error;
   }
 }
@@ -172,7 +181,21 @@ function screenChoices(
     db,
     document,
     table,
-    [...fn.fields, ...fn.columns, ...fn.filters].map((field) => field.source),
+    // Prompt filters already have source-precedence-aware, indexed candidates. A filter-only
+    // field must not trigger the display/edit control's different VALUES/KUBUN/BOOLEAN order.
+    // Keep fields/columns (and ordinary filters) here so their existing choices remain intact.
+    [
+      ...fn.fields,
+      ...fn.columns,
+      ...fn.filters.filter(
+        (filter) => !optionTokens(filter.options).some((token) => /^PROMPT_LIST[012]$/.test(token)),
+      ),
+    ].map((field) => field.source),
+    fn.filters
+      .filter((filter) =>
+        optionTokens(filter.options).some((token) => /^PROMPT_LIST[012]$/.test(token)),
+      )
+      .map((filter) => filter.source),
   );
 }
 function revision(
@@ -538,6 +561,7 @@ function* listRecordSteps(
     ordering,
     filterDefaults,
     reflections,
+    filterPromptLists,
     evaluated,
   } = compileQuery(db, document, table, fn, query, condition);
   const total = Number(
@@ -684,6 +708,7 @@ function* listRecordSteps(
       offset,
       limit: fullList ? selected.records.length : 50,
       filterDefaults,
+      filterPromptLists,
       fieldChoices: choices,
       ...continuation,
     };
@@ -695,6 +720,7 @@ function* listRecordSteps(
       offset: query.offset ?? 0,
       limit,
       filterDefaults,
+      filterPromptLists,
       fieldChoices: choices,
       ...continuation,
     };
@@ -704,6 +730,7 @@ function* listRecordSteps(
     offset: query.offset ?? 0,
     limit,
     filterDefaults,
+    filterPromptLists,
     fieldChoices: choices,
     ...continuation,
   };
