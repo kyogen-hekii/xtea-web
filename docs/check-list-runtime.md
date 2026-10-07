@@ -33,7 +33,7 @@ setWidth は既定 300px の要求幅として DTO に保存し、ブラウザ�
 
 XF310 は `AggregateFrame` がフィールド/ルール状態を保持するものの、load/preview/write が同期 `RuleExecution.evaluate` を使用する。enableAsync/RuleControl と入力待ち step/reply がなく、保持 ExecutionRun の invokeFrame に XF310 dispatch もない。既存の aggregate continuation は存在しないため、XF310 対話は R20–R22 所有 runtime 待ち。拒否を待機成功と扱わない。
 
-XF110（R09–R11）、XF290（R15–R16）、XF390（R23–R24）もこの改訂の保持呼出 owner が未実装。別所有者の画面/取引 runtime を S24 の専用例で代用しない。TableEvaluator 更新ルール内の対話は原子的な操作を守る共通禁止に従う。
+統合後はR09のXF110保持ナビゲーションにも接続。BUでチェックリスト待機→PREV→NEXTを通して親の提示行・選択・編集draft・未確定書込を保持し、確定/取消を試験する（application-batch-navigation.test.ts）。R10/R11のバッチ項目・書込イベントは別所有者待ち。XF290（R15–R16）、XF390（R23–R24）の保持ownerも未実装。TableEvaluator更新内の対話は、待機可能な操作/savepoint owner（S08）が未実装のため明示拒否する。
 
 ## 証拠
 

@@ -1919,7 +1919,7 @@ export class ScriptExecution {
         if (method === 'request') {
           const dialog = this.checkList.request(args[0]);
           try {
-            const reply = await this.dialog(dialog);
+            const reply = await this.dialog(dialog, true);
             result = this.checkList.accept(dialog, reply.checked ?? [], reply.cancel);
           } finally {
             this.checkList.clear();

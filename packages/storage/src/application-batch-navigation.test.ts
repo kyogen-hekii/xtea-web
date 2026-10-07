@@ -60,6 +60,79 @@ async function setup(
   return { ...f, store, id, start, reply, dialog, query, button };
 }
 
+for (const kind of ['checklist', 'option', 'input'] as const)
+  for (const cancel of [false, true])
+    test(`XF110 ${kind} wait preserves selected offers, draft and pending writes (cancel=${cancel})`, async () => {
+      const f = await setup('Wait' + kind, (f) => {
+        const create =
+          kind === 'checklist'
+            ? "var d=session.getCheckListDialog();d.clear();d.addRow('A','Alpha',true);"
+            : kind === 'option'
+              ? "var d=session.getOptionDialog();d.addOption('Alpha');"
+              : "var d=session.getInputDialog();d.clear();d.addField('Answer','TEXT');";
+        f.batch.scripts.push({
+          id: 'wait',
+          name: 'wait',
+          event: 'BU',
+          phase: 'AR()',
+          attributes: {},
+          text: `${create} var held=${f.table.id}_NOTE; var answer=d.request('Entry dialog'); if(held!==${f.table.id}_NOTE) throw Error('field identity lost'); instance.returnMap.put('ANSWER',answer);`,
+        });
+      });
+      let state = await f.start(f.root.id);
+      state = await f.query(state, '{"0":"Alpha"}');
+      const offered = f.dialog(state).page!.records.find((row) => row.key.ID === '1')!;
+      const selected = [{ key: offered.key, revision: offered.revision }];
+      const answer = async () => {
+        expect(state.pending?.dialog.kind, state.error).toBe(kind);
+        expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+        state = await f.reply(
+          state,
+          cancel
+            ? { cancel: true }
+            : kind === 'checklist'
+              ? { checked: ['A'] }
+              : kind === 'option'
+                ? { choice: 0 }
+                : {},
+        );
+        expect(f.dialog(state).stage).toBe('edit');
+      };
+      state = await f.button(state, 'NEXT', { selections: selected });
+      await answer();
+      const row = f.dialog(state).rows[0]!;
+      expect(row.values[f.table.id + '.COUNT']).toBe('8');
+      state = await f.reply(state, {
+        action: 'batchEdit',
+        edits: [
+          {
+            key: row.key,
+            revision: row.revision,
+            values: { [f.table.id + '.NOTE']: 'dialog draft' },
+          },
+        ],
+      });
+      state = await f.button(state, 'PREV');
+      expect(f.dialog(state).selected).toEqual(selected);
+      state = await f.button(state, 'NEXT');
+      await answer();
+      expect(f.dialog(state).rows[0]!.values[f.table.id + '.NOTE']).toBe('dialog draft');
+      state = await f.button(state, 'PREV');
+      state = await f.button(state, 'EXIT');
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result?.RETURN_CODE).toBe('21');
+      expect(state.result?.ANSWER).toBe(cancel ? -1 : 0);
+      expect(state.result?.OWNER).toBe('retained');
+      const saved = f.store.applicationRecord(
+        f.id,
+        f.edit.id,
+        { TENANT: '2026', ID: '1' },
+        'owner',
+      );
+      expect(saved.values[f.table.id + '.COUNT']).toBe('8');
+      expect(saved.values[f.table.id + '.NOTE']).toBe('row1');
+    });
+
 for (const prefix of ['Batch', 'Unrelated'])
   test(
     prefix +
