@@ -37,6 +37,15 @@ Source: XF300 L5293–5323 parses nonempty integers with `Long.parseLong`; L1653
 
 Exact unoperated Long identity is preserved; ordinary JavaScript arithmetic still follows the source Number/Double coercion instead of switching to native bigint arithmetic. No numeric precision requirement or ADR0006 scope is relaxed. This is the implementation disposition; independent re-review and coordinator acceptance remain separate.
 
+## Integration follow-up — fixed-where and prompt lifecycle
+
+The additional gate on clean `69312df48ad039d8453135fad253214e88312d79` reproduced both integration failures (`.scratch/gate/69312df48ad0.json`, with `fixed-where.spec.ts` and `prompt.spec.ts` explicitly selected). Neither required a runtime change:
+
+- `fixed-where.spec.ts` attempted editor navigation behind an open modal. It now closes and awaits the retained header before navigation/reapplication. It keeps the header/detail FixedWhere persistence, parent isolation, excluded-row and restored-row assertions, and awaits the actual retained search reply before asserting an excluded row cannot be retrieved.
+- `prompt.spec.ts` used the old inline `.function-runtime tbody tr` locator and assumed prompt return re-listed a deferred tab. The captured reply/snapshot showed the filter mapped correctly and the page remained unlisted. Pinned `XF300.java` L7314–7362 maps editable filter values without invoking listing. The test now checks the returned retained header/filter map, explicitly presses the search action, checks that reply's filter map and exact row key, and checks the one-row result inside the header modal. It closes that modal before switching to XF310. Existing form/cancel/protected-key/draft and final saved-data assertions remain intact.
+
+These are test migrations to the source-prescribed retained lifecycle, not removal of filter/query coverage or restoration of a second stateless runtime. The follow-up commit's gate includes both failing specs and the R18 call spec; coordinator still owns the integration full gate.
+
 ## Verification record
 
 Self-checks are not independent review. The worker returns its clean commit and `npm run gate -- --spec tests/e2e/r18-header-calls.spec.ts` JSON from `.scratch/gate/<commit-prefix>.json`; that artifact is the gate verdict. Coordinator owns independent review and integration. The focused storage tests retain R17/R06/R07 checks rather than changing their assertions to accommodate links.

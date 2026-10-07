@@ -65,11 +65,23 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await page.getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ }).click();
   await expect(page.locator('.header-picker .reference-option')).toHaveCount(1);
   await page.locator('.header-picker .reference-option').first().click();
-  await expect(page.getByRole('cell', { name: 'A作業2', exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'A作業1', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('cell', { name: 'B作業2', exact: true })).toHaveCount(0);
-  await page.getByLabel('明細を検索', { exact: true }).fill('A作業1');
-  await expect(page.getByRole('cell', { name: 'A作業1', exact: true })).toHaveCount(0);
+  const header = page.getByRole('dialog', { name: 'プロジェクトの詳細', exact: true });
+  await expect(header.getByRole('cell', { name: 'A作業2', exact: true })).toBeVisible();
+  await expect(header.getByRole('cell', { name: 'A作業1', exact: true })).toHaveCount(0);
+  await expect(header.getByRole('cell', { name: 'B作業2', exact: true })).toHaveCount(0);
+  const searched = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/reply') &&
+      response.request().postDataJSON()?.action === 'headerQuery' &&
+      response.request().postDataJSON()?.query.search === 'A作業1',
+  );
+  await header.getByLabel('明細を検索', { exact: true }).fill('A作業1');
+  expect((await searched).ok()).toBe(true);
+  await expect(header.locator('tbody tr')).toHaveCount(0);
+  await expect(header.getByRole('cell', { name: 'A作業1', exact: true })).toHaveCount(0);
+  // Ordinary XF300 now owns a retained modal/run; close it before editing definitions.
+  await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(header).toHaveCount(0);
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ }).click();
   await page.getByLabel('固定検索条件', { exact: true }).fill('');
@@ -79,7 +91,9 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await page.getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ }).click();
   await expect(page.locator('.header-picker .reference-option')).toHaveCount(2);
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
-  await expect(page.getByRole('cell', { name: 'A作業1', exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'A作業2', exact: true })).toBeVisible();
+  await expect(header.getByRole('cell', { name: 'A作業1', exact: true })).toBeVisible();
+  await expect(header.getByRole('cell', { name: 'A作業2', exact: true })).toBeVisible();
+  await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(header).toHaveCount(0);
   expect(errors).toEqual([]);
 });

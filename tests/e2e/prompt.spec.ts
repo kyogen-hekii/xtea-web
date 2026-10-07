@@ -258,15 +258,60 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
 
   await page.getByRole('button', { name: /プロジェクトの詳細.*WEB_INQUIRY/ }).click();
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
-  await page.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
+  const header = page.getByRole('dialog', { name: 'プロジェクトの詳細', exact: true });
+  await expect(header.locator('tbody tr')).toHaveCount(0);
+  await header.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  const promptReturn = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/reply') && !!response.request().postDataJSON()?.selection,
+  );
   await prompt
     .getByRole('row')
     .filter({ has: page.getByRole('cell', { name: 'A計画', exact: true }) })
     .getByRole('button', { name: 'この行を選択' })
     .click();
-  await expect(page.getByLabel('検索条件 作業名')).toHaveValue('A計画');
-  await expect(page.locator('.function-runtime tbody tr')).toHaveCount(1);
+  const returned = await (await promptReturn).json();
+  expect(returned).toMatchObject({
+    status: 'waiting',
+    pending: {
+      dialog: {
+        kind: 'header',
+        functionId: 'WEB_INQUIRY',
+        tab: 'tasks',
+      },
+    },
+  });
+  expect(JSON.parse(returned.pending.dialog.query.filters)).toEqual({ '0': '2026', '1': 'A計画' });
+  expect(returned.pending.dialog.page).toBeUndefined();
+  await expect(prompt).toHaveCount(0);
+  await expect(header.getByLabel('検索条件 作業名')).toHaveValue('A計画');
+  // XF300_PromptCallField maps the filter only; this editable-filter tab remains deferred
+  // until an explicit retained query (XF300.java:7314–7362), not a stateless details POST.
+  const detailRead = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/reply') &&
+      response.request().postDataJSON()?.action === 'headerQuery',
+  );
+  await header.getByRole('button', { name: '明細を再検索', exact: true }).click();
+  const queried = await (await detailRead).json();
+  expect(queried).toMatchObject({
+    status: 'waiting',
+    pending: {
+      dialog: {
+        kind: 'header',
+        functionId: 'WEB_INQUIRY',
+        page: { records: [{ key: { YEAR: '2026', OWNER: 'A', SEQ: '1' } }] },
+      },
+    },
+  });
+  expect(JSON.parse(queried.pending.dialog.query.filters)).toEqual({ '0': '2026', '1': 'A計画' });
+  await expect(header.locator('tbody tr')).toHaveCount(1);
+  const task = header.locator('tbody tr').first();
+  await expect(task.getByRole('cell', { name: 'A計画', exact: true })).toHaveCount(2);
+  await expect(task.getByRole('cell', { name: 'A', exact: true })).toBeVisible();
+  await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await expect(header).toHaveCount(0);
 
   await page.getByRole('button', { name: /プロジェクトと作業を一括編集.*WEB_BATCH/ }).click();
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();
