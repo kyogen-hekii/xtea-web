@@ -1760,17 +1760,26 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "EXIT・ADD・CALL等で状態と引数を引き継ぐ",
-      "remaining": "全ボタンと継続実行",
+      "remaining": "OUTPUTのExcel生成・ファイル返信はR32の共有出力アダプター待ち。その他のR08実装条件は統合済み。原版・Macの全条件比較は未了。",
       "sources": [
         "driver/help/Function100.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-runtime.ts"
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-execution.ts",
+        "packages/model/src/list-actions.ts",
+        "apps/web/src/FunctionPrompt.tsx",
+        "docs/r08-list-actions.md",
+        "docs/review/reports/R08-0af7b384.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/runtime.test.ts"
+          "packages/storage/src/runtime.test.ts",
+          "packages/storage/src/application-list-actions.test.ts",
+          "packages/storage/src/application-list-actions-extra.test.ts",
+          "packages/model/src/list-actions.test.ts",
+          "tests/e2e/r08-list-actions.spec.ts"
         ],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
@@ -1837,10 +1846,10 @@
       "id": "R12",
       "area": "実行画面・呼出",
       "title": "XF200の照会・追加・変更・削除",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "必須・重複・参照・競合を検査してCRUDする",
-      "remaining": "全型・イベント・旧版の更新結果比較",
+      "remaining": "配布版GUI・固定ソースとの全CRUD型境界・イベント・取消/競合/障害時DB結果の実測比較、Windows/Mac比較。実装済みは原版互換検証済みを意味しない。",
       "sources": [
         "driver/help/Function200.HTML"
       ],
@@ -1852,11 +1861,15 @@
         "apps/web/src/RecordForm.tsx",
         "docs/record-continuation-runtime.md",
         "docs/record-rule-call-runtime.md",
-        "packages/storage/src/application-rule-steps.ts"
+        "packages/storage/src/application-rule-steps.ts",
+        "docs/r12-record-crud-runtime.md",
+        "docs/review/reports/R12-eedb7d56.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
+          "packages/storage/src/application-r12-crud.test.ts",
+          "tests/e2e/r12-record-crud.spec.ts",
           "packages/storage/src/runtime.test.ts",
           "packages/storage/src/application-record-execution.test.ts",
           "tests/e2e/record-execution.spec.ts",
@@ -1912,12 +1925,21 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
-      "remaining": "通常フォームも動的入力制御/候補選択へ統合。タブ構造・全特殊入力オプションは残る。",
+      "remaining": "C1.7/12/13: I07/S19の画像・添付ファイルサービスとS03/I02のBYTEA/BINARY/BLOB共有値転送待ち（既存FOR BIT DATA Base64編集は対応）。C1.14: S27 HTTP方針と承認済みZIP住所プロバイダーの決定待ち。C1.18b: R13の明細連番生成待ち。C1.2: XF110/310/290/390の保持呼出はR20/R22/R21所有実行基盤待ち。C1.1の外部DB参照はS08設計待ち。原版GUI・Mac全比較は未了。",
       "sources": [
         "driver/help/Function200.HTML",
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
+        "packages/model/src/record-controls.ts",
+        "packages/storage/src/application-record-controls.ts",
+        "apps/web/src/RecordInput.tsx",
+        "apps/web/src/RecordLayoutEditor.tsx",
+        "docs/tasks/R14-evidence.md",
+        "docs/review/reports/R14-75e11c4d.md",
+        "packages/model/src/record-controls.test.ts",
+        "packages/storage/src/application-record-controls.test.ts",
+        "tests/e2e/r14-record-controls.spec.ts",
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
@@ -2017,10 +2039,10 @@
       "id": "R18",
       "area": "実行画面・呼出",
       "title": "XF300の見出し・明細機能呼出",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P06",
       "acceptance": "親子キーと列値を正しく渡し復帰時に再表示する",
-      "remaining": "共通呼出のHEADER/ADD/CALL/EXIT、明細行呼出(明細選択時KEYS/COLUMNS+ParmAdditional)・行返信(RETURN_CODE 00)・RETURN_ROWS(複数行連結+コード10)・headerCheckトグルを実装。残件: リンク列呼出(callLinkedFunction)、全20タブの組合せ、通常起動経路との統合。Java 8固有の同じ浮動小数点値の文字列表現差はADR 0006/U16の承認済み仕様差（値・計算結果・業務上の丸め・保存精度の差は承認外）。",
+      "remaining": "配布版GUIとの全20タブ・リンク/親子呼出・取消/障害・DB効果の実測比較、Windows/Mac比較。R17-keys/U17は別項目の未解決依存。ADR0006は同じ浮動小数点値のJava8文字列表現差だけを許容し、計算/保存精度差は許容しない。",
       "sources": [
         "driver/help/Function300.HTML"
       ],
@@ -2028,11 +2050,17 @@
         "packages/storage/src/application-runtime.ts",
         "docs/header-detail-runtime.md",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "packages/model/src/header-controls.ts",
+        "apps/web/src/OrdinaryHeaderLauncher.tsx",
+        "docs/header-calls-runtime.md",
+        "docs/review/reports/R18-69312df4.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
+          "packages/storage/src/application-header-calls.test.ts",
+          "tests/e2e/r18-header-calls.spec.ts",
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/header-detail.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
