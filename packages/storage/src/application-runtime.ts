@@ -95,7 +95,7 @@ function context(db: DatabaseSync, functionId: string) {
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
   if (!table) fail('使用するテーブルが見つかりません。');
-  if (!['XF100', 'XF200', 'XF300', 'XF310'].includes(fn.type))
+  if (!['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
   if (table.attributes.ActiveWhere || table.attributes.RangeKey)
     fail('テーブルのActiveWhere・範囲キーはまだ実行できません。');
@@ -109,7 +109,7 @@ function context(db: DatabaseSync, functionId: string) {
 }
 export function applicationFilterMetadata(db: DatabaseSync, functionId: string, parameters = '') {
   const { document, fn, table } = context(db, functionId);
-  if (fn.type !== 'XF100') fail('一覧以外の検索条件は準備できません。');
+  if (!['XF100', 'XF110'].includes(fn.type)) fail('一覧以外の検索条件は準備できません。');
   // Compile the same validated filters used by applicationList, but never SELECT candidate rows
   // or run BR/AR rules. KUBUN choices read only their configured choice table.
   return {
@@ -157,8 +157,9 @@ function filterPreparation(
 }
 export function applicationFieldOptions(db: DatabaseSync, functionId: string, parameters = '') {
   const { document, fn, table, revision } = context(db, functionId);
-  const filterMetadata =
-    fn.type === 'XF100' ? applicationFilterMetadata(db, functionId, parameters) : undefined;
+  const filterMetadata = ['XF100', 'XF110'].includes(fn.type)
+    ? applicationFilterMetadata(db, functionId, parameters)
+    : undefined;
   return {
     revision,
     ...(filterMetadata ? { filterMetadata } : {}),
@@ -305,6 +306,7 @@ function* referenceSteps(
   checkErrors = true,
   selectedAt?: (scope: RecordValues, alias?: string) => boolean,
   assignedSources: string[] = [],
+  terminalEmpty = true,
 ): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -410,12 +412,14 @@ function* referenceSteps(
     }
     // XF100 only loads reference columns when a row exists. A missing reference
     // keeps initialized values and assignments from BR(alias).
-    if (row || !['XF100', 'XF200'].includes(fn?.type ?? ''))
+    if (row || !['XF100', 'XF110', 'XF200'].includes(fn?.type ?? ''))
       for (const field of target.fields.filter((field) => !field.virtual))
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? wire(row[field.id], field.type === 'CHAR')
           : null;
-    if (fn && event.split(',').includes('AR') && !retained)
+    // Retained BU bindings keep values/state, not a successfully read reference's
+    // old value: XF110_SubList.setValueOfResultSet snapshots the physical DB load.
+    if (fn && event.split(',').includes('AR') && (!retained || row))
       rules.captureOld(
         result,
         target.fields
@@ -442,7 +446,7 @@ function* referenceSteps(
   yield* run('AR()');
   // Existing Web definitions may attach terminal AR/empty and before-write/empty
   // rules. Dispatch only the exact phase; native reference phases must not replay.
-  yield* run('');
+  if (terminalEmpty) yield* run('');
   if (fn && checkErrors) rules.assertValid(result, table);
   // Terminal rules still run for a rejected reference row, but their assignments
   // must never revive it (the following references were intentionally skipped).
@@ -460,6 +464,75 @@ export function applicationList(
   const read = (rules: RuleExecution) =>
     runRuleSteps(rules, applicationListSteps(db, functionId, query, rules, fullList));
   return retainedRules ? read(retainedRules) : withRules(db, document, fn, read);
+}
+
+/** XF110_SubList:1247–1299 re-reads only checked rows, then initializes BU read phases.
+ * No write/check lifecycle is performed here; UPDATE remains owned by R11. */
+export async function applicationBatchRows(
+  db: DatabaseSync,
+  functionId: string,
+  offers: AppRecord[],
+  rules: RuleExecution,
+): Promise<AppRecord[]> {
+  const { document, table, fn } = context(db, functionId);
+  if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
+  const rows: AppRecord[] = [];
+  for (const offer of offers) {
+    const item = record(db, document, table, rawRecord(db, document, table, offer.key, fn));
+    if (item.revision !== offer.revision)
+      throw new StorageError('対象レコードが変更されました。再検索してください。', 409);
+    const scope: RecordValues = Object.fromEntries(
+      table.fields.map((field) => [table.id + '.' + field.id, item.values[field.id] ?? null]),
+    );
+    for (const reference of table.references) {
+      const target = document.tables.find((table) => table.id === reference.target)!;
+      for (const field of target.fields)
+        scope[(reference.alias || reference.target) + '.' + field.id] = null;
+    }
+    const entry = function* (): RuleSteps<RecordValues> {
+      // SubList:1276–1280: BU BR(), the entire AR reference fetch, then BU AR().
+      // Initialize once: AR must preserve assignments and field state made by BU BR().
+      rules.initialize(table, item.values, scope);
+      const prepared = yield [
+        table,
+        fn,
+        item.values,
+        'BU',
+        'BR()',
+        undefined,
+        scope,
+        undefined,
+        false,
+      ];
+      yield* referenceSteps(
+        db,
+        rules,
+        document,
+        table,
+        prepared,
+        fn,
+        {},
+        'AR',
+        undefined,
+        undefined,
+        scope,
+        undefined,
+        true,
+        false,
+        undefined,
+        [],
+        false,
+      );
+      const current = Object.fromEntries(
+        table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
+      );
+      yield [table, fn, current, 'BU', 'AR()', undefined, scope, undefined, false];
+      return scope;
+    };
+    const values = await runRuleStepsAsync(rules, entry());
+    rows.push({ ...item, values, fieldStates: offeredStates(rules, scope) });
+  }
+  return rows;
 }
 
 /** Key/record choice is not a function invocation: do not run its BR/AR scripts here. */
@@ -495,7 +568,7 @@ function* applicationListSteps(
   picker = false,
 ): RuleSteps<AppPage> {
   const { document, fn, table } = context(db, functionId);
-  const count = fn.type === 'XF100' ? listingReadCount(fn) : 0;
+  const count = ['XF100', 'XF110'].includes(fn.type) ? listingReadCount(fn) : 0;
   const page = yield* listRecordSteps(
     db,
     rules,
@@ -506,12 +579,12 @@ function* applicationListSteps(
     undefined,
     undefined,
     picker || ['XF300', 'XF310'].includes(fn.type),
-    fn.type === 'XF100' ? count || -1 : 50,
+    ['XF100', 'XF110'].includes(fn.type) ? count || -1 : 50,
     fullList,
   );
   // Only a successful explicit search saves preferences; initial listing/pagination do not.
   if (
-    fn.type === 'XF100' &&
+    ['XF100', 'XF110'].includes(fn.type) &&
     query.refresh &&
     (query.remember === true || query.remember === 'true') &&
     !query.more &&
@@ -531,8 +604,8 @@ export function orderApplicationRows(
   records: AppRecord[],
 ): AppRecord[] {
   const { document, fn, table } = context(db, functionId);
-  const evaluated = compileQuery(db, document, table, fn, query).evaluated;
-  return evaluated ? selectEvaluated(records, evaluated, 0, -1).records : records;
+  const ordering = compileQuery(db, document, table, fn, query).retainedOrder;
+  return selectEvaluated(records, ordering, 0, -1).records;
 }
 function listingReadCount(fn: ModelFunction) {
   const raw = fn.attributes.InitialReadCount ?? '';
@@ -585,7 +658,7 @@ function* listRecordSteps(
 ): RuleSteps<AppPage> {
   if (
     !preview &&
-    fn.type === 'XF100' &&
+    ['XF100', 'XF110'].includes(fn.type) &&
     [...table.scripts, ...fn.scripts].some(
       (script) => hasRuleEvent(script, 'BR') && script.attributes.ReadScope === 'QUERY',
     )
@@ -604,10 +677,10 @@ function* listRecordSteps(
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
   );
-  if (fn.type !== 'XF100' && limit === 1000 && total > limit)
+  if (!['XF100', 'XF110'].includes(fn.type) && limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
-  const block = fn.type === 'XF100' && listingReadCount(fn) > 0;
-  if (evaluated && fn.type !== 'XF100' && total > 1000)
+  const block = ['XF100', 'XF110'].includes(fn.type) && listingReadCount(fn) > 0;
+  if (evaluated && !['XF100', 'XF110'].includes(fn.type) && total > 1000)
     fail(
       '計算・参照項目の検索は候補1000行までです。物理項目の条件で絞り込んでください。結果を省略せず、処理を中止しました。',
     );
@@ -630,14 +703,22 @@ function* listRecordSteps(
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
   const sourceRows = statement.iterate(
     ...params,
-    evaluated && fn.type !== 'XF100' ? 1000 : limit,
-    (evaluated && fn.type !== 'XF100') || (fn.type === 'XF100' && !block) ? 0 : (query.offset ?? 0),
+    evaluated && !['XF100', 'XF110'].includes(fn.type) ? 1000 : limit,
+    (evaluated && !['XF100', 'XF110'].includes(fn.type)) ||
+      (['XF100', 'XF110'].includes(fn.type) && !block)
+      ? 0
+      : (query.offset ?? 0),
   );
   let readCount = 0;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
   for (const row of sourceRows) {
     readCount++;
-    if (evaluated && fn.type !== 'XF100' && !rules.interactive && Date.now() > deadline)
+    if (
+      evaluated &&
+      !['XF100', 'XF110'].includes(fn.type) &&
+      !rules.interactive &&
+      Date.now() > deadline
+    )
       fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
     const item = record(db, document, table, row);
     // Native lists dispatch BR once per source row, never for a zero-row query.
@@ -716,7 +797,7 @@ function* listRecordSteps(
       ...item,
       values,
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
-      ...(!preview && fn.type === 'XF100'
+      ...(!preview && ['XF100', 'XF110'].includes(fn.type)
         ? {
             replyValues: rules.columnReplyValues(values),
             replyReadNulls: rules.columnReadNulls(values),
@@ -732,11 +813,10 @@ function* listRecordSteps(
     });
   }
   const choices = screenChoices(db, document, table, fn);
-  const continuation =
-    fn.type === 'XF100'
-      ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
-      : {};
-  if (fn.type === 'XF100' && !block) {
+  const continuation = ['XF100', 'XF110'].includes(fn.type)
+    ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
+    : {};
+  if (['XF100', 'XF110'].includes(fn.type) && !block) {
     const selected = evaluated ? selectEvaluated(records, evaluated, 0, -1) : { records, total };
     const offset = fullList ? 0 : (query.offset ?? 0);
     return {
@@ -752,7 +832,12 @@ function* listRecordSteps(
   }
   if (evaluated)
     return {
-      ...selectEvaluated(records, evaluated, fn.type === 'XF100' ? 0 : (query.offset ?? 0), limit),
+      ...selectEvaluated(
+        records,
+        evaluated,
+        ['XF100', 'XF110'].includes(fn.type) ? 0 : (query.offset ?? 0),
+        limit,
+      ),
       ...(block ? { total } : {}),
       offset: query.offset ?? 0,
       limit,

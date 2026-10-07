@@ -73,8 +73,36 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByRole('button', { name: '修正へ', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: '削除', exact: true })).toBeDisabled();
+  // Hold the actual EDIT reply so fill starts while fields are disabled and
+  // auto-waits across readiness. Do not hide a late focus steal with a sleep.
+  let releaseEdit!: () => void;
+  const heldEdit = new Promise<void>((resolve) => {
+    releaseEdit = resolve;
+  });
+  let editArrived!: () => void;
+  const editing = new Promise<void>((resolve) => {
+    editArrived = resolve;
+  });
+  const replyRoute = '**/execute/runs/*/reply';
+  await page.route(replyRoute, async (route) => {
+    if (route.request().postDataJSON().action === 'edit') {
+      const response = await route.fetch();
+      editArrived();
+      await heldEdit;
+      await route.fulfill({ response });
+    } else await route.continue();
+  });
+  const description = dialog.getByLabel('説明', { exact: true });
   await dialog.getByRole('button', { name: '修正へ', exact: true }).click();
-  await dialog.getByLabel('説明', { exact: true }).fill('番号変更後の保存');
+  await editing;
+  await expect(description).toBeDisabled();
+  const filled = description.fill('番号変更後の保存');
+  releaseEdit();
+  await filled;
+  await page.unroute(replyRoute);
+  await expect(description).toBeFocused();
+  await expect(description).toHaveValue('番号変更後の保存');
+  await expect(dialog.getByLabel('数量', { exact: true })).toHaveValue('2');
   await dialog.getByRole('button', { name: '修正へ', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const saved = await (

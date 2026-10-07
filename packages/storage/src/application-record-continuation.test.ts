@@ -145,7 +145,7 @@ test('COPY runs BC against source values before clearing automatic numbers, rest
   expect(f.snapshot()).toEqual(baseline);
 });
 
-for (const type of ['XF000', 'XF100', 'XF200', 'XF300'])
+for (const type of ['XF000', 'XF100', 'XF110', 'XF200', 'XF300'])
   test(
     'post-insert common dispatch supports ' + type + ' and ignores its returned map',
     async () => {
@@ -172,7 +172,13 @@ for (const type of ['XF000', 'XF100', 'XF200', 'XF300'])
       state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
       if (type !== 'XF000') {
         expect(state.pending?.dialog.kind).toBe(
-          type === 'XF100' ? 'selection' : type === 'XF300' ? 'header' : 'record',
+          type === 'XF100'
+            ? 'selection'
+            : type === 'XF110'
+              ? 'batch'
+              : type === 'XF300'
+                ? 'header'
+                : 'record',
         );
         if (type === 'XF200') expect(record(state).values[f.source + 'LABEL']).toBe('saved');
         if (type === 'XF300')
@@ -187,7 +193,7 @@ for (const type of ['XF000', 'XF100', 'XF200', 'XF300'])
     },
   );
 
-for (const type of ['XF110', 'XF290', 'XF310', 'XF390'])
+for (const type of ['XF290', 'XF310', 'XF390'])
   test(
     'absent post-insert owning runtime ' +
       type +

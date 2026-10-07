@@ -398,6 +398,12 @@ export function compileQuery(
     filterDefaults,
     reflections,
     filterPromptLists: filterLists,
+    retainedOrder: {
+      columns: [...columns.values()],
+      where: '',
+      params: [] as SQLInputValue[],
+      ordering: ordering.map((item) => item.after).join(', '),
+    },
     evaluated: needsEvaluation
       ? ({
           columns: [...columns.values()],

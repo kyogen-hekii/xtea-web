@@ -19,6 +19,7 @@ import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionOption } from './ExecutionOption';
 import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
+import { ExecutionBatch } from './ExecutionBatch';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 
@@ -351,6 +352,23 @@ export function ScriptLauncher({
         <Modal title={fn.name} onClose={onClose!}>
           <Notice>{error || state?.error}</Notice>
         </Modal>
+      )}
+      {pending?.dialog.kind === 'batch' && (
+        <ExecutionBatch
+          key={pending.stepId}
+          id={id}
+          document={document}
+          dialog={pending.dialog}
+          busy={busy}
+          error={error}
+          onReply={(reply) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                ...reply,
+                stepId: pending.stepId,
+              });
+          }}
+        />
       )}
       {pending && selection?.referenceId && (
         <ReferencePicker

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useId, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useId, type ReactNode } from 'react';
 import {
   acceptsRuntimeKey,
   focusable,
@@ -74,7 +74,7 @@ export function Modal({
   const ready = useRef(false);
   const previousBusy = useRef(true);
   const previousFocusKey = useRef(focusResetKey);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     const opener = window.document.activeElement;
     dialog.showModal();
@@ -86,7 +86,9 @@ export function Modal({
         opener.focus({ preventScroll: true });
     };
   }, []);
-  useEffect(() => {
+  // Opening/restoring focus is part of making the controls ready. A passive
+  // effect can run after the user focuses an enabled field and redirect input.
+  useLayoutEffect(() => {
     if (busy) {
       previousBusy.current = true;
       return;

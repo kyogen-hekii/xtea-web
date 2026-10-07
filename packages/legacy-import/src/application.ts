@@ -65,7 +65,9 @@ function fields(node: XmlNode | undefined, kind: string): ScreenField[] {
     caption: /CAPTION\(([^)]*)\)/.exec(item.attributes.FieldOptions ?? '')?.[1] ?? '',
     options: item.attributes.FieldOptions ?? '',
     visible: !list(item.attributes.FieldOptions).includes('HIDDEN'),
-    ...(['Field', 'TabField'].includes(kind) ? { attributes: { ...item.attributes } } : {}),
+    ...(['Field', 'TabField'].includes(kind) || node?.attributes.Type === 'XF110'
+      ? { attributes: { ...item.attributes } }
+      : {}),
   }));
 }
 function buttons(node: XmlNode | undefined) {

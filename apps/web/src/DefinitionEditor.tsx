@@ -726,7 +726,7 @@ export function DefinitionEditor({
                 onChange={replace}
               />
             )}
-            {fn.type === 'XF100' && (
+            {['XF100', 'XF110'].includes(fn.type) && (
               <label className="check-label">
                 <input
                   type="checkbox"
@@ -745,7 +745,7 @@ export function DefinitionEditor({
                 起動時に一覧表示する（編集可能な検索項目がない場合は設定にかかわらず表示）
               </label>
             )}
-            {fn.type === 'XF100' && (
+            {['XF100', 'XF110'].includes(fn.type) && (
               <div className="definition-tools">
                 <label>
                   初期検索件数（0で全件）
@@ -766,23 +766,25 @@ export function DefinitionEditor({
                     }
                   />
                 </label>
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    aria-label="１行だけなら明細処理実行"
-                    checked={fn.attributes.ProcessRowIfOnlyOne === 'T'}
-                    onChange={(event) =>
-                      replace({
-                        ...fn,
-                        attributes: {
-                          ...fn.attributes,
-                          ProcessRowIfOnlyOne: event.target.checked ? 'T' : 'F',
-                        },
-                      })
-                    }
-                  />
-                  １行だけなら明細処理実行
-                </label>
+                {fn.type === 'XF100' && (
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      aria-label="１行だけなら明細処理実行"
+                      checked={fn.attributes.ProcessRowIfOnlyOne === 'T'}
+                      onChange={(event) =>
+                        replace({
+                          ...fn,
+                          attributes: {
+                            ...fn.attributes,
+                            ProcessRowIfOnlyOne: event.target.checked ? 'T' : 'F',
+                          },
+                        })
+                      }
+                    />
+                    １行だけなら明細処理実行
+                  </label>
+                )}
               </div>
             )}
             {fn.type === 'XF100' && (

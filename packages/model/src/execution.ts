@@ -148,7 +148,33 @@ export type HeaderDialog = {
     reason?: string;
   }[];
 };
+export type BatchDialog = {
+  kind: 'batch';
+  functionId: string;
+  stage: 'main' | 'edit';
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  parameters: RecordValues;
+  filters: RecordValues;
+  query?: ExecuteQuery;
+  sort?: { source: string; direction: 'asc' | 'desc' };
+  page?: AppPage;
+  selected: NonNullable<ExecutionReply['selections']>;
+  rows: AppRecord[];
+  editOffset: number;
+  editable: Record<string, boolean>[];
+  lists: Record<string, { label: string; key: RecordValues }[]>[];
+  choices: FieldChoiceMap;
+  metadata: Pick<AppPage, 'filterDefaults' | 'fieldChoices' | 'filterPromptLists'> & {
+    diagnostic?: string;
+  };
+  buttons: HeaderDialog['buttons'];
+  dependencies: string[];
+};
 export type ScriptDialog =
+  | BatchDialog
   | CheckListDialog
   | RecordDialog
   | HeaderDialog
@@ -220,6 +246,14 @@ export const executionReplySchema = z
         'headerRows',
         'headerCheck',
         'headerLink',
+        'batchQuery',
+        'batchSelect',
+        'batchSort',
+        'batchButton',
+        'batchEdit',
+        'batchPrompt',
+        'batchCellPrompt',
+        'batchList',
       ])
       .optional(),
     source: z.string().max(256).optional(),
@@ -233,11 +267,45 @@ export const executionReplySchema = z
       .optional(),
     selections: z
       .array(z.object({ key: recordValuesSchema, revision: z.string().max(256) }).strict())
-      .max(200)
+      .optional(),
+    selectionDelta: z
+      .object({
+        select: z.boolean(),
+        rows: z.array(
+          z.object({ key: recordValuesSchema, revision: z.string().max(256) }).strict(),
+        ),
+      })
+      .strict()
+      .optional(),
+    editOffset: z.number().int().nonnegative().optional(),
+    edits: z
+      .array(
+        z
+          .object({
+            key: recordValuesSchema,
+            revision: z.string().max(256),
+            values: recordValuesSchema,
+          })
+          .strict(),
+      )
       .optional(),
     values: scriptParametersSchema.default({}),
   })
-  .strict();
+  .strict()
+  .superRefine((input, context) => {
+    // Other frames retain their existing 200-row contract; XF110 keeps a single
+    // server-owned target set with no business cardinality cap.
+    if (!input.action?.startsWith('batch')) {
+      if (input.selections && input.selections.length > 200)
+        context.addIssue({
+          code: 'custom',
+          path: ['selections'],
+          message: '選択行は200件までです。',
+        });
+      if (input.selectionDelta || input.editOffset !== undefined)
+        context.addIssue({ code: 'custom', message: 'この画面では一括状態を変更できません。' });
+    }
+  });
 export type ExecutionReply = Omit<z.infer<typeof executionReplySchema>, 'values'> & {
   values: ScriptParameters;
 };

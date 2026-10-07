@@ -29,6 +29,9 @@ import {
   listLinkedCall,
   listLinkedParameters,
   listChildMessage,
+  batchButtons,
+  batchListsOnOpen,
+  type BatchDialog,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
@@ -46,6 +49,7 @@ import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
   applicationListAsync,
+  applicationBatchRows,
   applicationFilterMetadata,
   currentApplicationRevision,
   orderApplicationRows,
@@ -59,6 +63,7 @@ import { CheckList } from './application-check-list';
 import { RuleExecution } from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
 import type { MapTransfer } from './application-map-transfer';
+import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -106,6 +111,7 @@ export class ScriptExecution {
   private graphOwner?: RuleExecution;
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
+  private batchFrame?: BatchNavigation;
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
 
@@ -190,9 +196,11 @@ export class ScriptExecution {
     const before = changes();
     const multiple =
       !selectionDialog.referenceId &&
-      xf100SelectionMode(
-        this.document.functions.find((fn) => fn.id === selectionDialog.functionId)!,
-      ) === 'multiple';
+      (this.document.functions.find((fn) => fn.id === selectionDialog.functionId)?.type ===
+        'XF110' ||
+        xf100SelectionMode(
+          this.document.functions.find((fn) => fn.id === selectionDialog.functionId)!,
+        ) === 'multiple');
     const queryKey = JSON.stringify([
       query.search ?? '',
       query.filters ?? '',
@@ -282,7 +290,9 @@ export class ScriptExecution {
           )
         : undefined;
     const boundary = this.boundary();
-    if (freshRules) this.selectionRules = freshRules;
+    if (freshRules) {
+      this.selectionRules = freshRules;
+    }
     try {
       const read = selectionDialog.referenceId
         ? {
@@ -415,13 +425,29 @@ export class ScriptExecution {
     while (!step.done) {
       const read = step.value;
       try {
-        if (!read.rules.interactive)
+        if (!read.rules.interactive) {
           await read.rules.enableAsync(
-            (input) => this.control(input, depth, dialog.functionId),
+            (input) => {
+              const frame = this.batchFrame;
+              if (input.action === 'cancel' && frame?.fn.id === dialog.functionId) {
+                frame.close = {
+                  code: frame.stage === 'main' ? '01' : '21',
+                  message: String(input.args[0] ?? ''),
+                };
+                return Promise.resolve(null);
+              }
+              return this.control(input, depth, dialog.functionId);
+            },
             () => {
               this.dirty = true;
             },
           );
+          if (
+            this.document.functions.find((fn) => fn.id === dialog.functionId)?.type === 'XF110' &&
+            this.selectionContract
+          )
+            read.rules.replaceReturnMap(this.selectionContract.returned);
+        }
         step = steps.next(
           await applicationListAsync(this.db, read.functionId, read.query, read.rules, true),
         );
@@ -579,6 +605,16 @@ export class ScriptExecution {
     }
     if (input.inputItems && dialog.kind !== 'input')
       throw new StorageError('この画面では候補インデックスを返信できません。', 422);
+    if (dialog.kind === 'batch') {
+      this.batchFrame!.validate(input, dialog);
+      Object.assign(values, input.values);
+    } else if (
+      input.action?.startsWith('batch') ||
+      input.edits ||
+      input.selectionDelta ||
+      input.editOffset !== undefined
+    )
+      throw new StorageError('この画面では一括操作を実行できません。', 422);
     if (input.action === 'inputPrompt') {
       const field = dialog.fields.find((field) => field.key === input.source);
       if (
@@ -998,6 +1034,305 @@ export class ScriptExecution {
     this.rebaseBoundaries();
   }
 
+  private async batch(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+    transfer: MapTransfer | undefined,
+    capture: (graph: MapTransfer) => void,
+  ) {
+    const fn = this.document.functions.find((fn) => fn.id === functionId)!;
+    const table = this.document.tables.find((table) => table.id === fn.table);
+    if (!table) throw new Error('一括編集のテーブルがありません。');
+    const outer = this.selectionState();
+    const parentFrame = this.batchFrame;
+    this.resetSelection();
+    const frame = new BatchNavigation(
+      this.db,
+      this.document,
+      fn,
+      () => this.offered,
+      (key) => currentApplicationRevision(this.db, functionId, key),
+    );
+    this.batchFrame = frame;
+    try {
+      const filters: RecordValues = {};
+      for (const filter of fn.filters)
+        if (Object.hasOwn(parameters, filter.source)) {
+          const value = parameters[filter.source];
+          if (
+            value !== null &&
+            !isLongTransfer(value) &&
+            !['string', 'number', 'boolean'].includes(typeof value)
+          )
+            throw new Error('検索条件への引数が不正です: ' + filter.source);
+          filters[filter.source] =
+            value === null ? null : isLongTransfer(value) ? value.$xteaLong : String(value);
+        }
+      this.selectionContract = {
+        parameters,
+        returned: { ...parameters, RETURN_CODE: '21' },
+        graph: transfer,
+      };
+      let message = consumeInitialMessage(parameters, false) ?? '';
+      const metadata = applicationFilterMetadata(this.db, functionId, JSON.stringify(filters));
+      const listing = (): Extract<ScriptDialog, { kind: 'selection' }> => ({
+        kind: 'selection',
+        functionId,
+        parameters: filters,
+        metadata,
+        title: fn.name,
+        message: '',
+        fields: [],
+        options: [],
+      });
+      if (batchListsOnOpen(fn)) await this.querySelection(listing(), { offset: 0 }, depth);
+      for (;;) {
+        if (frame.close) {
+          const returned = {
+            ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
+            RETURN_CODE: frame.close.code,
+            RETURN_MESSAGE: frame.close.message,
+          };
+          this.selectionRules?.replaceReturnMap(returned);
+          return {
+            parameters: this.selectionRules?.parameterMap() ?? parameters,
+            returnMap: returned,
+          };
+        }
+        const dialog: BatchDialog = {
+          kind: 'batch',
+          functionId,
+          stage: frame.stage,
+          title: fn.name,
+          message,
+          fields: [],
+          options: [],
+          parameters: filters,
+          filters: frame.filters,
+          page: this.selectionPage,
+          query: this.selectionLastQuery,
+          sort: frame.sort,
+          selected: frame.selected,
+          rows: frame.rows,
+          editOffset: frame.editOffset,
+          editable: frame.rows.map((row) => frame.editable(row)),
+          lists: frame.rows.map((row) => frame.lists(row)),
+          choices: this.selectionPage?.fieldChoices ?? metadata.fieldChoices ?? {},
+          metadata,
+          buttons: batchButtons(this.document, fn, frame.stage),
+          dependencies: [
+            ...(fn.attributes.BatchTable
+              ? ['R10: バッチ項目・バッチ参照・バッチレコード作成は未実装です。']
+              : []),
+            'R11: UPDATE／更新検査は未実装です。編集値は実行中だけ保持されます。',
+          ],
+        };
+        const reply = await this.dialog(dialog, true);
+        this.guard();
+        const button =
+          reply.action === 'batchButton'
+            ? dialog.buttons.find((button) => button.id === reply.source)
+            : undefined;
+        if (reply.cancel || button?.action === 'EXIT') {
+          const rules = this.selectionRules as RuleExecution | undefined;
+          const returned = rules?.returnMap() ?? this.selectionContract.returned;
+          if (reply.cancel && reply.source === 'MENU') returned.RETURN_TO = 'MENU';
+          // XF110.closeFunction only logs/closes. Navigation must not commit caller writes.
+          return {
+            parameters: rules?.parameterMap() ?? parameters,
+            returnMap: returned,
+            normalErrorReturn: returned.RETURN_CODE === '99',
+          };
+        }
+        frame.accept(reply);
+        message = '';
+        if (reply.action === 'batchQuery') {
+          const query = reply.query!;
+          const readKey = (query: Parameters<typeof applicationList>[2] | undefined) =>
+            JSON.stringify([
+              query?.search ?? '',
+              query?.filters ?? '',
+              query?.sort ?? '',
+              query?.direction ?? 'asc',
+              query?.refresh ?? null,
+            ]);
+          const fresh = !query.more && readKey(query) !== readKey(this.selectionLastQuery);
+          await this.querySelection(listing(), query, depth);
+          if (fresh) frame.selected = [];
+          frame.selected = frame.selected.filter(
+            (selection) =>
+              this.offered.get(batchRowKey(selection.key))?.revision === selection.revision,
+          );
+          if (fresh) {
+            frame.filters = {
+              ...this.selectionPage?.filterDefaults,
+              ...JSON.parse(query.filters ?? '{}'),
+            };
+            frame.sort = undefined;
+          }
+          if (frame.sort && reply.query!.more) this.sortBatch(frame, filters);
+        } else if (reply.action === 'batchSort') {
+          frame.sort = { source: reply.query!.sort!, direction: reply.query!.direction };
+          this.sortBatch(frame, filters);
+        } else if (reply.action === 'batchPrompt') {
+          const field = fn.filters.find((field) => field.source === reply.source)!;
+          const call = promptCall(field.options)!;
+          const target = recordPromptFunction(this.document, call);
+          const current = { ...metadata.filterDefaults, ...frame.filters };
+          const sent = {
+            ...promptParameters(
+              call,
+              (source) =>
+                current[String(fn.filters.findIndex((filter) => filter.source === source))],
+            ),
+            RETURN_TO: functionId,
+          };
+          const child = await this.invoke(target.id, sent, depth + 1);
+          const route = child.returnMap.RETURN_TO;
+          if (route != null && route !== functionId) {
+            const returned = {
+              ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
+              RETURN_TO: route,
+            };
+            return { parameters, returnMap: returned };
+          }
+          const mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
+          for (const [index, filter] of fn.filters.entries())
+            if (
+              Object.hasOwn(mapped, filter.source) &&
+              !optionTokens(filter.options).some((token) =>
+                ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+              )
+            )
+              frame.filters[String(index)] = mapped[filter.source]!;
+          message = String(child.returnMap.RETURN_MESSAGE ?? '');
+        } else if (reply.action === 'batchList') {
+          const index = frame.rows.findIndex(
+            (row) => batchRowKey(row.key) === batchRowKey(reply.selection!.key),
+          );
+          try {
+            frame.applyList(
+              frame.rows[index]!,
+              reply.source!,
+              dialog.lists[index]![reply.source!]![reply.choice!]!,
+            );
+          } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+          }
+        } else if (reply.action === 'batchCellPrompt') {
+          const row = frame.rows.find(
+            (row) => batchRowKey(row.key) === batchRowKey(reply.selection!.key),
+          )!;
+          const column = fn.columns.find((column) => column.source === reply.source)!;
+          const call = promptCall(column.options)!;
+          const attempt = this.boundary();
+          const failedBefore = this.failedChild;
+          try {
+            const target = recordPromptFunction(this.document, call);
+            const child = await this.invoke(
+              target.id,
+              { ...promptParameters(call, (source) => row.values[source]), RETURN_TO: functionId },
+              depth + 1,
+            );
+            if (this.failedChild !== failedBefore)
+              throw new Error(
+                String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+              );
+            const route = child.returnMap.RETURN_TO;
+            if (route != null && route !== functionId) {
+              this.endBoundary(attempt);
+              const returned = {
+                ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
+                RETURN_TO: route,
+              };
+              return { parameters, returnMap: returned };
+            }
+            frame.applyPrompt(
+              row,
+              promptResult(call, child.returnMap, this.document, target, 'non99'),
+              dialog,
+            );
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+            this.endBoundary(attempt);
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            if (this.stopped) throw error;
+            this.failedChild = failedBefore;
+            message =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+          }
+        } else if (button?.action === 'NEXT') {
+          const offers = frame
+            .offers()
+            .sort(
+              (a, b) =>
+                this.offeredOrder.get(batchRowKey(a.key))! -
+                this.offeredOrder.get(batchRowKey(b.key))!,
+            );
+          const rules = this.selectionRules!;
+          rules.setBatchEditing(true);
+          frame.stage = 'edit';
+          try {
+            frame.enter(await applicationBatchRows(this.db, functionId, offers, rules));
+          } finally {
+            rules.setBatchEditing(false);
+          }
+        } else if (button?.action === 'PREV') frame.stage = 'main';
+        else if (reply.action === 'batchEdit')
+          message = '編集値を実行中の画面に保持しました。業務データは未保存です。';
+      }
+    } catch (error) {
+      if (this.stopped) throw error;
+      // XF110 and SubList script/read exceptions explicitly roll back the shared transaction.
+      this.rollback();
+      const message = error instanceof Error ? error.message : String(error);
+      const returned = {
+        ...(this.selectionRules?.returnMap() ?? this.selectionContract?.returned ?? parameters),
+        RETURN_CODE: '99',
+        RETURN_MESSAGE: message,
+      };
+      this.selectionRules?.replaceReturnMap(returned);
+      return { parameters, returnMap: returned, normalErrorReturn: true };
+    } finally {
+      try {
+        if (this.selectionRules) capture(this.selectionRules.mapGraph());
+      } finally {
+        this.closeSelectionRules();
+        Object.assign(this, outer);
+        this.batchFrame = parentFrame;
+      }
+    }
+  }
+
+  private sortBatch(frame: BatchNavigation, parameters: RecordValues) {
+    if (!frame.sort || !this.selectionPage) return;
+    const all = this.selectionAllPage ?? this.selectionPage;
+    const records = orderApplicationRows(
+      this.db,
+      frame.fn.id,
+      {
+        ...this.selectionLastQuery,
+        parameters: JSON.stringify(parameters),
+        sort: frame.sort.source,
+        direction: frame.sort.direction,
+      },
+      all.records,
+    );
+    if (this.selectionAllPage) this.selectionAllPage = { ...all, records };
+    this.selectionPage = {
+      ...this.selectionPage,
+      records: this.selectionAllPage ? records.slice(0, 50) : records,
+      offset: 0,
+    };
+    for (const [index, row] of records.entries())
+      this.offeredOrder.set(batchRowKey(row.key), index);
+    for (const row of this.selectionPage.records)
+      this.offered.set(batchRowKey(row.key), structuredClone(row));
+    frame.selected = [];
+  }
+
   private async record(
     functionId: string,
     parameters: ScriptParameters,
@@ -1059,7 +1394,15 @@ export class ScriptExecution {
           action === 'headerRow' ||
           action === 'headerRows' ||
           action === 'headerCheck' ||
-          action === 'headerLink'
+          action === 'headerLink' ||
+          action === 'batchQuery' ||
+          action === 'batchSelect' ||
+          action === 'batchButton' ||
+          action === 'batchEdit' ||
+          action === 'batchPrompt' ||
+          action === 'batchSort' ||
+          action === 'batchCellPrompt' ||
+          action === 'batchList'
         )
           throw new Error('単票では行返信を実行できません。');
         if (action === 'recordTab') {
@@ -1794,6 +2137,7 @@ export class ScriptExecution {
       return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
     }
     if (fn.type === 'XF300') return this.header(functionId, parameters, depth, transfer, capture);
+    if (fn.type === 'XF110') return this.batch(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
       const rowMode = xf100SelectionMode(fn);

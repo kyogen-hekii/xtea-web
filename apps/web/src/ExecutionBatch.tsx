@@ -1,0 +1,488 @@
+import { useState } from 'react';
+import {
+  executeQuerySchema,
+  batchButtonKeys,
+  fieldChoiceLabel,
+  optionTokens,
+  recordDisplayValue,
+  sourceField,
+  type BatchDialog,
+  type ExecutionReply,
+  type ModelDocument,
+  type RecordValues,
+} from '@xtea/model';
+import { Modal, Notice } from './components';
+import { MetadataFilters } from './MetadataFilters';
+import { RecordInput } from './RecordInput';
+import { fieldColor } from './FieldPresentation';
+import { acceptsRuntimeKey, runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
+import './batch-list.css';
+
+const rowKey = (key: RecordValues) =>
+  JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
+export function ExecutionBatch({
+  id,
+  document,
+  dialog,
+  busy,
+  error,
+  onReply,
+}: {
+  id: string;
+  document: ModelDocument;
+  dialog: BatchDialog;
+  busy: boolean;
+  error: string;
+  onReply: (reply: Omit<ExecutionReply, 'stepId'>) => void;
+}) {
+  const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
+  const table = document.tables.find((table) => table.id === fn.table)!;
+  const [filters, setFilters] = useState<RecordValues>({
+    ...dialog.metadata.filterDefaults,
+    ...JSON.parse(dialog.query?.filters ?? '{}'),
+    ...dialog.filters,
+  });
+  const [selected, setSelected] = useState(dialog.selected);
+  const [drafts, setDrafts] = useState(dialog.rows.map((row) => ({ ...row.values })));
+  const columns = fn.columns.filter(
+    (column) => column.visible && !optionTokens(column.options).includes('HIDDEN'),
+  );
+  const edit = dialog.stage === 'edit';
+  const editOffset = dialog.editOffset;
+  const rows = edit ? dialog.rows.slice(editOffset, editOffset + 50) : (dialog.page?.records ?? []);
+  const edits = () =>
+    dialog.rows
+      .slice(editOffset, editOffset + 50)
+      .map((row, index) => ({
+        key: row.key,
+        revision: row.revision,
+        values: Object.fromEntries(
+          fn.columns
+            .map(
+              (column) =>
+                [column.source, drafts[editOffset + index]![column.source] ?? null] as const,
+            )
+            .filter(([source, value]) => value !== (row.values[source] ?? null)),
+        ),
+      }))
+      .filter((edit) => Object.keys(edit.values).length);
+  const send = (action: ExecutionReply['action'], source?: string) =>
+    onReply({
+      action,
+      source,
+      cancel: false,
+      values: edit ? {} : filters,
+      ...(edit ? { edits: edits() } : {}),
+    });
+  const query = (changes: Partial<NonNullable<ExecutionReply['query']>>) =>
+    onReply({
+      action: 'batchQuery',
+      cancel: false,
+      values: filters,
+      query: executeQuerySchema.parse({
+        ...dialog.query,
+        filters: changes.refresh ? JSON.stringify(filters) : dialog.query?.filters,
+        ...changes,
+      }),
+    });
+  const buttonKeys = batchButtonKeys(document, fn, dialog.stage);
+  function toggle(key: RecordValues, revision: string, checked: boolean) {
+    const next = selected.filter((selection) => rowKey(selection.key) !== rowKey(key));
+    if (checked) next.push({ key, revision });
+    setSelected(next);
+    onReply({
+      action: 'batchSelect',
+      cancel: false,
+      values: filters,
+      selectionDelta: { select: checked, rows: [{ key, revision }] },
+    });
+  }
+  return (
+    <div
+      onKeyDownCapture={(event) => {
+        if (
+          event.key === 'Escape' &&
+          acceptsRuntimeKey(event) &&
+          !busy &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          onReply({ cancel: true, source: 'MENU', values: {} });
+        }
+      }}
+    >
+      <Modal
+        title={dialog.title}
+        busy={busy}
+        buttonKeys={buttonKeys}
+        focusKey={dialog.functionId + ':' + dialog.stage}
+        onClose={() => onReply({ cancel: true, values: {} })}
+      >
+        <RuntimeHelp />
+        <h3>{edit ? '選択した対象の確認・編集' : '編集する対象を選択'}</h3>
+        {(error || dialog.metadata.diagnostic) && (
+          <Notice>{error || dialog.metadata.diagnostic}</Notice>
+        )}
+        {dialog.message && <p role="status">{dialog.message}</p>}
+        {!edit && (
+          <>
+            <MetadataFilters
+              id={id}
+              document={document}
+              table={table}
+              fields={fn.filters}
+              values={filters}
+              defaults={dialog.metadata.filterDefaults}
+              choices={dialog.metadata.fieldChoices}
+              promptLists={dialog.metadata.filterPromptLists}
+              promptsDisabled={busy}
+              onChange={setFilters}
+              onPrompt={(source, values) =>
+                onReply({
+                  action: 'batchPrompt',
+                  source,
+                  values,
+                  cancel: false,
+                })
+              }
+            />
+            <button
+              className="button primary"
+              disabled={busy}
+              onClick={() =>
+                query({ offset: 0, more: undefined, refresh: crypto.randomUUID(), remember: true })
+              }
+            >
+              検索
+            </button>
+            <p>
+              {selected.length}件を選択 / 対象 {dialog.page?.total ?? 0}件
+            </p>
+          </>
+        )}
+        <div className="table-scroll batch-table">
+          <table>
+            <thead>
+              <tr>
+                {!edit && (
+                  <th>
+                    <input
+                      type="checkbox"
+                      aria-label="表示中の全行を選択"
+                      disabled={busy || !rows.length}
+                      checked={
+                        !!rows.length &&
+                        rows.every((row) =>
+                          selected.some((selection) => rowKey(selection.key) === rowKey(row.key)),
+                        )
+                      }
+                      onChange={(event) => {
+                        const next = selected.filter(
+                          (selection) =>
+                            !rows.some((row) => rowKey(row.key) === rowKey(selection.key)),
+                        );
+                        if (event.target.checked)
+                          next.push(...rows.map(({ key, revision }) => ({ key, revision })));
+                        setSelected(next);
+                        onReply({
+                          action: 'batchSelect',
+                          cancel: false,
+                          values: filters,
+                          selectionDelta: {
+                            select: event.target.checked,
+                            rows: rows.map((row) => ({ key: row.key, revision: row.revision })),
+                          },
+                        });
+                      }}
+                    />
+                  </th>
+                )}
+                <th>番号</th>
+                {columns.map((column) => (
+                  <th
+                    key={column.source}
+                    aria-sort={
+                      !edit && dialog.sort?.source === column.source
+                        ? dialog.sort.direction === 'desc'
+                          ? 'descending'
+                          : 'ascending'
+                        : undefined
+                    }
+                  >
+                    {edit ? (
+                      column.caption || column.source
+                    ) : (
+                      <button
+                        className="text-button"
+                        disabled={busy}
+                        onClick={() =>
+                          onReply({
+                            action: 'batchSort',
+                            values: filters,
+                            cancel: false,
+                            query: executeQuerySchema.parse({
+                              sort: column.source,
+                              direction:
+                                dialog.sort?.source === column.source &&
+                                dialog.sort.direction !== 'desc'
+                                  ? 'desc'
+                                  : 'asc',
+                            }),
+                          })
+                        }
+                      >
+                        {column.caption || column.source}
+                      </button>
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => {
+                const index = edit ? editOffset + rowIndex : rowIndex;
+                return (
+                  <tr key={rowKey(row.key)}>
+                    {!edit && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`${index + 1}行を選択`}
+                          onKeyDown={runtimeRowKeyDown}
+                          disabled={busy}
+                          checked={selected.some(
+                            (selection) => rowKey(selection.key) === rowKey(row.key),
+                          )}
+                          onChange={(event) => toggle(row.key, row.revision, event.target.checked)}
+                        />
+                      </td>
+                    )}
+                    <th scope="row">{index + 1}</th>
+                    {columns.map((column) => {
+                      const field = sourceField(document, table, column.source)!.field;
+                      const state = row.fieldStates?.[column.source];
+                      return (
+                        <td key={column.source}>
+                          {edit && dialog.lists[index]?.[column.source] ? (
+                            <select
+                              aria-label={`${index + 1}行 ${column.caption || field.name}`}
+                              disabled={busy || !dialog.editable[index]?.[column.source]}
+                              value={dialog.lists[index]![column.source]!.findIndex(
+                                (candidate) => candidate.label === row.values[column.source],
+                              )}
+                              onChange={(event) =>
+                                onReply({
+                                  action: 'batchList',
+                                  source: column.source,
+                                  selection: { key: row.key, revision: row.revision },
+                                  edits: edits(),
+                                  choice: Number(event.target.value),
+                                  cancel: false,
+                                  values: {},
+                                })
+                              }
+                            >
+                              {dialog.lists[index]![column.source]!.map((candidate, choice) => (
+                                <option key={choice} value={choice}>
+                                  {candidate.label || '未選択'}
+                                </option>
+                              ))}
+                            </select>
+                          ) : edit && dialog.editable[index]?.[column.source] ? (
+                            <RecordInput
+                              field={field}
+                              item={column}
+                              value={drafts[index]![column.source] ?? null}
+                              choices={
+                                state?.valueList?.length
+                                  ? {
+                                      kind: 'values',
+                                      items: state.valueList.map((value) => ({
+                                        value,
+                                        label: value,
+                                      })),
+                                    }
+                                  : dialog.choices[column.source]
+                              }
+                              props={{
+                                'aria-label': `${index + 1}行 ${column.caption || field.name}`,
+                                'aria-invalid': !!state?.error,
+                                disabled: busy,
+                                required: !field.nullable,
+                                style: state?.color
+                                  ? { color: fieldColor(state.color) }
+                                  : undefined,
+                              }}
+                              onChange={(value) =>
+                                setDrafts((current) =>
+                                  current.map((draft, i) =>
+                                    i === index ? { ...draft, [column.source]: value } : draft,
+                                  ),
+                                )
+                              }
+                            />
+                          ) : (
+                            <>
+                              <span
+                                style={
+                                  state?.color ? { color: fieldColor(state.color) } : undefined
+                                }
+                              >
+                                {fieldChoiceLabel(
+                                  dialog.choices[column.source],
+                                  row.values[column.source] ?? row.values[field.id] ?? null,
+                                ) ??
+                                  recordDisplayValue(
+                                    field,
+                                    row.values[column.source] ?? row.values[field.id] ?? null,
+                                  )}
+                              </span>
+                            </>
+                          )}
+                          {edit &&
+                            optionTokens(column.options).some((option) =>
+                              option.startsWith('PROMPT_CALL('),
+                            ) && (
+                              <button
+                                className="button secondary small"
+                                disabled={busy || !dialog.editable[index]?.[column.source]}
+                                aria-label={`${index + 1}行 ${column.caption || field.name}を検索して選択`}
+                                onClick={() =>
+                                  onReply({
+                                    action: 'batchCellPrompt',
+                                    source: column.source,
+                                    selection: { key: row.key, revision: row.revision },
+                                    edits: edits(),
+                                    cancel: false,
+                                    values: {},
+                                  })
+                                }
+                              >
+                                検索して選択
+                              </button>
+                            )}
+                          {state?.error && (
+                            <small role="alert" className="field-error">
+                              {state.error}
+                            </small>
+                          )}
+                          {state?.warning && <small>{state.warning}</small>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {edit && (
+          <div className="modal-actions">
+            <p>
+              {editOffset + 1}–{Math.min(editOffset + 50, dialog.rows.length)} / 編集対象{' '}
+              {dialog.rows.length}件
+            </p>
+            <button
+              className="button secondary"
+              disabled={busy || editOffset === 0}
+              onClick={() =>
+                onReply({
+                  action: 'batchEdit',
+                  editOffset: editOffset - 50,
+                  edits: edits(),
+                  cancel: false,
+                  values: {},
+                })
+              }
+            >
+              前の編集ページ
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy || editOffset + 50 >= dialog.rows.length}
+              onClick={() =>
+                onReply({
+                  action: 'batchEdit',
+                  editOffset: editOffset + 50,
+                  edits: edits(),
+                  cancel: false,
+                  values: {},
+                })
+              }
+            >
+              次の編集ページ
+            </button>
+          </div>
+        )}
+        {!edit && dialog.page && (
+          <div className="modal-actions">
+            {dialog.page.hasMore ? (
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => query({ offset: dialog.page!.readCount ?? 0, more: true })}
+              >
+                続きを読む
+              </button>
+            ) : (
+              <>
+                <button
+                  className="button secondary"
+                  disabled={busy || !dialog.page.offset}
+                  onClick={() =>
+                    query({ offset: Math.max(0, dialog.page!.offset - 50), more: undefined })
+                  }
+                >
+                  前のページ
+                </button>
+                <button
+                  className="button secondary"
+                  disabled={busy || dialog.page.offset + rows.length >= dialog.page.total}
+                  onClick={() => query({ offset: dialog.page!.offset + 50, more: undefined })}
+                >
+                  次のページ
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {dialog.dependencies.map((dependency) => (
+          <p key={dependency} className="runtime-scope-note">
+            {dependency}
+          </p>
+        ))}
+        <div className="modal-actions">
+          {edit && (
+            <button className="button secondary" disabled={busy} onClick={() => send('batchEdit')}>
+              編集値を保持
+            </button>
+          )}
+          {dialog.buttons.map((button) => (
+            <span key={button.id}>
+              <button
+                className="button secondary"
+                data-function-button={button.id}
+                aria-keyshortcuts={
+                  Object.entries(buttonKeys)
+                    .filter(([, id]) => id === button.id)
+                    .map(([key]) => key)
+                    .join(' ') || undefined
+                }
+                disabled={busy || !button.enabled || (button.action === 'NEXT' && !selected.length)}
+                title={button.reason}
+                onClick={() => send('batchButton', button.id)}
+              >
+                {button.caption}
+              </button>
+              {button.reason && <small>{button.reason}</small>}
+            </span>
+          ))}
+        </div>
+      </Modal>
+    </div>
+  );
+}

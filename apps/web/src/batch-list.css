@@ -1,0 +1,25 @@
+.batch-table {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 1rem;
+}
+.batch-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.batch-table th,
+.batch-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+.batch-table input:not([type='checkbox']),
+.batch-table select,
+.batch-table textarea {
+  min-width: 8rem;
+  max-width: 20rem;
+}
+.batch-table small {
+  display: block;
+}

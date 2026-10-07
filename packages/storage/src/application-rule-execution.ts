@@ -9,6 +9,7 @@ import { matchesRuleEvent } from './application-rule-events';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
+  batchColumnEditable,
   primaryKey,
   autoNumberId,
   type ModelDocument,
@@ -58,6 +59,12 @@ export class RuleExecution {
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
   private onWrite?: () => void;
+  private batchEditing = false;
+
+  /** XF110 main columns and editable sublist cells share a VM, not guest objects. */
+  setBatchEditing(editing: boolean) {
+    this.batchEditing = editing;
+  }
 
   constructor(
     private db: DatabaseSync,
@@ -268,7 +275,7 @@ export class RuleExecution {
               table: target.id,
               alias,
               kind:
-                owner?.type === 'XF100' || owner?.type === 'XF110'
+                owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
                   ? 'column'
                   : owner?.type === 'XF300'
                     ? table.id === owner.table || alias === owner.table
@@ -286,6 +293,10 @@ export class RuleExecution {
               read: fromRead,
               locked: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
+                if (fn?.type === 'XF110' && this.batchEditing) {
+                  const column = fn.columns.find((column) => column.source === source);
+                  return !column || !batchColumnEditable(this.document, table, fn, column);
+                }
                 if (fn?.type !== 'XF310') return false;
                 if (table.id === fn.table) return definition.attributes.NoUpdate === 'T';
                 const options =
@@ -303,6 +314,10 @@ export class RuleExecution {
               })(),
               permanent: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
+                if (fn?.type === 'XF110' && this.batchEditing) {
+                  const column = fn.columns.find((column) => column.source === source);
+                  return !column || !batchColumnEditable(this.document, table, fn, column);
+                }
                 if (fn?.type !== 'XF310') return false;
                 if (table.id === fn.table) return definition.attributes.NoUpdate === 'T';
                 const options =

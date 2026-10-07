@@ -231,6 +231,7 @@ export function ApplicationRunner({
               )}
               {fn.type === 'XF000' ||
               fn.type === 'XF100' ||
+              fn.type === 'XF110' ||
               active.execution?.functionId === fn.id ? (
                 <ScriptLauncher
                   key={fn.id}
@@ -240,7 +241,9 @@ export function ApplicationRunner({
                   definitionRevision={active.revision}
                   parameters={parameters}
                   autoStart={
-                    fn.type === 'XF100' && chosenFunction && active.execution?.functionId !== fn.id
+                    ['XF100', 'XF110'].includes(fn.type) &&
+                    chosenFunction &&
+                    active.execution?.functionId !== fn.id
                   }
                   initialState={
                     active.execution?.functionId === fn.id &&

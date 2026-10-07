@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   primaryKey,
+  functionKeyFields,
   sourceField,
   recordFieldVisible,
   optionTokens,
@@ -54,11 +55,15 @@ export function recordListCandidates(
         ),
     );
     blank[name] =
-      field.field.nullable && !visible && !controlledElsewhere ? null : (scope[name] ?? null);
+      field.field.nullable && !visible && (fn.type === 'XF110' || !controlledElsewhere)
+        ? null
+        : (scope[name] ?? null);
     const constrained =
-      (visible && !controls[name]?.editable) ||
+      ((visible || fn.type === 'XF110') && !controls[name]?.editable) ||
       (!field.reference &&
-        (primaryKey(table).includes(field.field.id) ||
+        ((fn.type === 'XF110' ? functionKeyFields(fn, table) : primaryKey(table)).includes(
+          field.field.id,
+        ) ||
           (local.length > 1 && index < local.length - 1))) ||
       (field.reference && name.split('.')[0] !== source.split('.')[0]);
     if (constrained) {

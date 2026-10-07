@@ -613,10 +613,18 @@ export function newFunction(functionId: string, table: ModelTable, type: string)
     headerKeys: [],
     details: [],
     description: '',
-    columns: type === 'XF100' ? fields : [],
+    columns: ['XF100', 'XF110'].includes(type) ? fields : [],
     fields: ['XF200', 'XF300', 'XF310'].includes(type) ? fields : [],
     filters: [],
-    buttons: [],
+    buttons:
+      type === 'XF110'
+        ? [
+            { action: 'EXIT', caption: '閉じて戻る', position: 0, number: '2' },
+            { action: 'NEXT', caption: '選択した対象を編集', position: 1, number: '6' },
+            { action: 'PREV', caption: '検索条件に戻る', position: 2, number: '6' },
+            { action: 'UPDATE', caption: '更新', position: 3, number: '8' },
+          ]
+        : [],
     scripts: [],
     attributes: {},
   };
@@ -873,7 +881,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             '登録後に開く機能がありません: ' + fn.attributes.FunctionAfterInsert,
             'warning',
           );
-        else if (!['XF000', 'XF100', 'XF200'].includes(target.type))
+        else if (!['XF000', 'XF100', 'XF110', 'XF200'].includes(target.type))
           issue(fn.id, '登録後の呼出で未対応の機能タイプです: ' + target.type, 'warning');
       }
       if (fn.type === 'XF200') {
