@@ -749,10 +749,15 @@
         {
           "id": "G03.1",
           "summary": "XF110の選択→編集→検査のみ→保存、PREV/NEXT・条件への復帰を実装する。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "docs/review/reports/R09-81debe43.md",
+            "docs/review/reports/batch4-9edc0a86.md",
+            "packages/storage/src/application-batch-navigation.test.ts",
+            "tests/e2e/batch-list.spec.ts"
+          ],
+          "commits": ["503b793", "4ae303f", "9edc0a8"],
+          "notes": ["2026-10-07: R09選択/編集/NEXT/PREV/条件復帰を統合。参照イベント/旧値、200件超と3種対話の再入場を実装・独立レビュー。full gate .scratch/gate/9edc0a8668a8.json。検査/保存はR11、バッチ項目はR10待ちでG03.1全体は未完了。原版GUI/Mac比較は未検証。"]
         },
         {
           "id": "G03.2",
