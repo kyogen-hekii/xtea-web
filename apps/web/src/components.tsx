@@ -54,6 +54,7 @@ export function Modal({
   focusResetKey,
   focusKey,
   buttonKeys = {},
+  width,
   children,
 }: {
   title: string;
@@ -62,6 +63,8 @@ export function Modal({
   focusResetKey?: string;
   focusKey?: string;
   buttonKeys?: Record<string, string>;
+  /** Optional requested dialog width, clamped for usable controls and small viewports. */
+  width?: number;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -106,6 +109,11 @@ export function Modal({
     <dialog
       ref={ref}
       className="modal"
+      style={
+        width === undefined
+          ? undefined
+          : { width: `min(max(220px, ${Math.max(0, width)}px), calc(100% - 32px))` }
+      }
       aria-labelledby={titleId}
       onFocusCapture={(event) => {
         if (ready.current && !busy && event.target instanceof HTMLElement)

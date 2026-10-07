@@ -550,6 +550,20 @@ export class ScriptExecution {
         ? xf100SelectionMode(this.document.functions.find((fn) => fn.id === dialog.functionId)!)
         : 'single';
     const values: ScriptParameters = {};
+    if (dialog.kind === 'option') {
+      if (
+        input.action !== undefined ||
+        input.source !== undefined ||
+        input.query !== undefined ||
+        input.checked !== undefined ||
+        input.selection !== undefined ||
+        input.selections !== undefined ||
+        Object.keys(input.values).length > 0
+      )
+        throw new StorageError('この選択肢画面では実行できない操作です。', 422);
+      if (input.cancel && input.choice !== undefined)
+        throw new StorageError('取消には選択番号を送信できません。', 422);
+    }
     if (input.action === 'inputPrompt') {
       const field = dialog.fields.find((field) => field.key === input.source);
       if (
@@ -843,7 +857,10 @@ export class ScriptExecution {
       }
       if (
         dialog.kind === 'option' &&
-        (input.choice == null || input.choice >= dialog.options.length)
+        (input.choice == null ||
+          !Number.isInteger(input.choice) ||
+          input.choice < 0 ||
+          input.choice >= dialog.options.length)
       )
         throw new StorageError('選択肢を選んでください。', 422);
       for (const field of dialog.fields) {

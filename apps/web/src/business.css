@@ -826,6 +826,16 @@
   display: grid;
   gap: 12px;
 }
+.dialog-options .button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.dialog-options .button[aria-pressed='true'] {
+  outline: 2px solid var(--accent, #34795b);
+  outline-offset: -2px;
+}
 .script-dialog label {
   margin-bottom: 12px;
 }

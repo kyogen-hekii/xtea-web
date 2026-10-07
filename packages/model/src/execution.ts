@@ -61,6 +61,8 @@ export const scriptDialogSchema = z
     message: z.string().max(10000),
     options: z.array(z.string().max(1000)).max(200),
     fields: z.array(dialogFieldSchema).max(40),
+    /** Requested dialog width in CSS pixels; the browser clamps it to the viewport. */
+    width: z.number().int().optional(),
   })
   .strict();
 export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' | 'items'> & {

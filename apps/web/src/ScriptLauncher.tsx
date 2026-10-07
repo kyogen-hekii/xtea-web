@@ -17,6 +17,7 @@ import { ExecutionRecord } from './ExecutionRecord';
 import { ExecutionHeader } from './ExecutionHeader';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
+import { ExecutionOption } from './ExecutionOption';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 
@@ -515,7 +516,16 @@ export function ScriptLauncher({
           }
         />
       )}
-      {pending && !selection && !record && !header && pending.dialog.kind !== 'checklist' && (
+      {pending?.dialog.kind === 'option' && (
+        <ExecutionOption
+          key={pending.stepId}
+          dialog={pending.dialog}
+          busy={busy}
+          error={error}
+          onReply={(cancel, choice) => reply(cancel, choice)}
+        />
+      )}
+      {pending?.dialog.kind === 'input' && (
         <Modal
           title={pending.dialog.title}
           busy={busy}
@@ -527,103 +537,88 @@ export function ScriptLauncher({
           <div className="script-dialog">
             {pending.dialog.message && <p>{pending.dialog.message}</p>}
             {error && <Notice>{error}</Notice>}
-            {pending.dialog.kind === 'option' ? (
-              <div className="dialog-options">
-                {pending.dialog.options.map((option, index) => (
-                  <button
-                    key={index}
-                    className="button secondary"
-                    disabled={busy}
-                    onClick={() => reply(false, index)}
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  reply(false);
-                }}
-              >
-                {pending.dialog.fields
-                  .filter((field) => field.area !== -1)
-                  .map((field) => {
-                    const value = values[field.key] ?? field.value;
-                    const change = (value: unknown) =>
-                      setValues((previous) => ({ ...previous, [field.key]: value }));
-                    const props = {
-                      disabled: busy || !field.editable,
-                      'aria-label': field.caption,
-                    };
-                    return (
-                      <label key={field.key}>
-                        {field.caption}
-                        {field.type === 'CHECKBOX' ? (
-                          <input
-                            {...props}
-                            type="checkbox"
-                            checked={value === true}
-                            onChange={(event) => change(event.target.checked)}
-                          />
-                        ) : field.type === 'LISTBOX' ? (
-                          <select
-                            {...props}
-                            value={field.items.findIndex(
-                              (item) => JSON.stringify(item.value) === JSON.stringify(value),
-                            )}
-                            onChange={(event) =>
-                              change(field.items[Number(event.target.value)]?.value)
-                            }
-                          >
-                            {field.items.map((item, index) => (
-                              <option key={index} value={index}>
-                                {item.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : field.type === 'TEXTAREA' ? (
-                          <textarea
-                            {...props}
-                            value={String(value ?? '')}
-                            maxLength={field.size || undefined}
-                            onChange={(event) => change(event.target.value)}
-                          />
-                        ) : (
-                          <input
-                            {...props}
-                            type={field.type === 'DATE' ? 'date' : 'text'}
-                            inputMode={field.type === 'NUMERIC' ? 'decimal' : undefined}
-                            value={String(value ?? '')}
-                            maxLength={field.size || undefined}
-                            onChange={(event) => change(event.target.value)}
-                          />
-                        )}
-                        {field.prompt && (
-                          <button
-                            type="button"
-                            className="button secondary small"
-                            aria-label={field.caption + 'を検索して選択'}
-                            disabled={busy || !field.editable || !!field.promptDiagnostic}
-                            title={field.promptDiagnostic}
-                            onClick={() => reply(false, undefined, 'inputPrompt', field.key)}
-                          >
-                            検索して選択
-                          </button>
-                        )}
-                        {field.promptDiagnostic && (
-                          <small className="field-error">{field.promptDiagnostic}</small>
-                        )}
-                        {field.comment && <small className="muted">{field.comment}</small>}
-                      </label>
-                    );
-                  })}
-                <button className="button primary" disabled={busy} type="submit">
-                  {busy ? '処理しています…' : '確定'}
-                </button>
-              </form>
-            )}
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                reply(false);
+              }}
+            >
+              {pending.dialog.fields
+                .filter((field) => field.area !== -1)
+                .map((field) => {
+                  const value = values[field.key] ?? field.value;
+                  const change = (value: unknown) =>
+                    setValues((previous) => ({ ...previous, [field.key]: value }));
+                  const props = {
+                    disabled: busy || !field.editable,
+                    'aria-label': field.caption,
+                  };
+                  return (
+                    <label key={field.key}>
+                      {field.caption}
+                      {field.type === 'CHECKBOX' ? (
+                        <input
+                          {...props}
+                          type="checkbox"
+                          checked={value === true}
+                          onChange={(event) => change(event.target.checked)}
+                        />
+                      ) : field.type === 'LISTBOX' ? (
+                        <select
+                          {...props}
+                          value={field.items.findIndex(
+                            (item) => JSON.stringify(item.value) === JSON.stringify(value),
+                          )}
+                          onChange={(event) =>
+                            change(field.items[Number(event.target.value)]?.value)
+                          }
+                        >
+                          {field.items.map((item, index) => (
+                            <option key={index} value={index}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : field.type === 'TEXTAREA' ? (
+                        <textarea
+                          {...props}
+                          value={String(value ?? '')}
+                          maxLength={field.size || undefined}
+                          onChange={(event) => change(event.target.value)}
+                        />
+                      ) : (
+                        <input
+                          {...props}
+                          type={field.type === 'DATE' ? 'date' : 'text'}
+                          inputMode={field.type === 'NUMERIC' ? 'decimal' : undefined}
+                          value={String(value ?? '')}
+                          maxLength={field.size || undefined}
+                          onChange={(event) => change(event.target.value)}
+                        />
+                      )}
+                      {field.prompt && (
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          aria-label={field.caption + 'を検索して選択'}
+                          disabled={busy || !field.editable || !!field.promptDiagnostic}
+                          title={field.promptDiagnostic}
+                          onClick={() => reply(false, undefined, 'inputPrompt', field.key)}
+                        >
+                          検索して選択
+                        </button>
+                      )}
+                      {field.promptDiagnostic && (
+                        <small className="field-error">{field.promptDiagnostic}</small>
+                      )}
+                      {field.comment && <small className="muted">{field.comment}</small>}
+                    </label>
+                  );
+                })}
+              <button className="button primary" disabled={busy} type="submit">
+                {busy ? '処理しています…' : '確定'}
+              </button>
+            </form>
             <button className="button subtle" disabled={busy} onClick={() => reply(true)}>
               キャンセル
             </button>

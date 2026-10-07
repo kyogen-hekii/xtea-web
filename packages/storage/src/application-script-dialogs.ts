@@ -4,14 +4,17 @@ import { inputNumericText } from '@xtea/model';
 export const scriptDialogEnvironment = `
 const __xteaInputNumericText = ${inputNumericText.toString()};
 class OptionDialog {
-  constructor() { this.options=[]; }
+  constructor() { this.options=[]; this.width=0; }
   clear() { this.options=[]; }
   addOption(text) { this.options.push(String(text)); }
-  getOptionAt(index) { return this.options[index] ?? ''; }
+  getOptionAt(index) { return Number.isInteger(index) && index>=0 && index<this.options.length ? this.options[index] : ''; }
   getRowCount() { return this.options.length; }
-  setWidth() {}
+  setWidth(width) { this.width=Number(width); }
   request(title) {
-    const reply=__xteaControl('dialog',{kind:'option',title:String(title),message:'',options:this.options,fields:[]});
+    // XFOptionDialog caches its first automatic width. Browser fonts replace Swing
+    // FontMetrics: estimate 8px Latin / 16px wide glyphs, with the source's 30px margin.
+    if(this.width===0) this.width=30+Math.max(0,...this.options.map(text=>Array.from(text).reduce((sum,ch)=>sum+(ch.codePointAt(0)>255?16:8),0)));
+    const reply=__xteaControl('dialog',{kind:'option',title:String(title),message:'',options:this.options,fields:[],width:this.width});
     return reply.cancel ? -1 : reply.choice;
   }
 }
