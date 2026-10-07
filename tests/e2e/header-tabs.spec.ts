@@ -60,7 +60,7 @@ test('the common frame reaches the 20th tab, keeps rows and query state, and sur
 
   // A child call keeps every tab's rows and the entered search values.
   await header.getByRole('button', { name: '子を呼び出す', exact: true }).click();
-  await expect(header.getByRole('status')).toHaveText('子画面から戻りました。');
+  await expect(header.getByRole('status')).toHaveText('処理は正常に完了しました。');
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toHaveValue(
     'row 19',
   );
@@ -99,10 +99,9 @@ test('a deferred tab waits for the search press while HEADER-20 re-lists readabl
   m.root.scripts[0]!.text =
     "instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');\n" +
     "    instance.parmMap.put('CHILD_CODE','20');\n" +
-    "    var result = instance.callFunction('" +
+    "    instance.callFunction('" +
     m.headerId +
-    "');\n" +
-    '    instance.returnMap.putAll(result);';
+    "');";
   m.header.scripts.push(
     headerRule(`
     var op=instance.createTableOperator('UPDATE','${m.headerTableId}');
@@ -174,10 +173,9 @@ test('an active tab disabled by a re-read keeps the frame usable', async ({ page
   m.root.scripts[0]!.text =
     "instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');\n" +
     "    instance.parmMap.put('CHILD_CODE','20');\n" +
-    "    var result = instance.callFunction('" +
+    "    instance.callFunction('" +
     m.headerId +
-    "');\n" +
-    '    instance.returnMap.putAll(result);';
+    "');";
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '無効化されたタブの遷移' } })
   ).json();
@@ -207,7 +205,7 @@ test('an active tab disabled by a re-read keeps the frame usable', async ({ page
   // CALL-20 re-reads the header; the re-applied token disables the active first tab. The
   // frame survives, shows the explicit notice and the remaining tabs stay selectable.
   await header.getByRole('button', { name: '子を呼び出す', exact: true }).click();
-  await expect(header.getByRole('status')).toHaveText('子画面から戻りました。');
+  await expect(header.getByRole('status')).toHaveText('データは正常に更新されました。');
   await expect(header.getByText('選択できる明細タブがありません。')).toBeVisible();
   await header.getByRole('tab').nth(1).click();
   await expect(header.getByText('row 1', { exact: true })).toBeVisible();

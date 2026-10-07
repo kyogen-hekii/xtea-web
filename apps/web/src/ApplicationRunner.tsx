@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   fieldChoiceLabel,
   menuEntries,
+  listChildMessage,
   safeMenuHelpUrl,
   sourceField,
   xf100ListsOnOpen,
@@ -121,7 +122,7 @@ export function ApplicationRunner({
         setParameters(undefined);
         setHistory([]);
         setActive((current) => (current ? { ...current, execution: undefined } : current));
-        setMenuMessage(String(state.result.RETURN_MESSAGE || 'メニューに戻りました。'));
+        setMenuMessage(listChildMessage(state.result));
         return true;
       }}
     >

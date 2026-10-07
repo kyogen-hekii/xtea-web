@@ -86,7 +86,7 @@ export type CheckListDialog = {
   fields: ScriptDialogField[];
   rows: { key: string; label: string; selected: boolean }[];
 };
-export type RecordAction = 'edit' | 'copy' | 'delete' | 'check' | 'save';
+export type RecordAction = 'edit' | 'copy' | 'delete' | 'check' | 'save' | 'call';
 export type RecordButton = {
   id: string;
   caption: string;
@@ -192,6 +192,7 @@ export const executionReplySchema = z
         'delete',
         'prompt',
         'reference',
+        'call',
         'returnRows',
         'returnNull',
         'selectionPrompt',

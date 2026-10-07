@@ -30,8 +30,7 @@ export function headerExecutionFixture(prefix = 'HeaderFlow') {
     headerRule(
       `
     instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');
-    var result = instance.callFunction('${header.id}');
-    instance.returnMap.putAll(result);
+    instance.callFunction('${header.id}');
   `,
       'execute',
     ),

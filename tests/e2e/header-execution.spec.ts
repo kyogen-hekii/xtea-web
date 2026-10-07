@@ -211,7 +211,7 @@ test('detail rows call their function and checked rows return to the caller', as
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('row task', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '行の処理を開く', exact: true }).first().click();
-  await expect(header.getByRole('status')).toHaveText('子画面から戻りました。');
+  await expect(header.getByRole('status')).toHaveText('処理は正常に完了しました。');
   await header.getByRole('tab').nth(1).click();
   const boxes = header.getByRole('checkbox');
   const selectRow = async (index: number) => {

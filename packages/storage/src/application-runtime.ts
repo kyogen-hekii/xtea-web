@@ -79,6 +79,8 @@ import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
+import { consumeInitialMessage } from './application-argument-contracts';
+import type { MapTransfer } from './application-map-transfer';
 import { tableFieldChoices, validateFieldChoices } from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
@@ -813,6 +815,7 @@ export class RecordInvocation {
   private buttonParameters: ScriptParameters = {};
   private readOnAdd = false;
   private closing = false;
+  private initialMessage: string | undefined;
 
   get isClosing() {
     return this.closing;
@@ -836,6 +839,7 @@ export class RecordInvocation {
     private db: DatabaseSync,
     functionId: string,
     private parameters: ScriptParameters,
+    transfer?: MapTransfer,
   ) {
     this.ctx = context(db, functionId);
     this.ctx = {
@@ -844,7 +848,7 @@ export class RecordInvocation {
     };
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
-    this.rules = new RuleExecution(db, document, fn.id, parameters);
+    this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
     const completeKey = functionKeyFields(fn, table).every(
       (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
     );
@@ -856,7 +860,10 @@ export class RecordInvocation {
     } catch (error) {
       fail((error as Error).message);
     }
-    if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
+    if (
+      Object.hasOwn(parameters, 'INSTANCE_MODE') &&
+      (requested == null || !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
+    )
       fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
     this.closing = !!requested && requested !== 'ADD' && !completeKey;
     // Explicit ADD fetches through BR even when that rule must supply the initial keys.
@@ -923,6 +930,11 @@ export class RecordInvocation {
       )
     )
       fail('元定義からボタン番号を復元できません。Editorでボタン番号を設定してください。');
+    // XF200 consumes from the shared argument Map only after initialization rules.
+    // Its start-of-execute return copy retains this key.
+    const parameters = this.rules.parameterMap();
+    this.initialMessage = consumeInitialMessage(parameters);
+    this.rules.replaceParameters(parameters);
   }
 
   private parameterInput(parameters: ScriptParameters) {
@@ -1041,7 +1053,10 @@ export class RecordInvocation {
     );
   }
 
-  dialog(message = '', messageKind: RecordDialog['messageKind'] = 'error'): RecordDialog {
+  dialog(
+    message: string | undefined = undefined,
+    messageKind: RecordDialog['messageKind'] = 'error',
+  ): RecordDialog {
     const { document, fn, table } = this.ctx;
     const states = this.rules.states(this.scope);
     const choices = screenChoices(this.db, document, table, fn);
@@ -1144,7 +1159,7 @@ export class RecordInvocation {
       kind: 'record',
       functionId: fn.id,
       title: fn.name,
-      message: message || String(this.parameters.INITIAL_MESSAGE ?? fn.attributes.InitialMsg ?? ''),
+      message: message ?? this.initialMessage ?? String(fn.attributes.InitialMsg ?? ''),
       messageKind,
       options: [],
       fields: [],
@@ -1622,6 +1637,7 @@ export class HeaderInvocation {
     private db: DatabaseSync,
     functionId: string,
     parameters: ScriptParameters,
+    transfer?: MapTransfer,
   ) {
     this.ctx = context(db, functionId);
     const { document, fn, table } = this.ctx;
@@ -1643,7 +1659,7 @@ export class HeaderInvocation {
         return [key, isLongTransfer(value) ? value.$xteaLong : String(value)];
       }),
     );
-    this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key });
+    this.rules = new RuleExecution(db, document, fn.id, { ...parameters, ...this.key }, transfer);
   }
 
   async read() {
@@ -1672,8 +1688,7 @@ export class HeaderInvocation {
     await this.afterTabChange();
     if (firstEnabled > 0) await this.afterTabChange();
     const parameters = this.rules.parameterMap();
-    const message = String(parameters.INITIAL_MESSAGE ?? '');
-    delete parameters.INITIAL_MESSAGE;
+    const message = consumeInitialMessage(parameters) ?? '';
     this.rules.replaceParameters(parameters);
     return message;
   }
@@ -1896,7 +1911,7 @@ export class HeaderInvocation {
   /** Row child codes 10/20/30 re-read the header and re-list the current tab unconditionally,
    * unlike numbered buttons. Any non-null child RETURN_TO (including '') merges the child map
    * before returnTo routing. */
-  async afterRowChild(result: ScriptParameters) {
+  async afterRowChild(result: ScriptParameters, graph?: MapTransfer) {
     const code = String(result.RETURN_CODE ?? '00');
     if (['10', '20', '30'].includes(code)) {
       await this.read();
@@ -1909,7 +1924,7 @@ export class HeaderInvocation {
       if (target === this.ctx.fn.id) delete returned.RETURN_TO;
       else if (target === 'MENU') returned.RETURN_TO = 'MENU';
     }
-    this.rules.replaceReturnMap(returned);
+    this.rules.replaceReturnMap(returned, result.RETURN_TO != null ? graph : undefined);
     const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
     return Boolean(target) && target !== this.ctx.fn.id;
   }

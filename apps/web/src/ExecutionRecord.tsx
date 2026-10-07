@@ -25,7 +25,7 @@ export function ExecutionRecord({
   busy: boolean;
   error: string;
   onChange: (values: RecordValues) => void;
-  onAction: (action: RecordDialog['actions'][number]) => void;
+  onAction: (action: RecordDialog['actions'][number], source?: string) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
   onControl: (
     action: 'recordTab' | 'recordList' | 'recordButton',
@@ -318,8 +318,7 @@ export function ExecutionRecord({
                   ? undefined
                   : () => {
                       if (button.action === 'close') onClose();
-                      else if (button.action === 'call') onControl('recordButton', button.id);
-                      else if (button.action) onAction(button.action);
+                      else if (button.action) onAction(button.action, button.id);
                     }
               }
             >

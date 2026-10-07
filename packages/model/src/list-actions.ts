@@ -8,7 +8,7 @@ import {
 } from './application';
 import { buttonDefinitions } from './button-definitions';
 import { tokenParameters } from './header-controls';
-import { xf100ReturnColumn, xf100SelectionMode } from './prompt';
+import { isLongTransfer, xf100ReturnColumn, xf100SelectionMode } from './prompt';
 import type { HeaderDialog, ScriptParameters } from './execution';
 
 /** XF100.doButtonAction: StringTokenizer ignores empty segments; only the second comma token is a parameter list. */
@@ -125,7 +125,10 @@ export function listLinkedParameters(
 
 /** Source getMessageOfReturnCode fallback; explicit RETURN_MESSAGE (even empty) wins. */
 export function listChildMessage(returned: ScriptParameters) {
-  if (returned.RETURN_MESSAGE != null) return String(returned.RETURN_MESSAGE);
+  if (returned.RETURN_MESSAGE != null)
+    return isLongTransfer(returned.RETURN_MESSAGE)
+      ? returned.RETURN_MESSAGE.$xteaLong
+      : String(returned.RETURN_MESSAGE);
   return (
     (
       {
@@ -138,6 +141,10 @@ export function listChildMessage(returned: ScriptParameters) {
         '30': 'データは正常に削除されました。',
         '99': '処理が異常終了しました。セッション情報のエラーログを確認してください。',
       } as Record<string, string>
-    )[String(returned.RETURN_CODE)] ?? ''
+    )[
+      isLongTransfer(returned.RETURN_CODE)
+        ? returned.RETURN_CODE.$xteaLong
+        : String(returned.RETURN_CODE)
+    ] ?? ''
   );
 }

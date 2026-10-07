@@ -97,7 +97,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   await page.screenshot({ path: '.scratch/ordinary-record-prompt-mobile.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('処理が完了');
+  await expect(page.getByRole('status')).toContainText('データは正常に登録されました。');
   await page.reload();
   await page.getByRole('button', { name: /Flow_TASK_EDIT/ }).click();
   await page.getByLabel('レコードを検索', { exact: true }).fill('B計画');

@@ -168,7 +168,7 @@ for (const afterInsert of [false, true]) {
         );
         await page.screenshot({ path: '.scratch/record-continuation-mobile.png', fullPage: true });
         await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-        await expect(page.getByRole('status')).toContainText('処理が完了');
+        await expect(page.getByRole('status')).toContainText('登録処理は取り消されました。');
       }
       const data = await (
         await page.request.get(base + '/execute/' + f.form.id + '/records')

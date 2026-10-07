@@ -1,12 +1,16 @@
 /** Guest-side adapters shared by table rules and suspendable XF000 execution. */
 import { evaluatorEnvironment } from './application-evaluator-environment';
 import { fieldEnvironment } from './application-field-environment';
+import { mapEnvironment } from './application-map-environment';
+import { randomUUID } from 'node:crypto';
+import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
 
 export function scriptHostEnvironment(
   functionId: string,
   methods: string[],
   parameters: Record<string, unknown> = {},
   functionType = 'XF000',
+  transfer?: MapTransfer,
 ): string {
   return `
     ${fieldEnvironment}
@@ -39,19 +43,7 @@ export function scriptHostEnvironment(
       getRowCount() { return this.rows?.length ?? 0; }
     }
 
-    class ScriptMap {
-      constructor(values={}) { this.data=Object.assign(Object.create(null),values); }
-      get(key) { return Object.hasOwn(this.data,String(key)) ? this.data[String(key)] : null; }
-      put(key,value) { const old=this.get(key); this.data[String(key)]=value; return old; }
-      putAll(values) { Object.assign(this.data, values instanceof ScriptMap ? values.data : values); }
-      remove(key) { const old=this.get(key); delete this.data[String(key)]; return old; }
-      clear() { this.data=Object.create(null); }
-      containsKey(key) { return Object.hasOwn(this.data,String(key)); }
-      size() { return Object.keys(this.data).length; }
-      isEmpty() { return this.size()===0; }
-      keySet() { const keys=Object.keys(this.data); keys.size=()=>keys.length; keys.toArray=()=>Array.from(keys); return keys; }
-      toJSON() { return this.data; }
-    }
+    ${mapEnvironment}
     const __variants = new ScriptMap();
     const __functionType = ${JSON.stringify(functionType)};
     const __compiledDynamic = new Map();
@@ -101,7 +93,11 @@ export function scriptHostEnvironment(
       {$xteaLong:value.text} : value;
     const __parse = text => JSON.parse(text,__decodeLong);
     const __stringify = value => JSON.stringify(value,__encodeLong);
-    const __parameters = __parse(${JSON.stringify(JSON.stringify(parameters))});
+    const __mapNonce=${JSON.stringify(randomUUID())};
+    ${mapTransferEnvironment}
+    const __incomingGraph=__parse(${JSON.stringify(JSON.stringify(transfer ?? null))});
+    __restoreGraph(__incomingGraph);
+    const __parameters = __restoreMap(__parse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph?.parameters);
     const __xteaControl = (action,...args) => __parse(__control(__stringify({action,args})));
     const instance = {
       functionID: ${JSON.stringify(functionId)},
@@ -123,9 +119,10 @@ export function scriptHostEnvironment(
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
       executeScript: (text) => __runDynamicScript(text),
       callFunction(id) {
-        const child=__xteaControl('call',String(id),this.parmMap.toJSON());
-        this.parmMap.clear(); this.parmMap.putAll(child.parameters);
-        this.returnMap=new ScriptMap(child.returnMap);
+        const child=__xteaControl('call',String(id),this.parmMap.toJSON(),__exportGraph(this.parmMap,this.returnMap));
+        __restoreGraph(child.graph);
+        this.parmMap.clear(); this.parmMap.putAll(__restoreMap(child.parameters,child.graph?.parameters));
+        this.returnMap=new ScriptMap(__restoreMap(child.returnMap,child.graph?.returned));
       },
       setProcessLog: (text) => __xteaControl('log',String(text)),
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
@@ -136,6 +133,8 @@ export function scriptHostEnvironment(
         return target[name];
       }
     });
+    instance.getSession = () => session;
+    Object.defineProperty(instance,'session',{get:()=>session});
     for (const name of ${JSON.stringify(methods)}) {
       session[name] = (...args) => {
         if (name==='setFilterValue') args=[String(args[0]),String(args[1]),args[2]==null ? null : String(args[2])];
@@ -143,6 +142,14 @@ export function scriptHostEnvironment(
         return name==='getFilterValueMap' ? new ScriptMap(value) : value;
       };
     }
+    session.executeFunction = (id,parameters=null) => {
+      const map=parameters===null?new ScriptMap():parameters;
+      if(!(map instanceof ScriptMap)) throw new Error('Session.executeFunction requires a Map or null');
+      const child=__xteaControl('sessionCall',String(id),map.toJSON(),__exportGraph(map,{}));
+      __restoreGraph(child.graph);
+      map.clear();map.putAll(__restoreMap(child.parameters,child.graph?.parameters));
+      return new ScriptMap(__restoreMap(child.returnMap,child.graph?.returned));
+    };
     Object.defineProperties(session, {
       today: { get: () => session.getToday() },
       thisMonth: { get: () => session.getThisMonth() },

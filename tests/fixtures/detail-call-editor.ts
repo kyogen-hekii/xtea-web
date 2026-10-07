@@ -17,8 +17,7 @@ export function detailCallEditorFixture(prefix = 'CallE11') {
   m.root.scripts = [
     headerRule(
       `instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');
-    var result = instance.callFunction('${m.header.id}');
-    instance.returnMap.putAll(result);
+    instance.callFunction('${m.header.id}');
     instance.setProcessLog('row RC=[' + String(instance.returnMap.get('RETURN_CODE') ?? '') + ']');
     instance.setProcessLog('row CODE=[' + String(instance.returnMap.get('${prefix}_PROJECT.CODE') ?? '') + ']');
     instance.setProcessLog('row TEXT=[' + String(instance.returnMap.get('${prefix}_NOTE.TEXT') ?? '') + ']');`,

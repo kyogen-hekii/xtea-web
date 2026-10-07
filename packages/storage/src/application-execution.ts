@@ -56,6 +56,8 @@ import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 import { CheckList } from './application-check-list';
 import { RuleExecution } from './application-rule-execution';
+import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
+import type { MapTransfer } from './application-map-transfer';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -93,8 +95,14 @@ export class ScriptExecution {
   private selectionReadCount = 0;
   private selectionReadKey = '';
   private selectionRules?: RuleExecution;
-  private selectionParameters?: ScriptParameters;
+  private selectionContract?: {
+    parameters: ScriptParameters;
+    returned: ScriptParameters;
+    message?: string;
+    graph?: MapTransfer;
+  };
   private suppressAutoOnNextRead = false;
+  private graphOwner?: RuleExecution;
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
   private boundaries: Boundary[] = [];
@@ -268,7 +276,8 @@ export class ScriptExecution {
             this.db,
             this.document,
             selectionDialog.functionId,
-            this.selectionParameters,
+            this.selectionContract?.parameters,
+            this.selectionContract?.graph,
           )
         : undefined;
     const boundary = this.boundary();
@@ -342,7 +351,27 @@ export class ScriptExecution {
         this.offered.set(key, structuredClone(row));
         this.offeredOrder.set(key, combined.offset + index);
       }
+      const rules = this.selectionRules ?? freshRules;
+      if (this.selectionContract && rules) {
+        const parameters = rules.parameterMap();
+        const returned = rules.returnMap();
+        // XF100's nonempty-list path consumes from BOTH maps; zero rows consume neither.
+        if (combined.records.length > 0) {
+          const message = consumeInitialMessage(parameters, false);
+          if (message !== undefined) {
+            delete returned.INITIAL_MESSAGE;
+            this.selectionContract.message = message;
+            pending.dialog.message = message;
+          }
+        }
+        rules.replaceParameters(parameters);
+        rules.replaceReturnMap(returned);
+        this.selectionContract.parameters = parameters;
+        this.selectionContract.returned = returned;
+        this.selectionContract.graph = rules.mapGraph();
+      }
       this.endBoundary(boundary);
+      if (!selectionDialog.referenceId) this.graphOwner = this.selectionRules;
       if (changes() !== before && this.state.commits === commits) this.dirty = true;
       // A GET of the suspended run must not re-execute read rules just to redraw the last page.
       selectionDialog.page = combined;
@@ -408,7 +437,8 @@ export class ScriptExecution {
       offeredOrder: this.offeredOrder,
       selectionQuery: this.selectionQuery,
       selectionRules: this.selectionRules,
-      selectionParameters: this.selectionParameters,
+      selectionContract: this.selectionContract,
+      graphOwner: this.graphOwner,
       selectionPage: this.selectionPage,
       selectionAllPage: this.selectionAllPage,
       selectionAllRefresh: this.selectionAllRefresh,
@@ -425,7 +455,8 @@ export class ScriptExecution {
     this.offeredOrder = new Map();
     this.selectionQuery = '';
     this.selectionRules = undefined;
-    this.selectionParameters = undefined;
+    this.selectionContract = undefined;
+    this.graphOwner = undefined;
     this.selectionPage = undefined;
     this.selectionAllPage = undefined;
     this.selectionAllRefresh = undefined;
@@ -437,6 +468,7 @@ export class ScriptExecution {
   }
 
   private closeSelectionRules() {
+    if (this.graphOwner === this.selectionRules) this.graphOwner = undefined;
     this.selectionRules?.close();
     this.selectionRules = undefined;
   }
@@ -654,6 +686,7 @@ export class ScriptExecution {
           this.recordFrame!.validateList(input.source ?? '', input.choice);
         else if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
+        else if (input.action === 'call') this.recordFrame!.callTarget(input.source ?? '');
         else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
           throw new StorageError('この単票では実行できない操作です。', 422);
         this.recordFrame!.accept(input.values);
@@ -907,6 +940,12 @@ export class ScriptExecution {
   private resetSession() {
     Object.assign(this.session, structuredClone(this.checkpoint));
   }
+  /** Native closeFunction dereferences its final code before committing shared writes.
+   * Explicit script commits remain independent of a transient return map. */
+  private commitReturn(returnMap: ScriptParameters, functionId: string) {
+    validateReturnMap(returnMap, functionId);
+    if (returnMap.RETURN_CODE !== '99') this.commit();
+  }
   private commit() {
     if (this.previewDepth) throw new Error('入力確認中は変更を確定できません。');
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
@@ -919,10 +958,18 @@ export class ScriptExecution {
     this.rebaseBoundaries();
   }
 
-  private async record(functionId: string, parameters: ScriptParameters, depth: number) {
-    const frame = new RecordInvocation(this.db, functionId, parameters);
+  private async record(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+    transfer: MapTransfer | undefined,
+    capture: (graph: MapTransfer) => void,
+  ) {
+    const frame = new RecordInvocation(this.db, functionId, parameters, transfer);
     let boundary = this.boundary();
     const parentFrame = this.recordFrame;
+    const parentGraphOwner = this.graphOwner;
+    this.graphOwner = frame.rules;
     this.recordFrame = frame;
     try {
       await frame.rules.enableAsync(
@@ -942,14 +989,19 @@ export class ScriptExecution {
         this.endBoundary(boundary, true);
         return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
       }
-      let message = '';
+      let message: string | undefined;
       let checked = false;
+      let callErrorReturn = false;
       for (;;) {
         const reply = await this.dialog(frame.dialog(message, checked ? 'success' : 'error'));
         this.guard();
         if (reply.cancel) {
           this.endBoundary(boundary, true);
-          return { parameters: frame.rules.parameterMap(), returnMap: frame.cancelled() };
+          return {
+            parameters: frame.rules.parameterMap(),
+            returnMap: frame.cancelled(),
+            normalErrorReturn: callErrorReturn,
+          };
         }
         const action = reply.action ?? 'save';
         if (
@@ -979,7 +1031,7 @@ export class ScriptExecution {
         if (action === 'check') this.previewDepth++;
         let released = false;
         try {
-          if (action === 'recordButton') {
+          if (action === 'call' || action === 'recordButton') {
             const target = frame.callTarget(reply.source ?? '');
             const failedBefore = this.failedChild;
             let child;
@@ -1001,12 +1053,17 @@ export class ScriptExecution {
               checked = false;
               continue;
             }
+            callErrorReturn = child.returnMap.RETURN_CODE === '99';
             const completedCall = await frame.afterCall(child.returnMap);
             this.endBoundary(attempt);
             if (completedCall.close) {
               this.endBoundary(boundary, completedCall.returnMap.RETURN_CODE === '99');
               released = true;
-              return { parameters: frame.rules.parameterMap(), returnMap: completedCall.returnMap };
+              return {
+                parameters: frame.rules.parameterMap(),
+                returnMap: completedCall.returnMap,
+                normalErrorReturn: callErrorReturn,
+              };
             }
             message = listChildMessage(child.returnMap);
             checked = false;
@@ -1119,7 +1176,7 @@ export class ScriptExecution {
             this.endBoundary(boundary);
             released = true;
             // XF200 completes its own save by committing the shared Session transaction.
-            this.commit();
+            this.commitReturn(result!, functionId);
             const after = action === 'save' ? frame.afterInsert() : undefined;
             if (after?.functionId) {
               await this.afterInsert(after.functionId, after.parameters, depth + 1);
@@ -1170,7 +1227,12 @@ export class ScriptExecution {
         this.endBoundary(boundary, true);
       } finally {
         this.recordFrame = parentFrame;
-        frame.close();
+        this.graphOwner = parentGraphOwner;
+        try {
+          capture(frame.rules.mapGraph());
+        } finally {
+          frame.close();
+        }
       }
     }
   }
@@ -1205,9 +1267,17 @@ export class ScriptExecution {
     }
   }
 
-  private async header(functionId: string, parameters: ScriptParameters, depth: number) {
-    const frame = new HeaderInvocation(this.db, functionId, parameters);
+  private async header(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+    transfer: MapTransfer | undefined,
+    capture: (graph: MapTransfer) => void,
+  ) {
+    const frame = new HeaderInvocation(this.db, functionId, parameters, transfer);
     const parentFrame = this.headerFrame;
+    const parentGraphOwner = this.graphOwner;
+    this.graphOwner = frame.rules;
     this.headerFrame = frame;
     const boundary = this.boundary();
     try {
@@ -1224,7 +1294,7 @@ export class ScriptExecution {
         if (reply.cancel) {
           const result = frame.result();
           this.endBoundary(boundary);
-          if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+          this.commitReturn(result.returnMap, functionId);
           return result;
         }
         if (reply.action === 'headerTab') {
@@ -1254,7 +1324,7 @@ export class ScriptExecution {
             if (close) {
               const returned = frame.result();
               this.endBoundary(boundary);
-              if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+              this.commitReturn(returned.returnMap, functionId);
               return returned;
             }
             message = String(result.returnMap.RETURN_MESSAGE ?? '');
@@ -1284,7 +1354,7 @@ export class ScriptExecution {
             if (frame.afterLinkedChild(result.returnMap)) {
               const returned = frame.result();
               this.endBoundary(boundary);
-              if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+              this.commitReturn(returned.returnMap, functionId);
               return returned;
             }
             // Unlike processRow, linked calls do not replace messages or refresh the parent.
@@ -1309,7 +1379,7 @@ export class ScriptExecution {
           if (!action.call) {
             const result = frame.result();
             this.endBoundary(boundary);
-            if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+            this.commitReturn(result.returnMap, functionId);
             return result;
           }
           const attempt = this.boundary();
@@ -1332,20 +1402,20 @@ export class ScriptExecution {
             this.state.logs.push(message);
             continue;
           }
-          if (await frame.afterRowChild(result.returnMap)) {
+          if (await frame.afterRowChild(result.returnMap, result.graph)) {
             const returned = frame.result();
             this.endBoundary(boundary);
-            if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+            this.commitReturn(returned.returnMap, functionId);
             return returned;
           }
-          message = String(result.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
+          message = listChildMessage(result.returnMap);
           continue;
         }
         if (reply.action === 'headerRows' && reply.selections) {
           if (frame.rowsReturn(reply.selections)) {
             const result = frame.result();
             this.endBoundary(boundary);
-            if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+            this.commitReturn(result.returnMap, functionId);
             return result;
           }
           message = '選択行を返信しました。';
@@ -1355,7 +1425,7 @@ export class ScriptExecution {
         if (button.action === 'EXIT') {
           const result = frame.result(true);
           this.endBoundary(boundary);
-          if (String(result.returnMap.RETURN_CODE) !== '99') this.commit();
+          this.commitReturn(result.returnMap, functionId);
           return result;
         }
         const target = frame.target(reply.source!);
@@ -1365,7 +1435,8 @@ export class ScriptExecution {
         try {
           result = await this.invoke(target.functionId, target.parameters, depth + 1);
           this.guard();
-          if (button.action === 'ADD') frame.rules.replaceParameters(result.parameters);
+          if (button.action === 'ADD')
+            frame.rules.replaceParameters(result.parameters, result.graph);
           if (this.failedChild !== failedBefore || String(result.returnMap.RETURN_CODE) === '99')
             throw new Error(
               String(result.returnMap.RETURN_MESSAGE ?? '子の処理が正常に終了しませんでした。'),
@@ -1383,17 +1454,22 @@ export class ScriptExecution {
         if (await frame.afterChild(button.action, result.returnMap)) {
           const returned = frame.result();
           this.endBoundary(boundary);
-          if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+          this.commitReturn(returned.returnMap, functionId);
           return returned;
         }
-        message = String(result.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
+        message = listChildMessage(result.returnMap);
       }
     } finally {
       try {
         this.endBoundary(boundary, true);
       } finally {
         this.headerFrame = parentFrame;
-        frame.rules.close();
+        this.graphOwner = parentGraphOwner;
+        try {
+          capture(frame.rules.mapGraph());
+        } finally {
+          frame.rules.close();
+        }
       }
     }
   }
@@ -1543,12 +1619,14 @@ export class ScriptExecution {
         } else result = await this.dialog(parsed.data, true);
         break;
       }
-      case 'call': {
+      case 'call':
+      case 'sessionCall': {
         try {
           result = await this.invoke(
             String(input.args[0]),
             scriptParametersSchema.parse(input.args[1]),
             depth + 1,
+            input.args[2] as MapTransfer | undefined,
           );
         } catch (error) {
           this.failedChild = true;
@@ -1556,6 +1634,7 @@ export class ScriptExecution {
         }
         const returned = (result as { returnMap: ScriptParameters }).returnMap;
         if (
+          input.action === 'call' &&
           this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000' &&
           returned.RETURN_TO != null &&
           String(returned.RETURN_TO) === callerId
@@ -1596,6 +1675,28 @@ export class ScriptExecution {
     functionId: string,
     parameters: ScriptParameters,
     depth: number,
+    transfer?: MapTransfer,
+  ) {
+    // Script calls carry their own graph and restore it inside the suspended VM.
+    // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
+    // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
+    const owner = transfer ? undefined : this.graphOwner;
+    transfer ??= owner?.mapGraph();
+    let graph = transfer ? { ...transfer, returned: { ...transfer.parameters } } : undefined;
+    const result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
+      graph = value;
+    });
+    owner?.applyGraph(graph);
+    validateReturnMap(result.returnMap, functionId);
+    return { ...result, graph };
+  }
+
+  private async invokeFunction(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+    transfer: MapTransfer | undefined,
+    capture: (graph: MapTransfer) => void,
   ): Promise<{
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
@@ -1605,7 +1706,7 @@ export class ScriptExecution {
     if (selection) this.resetSelection();
     const boundary = this.boundary();
     try {
-      const result = await this.invokeFrame(functionId, parameters, depth);
+      const result = await this.invokeFrame(functionId, parameters, depth, transfer, capture);
       this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99');
       return result;
     } finally {
@@ -1624,6 +1725,8 @@ export class ScriptExecution {
     functionId: string,
     parameters: ScriptParameters,
     depth: number,
+    transfer: MapTransfer | undefined,
+    capture: (graph: MapTransfer) => void,
   ): Promise<{
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
@@ -1634,10 +1737,10 @@ export class ScriptExecution {
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (fn.type === 'XF200') {
-      const result = await this.record(functionId, parameters, depth);
+      const result = await this.record(functionId, parameters, depth, transfer, capture);
       return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
     }
-    if (fn.type === 'XF300') return this.header(functionId, parameters, depth);
+    if (fn.type === 'XF300') return this.header(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
       const rowMode = xf100SelectionMode(fn);
@@ -1672,9 +1775,12 @@ export class ScriptExecution {
       // listing frame so its offers, VM and last page survive the nested call/return.
       const outer = this.selectionState();
       this.resetSelection();
-      this.selectionParameters = parameters;
+      this.selectionContract = { parameters, returned, graph: transfer };
       try {
         for (;;) {
+          this.selectionContract.parameters = parameters;
+          this.selectionContract.returned = returned;
+          (this.selectionRules as RuleExecution | undefined)?.replaceReturnMap(returned);
           const listing: Extract<ScriptDialog, { kind: 'selection' }> = {
             kind: 'selection',
 
@@ -1710,14 +1816,21 @@ export class ScriptExecution {
                 this.offered.get(this.rowKey(selection.key))?.revision === selection.revision,
             );
             // The read-rule VM belongs to this XF100 frame; callFunction replaces its Map.
-            returned = this.selectionState().selectionRules?.returnMap() ?? returned;
+            parameters = this.selectionContract.parameters;
+            returned = this.selectionContract.returned;
+            message = this.selectionContract.message ?? message;
+            this.selectionContract.message = undefined;
             normalErrorReturn = returned.RETURN_CODE === '99';
             repeated = true;
             autoAfterQuery = true;
             continue;
           }
+          parameters = this.selectionContract.parameters;
+          returned = this.selectionContract.returned;
+          message = this.selectionContract.message ?? message;
+          this.selectionContract.message = undefined;
           if (reply.cancel) {
-            if (returned.RETURN_CODE !== '99') this.commit();
+            this.commitReturn(returned, functionId);
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           if (reply.action === 'selectionPrompt') {
@@ -1760,7 +1873,7 @@ export class ScriptExecution {
               returned = routed.returnMap;
               if (routed.close) {
                 this.endBoundary(attempt);
-                if (returned.RETURN_CODE !== '99') this.commit();
+                this.commitReturn(returned, functionId);
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
               mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
@@ -1814,7 +1927,7 @@ export class ScriptExecution {
               ? listButtons(this.document, fn).find((item) => item.id === reply.source)
               : undefined;
           if (button?.action === 'EXIT') {
-            if (returned.RETURN_CODE !== '99') this.commit();
+            this.commitReturn(returned, functionId);
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           const linked = reply.action === 'selectionLink';
@@ -1909,12 +2022,16 @@ export class ScriptExecution {
               // Only processRow adopts the child's map. ADD/CALL/LINKED route on the parent map.
               if (!buttonCall && !linked) {
                 returned = { ...returned, ...child.returnMap };
+                (this.selectionRules as RuleExecution | undefined)?.replaceReturnMap(
+                  returned,
+                  child.graph,
+                );
                 normalErrorReturn = child.returnMap.RETURN_CODE === '99';
               }
               const routed = xf100ReturnTo(functionId, returned, route);
               returned = routed.returnMap;
               if (routed.close) {
-                if (returned.RETURN_CODE !== '99') this.commit();
+                this.commitReturn(returned, functionId);
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
             }
@@ -1958,22 +2075,27 @@ export class ScriptExecution {
           }
           returned = { ...returned, ...reply.values };
           if (!multiple || reply.action === 'returnNull') {
-            this.commit();
+            this.commitReturn(returned, functionId);
             return { parameters, returnMap: returned, normalErrorReturn };
           }
           selected = reply.selections!;
           const routed = xf100ReturnTo(functionId, returned, returned.RETURN_TO);
           returned = routed.returnMap;
           if (routed.close) {
-            this.commit();
+            this.commitReturn(returned, functionId);
             return { parameters, returnMap: returned };
           }
           message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
           repeated = true;
         }
       } finally {
-        this.closeSelectionRules();
-        Object.assign(this, outer);
+        try {
+          const rules = this.selectionRules as RuleExecution | undefined;
+          if (rules) capture(rules.mapGraph());
+        } finally {
+          this.closeSelectionRules();
+          Object.assign(this, outer);
+        }
       }
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
@@ -2021,7 +2143,7 @@ export class ScriptExecution {
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
       if (
         evaluators.inOperation &&
-        ['commit', 'rollback', 'call', 'dialog', 'checklist'].includes(input.action)
+        ['commit', 'rollback', 'call', 'sessionCall', 'dialog', 'checklist'].includes(input.action)
       )
         throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。');
       const result = await this.control(input, depth, functionId);
@@ -2060,7 +2182,7 @@ export class ScriptExecution {
       (
         await evaluate(
           'const __cells={};' +
-            scriptHostEnvironment(functionId, Object.keys(methods), parameters) +
+            scriptHostEnvironment(functionId, Object.keys(methods), parameters, fn.type, transfer) +
             scriptDialogEnvironment,
           'environment',
         )
@@ -2072,11 +2194,16 @@ export class ScriptExecution {
       for (const script of scripts)
         (await evaluate(script.text, script.name || script.id)).dispose();
       const output = await evaluate(
-        '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap})',
+        '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
         'result',
       );
       try {
         const raw = JSON.parse(vm.getString(output));
+        capture(raw.graph);
+        if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
+          this.state.logs.push(String(raw.returnMap.RETURN_MESSAGE));
+          if (this.state.logs.length > 200) this.state.logs.shift();
+        }
         return {
           parameters: scriptParametersSchema.parse(raw.parameters),
           returnMap: scriptParametersSchema.parse(raw.returnMap),

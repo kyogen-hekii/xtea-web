@@ -209,8 +209,7 @@ export function headerTabsFixture(prefix = 'XTABS'): {
     headerRule(
       `
     instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');
-    var result = instance.callFunction('${fn.id}');
-    instance.returnMap.putAll(result);
+    instance.callFunction('${fn.id}');
   `,
       'execute',
     ),
@@ -305,8 +304,7 @@ export function headerTabsManyFixture(
     headerRule(
       `
     instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A');
-    var result = instance.callFunction('${fn.id}');
-    instance.returnMap.putAll(result);
+    instance.callFunction('${fn.id}');
   `,
       'execute',
     ),

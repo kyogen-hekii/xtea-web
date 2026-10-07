@@ -25,6 +25,7 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { scriptHostEnvironment } from './application-script-environment';
 import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 import { scriptDialogEnvironment } from './application-script-dialogs';
+import type { MapTransfer } from './application-map-transfer';
 
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
 
@@ -63,6 +64,7 @@ export class RuleExecution {
     private document: ModelDocument,
     private functionId = '',
     private parameters: ScriptParameters = {},
+    private transfer?: MapTransfer,
   ) {}
 
   async enableAsync(control: RuleControl, onWrite?: () => void) {
@@ -118,7 +120,9 @@ export class RuleExecution {
         evaluators.assertActive();
         if (
           evaluators.inOperation &&
-          ['commit', 'rollback', 'call', 'dialog', 'checklist'].includes(input.action)
+          ['commit', 'rollback', 'call', 'sessionCall', 'dialog', 'checklist'].includes(
+            input.action,
+          )
         )
           throw new Error(
             'TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。',
@@ -141,7 +145,7 @@ export class RuleExecution {
       let __cells=Object.create(null);
       const __scopes=Object.create(null);
       const __headerCells=Object.create(null);
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type)}
+      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer)}
       ${scriptDialogEnvironment}
       function __activate(id,entries) {
         if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
@@ -435,6 +439,22 @@ export class RuleExecution {
     }`).dispose();
   }
 
+  applyGraph(graph?: MapTransfer) {
+    if (!graph) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.eval(`__restoreGraph(__parse(${JSON.stringify(JSON.stringify(graph))}));`).dispose();
+  }
+
+  mapGraph(): MapTransfer {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.eval('__stringify(__exportGraph(instance.parmMap,instance.returnMap))');
+    try {
+      return JSON.parse(this.vm!.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
   parameterMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.eval('__stringify(instance.parmMap)');
@@ -445,18 +465,29 @@ export class RuleExecution {
     }
   }
 
-  replaceParameters(parameters: ScriptParameters) {
-    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(
-      `instance.parmMap.clear(); instance.parmMap.putAll(__parse(${JSON.stringify(JSON.stringify(parameters))}));`,
-    ).dispose();
+  replaceParameters(parameters: ScriptParameters, graph?: MapTransfer) {
+    this.replaceMap('parmMap', parameters, graph);
   }
 
-  replaceReturnMap(values: ScriptParameters) {
+  replaceReturnMap(values: ScriptParameters, graph?: MapTransfer) {
+    this.replaceMap('returnMap', values, graph);
+  }
+
+  private replaceMap(name: 'parmMap' | 'returnMap', values: ScriptParameters, graph?: MapTransfer) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(
-      `instance.returnMap.clear(); instance.returnMap.putAll(__parse(${JSON.stringify(JSON.stringify(values))}));`,
-    ).dispose();
+    this.eval(`{
+      const map=instance.${name}, raw=__parse(${JSON.stringify(JSON.stringify(values))});
+      const graph=__parse(${JSON.stringify(JSON.stringify(graph ?? null))});
+      const current=__exportGraph(instance.parmMap,instance.returnMap);
+      __restoreGraph(graph);
+      const roots=graph ? {...current.${name === 'parmMap' ? 'parameters' : 'returned'},...graph.${name === 'parmMap' ? 'parameters' : 'returned'}} : null;
+      const restored=graph ? __restoreMap(raw,roots) : raw;
+      if(!graph) for(const [key,value] of Object.entries(raw)) {
+        const old=map.get(key);
+        if(value && typeof value==='object' && old && typeof old==='object' && __stringify(value)===__stringify(old)) restored[key]=old;
+      }
+      map.clear(); map.putAll(restored);
+    }`).dispose();
   }
 
   returnMap(): ScriptParameters {

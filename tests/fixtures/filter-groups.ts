@@ -83,7 +83,7 @@ export function filterGroupsFixture(prefix = 'FILTER') {
       event: 'execute',
       phase: '',
       attributes: {},
-      text: `instance.returnMap.putAll(instance.callFunction('${list.id}'));`,
+      text: `instance.callFunction('${list.id}');`,
     },
   ];
   document.functions.push(root);

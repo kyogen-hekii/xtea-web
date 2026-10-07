@@ -9,7 +9,7 @@ import type {
   ExecutionReply,
   ScriptParameters,
 } from '@xtea/model';
-import { xf100SelectionMode } from '@xtea/model';
+import { listChildMessage, xf100SelectionMode } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
@@ -281,7 +281,7 @@ export function ScriptLauncher({
           )}
           {state?.status === 'completed' && (
             <p className="success-notice" role="status">
-              {String(state.result?.RETURN_MESSAGE || '処理が完了しました。')}
+              {state.result ? listChildMessage(state.result) : '処理が完了しました。'}
             </p>
           )}
           {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}
@@ -429,7 +429,7 @@ export function ScriptLauncher({
           busy={busy}
           error={error}
           onChange={setValues}
-          onAction={(action) => reply(false, undefined, action)}
+          onAction={(action, source) => reply(false, undefined, action, source)}
           onSelect={(action, source) => reply(false, undefined, action, source)}
           onControl={(action, source, choice) => reply(false, choice, action, source)}
           onClose={() => {

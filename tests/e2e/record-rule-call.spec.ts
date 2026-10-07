@@ -77,7 +77,7 @@ test('a form rule waits for input and a child screen, survives reload and resume
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: '.scratch/record-rule-call-mobile.png', fullPage: true });
   await parent.getByRole('button', { name: '保存する', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('処理が完了');
+  await expect(page.getByRole('status')).toContainText('データは正常に更新されました。');
   const records = await (
     await page.request.get(base + '/execute/' + f.form.id + '/records')
   ).json();

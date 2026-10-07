@@ -404,7 +404,7 @@ test.each(['HeaderTest', 'UnrelatedIds'])(
       var op=instance.createTableOperator('UPDATE','${m.table.id}');
       op.addValue('TITLE','parent pending');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.execute();
       instance.parmMap.put('DISABLED_BUTTON_LIST','3');
-      instance.returnMap.putAll(instance.callFunction('${m.header.id}'));
+      instance.callFunction('${m.header.id}');
     `,
           'execute',
         ),

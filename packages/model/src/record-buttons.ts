@@ -1,4 +1,5 @@
 import type { ModelButton, ModelFunction } from './application';
+import { isLongTransfer } from './prompt';
 import type { RecordDialog, RecordButton, RecordAction, ScriptParameters } from './execution';
 
 const captions: Record<RecordAction | 'close', string> = {
@@ -8,11 +9,13 @@ const captions: Record<RecordAction | 'close', string> = {
   check: '入力を確認',
   save: '保存する',
   close: '閉じる',
+  call: '機能を呼び出す',
 };
 
 /** Java StringTokenizer skips empty comma tokens, but does not trim them. */
 export function disabledButtonNumbers(value: unknown): Set<string> {
   if (value == null) return new Set();
+  if (isLongTransfer(value)) return new Set([value.$xteaLong]);
   if (!['string', 'number', 'boolean'].includes(typeof value))
     throw new Error('DISABLED_BUTTON_LISTは番号をカンマで区切って指定してください。');
   return new Set(String(value).split(',').filter(Boolean));
@@ -62,7 +65,7 @@ export function recordButtons(
               ? 'delete'
               : button.action === 'EXIT'
                 ? 'close'
-                : button.action.startsWith('CALL(')
+                : /^CALL\(.+\)$/.test(button.action)
                   ? 'call'
                   : undefined;
       const unavailable = !action;

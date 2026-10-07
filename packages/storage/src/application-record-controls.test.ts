@@ -56,14 +56,14 @@ function setup(
       ...values,
     },
   });
-  const start = (parameters = {}) =>
+  const start = (parameters = {}, implicitAdd = false) =>
     store.startExecution(
       id,
       model.form.id,
       {
         requestId: randomUUID(),
         definitionRevision: 1,
-        parameters: { ID: 'A', INSTANCE_MODE: 'EDIT', ...parameters },
+        parameters: implicitAdd ? parameters : { ID: 'A', INSTANCE_MODE: 'EDIT', ...parameters },
       },
       'owner',
     );
@@ -323,7 +323,7 @@ test('automatic detail-row fields are protected and generation is available in A
     f.reply(state, { action: 'check', values: { [f.table.id + '.TIME']: '931' } }),
   ).toThrow('変更できない');
   await f.store.cancelExecution(f.id, state.id, 'owner');
-  const add = await f.start({ ID: null, INSTANCE_MODE: null });
+  const add = await f.start({ ID: null }, true);
   expect(record(add).controls[f.table.id + '.TIME']!.warning).toBe('');
   await f.store.cancelExecution(f.id, add.id, 'owner');
 });
@@ -365,7 +365,7 @@ test('NoUpdate protects existing values without blocking ADD, while image filena
     f.reply(state, { action: 'check', values: { [f.table.id + '.PHONE']: 'changed' } }),
   ).toThrow('変更できない');
   await f.store.cancelExecution(f.id, state.id, 'owner');
-  state = await f.start({ ID: null, INSTANCE_MODE: null });
+  state = await f.start({ ID: null }, true);
   expect(record(state).controls[f.table.id + '.PHONE']!.editable).toBe(true);
   await f.store.cancelExecution(f.id, state.id, 'owner');
 });
