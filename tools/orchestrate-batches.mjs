@@ -4,9 +4,9 @@
 // Stops after --batches, or before the next batch when .orchestration/STOP exists, main is dirty, or the
 // last batch exited non-zero, left its run plan unfinished, or integrated nothing.
 // Usage, from main:
-//   node tools/orchestrate-batches.mjs --batches 10            (skill defaults: four gpt-6-sol high workers)
+//   node tools/orchestrate-batches.mjs --batches 10            (skill defaults: four gpt-6.1-sol high workers)
 //   node tools/orchestrate-batches.mjs --batches 2 -- workers=2  (override skill run settings)
-//   (--model sets the coordinator, default openai-codex/gpt-6-astra:medium)
+//   (--model sets the coordinator, default openai-codex/gpt-6-astra:low)
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -18,7 +18,7 @@ const skillArgs = sep < 0 ? [] : argv.slice(sep + 1);
 const opt = (name, fallback) =>
   own.includes(`--${name}`) ? own[own.indexOf(`--${name}`) + 1] : fallback;
 const batches = Number(opt('batches', '10'));
-const model = opt('model', 'openai-codex/gpt-6-astra:medium');
+const model = opt('model', 'openai-codex/gpt-6-astra:low');
 
 const main = resolve(import.meta.dirname, '..');
 const git = (...a) => execFileSync('git', a, { cwd: main, encoding: 'utf8' }).trim();

@@ -1,9 +1,9 @@
 # 対話型 pi の統括skill
 
-リポジトリルートでGPT-6 Sol xhighを指定してpiを起動します。
+リポジトリルートで統括の既定設定（GPT-6 Astra low）を指定してpiを起動します。独立レビューの既定はGPT-6.1 Sol xhighです。
 
 ```powershell
-pi --model openai-codex/gpt-6-sol --thinking xhigh
+pi --model openai-codex/gpt-6-astra --thinking low
 ```
 
 piの入力欄で `/skill:xtea-orchestrator` を実行します。統括はこの対話中のpiです。別プロセスの統括を起動する `node tools/xtea-agents.mjs coordinator` は使用しません。

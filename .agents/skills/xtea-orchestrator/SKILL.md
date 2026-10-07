@@ -17,12 +17,12 @@ Defaults below. Arguments after the command override them for this invocation on
 | ------------ | -------------------------------- | ----------------------------------------------------------------- |
 | `worker`     | `openai-codex/gpt-6.1-sol:high`  | implementation model:effort                                       |
 | `workers`    | `4`                              | parallel implementation workers, and ledger items per batch (1–4) |
-| `reviewer`   | `openai-codex/gpt-6-astra:low`   | independent review model:effort                                   |
+| `reviewer`   | `openai-codex/gpt-6.1-sol:xhigh` | independent review model:effort                                   |
 | `escalation` | `openai-codex/gpt-6.1-sol:xhigh` | handoff for a reproduced blocker                                  |
 
 `tools/orchestrate-batches.mjs` repeats batches by starting a fresh pi session per batch with `unattended=true batch=<n>/<total>`. When unattended, nobody reads questions or queued messages: never ask the user; when a product decision or dependency blocks an issue, park it with the evidence and a recommended option and continue with the rest; run exactly one batch; always leave `run-plan.json` `completed` (also when every issue was parked) and end with the short report. Do not re-select an issue parked in an earlier batch for an external dependency or product decision unless that blocker is resolved; resume items parked for fixable findings (step 3).
 
-Split each `model:effort` at the last colon into the wrapper's `--model` and `--effort`. The coordinator is this pi session's own model, chosen when pi starts (for example `pi --model openai-codex/gpt-6-astra:medium`); the skill cannot change it. State the effective settings when you announce the batch. `workers` is capped at 4 because every gate runs a build, Vitest forks, and a browser; heavy gate steps also queue for machine-wide slots. The defaults need only the openai-codex provider.
+Split each `model:effort` at the last colon into the wrapper's `--model` and `--effort`. The coordinator is this pi session's own model, chosen when pi starts (recommended default `pi --model openai-codex/gpt-6-astra:low`, also the repeated-batch launcher's default); the skill cannot change an already-running session. State the effective settings when you announce the batch. `workers` is capped at 4 because every gate runs a build, Vitest forks, and a browser; heavy gate steps also queue for machine-wide slots. The defaults need only the openai-codex provider.
 
 ## Begin a batch
 
