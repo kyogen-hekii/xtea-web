@@ -69,7 +69,7 @@ for (const kind of ['checklist', 'option', 'input'] as const)
             ? "var d=session.getCheckListDialog();d.clear();d.addRow('A','Alpha',true);"
             : kind === 'option'
               ? "var d=session.getOptionDialog();d.addOption('Alpha');"
-              : "var d=session.getInputDialog();d.clear();d.addField('Answer','TEXT');";
+              : "var d=session.getInputDialog();d.clear();d.addField('Answer','ALPHA');";
         f.batch.scripts.push({
           id: 'wait',
           name: 'wait',
