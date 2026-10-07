@@ -1,4 +1,11 @@
 import { useEffect, useRef, useId, type ReactNode } from 'react';
+import {
+  acceptsRuntimeKey,
+  focusable,
+  focusIdentity,
+  useRuntimeFocus,
+  runtimeKeyDown,
+} from './runtime-controls';
 
 const paths = {
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -44,25 +51,83 @@ export function Modal({
   title,
   onClose,
   busy = false,
+  focusResetKey,
+  focusKey,
+  buttonKeys = {},
   children,
 }: {
   title: string;
   onClose: () => void;
   busy?: boolean;
+  focusResetKey?: string;
+  focusKey?: string;
+  buttonKeys?: Record<string, string>;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const memory = useRuntimeFocus();
+  const screen = focusKey ?? title;
+  const ready = useRef(false);
+  const previousBusy = useRef(true);
+  const previousFocusKey = useRef(focusResetKey);
   useEffect(() => {
     const dialog = ref.current!;
+    const opener = window.document.activeElement;
     dialog.showModal();
-    return () => dialog.close();
+    ready.current = true;
+    return () => {
+      ready.current = false;
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected && !opener.matches(':disabled'))
+        opener.focus({ preventScroll: true });
+    };
   }, []);
+  useEffect(() => {
+    if (busy) {
+      previousBusy.current = true;
+      return;
+    }
+    const reset = previousFocusKey.current !== focusResetKey;
+    previousFocusKey.current = focusResetKey;
+    if (!previousBusy.current && !reset) return;
+    previousBusy.current = false;
+    const dialog = ref.current!;
+    const elements = focusable(dialog);
+    const remembered = reset ? undefined : memory?.get(screen);
+    const target =
+      elements.find((element) => element.getAttribute('aria-invalid') === 'true') ??
+      elements.find((element) => focusIdentity(element) === remembered) ??
+      elements.find((element) => element.matches('input,select,textarea')) ??
+      elements.find((element) => !element.closest('.modal-heading'));
+    target?.focus({ preventScroll: true });
+  }, [busy, memory, screen, focusResetKey]);
   return (
     <dialog
       ref={ref}
       className="modal"
       aria-labelledby={titleId}
+      onFocusCapture={(event) => {
+        if (ready.current && !busy && event.target instanceof HTMLElement)
+          memory?.set(screen, focusIdentity(event.target));
+      }}
+      onKeyDown={(event) => {
+        runtimeKeyDown(event, buttonKeys, busy);
+        if (event.key !== 'Escape') return;
+        // Native dialog cancel does not expose modifiers, repeat or composition.
+        event.preventDefault();
+        if (
+          acceptsRuntimeKey(event) &&
+          !busy &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.shiftKey
+        ) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();

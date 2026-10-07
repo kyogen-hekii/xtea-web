@@ -168,7 +168,12 @@ export function headerButtons(
       number: button.number,
       enabled: supported && !blocked,
       ...(!supported
-        ? { reason: 'この操作は共通実行で未対応です: ' + button.action }
+        ? {
+            reason:
+              button.action === 'OUTPUT'
+                ? 'R32: 一覧Excel出力・出力ファイル返却は未対応（共通アダプター未実装）です。'
+                : 'この操作は共通実行で未対応です: ' + button.action,
+          }
         : blocked
           ? { reason: '呼出元がボタン番号 ' + button.number + ' を無効にしています。' }
           : {}),

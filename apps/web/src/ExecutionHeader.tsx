@@ -1,6 +1,8 @@
 import {
   fieldChoiceLabel,
   sourceField,
+  definitionButtonKeys,
+  buttonDefinitions,
   type ModelDocument,
   type AppRecord,
   type HeaderDialog,
@@ -11,6 +13,7 @@ import { Modal, Notice } from './components';
 import { DetailTable } from './HeaderDetailRunner';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { useCallback, useLayoutEffect, useRef } from 'react';
+import { runtimeTabKeyDown, RuntimeHelp } from './runtime-controls';
 
 export function ExecutionHeader({
   id,
@@ -70,19 +73,17 @@ export function ExecutionHeader({
   }, [busy]);
   const toggle = (record: AppRecord) => onCheck(record);
   return (
-    <Modal title={dialog.title} onClose={onClose} busy={busy}>
-      <div
-        ref={container}
-        className="execution-header"
-        onKeyDown={(event) => {
-          if (event.ctrlKey && event.key.toLowerCase() === 't') {
-            event.preventDefault();
-            event.currentTarget
-              .querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')
-              ?.focus();
-          }
-        }}
-      >
+    <Modal
+      title={dialog.title}
+      focusKey={'header:' + fn.id}
+      onClose={onClose}
+      busy={busy}
+      buttonKeys={definitionButtonKeys(
+        detail ? buttonDefinitions(document, fn, fn.details.indexOf(detail)) : [],
+      )}
+    >
+      <div ref={container} className="execution-header">
+        <RuntimeHelp />
         {error && <Notice>{error}</Notice>}
         {dialog.message && <p role="status">{dialog.message}</p>}
         <dl className="record-summary">
@@ -106,13 +107,19 @@ export function ExecutionHeader({
             ))}
         </dl>
         <fieldset className="execution-header-content" disabled={busy}>
-          <div className="detail-tabs" role="tablist" aria-label="明細">
+          <div
+            className="detail-tabs"
+            role="tablist"
+            aria-label="明細"
+            onKeyDown={runtimeTabKeyDown}
+          >
             {dialog.tabs.map((tab) => (
               <button
                 type="button"
                 key={tab.id}
                 role="tab"
                 aria-selected={dialog.tab === tab.id}
+                tabIndex={dialog.tab === tab.id ? 0 : -1}
                 disabled={!tab.enabled}
                 onClick={() => onTab(tab.id)}
               >
@@ -127,6 +134,7 @@ export function ExecutionHeader({
                   <button
                     type="button"
                     key={button.id}
+                    data-function-button={button.id}
                     className="button secondary small"
                     disabled={
                       !button.enabled || (button.action === 'RETURN_ROWS' && checked.size === 0)

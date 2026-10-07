@@ -5,6 +5,7 @@ import {
   detailKeyMapping,
   sourceField,
   applyFormPrompt,
+  buttonDefinitions,
   type AppAggregate,
   type AppRecord,
   type AggregateWrite,
@@ -20,6 +21,7 @@ import { Loading, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
+import { runtimeKeyDown, RuntimeHelp } from './runtime-controls';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
@@ -227,7 +229,33 @@ export function AggregateEditor({
     setMessage('');
   }
   return (
-    <div ref={root} className="aggregate-editor">
+    <div
+      ref={root}
+      className="aggregate-editor"
+      onKeyDown={(event) => runtimeKeyDown(event, {}, busy || !!previewing || !snapshot)}
+    >
+      <RuntimeHelp />
+      {!!fn.buttons.length && (
+        <div className="definition-tools" aria-label="未対応のXF310定義操作">
+          {buttonDefinitions(document, fn).map((button, index) => (
+            <button
+              key={index}
+              type="button"
+              className="button secondary small"
+              disabled
+              title={
+                (/^(ADD_ROW|ADD_SELECTED|CALL_TO_ADD)/.test(button.action)
+                  ? 'R21'
+                  : button.action === 'DELETE'
+                    ? 'R22'
+                    : 'R20') + ': XF310保持実行フレームの定義操作・サーバー検査は未実装です。'
+              }
+            >
+              {button.caption || button.action}（未対応）
+            </button>
+          ))}
+        </div>
+      )}
       {error && <Notice>{error}</Notice>}
       {choices.error && <Notice>{choices.error}</Notice>}
       {message && (

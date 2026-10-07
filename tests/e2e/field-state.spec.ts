@@ -146,7 +146,10 @@ test('batch header and row rule controls disable real inputs and guard forged ag
   const previewResponse = page.waitForResponse((response) =>
     response.url().endsWith('/aggregate/row'),
   );
-  await page.getByRole('button', { name: '行を追加' }).click();
+  const unsupported = page.getByRole('button', { name: '行を追加（未対応）', exact: true });
+  await expect(unsupported).toBeDisabled();
+  await expect(unsupported).toHaveAttribute('title', /R21/);
+  await page.getByRole('button', { name: '行を追加', exact: true }).click();
   const preview = await previewResponse;
   expect(preview.ok(), await preview.text()).toBe(true);
   const created = page.getByRole('region', { name: '明細行 2' });

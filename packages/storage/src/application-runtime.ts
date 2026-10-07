@@ -1157,6 +1157,7 @@ export class RecordInvocation {
     const buttons = recordButtons(fn, this.mode, this.buttonParameters, writable);
     return {
       kind: 'record',
+      buttonsWritable: writable && this.buttonParameters.INSTANCE_MODE !== 'INQ',
       functionId: fn.id,
       title: fn.name,
       message: message ?? this.initialMessage ?? String(fn.attributes.InitialMsg ?? ''),

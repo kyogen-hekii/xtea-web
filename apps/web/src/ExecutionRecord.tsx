@@ -1,5 +1,17 @@
 import type { ModelDocument, RecordDialog, RecordValues, ScriptParameters } from '@xtea/model';
-import { sourceField, autoNumberId, recordInput, recordFieldRows } from '@xtea/model';
+import {
+  sourceField,
+  autoNumberId,
+  recordInput,
+  recordFieldRows,
+  recordButtonKeys,
+} from '@xtea/model';
+import {
+  acceptsRuntimeKey,
+  runtimeKeyDown,
+  runtimeTabKeyDown,
+  RuntimeHelp,
+} from './runtime-controls';
 import { Modal, Notice } from './components';
 import { RecordInput } from './RecordInput';
 import { fieldColor } from './FieldPresentation';
@@ -38,7 +50,15 @@ export function ExecutionRecord({
   const table = document.tables.find((table) => table.id === fn.table)!;
   const draft = values as RecordValues;
   return (
-    <Modal title={title ?? dialog.title} onClose={onClose} busy={busy}>
+    <Modal
+      title={title ?? dialog.title}
+      onClose={onClose}
+      busy={busy}
+      focusResetKey={dialog.mode}
+      focusKey={'record:' + fn.id}
+      buttonKeys={recordButtonKeys(document, fn, dialog)}
+    >
+      <RuntimeHelp />
       {dialog.message &&
         (dialog.messageKind === 'success' ? (
           <p className="success-notice" role="status">
@@ -52,22 +72,39 @@ export function ExecutionRecord({
         // Validation belongs to the retained execution, which can reveal an inactive error tab.
         noValidate
         onKeyDown={(event) => {
+          runtimeKeyDown(event, {}, busy);
           if (
+            !event.defaultPrevented &&
             event.key === 'Enter' &&
             event.target instanceof HTMLInputElement &&
             !event.nativeEvent.isComposing
           ) {
+            // Even an ignored repeat/modifier must not fall through to implicit save.
             event.preventDefault();
-            if (!busy && dialog.actions.includes('check')) onAction('check');
+            if (
+              acceptsRuntimeKey(event) &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              !busy &&
+              dialog.actions.includes('check')
+            )
+              onAction('check');
           }
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (dialog.actions.includes('save')) onAction('save');
+          if (!busy && dialog.actions.includes('save')) onAction('save');
         }}
       >
         {!!dialog.tabs?.length && (
-          <div role="tablist" aria-label="入力タブ" className="record-tabs">
+          <div
+            role="tablist"
+            aria-label="入力タブ"
+            className="record-tabs"
+            onKeyDown={runtimeTabKeyDown}
+          >
             {dialog.tabs.map((tab, index) => (
               <button
                 key={tab.id}
@@ -79,24 +116,6 @@ export function ExecutionRecord({
                 disabled={busy || !tab.enabled}
                 tabIndex={dialog.tab === tab.id ? 0 : -1}
                 onClick={() => onControl('recordTab', tab.id)}
-                onKeyDown={(event) => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                  event.preventDefault();
-                  const tabs = dialog.tabs!;
-                  const direction = event.key === 'ArrowLeft' ? -1 : 1;
-                  let next =
-                    event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? tabs.length - 1
-                        : (index + direction + tabs.length) % tabs.length;
-                  for (let count = 0; count < tabs.length && !tabs[next]?.enabled; count++)
-                    next = (next + direction + tabs.length) % tabs.length;
-                  if (tabs[next]?.enabled && !busy) {
-                    globalThis.document.getElementById('record-tab-' + tabs[next]!.id)?.focus();
-                    onControl('recordTab', tabs[next]!.id);
-                  }
-                }}
               >
                 {tab.caption || 'タブ ' + (index + 1)}
               </button>
@@ -247,6 +266,7 @@ export function ExecutionRecord({
                             <button
                               type="button"
                               className="button secondary small"
+                              data-prompt-button
                               aria-label={caption + 'を検索して選択'}
                               disabled={busy || !control?.selectable}
                               onClick={() => onSelect('prompt', item.source)}
@@ -303,6 +323,7 @@ export function ExecutionRecord({
           {dialog.buttons.map((button) => (
             <button
               key={button.id}
+              data-function-button={button.id}
               type={button.action === 'save' ? 'submit' : 'button'}
               disabled={busy || !button.enabled}
               title={button.reason || (button.number ? 'ボタン番号 ' + button.number : undefined)}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AppPage, AppRecord, ExecuteQuery } from '@xtea/model';
 import { Loading, Modal, Notice } from './components';
 import { errorMessage } from './api';
+import { RuntimeHelp } from './runtime-controls';
 
 export function ReferencePicker({
   title,
@@ -39,6 +40,7 @@ export function ReferencePicker({
   }, [loadPage, search, offset]);
   return (
     <Modal title={title} onClose={onClose} busy={busy}>
+      <RuntimeHelp />
       <input
         aria-label="参照先を検索"
         placeholder="検索…"

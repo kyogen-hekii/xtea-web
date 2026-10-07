@@ -31,6 +31,7 @@ import { Loading, Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { useFieldChoices } from './FieldChoices';
 import { ScriptLauncher } from './ScriptLauncher';
+import { runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
 
 const PromptDepth = createContext(0);
 
@@ -79,6 +80,7 @@ export function PromptButton({
       <button
         type="button"
         className="button secondary small"
+        data-prompt-button
         aria-label={caption + 'を検索して選択'}
         disabled={disabled || !!unavailable}
         title={unavailable || undefined}
@@ -351,21 +353,21 @@ export function FunctionPrompt({
     }
   };
   return (
-    <Modal title={fn.name} onClose={close} busy={busy}>
+    <Modal
+      title={fn.name}
+      focusKey={'selection:' + fn.id}
+      onClose={close}
+      busy={busy}
+      buttonKeys={Object.fromEntries(
+        Object.entries(buttonKeys).map(([number, id]) => ['F' + number, id]),
+      )}
+    >
+      <RuntimeHelp />
       <fieldset
         className="function-prompt"
         disabled={busy}
         style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
         data-runtime-prompt
-        onKeyDown={(event) => {
-          if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
-          if (!/^F(?:[2-9]|1[0-2])$/.test(event.key)) return;
-          const button = actions.find((item) => item.id === buttonKeys[event.key.slice(1)]);
-          if (button) {
-            event.preventDefault();
-            activate(button);
-          }
-        }}
       >
         <p className="muted">
           {multiple
@@ -453,7 +455,7 @@ export function FunctionPrompt({
         {page && (
           <>
             <div className="table-wrap">
-              <table>
+              <table onKeyDown={runtimeRowKeyDown}>
                 <thead>
                   <tr>
                     {columns.map((column, index) => (
@@ -523,6 +525,7 @@ export function FunctionPrompt({
                         {multiple ? (
                           <input
                             type="checkbox"
+                            data-row-control
                             aria-label={'行を選択 ' + Object.values(record.key).join(' / ')}
                             disabled={busy || !onSelectRows}
                             checked={selectedRows.some(
@@ -546,6 +549,7 @@ export function FunctionPrompt({
                         ) : (
                           <button
                             type="button"
+                            data-row-control
                             aria-label="この行を選択"
                             className="button secondary small"
                             disabled={
@@ -667,6 +671,7 @@ export function FunctionPrompt({
           {actions.map((button) => (
             <button
               key={button.id}
+              data-function-button={button.id}
               type="button"
               className="button secondary"
               disabled={actionDisabled(button)}

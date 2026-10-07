@@ -22,6 +22,7 @@ import { RecordForm } from './RecordForm';
 import { useFieldChoices } from './FieldChoices';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
+import { RuntimeHelpContext } from './runtime-controls';
 
 export function ApplicationRunner({
   id,
@@ -114,7 +115,7 @@ export function ApplicationRunner({
   if (!active) return <Loading />;
   const fn = active.document.functions.find((item) => item.id === functionId);
   const menu = active.document.menus.find((item) => item.id === menuId);
-  return (
+  const content = (
     <ExecutionReturnContext.Provider
       value={(state) => {
         if (state.status !== 'completed' || state.result?.RETURN_TO !== 'MENU') return false;
@@ -190,7 +191,10 @@ export function ApplicationRunner({
                   entry,
                   item: active.document.functions.find((fn) => fn.id === entry.functionId),
                 }))
-              : active.document.functions.map((item) => ({ entry: { functionId: item.id }, item }))
+              : active.document.functions.map((item) => ({
+                  entry: { functionId: item.id },
+                  item,
+                }))
             ).map(({ entry, item }, index) => (
               <button
                 key={index}
@@ -290,6 +294,13 @@ export function ApplicationRunner({
         </div>
       </section>
     </ExecutionReturnContext.Provider>
+  );
+  return (
+    <RuntimeHelpContext.Provider
+      value={menu ? { name: menu.name, url: menu.helpUrl ?? '' } : undefined}
+    >
+      {content}
+    </RuntimeHelpContext.Provider>
   );
 }
 function FunctionRunner({

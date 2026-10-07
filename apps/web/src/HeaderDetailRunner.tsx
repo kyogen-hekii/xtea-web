@@ -19,6 +19,7 @@ import { Loading, Notice } from './components';
 import { AggregateEditor } from './AggregateEditor';
 import { MetadataFilters } from './MetadataFilters';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
+import { runtimeRowKeyDown } from './runtime-controls';
 
 export function HeaderDetailRunner({
   id,
@@ -371,7 +372,7 @@ export function DetailTable({
       {page && (
         <>
           <div className="table-wrap">
-            <table>
+            <table onKeyDown={runtimeRowKeyDown}>
               <thead>
                 <tr>
                   {columns.map((column, index) => (
@@ -428,7 +429,11 @@ export function DetailTable({
                     ))}
                     {canOpen && (
                       <td>
-                        <button className="text-button" onClick={() => onOpen?.(record)}>
+                        <button
+                          data-row-control
+                          className="text-button"
+                          onClick={() => onOpen?.(record)}
+                        >
                           {openLabel}
                         </button>
                       </td>
@@ -437,6 +442,7 @@ export function DetailTable({
                       <td>
                         <input
                           type="checkbox"
+                          data-row-control
                           aria-label={
                             '行を選択: ' +
                             columns.map((column) => record.values[column.source] ?? '').join(' ')

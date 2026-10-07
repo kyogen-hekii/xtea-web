@@ -148,6 +148,7 @@ export function MetadataFilters({
               <button
                 type="button"
                 className="button secondary small"
+                data-prompt-button
                 aria-label={caption + 'を検索して選択'}
                 disabled={
                   promptsDisabled ||

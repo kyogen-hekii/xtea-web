@@ -109,6 +109,8 @@ export type RecordDialog = {
   choices: FieldChoiceMap;
   actions: RecordAction[];
   buttons: RecordButton[];
+  /** Setup eligibility is independent of a numbered button's enabled state. */
+  buttonsWritable?: boolean;
   tabs?: { id: string; caption: string; enabled: boolean }[];
   tab?: string;
   recordLists?: Record<string, { label: string; key: RecordValues }[]>;

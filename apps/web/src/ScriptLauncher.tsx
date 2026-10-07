@@ -18,6 +18,7 @@ import { ExecutionHeader } from './ExecutionHeader';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
+import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 
 export function ScriptLauncher({
   id,
@@ -262,7 +263,7 @@ export function ScriptLauncher({
         selection: { key: row.key, revision: row.revision },
       });
   };
-  return (
+  const content = (
     <div className="function-runtime script-launcher">
       {!embedded && (
         <>
@@ -517,10 +518,12 @@ export function ScriptLauncher({
       {pending && !selection && !record && !header && pending.dialog.kind !== 'checklist' && (
         <Modal
           title={pending.dialog.title}
+          busy={busy}
           onClose={() => {
             if (!busy) reply(true);
           }}
         >
+          <RuntimeHelp />
           <div className="script-dialog">
             {pending.dialog.message && <p>{pending.dialog.message}</p>}
             {error && <Notice>{error}</Notice>}
@@ -629,4 +632,5 @@ export function ScriptLauncher({
       )}
     </div>
   );
+  return <RuntimeFocusProvider>{content}</RuntimeFocusProvider>;
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CheckListDialog } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { RuntimeHelp } from './runtime-controls';
 
 export function ExecutionCheckList({
   dialog,
@@ -23,15 +24,17 @@ export function ExecutionCheckList({
   return (
     <Modal
       title={dialog.title}
+      busy={busy}
       onClose={() => {
         if (!busy) onReply(true, []);
       }}
     >
+      <RuntimeHelp />
       <form
         className="execution-checklist"
         onSubmit={(event) => {
           event.preventDefault();
-          onReply(false, checked);
+          if (!busy) onReply(false, checked);
         }}
       >
         {error && <Notice>{error}</Notice>}
