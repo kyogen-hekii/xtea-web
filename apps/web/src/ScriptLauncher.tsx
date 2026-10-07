@@ -563,6 +563,21 @@ export function ScriptLauncher({
                             onChange={(event) => change(event.target.value)}
                           />
                         )}
+                        {field.prompt && (
+                          <button
+                            type="button"
+                            className="button secondary small"
+                            aria-label={field.caption + 'を検索して選択'}
+                            disabled={busy || !field.editable || !!field.promptDiagnostic}
+                            title={field.promptDiagnostic}
+                            onClick={() => reply(false, undefined, 'inputPrompt', field.key)}
+                          >
+                            検索して選択
+                          </button>
+                        )}
+                        {field.promptDiagnostic && (
+                          <small className="field-error">{field.promptDiagnostic}</small>
+                        )}
                         {field.comment && <small className="muted">{field.comment}</small>}
                       </label>
                     );

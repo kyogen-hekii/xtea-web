@@ -22,7 +22,7 @@
 
 ## 検証と動作例
 
-原版の選択成功/取消/NULL/RETURN_TOの項目反映を配布版・固定ソースで実行比較した。[比較方法と限界](inventory/driver-record-reference.md)。スクリプトからのRETURN_TO伝播とMENU復帰は[対応範囲](return-routing-runtime.md)を追加した。項目プロンプトからの祖先復帰/多段呼出は残る。
+原版の選択成功/取消/NULL/RETURN_TOの項目反映を配布版・固定ソースで実行比較した。[比較方法と限界](inventory/driver-record-reference.md)。スクリプトからのRETURN_TO伝播とMENU復帰は[対応範囲](return-routing-runtime.md)を追加した。項目プロンプトからの祖先復帰/多段呼出とInputDialogの接続は[R28の根拠](tasks/R28-evidence.md)を参照する。
 
 `application-record-prompt.test.ts`は異なるIDの定義、未確定候補の可視性、検索ルールの書込と子終了時の確定、候補の偽造/古いページ、別クライアント、親入力/variant/項目の保持、キー変更の一括拒否、KEYSの引数返却、物理NULLの空値反映と明示的NULLの非上書きを検証する。`record-prompt.spec.ts`は通常フォームから候補待ちの再読み込み、参照表示項目からの選択、20桁小数、確認・保存・一覧条件を保った取消をEdgeで操作する。既存の採番/固定候補/複写/削除/明細入口も回帰確認する。
 
@@ -30,7 +30,7 @@
 
 ## 残件
 
-単票ルールの非同期呼出・対話・明示取引は[対応した](record-rule-call-runtime.md)。候補画面自身からの多段プロンプト、InputDialogのプロンプト、六型の画面スタック、全予約引数・イベント・初期化と全型の複数行返却は未完了。XF200のPROMPT_LISTとXF000/XF200/XF300へのPROMPT_CALLは[R14](tasks/R14-evidence.md)で追加し、未接続の機能型・ファイル・住所サービス依存を明示した。通常一覧と一括編集の既存PromptButtonはまだ別経路であり、今回の単票統合を全プロンプト統合とは数えない。G02全条件の合格ではない。
+単票ルールの非同期呼出・対話・明示取引は[対応した](record-rule-call-runtime.md)。候補画面自身からの多段プロンプト、InputDialogのプロンプト、XF100/XF300検索条件からの非一覧呼出は[R28](tasks/R28-evidence.md)で共通保持実行へ接続した。XF200のPROMPT_LISTとXF000/XF200/XF300へのPROMPT_CALLは[R14](tasks/R14-evidence.md)で追加し、未接続の機能型・ファイル・住所サービス依存を明示した。XF110/XF290/XF310/XF390の保持実行・呼出元は各実行所有者への依存であり、XF310一括編集の既存PromptButtonはまだクライアント側の項目交換経路を残す。全予約引数・イベント・全型の画面スタックと複数行返却の完了やG02全条件の合格を意味しない。
 
 ## 原本コピーの単票監査
 

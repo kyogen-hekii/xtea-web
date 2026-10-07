@@ -100,8 +100,9 @@ export function promptTarget(document: ModelDocument, call: PromptCall, _allowMu
 export function recordPromptFunction(document: ModelDocument, call: PromptCall): ModelFunction {
   const fn = document.functions.find((item) => item.id === call.functionId);
   if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
-  if (fn.type === 'XF100') return promptTarget(document, call, true).fn;
-  if (!['XF000', 'XF200', 'XF300'].includes(fn.type))
+  if (fn.type === 'XF100' && !document.tables.some((table) => table.id === fn.table))
+    throw new Error('プロンプトの使用テーブルがありません。');
+  if (!['XF000', 'XF100', 'XF200', 'XF300'].includes(fn.type))
     throw new Error('このプロンプトの機能タイプは共通実行への接続待ちです: ' + fn.type);
   return fn;
 }
@@ -195,13 +196,17 @@ export function functionKeyFields(fn: Pick<ModelFunction, 'attributes'>, table: 
 
 export function promptParameters(
   call: PromptCall,
-  read: (source: string) => string | null | undefined,
-): RecordValues {
+  read: (source: string) => unknown,
+): ScriptParameters {
   return Object.fromEntries(
-    call.put.map(({ from, to }) => {
+    call.put.flatMap(({ from, to }) => {
       const value = read(from);
       if (value === undefined) throw new Error('送信する項目がありません: ' + from);
-      return [to, value];
+      // Prompt callers omit Java null, but never collapse numeric zero or empty text.
+      if (value === null) return [];
+      if (!['string', 'number', 'boolean'].includes(typeof value) && !isLongTransfer(value))
+        throw new Error('送信する項目の値を確認してください: ' + from);
+      return [[to, value]];
     }),
   );
 }
@@ -315,15 +320,12 @@ export function promptResult(
   fn?: ModelFunction,
   accepted: '00' | 'non99' = '00',
 ): RecordValues {
-  if (accepted === 'non99' ? returned.RETURN_CODE === '99' : returned.RETURN_CODE !== '00')
-    return {};
+  const mapped = promptReturnValues(call, returned, accepted);
   return Object.fromEntries(
     call.get
-      .filter(({ from }) => returned[from] != null)
+      .filter(({ to }) => Object.hasOwn(mapped, to))
       .map(({ from, to }) => {
-        const value = returned[from];
-        if (!['string', 'number', 'boolean'].includes(typeof value) && !isLongTransfer(value))
-          throw new Error('受け取る項目の値を確認してください: ' + from);
+        const value = mapped[to];
         const table = document?.tables.find((item) => item.id === fn?.table);
         const type = table ? sourceType(document, table, from) : '';
         return [
@@ -334,6 +336,28 @@ export function promptResult(
               ? javaDoubleStringIfFloat(type, value)
               : String(value),
         ];
+      }),
+  );
+}
+
+/** Raw exchange for typed dialog fields. Text screen adapters convert only at their boundary. */
+export function promptReturnValues(
+  call: PromptCall,
+  returned: ScriptParameters,
+  accepted: '00' | 'non99' = '00',
+): ScriptParameters {
+  if (accepted === 'non99' && returned.RETURN_CODE == null)
+    throw new Error('プロンプトの返信コードがありません。');
+  if (accepted === 'non99' ? returned.RETURN_CODE === '99' : returned.RETURN_CODE !== '00')
+    return {};
+  return Object.fromEntries(
+    call.get
+      .filter(({ from }) => returned[from] != null)
+      .map(({ from, to }) => {
+        const value = returned[from];
+        if (!['string', 'number', 'boolean'].includes(typeof value) && !isLongTransfer(value))
+          throw new Error('受け取る項目の値を確認してください: ' + from);
+        return [to, value];
       }),
   );
 }

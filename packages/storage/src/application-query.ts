@@ -11,7 +11,6 @@ import {
   temporalFilterValue,
   functionFixedWhere,
   promptCall,
-  promptTarget,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -182,10 +181,9 @@ export function compileQuery(
     const allowed =
       /^(?:EQ|NE|SCAN|GENERIC|GE|GT|LE|LT|REFLECT|IGNORE_IF_ZERO|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
     try {
-      const call = promptCall(filter.options);
-      // Validate definition exchange independently of the client-only PromptButton.
-      // A legacy filter remains searchable by direct input when its multi-row button is disabled.
-      if (call) promptTarget(document, call, true);
+      // Validate exchange syntax here; target dispatch belongs to the retained caller.
+      // Unsupported owning runtimes disable only the prompt, not direct filter searching.
+      promptCall(filter.options);
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error));
     }

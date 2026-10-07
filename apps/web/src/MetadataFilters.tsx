@@ -2,6 +2,8 @@ import {
   filterInitialValue,
   filterOperand,
   optionTokens,
+  promptCall,
+  recordPromptFunction,
   sourceField,
   type ModelDocument,
   type ModelTable,
@@ -61,6 +63,13 @@ export function MetadataFilters({
         if (options.includes('HIDDEN')) return null;
         const caption =
           item.caption || sourceField(document, table, item.source)?.field.name || item.source;
+        let promptDiagnostic = '';
+        try {
+          const call = promptCall(item.options);
+          if (call) recordPromptFunction(document, call);
+        } catch (error) {
+          promptDiagnostic = error instanceof Error ? error.message : String(error);
+        }
         const definition = sourceField(document, table, item.source)?.field;
         const expectsChoices =
           definition?.type === 'BOOLEAN' ||
@@ -142,8 +151,10 @@ export function MetadataFilters({
                 aria-label={caption + 'を検索して選択'}
                 disabled={
                   promptsDisabled ||
+                  !!promptDiagnostic ||
                   options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))
                 }
+                title={promptDiagnostic || undefined}
                 onClick={() =>
                   onPrompt(
                     item.source,
@@ -186,6 +197,7 @@ export function MetadataFilters({
                 }}
               />
             )}
+            {promptDiagnostic && <small className="field-error">{promptDiagnostic}</small>}
             {promptsDisabled && options.some((option) => option.startsWith('PROMPT_CALL')) && (
               <small className="muted">
                 この呼出経路の候補画面は未対応です。値を直接入力してください。

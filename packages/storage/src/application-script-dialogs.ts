@@ -1,5 +1,8 @@
+import { inputNumericText } from '@xtea/model';
+
 /** Runs only inside QuickJS. request() suspends the existing VM instead of replaying scripts. */
 export const scriptDialogEnvironment = `
+const __xteaInputNumericText = ${inputNumericText.toString()};
 class OptionDialog {
   constructor() { this.options=[]; }
   clear() { this.options=[]; }
@@ -15,7 +18,7 @@ class OptionDialog {
 class InputField {
   constructor(caption,type,area,key,parmID) {
     this.parmID=String(parmID);
-    this.state={key,caption:String(caption),type:String(type),area:[-1,0,1].includes(area)?area:0,
+    this.state={key,parmID:this.parmID,caption:String(caption),type:String(type),area:[-1,0,1].includes(area)?area:0,
       editable:true,size:20,decimal:0,value:type==='CHECKBOX'?false:type==='NUMERIC'?0:'',comment:'',items:[]};
   }
   getParmID() { return this.parmID; }
@@ -23,7 +26,7 @@ class InputField {
   isEditable() { return this.state.editable; }
   setSize(size) { this.state.size=Number(size); }
   setDecimal(decimal) { this.state.decimal=Number(decimal); }
-  setValue(value) { this.state.value=value; }
+  setValue(value) { this.state.value=this.state.type==='NUMERIC' ? __xteaInputNumericText(value,this.state.decimal) : value; }
   getValue() {
     if(this.state.type==='NUMERIC') return this.state.decimal===0 ? Number(this.state.value) : Math.fround(Number(this.state.value));
     if(this.state.type==='ZEROFILL') return String(this.state.value).padStart(this.state.size,'0');
@@ -32,7 +35,11 @@ class InputField {
   addItem(label,value) { this.state.items.push({label:String(label),value}); if(this.state.items.length===1)this.state.value=value; }
   getItemCount() { return this.state.items.length; }
   setComment(comment) { this.state.comment=String(comment); }
-  setPrompter() { throw new Error('入力ダイアログ内のプロンプトは未対応です。'); }
+  setPrompter(functionId,sendFrom,sendTo,receiveFrom,receiveTo) {
+    if(!['ALPHA','ZEROFILL','NUMERIC'].includes(this.state.type))return;
+    this.state.prompt={functionId:String(functionId),sendFrom:String(sendFrom),sendTo:String(sendTo),
+      receiveFrom:String(receiveFrom),receiveTo:String(receiveTo)};
+  }
   setFileChooser() { throw new Error('ファイル選択は未対応です。'); }
   setDirectoryChooser() { throw new Error('フォルダー選択は未対応です。'); }
 }
@@ -48,9 +55,8 @@ class InputDialog {
   getValueOfFieldByParmID(id) { return this.fields.find(field=>field.parmID===id)?.getValue() ?? null; }
   request(title) {
     const reply=__xteaControl('dialog',{kind:'input',title:String(title),message:this.message,options:[],fields:this.fields.map(f=>f.state)});
-    if(reply.cancel)return -1;
     for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key))field.setValue(reply.values[field.state.key]);
-    return 0;
+    return reply.cancel ? -1 : 0;
   }
 }
 session.getOptionDialog=()=>new OptionDialog();

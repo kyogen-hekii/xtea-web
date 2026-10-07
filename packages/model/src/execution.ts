@@ -20,9 +20,20 @@ export const startExecutionSchema = z
     parameters: scriptParametersSchema.default({}),
   })
   .strict();
+export const inputPrompterSchema = z
+  .object({
+    functionId: z.string().min(1).max(128),
+    sendFrom: z.string().max(10000),
+    sendTo: z.string().max(10000),
+    receiveFrom: z.string().max(10000),
+    receiveTo: z.string().max(10000),
+  })
+  .strict();
 export const dialogFieldSchema = z
   .object({
     key: z.string().max(128),
+    parmID: z.string().max(128).optional(),
+    prompt: inputPrompterSchema.optional(),
     caption: z.string().max(1000),
     type: z.enum([
       'ALPHA',
@@ -55,6 +66,8 @@ export const scriptDialogSchema = z
 export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' | 'items'> & {
   value: unknown;
   items: { label: string; value: unknown }[];
+  /** Server-computed owning-runtime or malformed-mapping diagnostic. */
+  promptDiagnostic?: string;
 };
 export type RecordControl = {
   editable: boolean;
@@ -182,6 +195,7 @@ export const executionReplySchema = z
         'returnRows',
         'returnNull',
         'selectionPrompt',
+        'inputPrompt',
         'selectionButton',
         'selectionLink',
         'recordTab',

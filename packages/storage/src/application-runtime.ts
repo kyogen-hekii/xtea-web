@@ -16,7 +16,6 @@ import {
   autoNumberId,
   sourceField,
   promptCall,
-  promptTarget,
   promptParameters,
   promptResult,
   recordPromptFunction,
@@ -1900,21 +1899,21 @@ export class HeaderInvocation {
       supplied[index] = value as string | null;
     }
     const call = promptCall(matching[0]!.options)!;
-    const target = promptTarget(document, call);
+    const target = recordPromptFunction(document, call);
     const parameters = {
       ...promptParameters(call, (name) => {
         const index = detail.filters.findIndex((filter) => filter.source === name);
         if (index < 0) return undefined;
         if (Object.hasOwn(supplied, String(index))) return supplied[String(index)];
+        if (Object.hasOwn(previous, String(index))) return previous[String(index)];
         return (
-          previous[String(index)] ??
           this.pages.get(this.tab)?.filterDefaults?.[String(index)] ??
           filterInitialValue(detail.filters[index]!.options)
         );
       }),
       RETURN_TO: fn.id,
     };
-    return { functionId: target.fn.id, parameters, call, supplied, tab: this.tab };
+    return { functionId: target.id, parameters, call, supplied, tab: this.tab };
   }
 
   /** Preserve the parent editor's unsent filter draft before suspending it. A child cancel,
@@ -1934,8 +1933,18 @@ export class HeaderInvocation {
   ) {
     const { document, fn } = this.ctx;
     const detail = fn.details.find((item) => item.id === target.tab)!;
-    const selected = promptTarget(document, target.call);
-    const mapped = promptResult(target.call, returned, document, selected.fn, 'non99');
+    const selected = recordPromptFunction(document, target.call);
+    // Route before converting GET values, as in the source filter action. A closing
+    // ancestor/MENU reply must not fail because it also contains an irrelevant value.
+    const route = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
+    if (route) {
+      const map = this.rules.returnMap();
+      if (route === fn.id) delete map.RETURN_TO;
+      else if (route === 'MENU') map.RETURN_TO = 'MENU';
+      this.rules.replaceReturnMap(map);
+      if (route !== fn.id) return true;
+    }
+    const mapped = promptResult(target.call, returned, document, selected, 'non99');
     const previous = JSON.parse(this.queries.get(target.tab)?.filters ?? '{}') as RecordValues;
     const filters = { ...previous };
     for (const [index, field] of detail.filters.entries()) {
@@ -1951,14 +1960,7 @@ export class HeaderInvocation {
       const query = this.queries.get(target.tab) ?? {};
       this.queries.set(target.tab, { ...query, filters: JSON.stringify(filters), offset: 0 });
     }
-    const route = returned.RETURN_TO == null ? '' : String(returned.RETURN_TO);
-    if (route) {
-      const map = this.rules.returnMap();
-      if (route === fn.id) delete map.RETURN_TO;
-      else if (route === 'MENU') map.RETURN_TO = 'MENU';
-      this.rules.replaceReturnMap(map);
-    }
-    return Boolean(route) && route !== fn.id;
+    return false;
   }
 
   async selectTab(id: string) {

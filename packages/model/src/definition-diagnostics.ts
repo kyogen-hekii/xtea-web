@@ -2,6 +2,7 @@ import { menuEntries } from './menu';
 import { headerCallTarget, headerRowMode } from './header-controls';
 import { optionTokens } from './application';
 import { listLinkedCall } from './list-actions';
+import { promptCall } from './prompt';
 import type { ModelDocument, ModelButton, ScreenField } from './application';
 import type { XmlNode } from './legacy';
 
@@ -330,6 +331,16 @@ export function definitionInspection(document: ModelDocument): {
     items.forEach((item, index) => {
       const at = `${path}[${index + 1}] (${item.source})`;
       fieldSource(item.source, ownerTable, location, at);
+      try {
+        promptCall(item.options);
+      } catch (error) {
+        issue(
+          'malformed',
+          location,
+          at + '.promptExchange',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
       for (const token of optionTokens(item.options)) {
         const exchange = /^PROMPT_CALL_TO_(PUT|GET_TO)\(([^()]*)\)$/.exec(token);
         if (exchange)

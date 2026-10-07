@@ -10,6 +10,10 @@ import {
   promptCall,
   promptParameters,
   promptResult,
+  recordPromptFunction,
+  inputPromptCall,
+  inputPromptParameters,
+  applyInputPrompt,
   xf100SelectionMode,
   xf100ReturnTo,
   isLongTransfer,
@@ -426,6 +430,33 @@ export class ScriptExecution {
         ? xf100SelectionMode(this.document.functions.find((fn) => fn.id === dialog.functionId)!)
         : 'single';
     const values: ScriptParameters = {};
+    if (input.action === 'inputPrompt') {
+      const field = dialog.fields.find((field) => field.key === input.source);
+      if (
+        dialog.kind !== 'input' ||
+        !field?.prompt ||
+        field.promptDiagnostic ||
+        !field.editable ||
+        field.area === -1 ||
+        input.cancel
+      )
+        throw new StorageError('この入力項目からプロンプトを呼び出せません。', 422);
+    }
+    if (dialog.kind === 'input') {
+      if (input.action && input.action !== 'inputPrompt')
+        throw new StorageError('この入力画面では実行できない操作です。', 422);
+      for (const [key, value] of Object.entries(input.values)) {
+        const field = dialog.fields.find((field) => field.key === key);
+        if (!field) throw new StorageError('入力項目がありません: ' + key, 422);
+        if ((!field.editable || field.area === -1) && !isDeepStrictEqual(value, field.value))
+          throw new StorageError('変更できない入力項目です: ' + key, 422);
+      }
+      if (input.cancel)
+        Object.assign(
+          values,
+          Object.fromEntries(dialog.fields.map((field) => [field.key, field.value])),
+        );
+    }
     if (!input.cancel) {
       if (
         ['selectionButton', 'selectionLink'].includes(input.action ?? '') &&
@@ -565,6 +596,17 @@ export class ScriptExecution {
               !promptCall(field.options)))
         )
           throw new StorageError('この一覧の検索条件から候補を呼び出せません。', 422);
+        if (input.action === 'selectionPrompt') {
+          try {
+            const call = promptCall(field!.options)!;
+            recordPromptFunction(this.document, call);
+            for (const pair of call.put)
+              if (!fn.filters.some((filter) => filter.source === pair.from))
+                throw new Error('送信する検索項目がありません: ' + pair.from);
+          } catch (error) {
+            throw new StorageError(error instanceof Error ? error.message : String(error), 422);
+          }
+        }
         for (const [index, value] of Object.entries(input.values)) {
           const filter = fn.filters[Number(index)];
           if (!/^\d+$/.test(index) || !filter || (value !== null && typeof value !== 'string'))
@@ -804,6 +846,7 @@ export class ScriptExecution {
           action === 'returnRows' ||
           action === 'returnNull' ||
           action === 'selectionPrompt' ||
+          action === 'inputPrompt' ||
           action === 'selectionButton' ||
           action === 'selectionLink' ||
           action === 'headerTab' ||
@@ -836,8 +879,19 @@ export class ScriptExecution {
             if (action === 'prompt') {
               // XF200's field button supplies RETURN_TO=self. RETURN_ROWS therefore closes
               // immediately with code 10, but only code 00 exchanges fields (XF200 source).
-              const result = await this.invoke(target.functionId, target.parameters, depth + 1);
-              this.guard();
+              const failedBefore = this.failedChild;
+              let result;
+              try {
+                result = await this.invoke(target.functionId, target.parameters, depth + 1);
+                this.guard();
+                if (this.failedChild !== failedBefore)
+                  throw new Error(
+                    String(result.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+                  );
+              } catch (error) {
+                this.failedChild = failedBefore;
+                throw error;
+              }
               const route = result.returnMap.RETURN_TO;
               if (route != null && String(route) !== '') {
                 // XF200.returnTo only copies MENU into the caller's map. Other destinations
@@ -946,10 +1000,12 @@ export class ScriptExecution {
         } catch (error) {
           if (released) throw error;
           this.endBoundary(attempt, true);
+          if (this.stopped) throw error;
           if (
-            !(error instanceof StorageError) ||
-            error.status !== 422 ||
-            error.message.startsWith('ルールの実行を取り消しました:')
+            action !== 'prompt' &&
+            (!(error instanceof StorageError) ||
+              error.status !== 422 ||
+              error.message.startsWith('ルールの実行を取り消しました:'))
           )
             throw error;
           if (frame.isClosing) {
@@ -957,8 +1013,8 @@ export class ScriptExecution {
             released = true;
             return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
           }
-          if (action === 'save') frame.revealError(error.field);
-          message = error.message;
+          if (action === 'save' && error instanceof StorageError) frame.revealError(error.field);
+          message = error instanceof Error ? error.message : String(error);
           checked = false;
         } finally {
           if (action === 'check') this.previewDepth--;
@@ -1271,7 +1327,76 @@ export class ScriptExecution {
       case 'dialog': {
         const parsed = scriptDialogSchema.safeParse(input.args[0]);
         if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
-        result = await this.dialog(parsed.data);
+        if (parsed.data.kind === 'input') {
+          const dialog: ScriptDialog = parsed.data;
+          for (const field of dialog.fields)
+            if (field.prompt) {
+              try {
+                recordPromptFunction(this.document, inputPromptCall(field, dialog.fields));
+              } catch (error) {
+                field.promptDiagnostic = error instanceof Error ? error.message : String(error);
+              }
+            }
+          for (;;) {
+            const reply = await this.dialog(dialog);
+            for (const field of dialog.fields)
+              if (Object.hasOwn(reply.values, field.key)) field.value = reply.values[field.key];
+            if (reply.cancel || reply.action !== 'inputPrompt') {
+              result = {
+                ...reply,
+                values: Object.fromEntries(dialog.fields.map((field) => [field.key, field.value])),
+              };
+              break;
+            }
+            const field = dialog.fields.find((field) => field.key === reply.source)!;
+            const call = inputPromptCall(field, dialog.fields);
+            const attempt = this.boundary();
+            const failedBefore = this.failedChild;
+            let closeInput = false;
+            try {
+              const child = await this.invoke(
+                call.functionId,
+                inputPromptParameters(call, dialog.fields),
+                depth + 1,
+              );
+              this.guard();
+              if (this.failedChild !== failedBefore)
+                throw new Error(
+                  String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+                );
+              closeInput = child.returnMap.RETURN_TO === 'MENU';
+              dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
+              this.endBoundary(attempt);
+              // XFInputDialog.returnTo recognizes only MENU; request returns -1, with live field values.
+              if (closeInput) {
+                result = {
+                  cancel: true,
+                  values: Object.fromEntries(
+                    dialog.fields.map((field) => [field.key, field.value]),
+                  ),
+                };
+                break;
+              }
+            } catch (error) {
+              this.endBoundary(attempt, true);
+              if (this.stopped) throw error;
+              this.failedChild = failedBefore;
+              if (closeInput) {
+                result = {
+                  cancel: true,
+                  values: Object.fromEntries(
+                    dialog.fields.map((field) => [field.key, field.value]),
+                  ),
+                };
+                break;
+              }
+              dialog.message =
+                '候補の呼出を終了しました: ' +
+                (error instanceof Error ? error.message : String(error));
+              this.state.logs.push(dialog.message);
+            }
+          }
+        } else result = await this.dialog(parsed.data);
         break;
       }
       case 'call': {
@@ -1423,11 +1548,13 @@ export class ScriptExecution {
           if (reply.action === 'selectionPrompt') {
             const field = fn.filters.find((item) => item.source === reply.source)!;
             const call = promptCall(field.options)!;
-            const target = promptTarget(this.document, call);
+            const target = recordPromptFunction(this.document, call);
             // The validated live inputs are not the last executed query. Preserve them
             // before suspending the parent, including no-apply returns and mapping errors.
             // Keep its page/offers/read generation and retained rule VM untouched.
             const current: RecordValues = {
+              ...applicationFilterMetadata(this.db, functionId, JSON.stringify(filters))
+                .filterDefaults,
               ...JSON.parse(this.selectionLastQuery?.filters ?? '{}'),
               ...this.selectionFilterDraft,
               ...(reply.values as RecordValues),
@@ -1446,7 +1573,7 @@ export class ScriptExecution {
             const failedBefore = this.failedChild;
             let mapped: ReturnType<typeof promptResult>;
             try {
-              const child = await this.invoke(target.fn.id, sent, depth + 1);
+              const child = await this.invoke(target.id, sent, depth + 1);
               this.guard();
               if (this.failedChild !== failedBefore)
                 throw new Error(
@@ -1461,7 +1588,7 @@ export class ScriptExecution {
                 if (returned.RETURN_CODE !== '99') this.commit();
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
-              mapped = promptResult(call, child.returnMap, this.document, target.fn, 'non99');
+              mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
               message = String(child.returnMap.RETURN_MESSAGE ?? '');
               this.endBoundary(attempt);
             } catch (error) {
@@ -1475,7 +1602,7 @@ export class ScriptExecution {
               repeated = true;
               continue;
             }
-            const filters = { ...current };
+            const exchangedFilters = { ...current };
             let exchanged = false;
             for (const [index, item] of fn.filters.entries())
               if (
@@ -1484,13 +1611,13 @@ export class ScriptExecution {
                   ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
                 )
               ) {
-                filters[String(index)] = mapped[item.source]!;
+                exchangedFilters[String(index)] = mapped[item.source]!;
                 exchanged = true;
               }
             if (exchanged) {
               this.selectionFilterDraft = undefined;
               this.selectionLastQuery = Object.assign({}, this.selectionLastQuery, {
-                filters: JSON.stringify(filters),
+                filters: JSON.stringify(exchangedFilters),
                 offset: 0,
                 more: undefined,
                 refresh: randomUUID(),
