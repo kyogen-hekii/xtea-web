@@ -432,6 +432,15 @@ export function ScriptLauncher({
               values,
             })
           }
+          onLink={(row, source) =>
+            void act('/runs/' + state!.id + '/reply', 'POST', {
+              stepId: pending!.stepId,
+              action: 'headerLink',
+              source,
+              selection: { key: row.key, revision: row.revision },
+              values: {},
+            })
+          }
           onRows={(rows) =>
             void act('/runs/' + state!.id + '/reply', 'POST', {
               stepId: pending!.stepId,

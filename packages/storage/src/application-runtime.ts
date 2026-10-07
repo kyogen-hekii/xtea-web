@@ -40,6 +40,7 @@ import {
   headerRestrictions,
   headerButtons,
   headerCallTarget,
+  headerLinkedCall,
   headerDetailAutoList,
   headerDetailDeferred,
   headerRowCheckbox,
@@ -1610,6 +1611,46 @@ export class HeaderInvocation {
       );
     if (!row) throw new StorageError('表示された明細行を選び直してください。', 409);
     return row;
+  }
+
+  /** A link offer identifies its tab and definition column index (not a browser-supplied
+   * function or mapping). It works even where ordinary row activation is disabled. */
+  linkedAction(source: string, selection: { key: RecordValues; revision: string }) {
+    this.validateTab(this.tab);
+    let offer: unknown;
+    try {
+      offer = JSON.parse(source);
+    } catch {
+      fail('リンク列の指定が不正です。');
+    }
+    if (
+      !Array.isArray(offer) ||
+      offer.length !== 2 ||
+      offer[0] !== this.tab ||
+      !Number.isInteger(offer[1]) ||
+      offer[1] < 0
+    )
+      fail('現在の明細タブのリンク列を選び直してください。');
+    const { document, table, detail } = this.detailCtx();
+    const column = detail.columns[offer[1]];
+    if (!column?.visible) fail('表示されたリンク列を選び直してください。');
+    const row = this.offeredRow(this.tab, selection);
+    try {
+      return headerLinkedCall(document, table, detail, column, row.values);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** callLinkedFunction never refreshes rows/header or copies child return values/codes.
+   * Only RETURN_TO is routed, using the parent's existing return map. */
+  afterLinkedChild(result: ScriptParameters) {
+    const target = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
+    const returned = this.rules.returnMap();
+    if (target === this.ctx.fn.id) delete returned.RETURN_TO;
+    else if (target === 'MENU') returned.RETURN_TO = 'MENU';
+    this.rules.replaceReturnMap(returned);
+    return Boolean(target) && target !== this.ctx.fn.id;
   }
 
   /** Row replies only concern the server's current tab; forged rows fail against the offered page. */

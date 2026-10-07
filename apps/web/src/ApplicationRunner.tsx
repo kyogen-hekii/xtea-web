@@ -14,6 +14,7 @@ import {
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
 import { HeaderDetailRunner } from './HeaderDetailRunner';
+import { OrdinaryHeaderLauncher } from './OrdinaryHeaderLauncher';
 import { MetadataFilters } from './MetadataFilters';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
@@ -243,16 +244,22 @@ export function ApplicationRunner({
                       : undefined
                   }
                 />
-              ) : ['XF300', 'XF310'].includes(fn.type) ? (
-                <HeaderDetailRunner
+              ) : fn.type === 'XF300' ? (
+                <OrdinaryHeaderLauncher
                   key={fn.id + JSON.stringify(parameters)}
                   id={id}
                   document={active.document}
                   fn={fn}
                   definitionRevision={active.revision}
                   initialKey={parameters}
-                  onNavigate={navigate}
-                  onBack={back}
+                />
+              ) : fn.type === 'XF310' ? (
+                <HeaderDetailRunner
+                  key={fn.id + JSON.stringify(parameters)}
+                  id={id}
+                  document={active.document}
+                  fn={fn}
+                  initialKey={parameters}
                 />
               ) : (
                 <FunctionRunner

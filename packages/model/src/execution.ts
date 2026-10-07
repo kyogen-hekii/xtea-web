@@ -191,6 +191,7 @@ export const executionReplySchema = z
         'headerRow',
         'headerRows',
         'headerCheck',
+        'headerLink',
       ])
       .optional(),
     source: z.string().max(256).optional(),

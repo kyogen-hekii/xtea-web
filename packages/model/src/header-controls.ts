@@ -1,8 +1,10 @@
 import { buttonDefinitions } from './button-definitions';
 import { disabledButtonNumbers } from './record-buttons';
-import { functionKeyFields } from './prompt';
+import { functionKeyFields, isLongTransfer, xf100ReturnColumn } from './prompt';
 import {
   sourceField,
+  optionTokens,
+  type ScreenField,
   type ModelDetail,
   type ModelDocument,
   type ModelFunction,
@@ -10,6 +12,91 @@ import {
   type RecordValues,
 } from './application';
 import type { HeaderDialog, ScriptParameters } from './execution';
+
+/** XF300_DetailColumn LINKED_CALL options. Mapping lists are positional, never inferred
+ * from field names. Invalid imported/editor definitions remain visible but cannot execute. */
+export function headerLinkedDefinition(column: ScreenField) {
+  const tokens = optionTokens(column.options);
+  for (const token of tokens) {
+    if (
+      token.startsWith('LINKED_CALL') &&
+      !/^LINKED_CALL(?:_TO_PUT(?:_TO)?)?\([^()]*\)$/.test(token)
+    )
+      throw new Error('リンク列のオプションが不正です: ' + token);
+  }
+  const option = (name: string) => {
+    const matches = tokens.filter((token) => token.startsWith(name + '('));
+    if (matches.length > 1 || matches.some((token) => !token.endsWith(')')))
+      throw new Error('リンク列のオプションが不正です: ' + name);
+    return matches[0]?.slice(name.length + 1, -1) ?? '';
+  };
+  const functionId = option('LINKED_CALL');
+  if (!functionId) {
+    if (tokens.some((token) => token.startsWith('LINKED_CALL')))
+      throw new Error('リンク列の呼出先を指定してください。');
+    return undefined;
+  }
+  if (/[(),;\s]/.test(functionId)) throw new Error('リンク列の呼出先が不正です。');
+  const from = option('LINKED_CALL_TO_PUT').split(';').filter(Boolean);
+  const to = option('LINKED_CALL_TO_PUT_TO').split(';').filter(Boolean);
+  if (
+    from.length !== to.length ||
+    from.some((key) => !/^[^.\s]+\.[^.\s]+$/.test(key)) ||
+    to.some((key) => !key || /[\s();,]/.test(key))
+  )
+    throw new Error('リンク列の引数対応を確認してください。');
+  return { functionId, mapping: from.map((source, index) => ({ source, target: to[index]! })) };
+}
+
+/** callLinkedFunction passes ONLY mapped row values, without parent parameters. The original
+ * substring(index, length) intentionally includes the dot: target.ID also creates `.ID`,
+ * not `ID`. Preserve this source-defined alias instead of correcting it by guesswork. */
+export function headerLinkedCall(
+  document: ModelDocument,
+  table: ModelTable,
+  detail: ModelDetail,
+  column: ScreenField,
+  values: RecordValues,
+) {
+  const link = headerLinkedDefinition(column);
+  if (!link || !document.functions.some((fn) => fn.id === link.functionId))
+    throw new Error('リンク列の呼出先が見つかりません。');
+  const sources = headerRowSources(detail, table);
+  const columns = headerRowColumns(document, table, sources, values);
+  const parameters: ScriptParameters = {};
+  for (const { source, target } of link.mapping) {
+    if (!sources.includes(source) || !sourceField(document, table, source))
+      throw new Error('リンク列から送信できない項目です: ' + source);
+    parameters[target] = columns[source]!;
+    const dot = target.indexOf('.');
+    if (dot >= 0) parameters[target.slice(dot)] = columns[source]!;
+  }
+  return { functionId: link.functionId, parameters };
+}
+
+/** Web cannot open Driver local files. Only explicit http(s)/mailto navigation is offered. */
+export function safeHeaderColumnUrl(value: string | null): string | undefined {
+  if (
+    !value ||
+    value.includes('\\') ||
+    [...value].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)
+  )
+    return undefined;
+  try {
+    const url = new URL(value);
+    if (
+      ['http:', 'https:'].includes(url.protocol) &&
+      url.hostname &&
+      !url.username &&
+      !url.password
+    )
+      return url.href;
+    if (url.protocol === 'mailto:' && url.pathname && !/%0[ad]/i.test(value)) return url.href;
+  } catch {
+    /* Unsupported local paths and schemes are displayed, never navigated. */
+  }
+  return undefined;
+}
 
 /** XF300 consumes these arguments after each successful header read. Return maps are separate. */
 export function headerRestrictions(fn: ModelFunction, parameters: ScriptParameters) {
@@ -152,12 +239,16 @@ export function javaDoubleString(value: number): string {
 
 /** Original detail columns hold boxed Long/Double for numeric fields and trimmed strings otherwise.
  * NULL numerics become the strings "0"/"0.0". Floating point values are boxed through
- * Double.parseDouble on both sides, so JS Number() reproduces the exact original value. */
-export function headerRowColumnValue(fieldType: string, value: string | null): string | number {
+ * Double.parseDouble on both sides, so JS Number() reproduces the exact original value.
+ * Share the validated Long transfer with other execution paths: beyond 2^53 the guest
+ * revives a LongBox with exact text/Map identity and source-compatible Number arithmetic. */
+export function headerRowColumnValue(
+  fieldType: string,
+  value: string | null,
+): string | number | { $xteaLong: string } {
   if (fieldType === 'INTEGER' || fieldType === 'SMALLINT' || fieldType === 'BIGINT') {
     if (value == null || value === '') return '0';
-    const number = Number(value);
-    return /^[+-]?\d+$/.test(value) && Number.isSafeInteger(number) ? number : value;
+    return xf100ReturnColumn(fieldType, value) ?? '0';
   }
   if (['DOUBLE', 'DECIMAL', 'FLOAT', 'NUMERIC', 'REAL'].includes(fieldType)) {
     if (value == null || value === '') return '0.0';
@@ -239,7 +330,9 @@ export function headerRowsReturn(
           ? float
             ? javaDoubleString(value)
             : String(value)
-          : String(value);
+          : isLongTransfer(value)
+            ? value.$xteaLong
+            : String(value);
       const current = String(returned[source] ?? '');
       returned[source] = current ? current + '<ListSeparator>' + text : text;
     }

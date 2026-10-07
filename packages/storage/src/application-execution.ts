@@ -536,7 +536,9 @@ export class ScriptExecution {
         else if (input.action === 'headerPrompt') {
           this.headerFrame!.filterPrompt(input.source ?? '', input.values);
           Object.assign(values, input.values);
-        } else if (input.action === 'headerRow' && input.selection)
+        } else if (input.action === 'headerLink' && input.selection)
+          this.headerFrame!.linkedAction(input.source ?? '', input.selection);
+        else if (input.action === 'headerRow' && input.selection)
           this.headerFrame!.validateRow(input.selection);
         else if (input.action === 'headerRows' && input.selections?.length)
           this.headerFrame!.validateRows(input.selections);
@@ -808,7 +810,8 @@ export class ScriptExecution {
           action === 'headerPrompt' ||
           action === 'headerRow' ||
           action === 'headerRows' ||
-          action === 'headerCheck'
+          action === 'headerCheck' ||
+          action === 'headerLink'
         )
           throw new Error('単票では行返信を実行できません。');
         if (action === 'recordTab') {
@@ -1059,6 +1062,36 @@ export class ScriptExecution {
             this.failedChild = failedBefore;
             message =
               '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+            this.state.logs.push(message);
+          }
+          continue;
+        }
+        if (reply.action === 'headerLink' && reply.selection) {
+          const target = frame.linkedAction(reply.source!, reply.selection);
+          const attempt = this.boundary();
+          const failedBefore = this.failedChild;
+          try {
+            const result = await this.invoke(target.functionId, target.parameters, depth + 1);
+            this.guard();
+            if (this.failedChild !== failedBefore || String(result.returnMap.RETURN_CODE) === '99')
+              throw new Error(
+                String(result.returnMap.RETURN_MESSAGE ?? 'リンク先の処理が失敗しました。'),
+              );
+            this.endBoundary(attempt);
+            if (frame.afterLinkedChild(result.returnMap)) {
+              const returned = frame.result();
+              this.endBoundary(boundary);
+              if (String(returned.returnMap.RETURN_CODE) !== '99') this.commit();
+              return returned;
+            }
+            // Unlike processRow, linked calls do not replace messages or refresh the parent.
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            if (this.stopped) throw error;
+            this.failedChild = failedBefore;
+            message =
+              'リンク先の処理を終了しました: ' +
               (error instanceof Error ? error.message : String(error));
             this.state.logs.push(message);
           }

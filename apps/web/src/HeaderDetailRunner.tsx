@@ -3,7 +3,9 @@ import {
   fieldChoiceLabel,
   primaryKey,
   sourceField,
-  detailKeyMapping,
+  headerLinkedDefinition,
+  optionTokens,
+  safeHeaderColumnUrl,
   type AppRecord,
   type AppPage,
   type ModelDocument,
@@ -14,7 +16,6 @@ import {
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
-import { RecordForm } from './RecordForm';
 import { AggregateEditor } from './AggregateEditor';
 import { MetadataFilters } from './MetadataFilters';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
@@ -23,18 +24,12 @@ export function HeaderDetailRunner({
   id,
   document,
   fn,
-  definitionRevision,
   initialKey,
-  onNavigate,
-  onBack,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
-  definitionRevision: number;
   initialKey?: RecordValues;
-  onNavigate: (id: string, key?: RecordValues) => void;
-  onBack: () => void;
 }) {
   const table = document.tables.find((item) => item.id === fn.table);
   const keys = fn.headerKeys.length ? fn.headerKeys : table ? primaryKey(table) : [];
@@ -44,14 +39,7 @@ export function HeaderDetailRunner({
     keys.length && keys.every((key) => initial[key]) ? initial : undefined,
   );
   const [header, setHeader] = useState<AppRecord>();
-  const [tab, setTab] = useState(fn.details[0]?.id ?? '');
   const [error, setError] = useState('');
-  const [refresh, setRefresh] = useState(0);
-  const [editing, setEditing] = useState<{
-    fn: ModelFunction;
-    key?: RecordValues;
-    values?: RecordValues;
-  }>();
   const route = api.api.projects[':id'].execute[':functionId'];
   useEffect(() => {
     if (!selected) {
@@ -73,42 +61,10 @@ export function HeaderDetailRunner({
     return () => {
       live = false;
     };
-  }, [id, fn.id, selected, refresh]);
+  }, [id, fn.id, selected]);
   if (!table) return <Notice>見出しテーブルが見つかりません。</Notice>;
-  const detail = fn.details.find((item) => item.id === tab);
-  function open(targetId: string, record?: AppRecord, values?: RecordValues) {
-    const target = document.functions.find((item) => item.id === targetId);
-    if (!target) {
-      setError('呼び出し先の機能が見つかりません: ' + targetId);
-      return;
-    }
-    if (target.type === 'XF200') setEditing({ fn: target, key: record?.key, values });
-    else onNavigate(target.id, record?.key);
-  }
-  function action(action: string) {
-    if (action === 'EXIT') {
-      onBack();
-      setSelected(undefined);
-      return;
-    }
-    if (action === 'HEADER' && header) {
-      open(fn.attributes.HeaderFunction ?? '', header);
-      return;
-    }
-    if (action === 'ADD' && detail && header) {
-      const child = document.tables.find((item) => item.id === detail.table)!;
-      const values = Object.fromEntries(
-        detailKeyMapping(table!, child, detail).map((pair) => [
-          pair.detail,
-          header.values[table!.id + '.' + pair.header] ?? null,
-        ]),
-      );
-      open(detail.attributes.DetailFunction ?? '', undefined, values);
-      return;
-    }
-    const target = /^CALL\(([^;,()]+)\)$/.exec(action)?.[1];
-    if (target) open(target, header);
-  }
+  // XF300 has no stateless action engine here: ordinary launches use OrdinaryHeaderLauncher.
+  if (fn.type !== 'XF310') return <Notice>一括編集の機能を指定してください。</Notice>;
   return (
     <div className="function-runtime">
       <div className="section-heading">
@@ -149,105 +105,12 @@ export function HeaderDetailRunner({
       )}
       {error && <Notice>{error}</Notice>}
       {selected && !header && !error && <Loading />}
-      {header && fn.type === 'XF310' && (
-        <AggregateEditor id={id} document={document} fn={fn} headerKey={selected!} />
-      )}
-      {header && fn.type !== 'XF310' && (
-        <>
-          <dl className="record-summary">
-            {fn.fields
-              .filter((field) => field.visible)
-              .map((field, index) => (
-                <div key={index}>
-                  <dt>
-                    {field.caption ||
-                      sourceField(document, table, field.source)?.field.name ||
-                      field.source}
-                  </dt>
-                  <dd style={{ color: fieldColor(header.fieldStates?.[field.source]?.color) }}>
-                    {fieldChoiceLabel(
-                      header.fieldChoices?.[field.source],
-                      header.values[field.source] ?? null,
-                    ) ?? '—'}
-                    <FieldPresentation record={header} source={field.source} />
-                  </dd>
-                </div>
-              ))}
-          </dl>
-          {fn.attributes.StructureTable && (
-            <Notice>構成ツリーの表示は未実装です。定義は保持しています。</Notice>
-          )}
-          <div className="detail-tabs" role="tablist" aria-label="明細">
-            {fn.details.map((item) => (
-              <button
-                key={item.id}
-                role="tab"
-                aria-selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-              >
-                {item.name || item.table}
-              </button>
-            ))}
-          </div>
-          {detail ? (
-            <div role="tabpanel" aria-label={detail.name}>
-              {detail.attributes.InitialMsg && (
-                <p className="muted">{detail.attributes.InitialMsg}</p>
-              )}
-              <div className="definition-tools">
-                {[...fn.buttons, ...detail.buttons].map((button, index) => {
-                  const enabled =
-                    ['EXIT', 'HEADER', 'ADD'].includes(button.action) ||
-                    /^CALL\(([^;,()]+)\)$/.test(button.action);
-                  return (
-                    <button
-                      className="button secondary small"
-                      key={index}
-                      disabled={!enabled}
-                      title={enabled ? undefined : '未対応の操作: ' + button.action}
-                      onClick={() => action(button.action)}
-                    >
-                      {button.caption}
-                      {!enabled && '（未対応）'}
-                    </button>
-                  );
-                })}
-              </div>
-              <DetailTable
-                key={detail.id + refresh}
-                id={id}
-                document={document}
-                fn={fn}
-                detail={detail}
-                headerKey={selected!}
-                onOpen={(record) => open(detail.attributes.DetailFunction ?? '', record)}
-              />
-            </div>
-          ) : (
-            <Notice>明細タブがありません。「画面・ルールを設計」で明細を追加してください。</Notice>
-          )}
-        </>
-      )}
-      {editing && (
-        <RecordForm
-          id={id}
-          document={document}
-          fn={editing.fn}
-          definitionRevision={definitionRevision}
-          recordKey={editing.key}
-          initialValues={editing.values}
-          onClose={() => setEditing(undefined)}
-          onSaved={() => {
-            setEditing(undefined);
-            setRefresh((value) => value + 1);
-          }}
-        />
-      )}
+      {header && <AggregateEditor id={id} document={document} fn={fn} headerKey={selected!} />}
     </div>
   );
 }
 
-function HeaderPicker({
+export function HeaderPicker({
   id,
   fn,
   keys,
@@ -335,6 +198,7 @@ export function DetailTable({
   detail,
   headerKey,
   onOpen,
+  onLink,
   openWhen,
   openLabel = '詳細を開く',
   selectable,
@@ -351,6 +215,7 @@ export function DetailTable({
   detail: ModelDetail;
   headerKey: RecordValues;
   onOpen?: (record: AppRecord) => void;
+  onLink?: (record: AppRecord, source: string) => void;
   /** Row activation override for the shared execution path; defaults to the definition's DetailFunction. */
   openWhen?: boolean;
   openLabel?: string;
@@ -544,10 +409,19 @@ export function DetailTable({
                         key={index}
                         style={{ color: fieldColor(record.fieldStates?.[column.source]?.color) }}
                       >
-                        {fieldChoiceLabel(
-                          page.fieldChoices?.[column.source],
-                          record.values[column.source] ?? null,
-                        ) ?? '—'}
+                        <DetailCell
+                          document={document}
+                          detail={detail}
+                          record={record}
+                          columnIndex={detail.columns.indexOf(column)}
+                          label={
+                            fieldChoiceLabel(
+                              page.fieldChoices?.[column.source],
+                              record.values[column.source] ?? null,
+                            ) ?? '—'
+                          }
+                          onLink={onLink}
+                        />
                         <FieldPresentation record={record} source={column.source} />
                       </td>
                     ))}
@@ -585,6 +459,68 @@ export function DetailTable({
     </>
   );
 }
+function DetailCell({
+  document,
+  detail,
+  record,
+  columnIndex,
+  label,
+  onLink,
+}: {
+  document: ModelDocument;
+  detail: ModelDetail;
+  record: AppRecord;
+  columnIndex: number;
+  label: string;
+  onLink?: (record: AppRecord, source: string) => void;
+}) {
+  const column = detail.columns[columnIndex]!;
+  let linked;
+  try {
+    linked = headerLinkedDefinition(column);
+  } catch (error) {
+    return <span title={errorMessage(error)}>{label}（リンク定義が不正です）</span>;
+  }
+  if (linked)
+    return (
+      <button
+        type="button"
+        className="text-button"
+        disabled={!onLink}
+        title={!onLink ? 'この画面でのリンク呼出は未対応です。' : undefined}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          onLink?.(record, JSON.stringify([detail.id, columnIndex]));
+        }}
+      >
+        {label}
+      </button>
+    );
+  const table = document.tables.find((item) => item.id === detail.table)!;
+  if (
+    optionTokens(
+      sourceField(document, table, column.source)?.field.attributes.TypeOptions ?? '',
+    ).includes('URL')
+  ) {
+    const url = safeHeaderColumnUrl(record.values[column.source] ?? null);
+    return url ? (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {label}
+      </a>
+    ) : (
+      <span title="ローカルファイルやこのURL方式はWebでは開けません。">{label}（URL未対応）</span>
+    );
+  }
+  return <>{label}</>;
+}
+
 function Pagination({ page, onChange }: { page: AppPage; onChange: (offset: number) => void }) {
   return (
     <div className="pagination">

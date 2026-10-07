@@ -23,6 +23,7 @@ export function ExecutionHeader({
   onTab,
   onButton,
   onRow,
+  onLink,
   onRows,
   onCheck,
   onClose,
@@ -37,6 +38,7 @@ export function ExecutionHeader({
   onTab: (tab: string) => void;
   onButton: (button: string) => void;
   onRow: (row: AppRecord) => void;
+  onLink: (row: AppRecord, source: string) => void;
   onRows: (rows: AppRecord[]) => void;
   onCheck: (row: AppRecord) => void;
   onClose: () => void;
@@ -160,6 +162,7 @@ export function ExecutionHeader({
                 onOpen={(record) => {
                   if (dialog.rowMode !== 'none') onRow(record);
                 }}
+                onLink={onLink}
                 selectable={selectable}
                 checked={checked}
                 onToggle={toggle}
