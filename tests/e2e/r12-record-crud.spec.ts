@@ -82,7 +82,8 @@ test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, quer
     .getByRole('button', { name: '照会', exact: true })
     .click();
   await expect(dialog.getByLabel('名称', { exact: true })).toBeDisabled();
-  await expect(dialog.getByLabel('参照名称', { exact: true })).toHaveValue('found');
+  await expect(dialog.getByLabel('参照名称', { exact: true })).toBeDisabled();
+  await expect(dialog.getByLabel('参照名称', { exact: true }).locator('option:checked')).toHaveText('found');
   await dialog.getByRole('button', { name: '編集する', exact: true }).click();
   await expect(dialog.getByLabel('番号', { exact: true })).toBeDisabled();
   await expect(dialog.getByLabel('更新禁止値', { exact: true })).toBeDisabled();
