@@ -323,7 +323,7 @@ test('automatic detail-row fields are protected and generation dependency is vis
     f.reply(state, { action: 'check', values: { [f.table.id + '.TIME']: '931' } }),
   ).toThrow('変更できない');
   await f.store.cancelExecution(f.id, state.id, 'owner');
-  const add = await f.start({ ID: null });
+  const add = await f.start({ ID: null, INSTANCE_MODE: null });
   expect(record(add).controls[f.table.id + '.TIME']!.warning).toContain('接続待ち');
   await f.store.cancelExecution(f.id, add.id, 'owner');
 });
@@ -365,7 +365,7 @@ test('NoUpdate protects existing values without blocking ADD, while image filena
     f.reply(state, { action: 'check', values: { [f.table.id + '.PHONE']: 'changed' } }),
   ).toThrow('変更できない');
   await f.store.cancelExecution(f.id, state.id, 'owner');
-  state = await f.start({ ID: null });
+  state = await f.start({ ID: null, INSTANCE_MODE: null });
   expect(record(state).controls[f.table.id + '.PHONE']!.editable).toBe(true);
   await f.store.cancelExecution(f.id, state.id, 'owner');
 });
