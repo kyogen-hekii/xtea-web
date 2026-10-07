@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync } from 'node:fs';
+import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { StorageError } from './errors';
 
@@ -59,25 +59,49 @@ function trackNumberingChanges(db: DatabaseSync, operation: () => void) {
   }
 }
 
+function initializeJournal(path: string) {
+  // A main-DB writer lock excludes other provisioners, but not recovery readers.
+  // Even transactional DDL at the final path would expose an empty pre-commit
+  // snapshot. Publish only a closed, FULL-synchronously committed SQLite file.
+  const temporary = path + '.initializing-' + randomUUID();
+  let log: DatabaseSync | undefined;
+  try {
+    log = new DatabaseSync(temporary, { timeout: 5000 });
+    log.exec(`PRAGMA synchronous=FULL;
+      BEGIN IMMEDIATE;
+      CREATE TABLE identity (id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+      CREATE TABLE events (sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, target TEXT NOT NULL, before_state TEXT NOT NULL, after_state TEXT NOT NULL, occurred_at TEXT NOT NULL);`);
+    log.prepare('INSERT INTO identity VALUES (?,1)').run(randomUUID());
+    log.exec('COMMIT');
+    log.close();
+    log = undefined;
+    try {
+      // Unlike rename, linking atomically claims the final name without replacing
+      // an existing journal. A competing winner is validated by journal() below.
+      linkSync(temporary, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  } finally {
+    log?.close();
+    rmSync(temporary, { force: true });
+    rmSync(temporary + '-journal', { force: true });
+  }
+}
+
 function journal(path: string, readOnly: boolean) {
+  if (!readOnly && !existsSync(path)) initializeJournal(path);
   const log = new DatabaseSync(path, { readOnly, timeout: 5000 });
   try {
-    if (!readOnly) {
-      log.exec(`PRAGMA synchronous=FULL;
-      CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY, version INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, target TEXT NOT NULL, before_state TEXT NOT NULL, after_state TEXT NOT NULL, occurred_at TEXT NOT NULL);`);
-      // SQLite's writer lock serializes the first identity insert across processes.
-      // The SELECT and INSERT must not be separate autocommit statements.
-      log.exec('BEGIN IMMEDIATE');
-      try {
-        if (!log.prepare('SELECT id FROM identity').get())
-          log.prepare('INSERT INTO identity VALUES (?,1)').run(randomUUID());
-        log.exec('COMMIT');
-      } catch (error) {
-        log.exec('ROLLBACK');
-        throw error;
-      }
-    }
+    if (!readOnly) log.exec('PRAGMA synchronous=FULL');
+    // Existing incomplete journals are corruption, not an invitation to assign
+    // a new lineage or repair missing schema (including after an interrupted old initializer).
+    const tables = log
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('identity','events')",
+      )
+      .all();
+    if (tables.length !== 2) failure('確定記録の形式を確認してください。');
     const identity = log.prepare('SELECT * FROM identity').all();
     if (identity.length !== 1 || identity[0]!.version !== 1) {
       failure('確定記録の形式を確認してください。');

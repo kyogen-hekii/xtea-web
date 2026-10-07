@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   rmSync,
 } from 'node:fs';
@@ -22,7 +23,7 @@ import { getNextNumber, setNextNumber } from './application-numbering';
 import { migrateLegacyNumbering } from './numbering-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { recoverNumbering } from './numbering-journal';
+import { ensureNumberingJournal, recoverNumbering } from './numbering-journal';
 
 function setup(
   prefix = 'Sequence',
@@ -485,6 +486,157 @@ test('recovery inspects identity, checkpoint and active definition in one snapsh
   } finally {
     spy.mockRestore();
     db.close();
+  }
+});
+
+test.each([
+  { stage: 'before schema', readOnly: false },
+  { stage: 'after schema', readOnly: false },
+  { stage: 'before schema', readOnly: true },
+  { stage: 'after schema', readOnly: true },
+])(
+  'recovery during first journal initialization: $stage, readOnly=$readOnly',
+  ({ stage, readOnly }) => {
+    const root = mkdtempSync(join(tmpdir(), 'xtea-journal-publication-'));
+    const path = join(root, 'data.sqlite3');
+    const db = new DatabaseSync(path);
+    const observer = new DatabaseSync(path, { readOnly });
+    const exec = DatabaseSync.prototype.exec;
+    let observations = 0;
+    const inspect = () => {
+      observations++;
+      // Force the two formerly exposed windows, without sleeps or probabilistic scheduling.
+      expect(() => recoverNumbering(observer, readOnly)).not.toThrow();
+      expect(observer.isTransaction).toBe(false);
+      expect(existsSync(path + '.numbers')).toBe(false);
+    };
+    const spy = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (
+      this: DatabaseSync,
+      sql,
+    ) {
+      const initializing = sql.includes('CREATE TABLE') && sql.includes('identity');
+      if (initializing && stage === 'before schema') inspect();
+      exec.call(this, sql);
+      if (initializing && stage === 'after schema') inspect();
+    });
+    try {
+      const id = ensureNumberingJournal(db);
+      expect(observations).toBe(1);
+      expect(db.isTransaction).toBe(false);
+      recoverNumbering(observer, readOnly);
+      const log = new DatabaseSync(path + '.numbers', { readOnly: true });
+      try {
+        expect(log.prepare('SELECT * FROM identity').all()).toEqual([{ id, version: 1 }]);
+        expect(log.prepare('SELECT * FROM events').all()).toEqual([]);
+      } finally {
+        log.close();
+      }
+      expect(readdirSync(root).sort()).toEqual(['data.sqlite3', 'data.sqlite3.numbers']);
+    } finally {
+      spy.mockRestore();
+      observer.close();
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([
+  'DROP TABLE identity',
+  'DROP TABLE events',
+  'DELETE FROM identity',
+  "INSERT INTO identity VALUES ('extra',1)",
+  'UPDATE identity SET version=2',
+  'empty file',
+])('existing journal corruption is rejected without repair: %s', (damage) => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-corrupt-journal-'));
+  const path = join(root, 'data.sqlite3');
+  const db = new DatabaseSync(path);
+  try {
+    ensureNumberingJournal(db);
+    if (damage === 'empty file') writeFileSync(path + '.numbers', '');
+    else {
+      const log = new DatabaseSync(path + '.numbers');
+      try {
+        log.exec(damage);
+      } finally {
+        log.close();
+      }
+    }
+    const before = readFileSync(path + '.numbers');
+    expect(() => recoverNumbering(db)).toThrow('確定記録の形式');
+    expect(db.isTransaction).toBe(false);
+    expect(() => ensureNumberingJournal(db)).toThrow('確定記録の形式');
+    expect(db.isTransaction).toBe(false);
+    expect(readFileSync(path + '.numbers')).toEqual(before);
+    expect(readdirSync(root).sort()).toEqual(['data.sqlite3', 'data.sqlite3.numbers']);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('failed initialization publishes nothing and removes only its private files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-journal-failure-'));
+  const path = join(root, 'data.sqlite3');
+  const db = new DatabaseSync(path);
+  const prepare = DatabaseSync.prototype.prepare;
+  const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (
+    this: DatabaseSync,
+    sql,
+  ) {
+    if (sql === 'INSERT INTO identity VALUES (?,1)') throw new Error('initialization failure');
+    return prepare.call(this, sql);
+  });
+  try {
+    expect(() => ensureNumberingJournal(db)).toThrow('initialization failure');
+    expect(db.isTransaction).toBe(false);
+    expect(readdirSync(root)).toEqual(['data.sqlite3']);
+    spy.mockRestore();
+    const id = ensureNumberingJournal(db);
+    const log = new DatabaseSync(path + '.numbers', { readOnly: true });
+    try {
+      expect(log.prepare('SELECT * FROM identity').all()).toEqual([{ id, version: 1 }]);
+    } finally {
+      log.close();
+    }
+  } finally {
+    spy.mockRestore();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('atomic publication never replaces a journal that has claimed the final path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-journal-claim-'));
+  const path = join(root, 'data.sqlite3');
+  const db = new DatabaseSync(path);
+  const winner = new DatabaseSync(join(root, 'winner.sqlite3'));
+  const winnerId = ensureNumberingJournal(winner);
+  const source = winner.location()! + '.numbers';
+  const before = readFileSync(source);
+  const exec = DatabaseSync.prototype.exec;
+  let claims = 0;
+  const spy = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (
+    this: DatabaseSync,
+    sql,
+  ) {
+    exec.call(this, sql);
+    if (sql === 'COMMIT' && this.location()?.startsWith(path + '.numbers.initializing-')) {
+      copyFileSync(source, path + '.numbers');
+      claims++;
+    }
+  });
+  try {
+    expect(ensureNumberingJournal(db)).toBe(winnerId);
+    expect(claims).toBe(1);
+    expect(readFileSync(path + '.numbers')).toEqual(before);
+    expect(readdirSync(root).some((name) => name.includes('.initializing-'))).toBe(false);
+  } finally {
+    spy.mockRestore();
+    winner.close();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
