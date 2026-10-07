@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { recordControlsFixture } from '../fixtures/r14-record-controls';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
+import { newField } from '@xtea/model';
 
 test('Web layout editing and retained tab/control flow includes dependent choices, scalar options, input and prompt waits, retry and reload', async ({
   page,
@@ -283,6 +284,88 @@ test('hidden-tab required validation reaches the server, reveals the error tab a
     SAVED_EXACT: '-999999999999999999.99',
   });
   await expect(dialog).toHaveCount(0);
+});
+
+test('FOR BIT DATA Base64 inputs remain editable and use shared validation before byte-exact save', async ({
+  page,
+}) => {
+  const f = recordControlsFixture('ScalarBinary');
+  f.table.scripts = [];
+  const fields = [
+    { id: 'FIXED_BIN', type: 'CHAR FOR BIT DATA', size: 2, value: 'AP8=', invalid: 'AA==' },
+    { id: 'BIN', type: 'VARCHAR FOR BIT DATA', size: 4, value: '/wEC', invalid: 'bad base64' },
+    {
+      id: 'LONG_BIN',
+      type: 'LONG VARCHAR FOR BIT DATA',
+      size: 8,
+      value: 'AAECAwQFBgc=',
+      invalid: 'AAECAwQFBgcICQ==',
+    },
+  ];
+  for (const field of fields) {
+    f.table.fields.push({ ...newField(field.id, field.id), type: field.type, size: field.size });
+    f.form.fields.push({
+      source: f.table.id + '.' + field.id,
+      caption: '',
+      visible: true,
+      options: '',
+      tab: 'extra',
+    });
+  }
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Base64スカラーの回帰' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        data: { definitionRevision: 1, values: { ID: 'A', TITLE: 'before', STATE: 'new' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
+  await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
+  for (const field of fields) {
+    const input = dialog.getByLabel(field.id, { exact: true });
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveAttribute('placeholder', 'Base64');
+    await input.fill(field.invalid);
+  }
+  await expect(dialog.getByText('バイナリ入出力はファイルサービスへの接続待ちです。')).toHaveCount(
+    0,
+  );
+  for (const field of fields) {
+    await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(dialog.getByRole('alert').first()).toContainText(field.id);
+    await expect(dialog.getByLabel(field.id, { exact: true })).toHaveValue(field.invalid);
+    await dialog.getByLabel(field.id, { exact: true }).fill(field.value);
+  }
+  await dialog.getByRole('tab', { name: '日付と数値', exact: true }).click();
+  await page.reload();
+  for (const field of fields)
+    await expect(dialog.getByLabel(field.id, { exact: true })).toHaveValue(field.value);
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await (await page.request.get(base + '/execute/' + f.form.id + '/records')).json();
+  expect(saved.records[0].values).toMatchObject(
+    Object.fromEntries(fields.map((field) => [f.table.id + '.' + field.id, field.value])),
+  );
 });
 
 test('native imported tab fields and unknown attributes survive editor changes, persistence and the same record UI', async ({

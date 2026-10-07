@@ -40,6 +40,19 @@ export function RecordInput({
   const empty = (text: string) => (text === '' && field.nullable ? null : text);
   if (choices)
     return <ChoiceSelect {...props} choices={choices} value={value} onChange={onChange} />;
+  if (input.kind === 'base64')
+    return (
+      <input
+        {...props}
+        type="text"
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={props.placeholder ?? 'Base64'}
+        value={value ?? ''}
+        onChange={(event) => onChange(empty(event.target.value))}
+      />
+    );
   if (input.kind === 'ymonth')
     return (
       <input

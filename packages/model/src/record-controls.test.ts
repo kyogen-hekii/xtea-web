@@ -74,6 +74,29 @@ test('native special-input dispatch and layout options are generic, with unknown
   expect(rows.map((row) => row.map((field) => field.source))).toEqual([['A', 'B'], ['C']]);
 });
 
+test('supported FOR BIT DATA controls preserve Base64 scalars rather than requiring a file service', () => {
+  for (const type of ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA']) {
+    const field = {
+      ...newField('VALUE', 'Value'),
+      type,
+      attributes: { TypeOptions: 'DIAL,ZIPNO' },
+    };
+    expect(recordInput(field, item)).toMatchObject({ kind: 'base64', blocked: '' });
+    for (const value of ['AP8=', '/wEC', 'AAECAwQFBgc=', '', null]) {
+      expect(recordInternalValue(field, item, value)).toBe(value);
+      expect(recordDisplayValue(field, value)).toBe(value ?? '');
+    }
+    expect(recordInternalValue(field, { ...item, options: 'PROMPT_CALL(OTHER)' }, 'AP8=')).toBe(
+      'AP8=',
+    );
+  }
+  for (const type of ['BYTEA', 'BINARY', 'BLOB', 'VARBINARY', 'LONG VARBINARY'])
+    expect(recordInput({ ...newField('VALUE', 'Value'), type }, item)).toMatchObject({
+      kind: 'binary',
+      blocked: expect.stringContaining('ファイルサービス'),
+    });
+});
+
 test('numeric presentation never rounds long/decimal, and internal/null values remain distinct', () => {
   const numeric = {
     ...newField('VALUE', 'Value'),

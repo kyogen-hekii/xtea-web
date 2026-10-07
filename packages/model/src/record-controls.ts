@@ -8,6 +8,13 @@ import {
 } from './application';
 import type { ScriptParameters } from './execution';
 
+// These SQL types already use the shared Base64 scalar ↔ BLOB adapter, not file services.
+const base64ScalarTypes = new Set([
+  'CHAR FOR BIT DATA',
+  'VARCHAR FOR BIT DATA',
+  'LONG VARCHAR FOR BIT DATA',
+]);
+
 export function optionArgument(options: string, name: string): string | undefined {
   return optionTokens(options)
     .find((token) => token.startsWith(name + '(') && token.endsWith(')'))
@@ -45,7 +52,7 @@ export function recordInput(field: ModelField, item: ScreenField) {
   const types = optionTokens(field.attributes.TypeOptions ?? '');
   const options = optionTokens(item.options);
   const has = (name: string) => types.includes(name);
-  const kind = options.includes('PROMPT_LIST')
+  const component = options.includes('PROMPT_LIST')
     ? 'list'
     : optionArgument(item.options, 'PROMPT_CALL')
       ? 'prompt'
@@ -68,18 +75,15 @@ export function recordInput(field: ModelField, item: ScreenField) {
                       ? 'mseq'
                       : has('FYEAR')
                         ? 'fyear'
-                        : [
-                              'BYTEA',
-                              'BINARY',
-                              'BLOB',
-                              'VARBINARY',
-                              'LONG VARBINARY',
-                              'CHAR FOR BIT DATA',
-                              'VARCHAR FOR BIT DATA',
-                              'LONG VARCHAR FOR BIT DATA',
-                            ].includes(field.type)
+                        : ['BYTEA', 'BINARY', 'BLOB', 'VARBINARY', 'LONG VARBINARY'].includes(
+                              field.type,
+                            )
                           ? 'binary'
                           : 'text';
+  const kind =
+    base64ScalarTypes.has(field.type) && component !== 'list' && component !== 'prompt'
+      ? 'base64'
+      : component;
   const positive = (name: string, fallback: number) => {
     const value = Number(optionArgument(item.options, name));
     return Number.isInteger(value) && value > 0 ? Math.min(value, 10000) : fallback;
@@ -225,7 +229,7 @@ export function recordInternalValue(
   item: ScreenField,
   value: string | null,
 ): string | null {
-  if (value == null || value === '') return value;
+  if (value == null || value === '' || base64ScalarTypes.has(field.type)) return value;
   // XFTextArea and other specialized components do not use XFTextField's conversion.
   const kind = recordInput(field, item).kind;
   if (kind !== 'text' && kind !== 'prompt') return value;

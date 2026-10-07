@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   newFunction,
+  newField,
   type ExecutionState,
   type RecordDialog,
   type ExecutionReply,
@@ -356,10 +357,10 @@ test('NoUpdate protects existing values without blocking ADD, while image filena
   let state = await f.start();
   expect(record(state).controls[f.table.id + '.PHONE']!.editable).toBe(false);
   expect(record(state).controls[f.table.id + '.LINK']!.editable).toBe(true); // Filename is still a scalar.
-  expect(record(state).controls[f.table.id + '.NOTE']!.editable).toBe(false);
-  expect(() =>
-    f.reply(state, { action: 'check', values: { [f.table.id + '.NOTE']: 'YWJj' } }),
-  ).toThrow('変更できない');
+  expect(record(state).controls[f.table.id + '.NOTE']!.editable).toBe(true);
+  state = await f.reply(state, { action: 'check', values: { [f.table.id + '.NOTE']: 'YWJj' } });
+  expect(record(state).messageKind).toBe('success');
+  expect(record(state).values[f.table.id + '.NOTE']).toBe('YWJj');
   expect(() =>
     f.reply(state, { action: 'check', values: { [f.table.id + '.PHONE']: 'changed' } }),
   ).toThrow('変更できない');
@@ -367,6 +368,87 @@ test('NoUpdate protects existing values without blocking ADD, while image filena
   state = await f.start({ ID: null, INSTANCE_MODE: 'ADD' });
   expect(record(state).controls[f.table.id + '.PHONE']!.editable).toBe(true);
   await f.store.cancelExecution(f.id, state.id, 'owner');
+});
+
+test('FOR BIT DATA scalar controls reuse Base64 validation, preserve correctable failures and round-trip blobs', async () => {
+  const fields = [
+    { id: 'FIXED_BIN', type: 'CHAR FOR BIT DATA', size: 2, value: 'AP8=' },
+    { id: 'BIN', type: 'VARCHAR FOR BIT DATA', size: 4, value: '/wEC' },
+    { id: 'LONG_BIN', type: 'LONG VARCHAR FOR BIT DATA', size: 8, value: 'AAECAwQFBgc=' },
+  ];
+  const f = setup('Base64', (model) => {
+    model.table.scripts = []; // This type-adapter probe reopens the row after saving.
+    for (const field of fields) {
+      model.table.fields.push({
+        ...newField(field.id, field.id),
+        type: field.type,
+        size: field.size,
+      });
+      model.form.fields.push({
+        source: model.table.id + '.' + field.id,
+        caption: '',
+        visible: true,
+        options: '',
+        tab: 'extra',
+      });
+    }
+  });
+  const source = f.table.id + '.';
+  const values = Object.fromEntries(fields.map((field) => [source + field.id, field.value]));
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  try {
+    const rows = () =>
+      db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id))).all();
+    const before = rows();
+    let state = await f.store.startExecution(
+      f.id,
+      f.form.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: { INSTANCE_MODE: 'ADD' } },
+      'owner',
+    );
+    const createValues = { ...values, [source + 'ID']: 'C', [source + 'TITLE']: 'created' };
+    for (const field of fields)
+      expect(record(state).controls[source + field.id]!.editable).toBe(true);
+    for (const [id, invalid] of [
+      ['FIXED_BIN', 'AA=='], // Fixed length is measured in decoded bytes, not Base64 characters.
+      ['BIN', 'bad base64'],
+      ['LONG_BIN', 'AAECAwQFBgcICQ=='],
+    ]) {
+      state = await f.reply(state, {
+        action: 'save',
+        values: { ...createValues, [source + id!]: invalid! },
+      });
+      expect(record(state).messageKind).toBe('error');
+      expect(record(state).message).toContain(id);
+      expect(record(state).values[source + id!]).toBe(invalid);
+      expect(rows()).toEqual(before);
+    }
+    state = await f.reply(state, { action: 'recordTab', source: 'controls', values: createValues });
+    state = await f.reply(state, { action: 'check' });
+    expect(record(state).messageKind).toBe('success');
+    expect(record(f.store.executionState(f.id, state.id, 'owner')).values).toMatchObject(values);
+    expect(rows()).toEqual(before);
+    state = await f.reply(state, { action: 'save' });
+    expect(state.status, state.error).toBe('completed');
+    const saved = rows().find((row) => row.ID === 'C')!;
+    for (const field of fields) {
+      expect(saved[field.id]).toBeInstanceOf(Uint8Array);
+      expect(Buffer.from(saved[field.id] as Uint8Array).toString('base64')).toBe(field.value);
+    }
+    state = await f.start({ ID: 'C' });
+    expect(record(state).values).toMatchObject(values);
+    // Nullable variable-length scalars distinguish SQL NULL from an empty byte sequence.
+    state = await f.reply(state, {
+      action: 'save',
+      values: { [source + 'BIN']: null, [source + 'LONG_BIN']: '' },
+    });
+    expect(state.status, state.error).toBe('completed');
+    const updated = rows().find((row) => row.ID === 'C')!;
+    expect(updated.BIN).toBeNull();
+    expect(updated.LONG_BIN).toHaveLength(0);
+  } finally {
+    db.close();
+  }
 });
 
 test('PROMPT_CALL also invokes retained non-list functions and exchanges only their server-owned reply', async () => {
