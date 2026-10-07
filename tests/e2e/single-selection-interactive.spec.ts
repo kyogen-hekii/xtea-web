@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 
@@ -59,7 +60,7 @@ test('direct XF100 filtered block survives reload, interactive detail and return
   expect(seed.status).toBe('completed');
   let reads = 0;
   page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/query')) reads++;
+    if (isRetainedQuery(request)) reads++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(list.id) }).click();

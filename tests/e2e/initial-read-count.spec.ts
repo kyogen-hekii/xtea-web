@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
 
 test('held and direct XF100 read blocks preserve rows on reload; confirmation and decline do not reread', async ({
@@ -27,7 +28,7 @@ test('held and direct XF100 read blocks preserve rows on reload; confirmation an
   ).toBe(true);
   let reads = 0;
   page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/query')) reads++;
+    if (isRetainedQuery(request)) reads++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();

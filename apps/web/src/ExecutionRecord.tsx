@@ -27,7 +27,11 @@ export function ExecutionRecord({
   onChange: (values: RecordValues) => void;
   onAction: (action: RecordDialog['actions'][number]) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
-  onControl: (action: 'recordTab' | 'recordList', source: string, choice?: number) => void;
+  onControl: (
+    action: 'recordTab' | 'recordList' | 'recordButton',
+    source: string,
+    choice?: number,
+  ) => void;
   onClose: () => void;
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
@@ -295,7 +299,7 @@ export function ExecutionRecord({
             </div>
           ))}
         </fieldset>
-        <div className="modal-actions">
+        <div className="modal-actions record-actions">
           {dialog.buttons.map((button) => (
             <button
               key={button.id}
@@ -314,6 +318,7 @@ export function ExecutionRecord({
                   ? undefined
                   : () => {
                       if (button.action === 'close') onClose();
+                      else if (button.action === 'call') onControl('recordButton', button.id);
                       else if (button.action) onAction(button.action);
                     }
               }

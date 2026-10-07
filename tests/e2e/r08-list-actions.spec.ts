@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { newFunction, newField } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { r08ReviewFixture } from '../fixtures/r08-review';
@@ -98,7 +99,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
     ).toBe(true);
   let reads = 0;
   page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/query')) reads++;
+    if (isRetainedQuery(request)) reads++;
   });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -207,7 +208,7 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
   const link = page.getByRole('dialog', { name: 'チェック子LINKED', exact: true });
   let reads = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query')) reads++;
+    if (isRetainedQuery(request)) reads++;
   });
   await a.check();
   await listing.getByRole('button', { name: 'チェックを保持CALL', exact: true }).click();

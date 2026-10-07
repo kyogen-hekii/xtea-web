@@ -46,6 +46,7 @@ import {
 } from './application-store';
 import {
   applicationList,
+  applicationPicker,
   applicationFieldOptions,
   applicationRecord,
   applicationDetail,
@@ -691,6 +692,14 @@ export class ProjectStore {
       }
     }
     return this.withRuntime(id, client, (db) => applicationList(db, functionId, query));
+  }
+  applicationPicker(
+    id: string,
+    functionId: string,
+    query: Parameters<typeof applicationList>[2],
+    client?: string,
+  ) {
+    return this.withRuntime(id, client, (db) => applicationPicker(db, functionId, query));
   }
   applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));

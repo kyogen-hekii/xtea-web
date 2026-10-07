@@ -1,3 +1,11 @@
+.record-actions {
+  flex-wrap: wrap;
+}
+.record-actions > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .record-tabs {
   display: flex;
   gap: 0.25rem;

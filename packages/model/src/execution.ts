@@ -90,7 +90,7 @@ export type RecordAction = 'edit' | 'copy' | 'delete' | 'check' | 'save';
 export type RecordButton = {
   id: string;
   caption: string;
-  action?: RecordAction | 'close';
+  action?: RecordAction | 'close' | 'call';
   number?: string;
   enabled: boolean;
   reason?: string;
@@ -198,6 +198,8 @@ export const executionReplySchema = z
         'inputPrompt',
         'selectionButton',
         'selectionLink',
+        'recordButton',
+        'selectionQuery',
         'recordTab',
         'recordList',
         'headerTab',

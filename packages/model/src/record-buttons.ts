@@ -62,7 +62,9 @@ export function recordButtons(
               ? 'delete'
               : button.action === 'EXIT'
                 ? 'close'
-                : undefined;
+                : button.action.startsWith('CALL(')
+                  ? 'call'
+                  : undefined;
       const unavailable = !action;
       const restricted = disabled.has(button.number ?? '');
       return {
@@ -70,7 +72,7 @@ export function recordButtons(
         caption:
           button.action === 'EDIT' && ['ADD', 'COPY'].includes(mode)
             ? '登録する'
-            : button.caption || (action ? captions[action] : button.action),
+            : button.caption || (action && action !== 'call' ? captions[action] : button.action),
         action,
         number: button.number,
         enabled: !unavailable && !restricted,

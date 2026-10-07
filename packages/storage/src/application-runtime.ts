@@ -454,23 +454,59 @@ export function applicationList(
   retainedRules?: RuleExecution,
   fullList = false,
 ): AppPage {
+  const { document, fn } = context(db, functionId);
+  const read = (rules: RuleExecution) =>
+    runRuleSteps(rules, applicationListSteps(db, functionId, query, rules, fullList));
+  return retainedRules ? read(retainedRules) : withRules(db, document, fn, read);
+}
+
+/** Key/record choice is not a function invocation: do not run its BR/AR scripts here. */
+export function applicationPicker(
+  db: DatabaseSync,
+  functionId: string,
+  query: RuntimeQuery,
+): AppPage {
+  const { document, fn } = context(db, functionId);
+  if (!['XF200', 'XF300', 'XF310'].includes(fn.type))
+    fail('単票・見出しの選択機能を指定してください。');
+  return withRules(db, document, fn, (rules) =>
+    runRuleSteps(rules, applicationListSteps(db, functionId, query, rules, false, true)),
+  );
+}
+
+export function applicationListAsync(
+  db: DatabaseSync,
+  functionId: string,
+  query: RuntimeQuery,
+  rules: RuleExecution,
+  fullList = false,
+): Promise<AppPage> {
+  return runRuleStepsAsync(rules, applicationListSteps(db, functionId, query, rules, fullList));
+}
+
+function* applicationListSteps(
+  db: DatabaseSync,
+  functionId: string,
+  query: RuntimeQuery,
+  rules: RuleExecution,
+  fullList: boolean,
+  picker = false,
+): RuleSteps<AppPage> {
   const { document, fn, table } = context(db, functionId);
   const count = fn.type === 'XF100' ? listingReadCount(fn) : 0;
-  const read = (rules: RuleExecution) =>
-    listRecords(
-      db,
-      rules,
-      document,
-      table,
-      fn,
-      query,
-      undefined,
-      undefined,
-      ['XF300', 'XF310'].includes(fn.type),
-      fn.type === 'XF100' ? count || -1 : 50,
-      fullList,
-    );
-  const page = retainedRules ? read(retainedRules) : withRules(db, document, fn, read);
+  const page = yield* listRecordSteps(
+    db,
+    rules,
+    document,
+    table,
+    fn,
+    query,
+    undefined,
+    undefined,
+    picker || ['XF300', 'XF310'].includes(fn.type),
+    fn.type === 'XF100' ? count || -1 : 50,
+    fullList,
+  );
   // Only a successful explicit search saves preferences; initial listing/pagination do not.
   if (
     fn.type === 'XF100' &&
@@ -854,62 +890,9 @@ export class RecordInvocation {
       RETURN_CODE: this.mode === 'DISPLAY' ? '00' : this.mode === 'EDIT' ? '21' : '11',
     });
     if (this.closing) return;
-    const input: RecordValues = {};
-    for (const field of table.fields) {
-      const source = table.id + '.' + field.id;
-      const value = this.parameters[source] ?? this.parameters[field.id];
-      if (value != null) {
-        if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
-          fail('項目への引数を確認してください: ' + source);
-        input[field.id] = isLongTransfer(value) ? value.$xteaLong : String(value);
-        this.supplied.add(source);
-      } else input[field.id] = null;
-    }
-    if (this.mode !== 'ADD' || this.readOnAdd) {
-      const prepared = await this.rules.evaluateAsync(
-        table,
-        fn,
-        input,
-        'BR',
-        '',
-        undefined,
-        this.scope,
-      );
-      if (this.closing) return;
-      try {
-        this.before = record(
-          this.db,
-          document,
-          table,
-          rawRecord(
-            this.db,
-            document,
-            table,
-            Object.fromEntries(
-              functionKeyFields(fn, table).map((id) => [id, prepared[id] ?? null]),
-            ),
-            fn,
-            functionKeyFields(fn, table),
-          ),
-        );
-      } catch (error) {
-        if (!(error instanceof StorageError) || error.status !== 404) throw error;
-        this.closing = true;
-        this.rules.replaceReturnMap({
-          ...this.rules.returnMap(),
-          RETURN_CODE: '01',
-          RETURN_MESSAGE: error.message,
-        });
-        return;
-      }
-      const values = { ...this.before.values };
-      for (const field of table.fields.filter((field) => field.virtual))
-        values[field.id] = prepared[field.id] ?? null;
-      this.scope = await runRuleStepsAsync(
-        this.rules,
-        readValueSteps(this.db, this.rules, document, table, fn, values, undefined, this.scope),
-      );
-    } else {
+    const input = this.parameterInput(this.parameters);
+    if (this.mode !== 'ADD' || this.readOnAdd) await this.fetch(input);
+    else {
       const choices = screenChoices(this.db, document, table, fn);
       for (const field of table.fields) {
         const choice = choices[table.id + '.' + field.id];
@@ -927,6 +910,7 @@ export class RecordInvocation {
       this.rules.initialize(table, input, this.scope);
       this.rules.initializeOldForCreate(this.scope, table);
     }
+    if (this.closing) return;
     if (this.mode !== 'DISPLAY') await this.initializeInput();
     this.rules.clearErrors(this.scope);
     this.buttonParameters = this.rules.parameterMap();
@@ -939,6 +923,99 @@ export class RecordInvocation {
       )
     )
       fail('元定義からボタン番号を復元できません。Editorでボタン番号を設定してください。');
+  }
+
+  private parameterInput(parameters: ScriptParameters) {
+    const { table } = this.ctx;
+    const input: RecordValues = {};
+    for (const field of table.fields) {
+      const source = table.id + '.' + field.id;
+      const value = parameters[source] ?? parameters[field.id];
+      if (value != null) {
+        if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
+          fail('項目への引数を確認してください: ' + source);
+        input[field.id] = isLongTransfer(value) ? value.$xteaLong : String(value);
+        this.supplied.add(source);
+      } else input[field.id] = null;
+    }
+    return input;
+  }
+
+  private async fetch(input: RecordValues) {
+    const { document, fn, table } = this.ctx;
+    const prepared = await this.rules.evaluateAsync(
+      table,
+      fn,
+      input,
+      'BR',
+      '',
+      undefined,
+      this.scope,
+    );
+    if (this.closing) return;
+    try {
+      this.before = record(
+        this.db,
+        document,
+        table,
+        rawRecord(
+          this.db,
+          document,
+          table,
+          Object.fromEntries(functionKeyFields(fn, table).map((id) => [id, prepared[id] ?? null])),
+          fn,
+          functionKeyFields(fn, table),
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.status !== 404) throw error;
+      this.closing = true;
+      this.rules.replaceReturnMap({
+        ...this.rules.returnMap(),
+        RETURN_CODE: '01',
+        RETURN_MESSAGE: error.message,
+      });
+      return;
+    }
+    const values = { ...this.before.values };
+    for (const field of table.fields.filter((field) => field.virtual))
+      values[field.id] = prepared[field.id] ?? null;
+    this.scope = await runRuleStepsAsync(
+      this.rules,
+      readValueSteps(this.db, this.rules, document, table, fn, values, undefined, this.scope),
+    );
+  }
+
+  callTarget(id: string) {
+    const button = this.dialog().buttons.find(
+      (button) => button.id === id && button.enabled && button.action === 'call',
+    );
+    if (!button) fail('この単票では実行できない呼出です。');
+    const index = Number(id.slice('definition-'.length));
+    return headerCallTarget(
+      this.ctx.fn.buttons[index]!.action.slice(5, -1),
+      this.rules.parameterMap(),
+      true,
+    );
+  }
+
+  async afterCall(result: ScriptParameters) {
+    const route = result.RETURN_TO == null ? '' : String(result.RETURN_TO);
+    // returnTo closes before the child code is copied, but does not return from CALL.
+    // Normalize the pre-child code at that close only; execute returns the resulting Map
+    // after CALL finishes, without another closeFunction (XF200.java:884–915,1818–1862).
+    const routedClose = !!route && this.promptReturnTo(route);
+    if (routedClose) this.rules.replaceReturnMap(this.closed());
+    this.rules.replaceReturnMap({
+      ...this.rules.returnMap(),
+      RETURN_CODE: String(result.RETURN_CODE ?? '00'),
+    });
+    if (['10', '20'].includes(String(result.RETURN_CODE)))
+      await this.fetch(this.parameterInput(this.rules.parameterMap()));
+    return {
+      close: routedClose || this.closing,
+      returnMap: routedClose ? this.resultMap() : this.closed(),
+    };
   }
 
   private async initializeInput(checkErrors = false) {
@@ -1083,7 +1160,9 @@ export class RecordInvocation {
       actions: [
         ...new Set(
           buttons.flatMap((button) =>
-            button.enabled && button.action && button.action !== 'close' ? [button.action] : [],
+            button.enabled && button.action && button.action !== 'close' && button.action !== 'call'
+              ? [button.action]
+              : [],
           ),
         ),
       ],
@@ -1384,8 +1463,12 @@ export class RecordInvocation {
 
   // XF200.closeFunction changes only code 00 in EDIT/ADD; cancelWithMessage is
   // a different operation and deliberately overwrites the code (including DISPLAY).
+  private resultMap() {
+    return { ...this.rules.returnMap(), ...this.savedKey };
+  }
+
   closed() {
-    const returned = { ...this.rules.returnMap(), ...this.savedKey };
+    const returned = this.resultMap();
     if (returned.RETURN_CODE === '00') {
       if (this.mode === 'EDIT') returned.RETURN_CODE = '21';
       else if (this.mode === 'ADD' || this.mode === 'COPY') returned.RETURN_CODE = '11';

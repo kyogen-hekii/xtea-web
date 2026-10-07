@@ -338,7 +338,8 @@ function FunctionRunner({
     setPage(undefined);
     setDeclinedMore(false);
     const timer = window.setTimeout(() => {
-      void api.api.projects[':id'].execute[':functionId'].records
+      const endpoint = api.api.projects[':id'].execute[':functionId'];
+      void (fn.type === 'XF200' ? endpoint.picker : endpoint.records)
         .$get({
           param: { id, functionId: fn.id },
           query: {
@@ -392,7 +393,8 @@ function FunctionRunner({
       : document.functions.find((item) => item.type === 'XF200' && item.table === table.id);
   const columns = (fn.type === 'XF100' ? fn.columns : fn.fields).filter((field) => field.visible);
   const detailId = fn.attributes.DetailFunction ?? '';
-  const detailTarget = document.functions.find((item) => item.id === detailId);
+  const detailTarget =
+    fn.type === 'XF200' ? undefined : document.functions.find((item) => item.id === detailId);
   const calls = fn.buttons
     .map((button) => ({ ...button, target: /^CALL\(([^;,()]+)\)$/.exec(button.action)?.[1] }))
     .map((button) => ({
@@ -472,7 +474,10 @@ function FunctionRunner({
       {prepared.value?.filterMetadata?.diagnostic && !page && (
         <Notice>{prepared.value.filterMetadata.diagnostic}</Notice>
       )}
-      {calls.length > 0 && (
+      {fn.type === 'XF200' && fn.buttons.length > 0 && (
+        <p className="muted">定義されたボタンは、レコードの照会・編集・登録画面で操作できます。</p>
+      )}
+      {fn.type !== 'XF200' && calls.length > 0 && (
         <div className="definition-tools">
           {calls.map((button, index) => (
             <button

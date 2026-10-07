@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { promptFixture } from '../fixtures/prompt';
@@ -125,7 +126,7 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
   await expect(root.getByRole('cell', { name: 'A計画', exact: true })).toBeVisible();
   let parentQueries = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query') && request.postDataJSON()?.query.parameters === '{}')
+    if (isRetainedQuery(request) && request.postDataJSON()?.query.parameters === '{}')
       parentQueries++;
   });
   await page.clock.pauseAt(new Date('2026-10-06T00:00:00Z'));
@@ -237,7 +238,7 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
   await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
   let parentQueries = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query') && request.postDataJSON()?.query.parameters === '{}')
+    if (isRetainedQuery(request) && request.postDataJSON()?.query.parameters === '{}')
       parentQueries++;
   });
   await page.clock.pauseAt(new Date('2026-10-06T00:00:00Z'));

@@ -332,6 +332,21 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       ),
     )
     .get(
+      '/api/projects/:id/execute/:functionId/picker',
+      zValidator('query', executeQuerySchema, (result, c) => {
+        if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
+      }),
+      (c) =>
+        c.json(
+          store.applicationPicker(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('query'),
+            c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .get(
       '/api/projects/:id/execute/:functionId/records',
       zValidator('query', executeQuerySchema, (result, c) => {
         if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);

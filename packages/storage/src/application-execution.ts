@@ -44,6 +44,7 @@ import { StorageError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
+  applicationListAsync,
   applicationFilterMetadata,
   currentApplicationRevision,
   orderApplicationRows,
@@ -92,6 +93,7 @@ export class ScriptExecution {
   private selectionReadCount = 0;
   private selectionReadKey = '';
   private selectionRules?: RuleExecution;
+  private selectionParameters?: ScriptParameters;
   private suppressAutoOnNextRead = false;
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
@@ -151,8 +153,29 @@ export class ScriptExecution {
     const pending = this.state.pending;
     if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
       throw new StorageError('この検索要求は終了しています。', 409);
-    const selectionDialog = pending.dialog;
-    const session = structuredClone(this.session);
+    const steps = this.selectionQuerySteps(pending.dialog, query, stepId);
+    let step = steps.next();
+    while (!step.done) {
+      const read = step.value;
+      try {
+        step = steps.next(applicationList(this.db, read.functionId, read.query, read.rules, true));
+      } catch (error) {
+        step = steps.throw(error);
+      }
+    }
+    return step.value;
+  }
+
+  private *selectionQuerySteps(
+    selectionDialog: Extract<ScriptDialog, { kind: 'selection' }>,
+    query: Parameters<typeof applicationList>[2],
+    stepId?: string,
+  ): Generator<
+    { functionId: string; query: Parameters<typeof applicationList>[2]; rules: RuleExecution },
+    ReturnType<typeof applicationList>,
+    ReturnType<typeof applicationList>
+  > {
+    const commits = this.state.commits;
     const changes = () =>
       Number(this.db.prepare('SELECT total_changes() AS n').get()!.n) - numberingChanges(this.db);
     const before = changes();
@@ -169,7 +192,7 @@ export class ScriptExecution {
       query.refresh ?? null,
       query.remember ?? false,
     ]);
-    const continuation = query.more === true && !pending.dialog.referenceId;
+    const continuation = query.more === true && !selectionDialog.referenceId;
     // Identical requests are redraw/retry, not another source block. A new refresh
     // token still starts a new search even when all other conditions match.
     if (this.selectionPage && isDeepStrictEqual(query, this.selectionLastQuery)) {
@@ -200,7 +223,7 @@ export class ScriptExecution {
       selectionDialog.page = page;
       selectionDialog.lastQuery = query;
       this.selectionFilterDraft = selectionDialog.filterDraft = undefined;
-      this.autoProcessSingleRow(stepId, selectionDialog, page);
+      if (stepId) this.autoProcessSingleRow(stepId, selectionDialog, page);
       return page;
     }
     if (
@@ -241,32 +264,36 @@ export class ScriptExecution {
     // compiled scripts and globals until the selection function actually returns.
     const freshRules =
       !selectionDialog.referenceId && !this.selectionRules
-        ? new RuleExecution(this.db, this.document, selectionDialog.functionId)
+        ? new RuleExecution(
+            this.db,
+            this.document,
+            selectionDialog.functionId,
+            this.selectionParameters,
+          )
         : undefined;
-    this.db.exec('SAVEPOINT xtea_selection');
+    const boundary = this.boundary();
+    if (freshRules) this.selectionRules = freshRules;
     try {
-      const read = pending.dialog.referenceId
+      const read = selectionDialog.referenceId
         ? {
             ...referenceOptions(
               this.db,
-              pending.dialog.functionId,
-              pending.dialog.referenceId,
+              selectionDialog.functionId,
+              selectionDialog.referenceId,
               query.search ?? '',
               Number(query.offset ?? 0),
             ),
             limit: 50,
           }
-        : applicationList(
-            this.db,
-            pending.dialog.functionId,
-            {
+        : yield {
+            functionId: selectionDialog.functionId,
+            query: {
               ...query,
-              parameters: JSON.stringify(pending.dialog.parameters),
-              initialFilters: pending.dialog.metadata?.filterDefaults,
+              parameters: JSON.stringify(selectionDialog.parameters),
+              initialFilters: selectionDialog.metadata?.filterDefaults,
             },
-            this.selectionRules ?? freshRules,
-            true,
-          );
+            rules: this.selectionRules!,
+          };
       const all =
         !selectionDialog.referenceId && read.readCount !== undefined && read.hasMore === undefined
           ? read
@@ -315,12 +342,11 @@ export class ScriptExecution {
         this.offered.set(key, structuredClone(row));
         this.offeredOrder.set(key, combined.offset + index);
       }
-      this.db.exec('RELEASE xtea_selection');
-      if (freshRules) this.selectionRules = freshRules;
-      if (changes() !== before) this.dirty = true;
+      this.endBoundary(boundary);
+      if (changes() !== before && this.state.commits === commits) this.dirty = true;
       // A GET of the suspended run must not re-execute read rules just to redraw the last page.
-      pending.dialog.page = combined;
-      pending.dialog.lastQuery = query;
+      selectionDialog.page = combined;
+      selectionDialog.lastQuery = query;
       this.selectionPage = combined;
       this.selectionLastQuery = query;
       this.selectionFilterDraft = selectionDialog.filterDraft = undefined;
@@ -328,10 +354,10 @@ export class ScriptExecution {
       this.selectionAllRefresh = all ? query.refresh : undefined;
       this.selectionReadCount = combined.readCount ?? page.records.length;
       this.selectionReadKey = queryKey;
-      if (!combined.hasMore) this.autoProcessSingleRow(stepId, selectionDialog, combined);
+      if (stepId && !combined.hasMore) this.autoProcessSingleRow(stepId, selectionDialog, combined);
       return combined;
     } catch (error) {
-      this.db.exec('ROLLBACK TO xtea_selection; RELEASE xtea_selection');
+      this.endBoundary(boundary, true);
       freshRules?.close();
       if (continuation) {
         // The DB savepoint can roll back writes, but not the JS VM's global state.
@@ -343,9 +369,71 @@ export class ScriptExecution {
         selectionDialog.page = undefined;
       }
       recoverNumbering(this.db);
-      Object.assign(this.session, session);
+      // A failed retained VM cannot safely replay its earlier read side effects.
+      this.closeSelectionRules();
       throw error;
     }
+  }
+
+  private async querySelection(
+    dialog: Extract<ScriptDialog, { kind: 'selection' }>,
+    query: Parameters<typeof applicationList>[2],
+    depth: number,
+  ) {
+    const steps = this.selectionQuerySteps(dialog, query);
+    let step = steps.next();
+    while (!step.done) {
+      const read = step.value;
+      try {
+        if (!read.rules.interactive)
+          await read.rules.enableAsync(
+            (input) => this.control(input, depth, dialog.functionId),
+            () => {
+              this.dirty = true;
+            },
+          );
+        step = steps.next(
+          await applicationListAsync(this.db, read.functionId, read.query, read.rules, true),
+        );
+      } catch (error) {
+        step = steps.throw(error);
+      }
+    }
+    return step.value;
+  }
+
+  private selectionState() {
+    return {
+      offered: this.offered,
+      offeredOrder: this.offeredOrder,
+      selectionQuery: this.selectionQuery,
+      selectionRules: this.selectionRules,
+      selectionParameters: this.selectionParameters,
+      selectionPage: this.selectionPage,
+      selectionAllPage: this.selectionAllPage,
+      selectionAllRefresh: this.selectionAllRefresh,
+      selectionLastQuery: this.selectionLastQuery,
+      selectionFilterDraft: this.selectionFilterDraft,
+      selectionReadCount: this.selectionReadCount,
+      selectionReadKey: this.selectionReadKey,
+      suppressAutoOnNextRead: this.suppressAutoOnNextRead,
+    };
+  }
+
+  private resetSelection() {
+    this.offered = new Map();
+    this.offeredOrder = new Map();
+    this.selectionQuery = '';
+    this.selectionRules = undefined;
+    this.selectionParameters = undefined;
+    this.selectionPage = undefined;
+    this.selectionAllPage = undefined;
+    this.selectionAllRefresh = undefined;
+    this.selectionLastQuery = undefined;
+    this.selectionFilterDraft = undefined;
+    this.selectionReadCount = 0;
+    this.selectionReadKey = '';
+    this.suppressAutoOnNextRead = false;
   }
 
   private closeSelectionRules() {
@@ -463,6 +551,11 @@ export class ScriptExecution {
         (dialog.kind !== 'selection' || dialog.referenceId)
       )
         throw new StorageError('この画面では一覧操作を実行できません。', 422);
+      if (
+        input.action === 'selectionQuery' &&
+        (dialog.kind !== 'selection' || dialog.referenceId || !input.query)
+      )
+        throw new StorageError('この画面では一覧検索を実行できません。', 422);
       if (dialog.kind === 'selection' && !dialog.referenceId) {
         const fn = this.document.functions.find((item) => item.id === dialog.functionId)!;
         const buttons = listButtons(this.document, fn);
@@ -503,7 +596,10 @@ export class ScriptExecution {
             throw new StorageError((error as Error).message, 422);
           }
         }
-        if (['selectionButton', 'selectionLink'].includes(input.action ?? '') && input.selections) {
+        if (
+          ['selectionButton', 'selectionLink', 'selectionQuery'].includes(input.action ?? '') &&
+          input.selections
+        ) {
           // A child call suspends the row models, not just their last confirmed return map.
           // Validate unconfirmed checks against retained offers before accepting the step.
           if (input.selections.length > 200 || (rowMode !== 'multiple' && input.selections.length))
@@ -526,6 +622,7 @@ export class ScriptExecution {
             'selectionPrompt',
             'selectionButton',
             'selectionLink',
+            'selectionQuery',
           ].includes(input.action)
         )
           throw new StorageError('この一覧では実行できない操作です。', 422);
@@ -551,7 +648,8 @@ export class ScriptExecution {
           throw new StorageError('表示されたチェック項目を選び直してください。', 422);
       }
       if (dialog.kind === 'record') {
-        if (input.action === 'recordTab') this.recordFrame!.validateTab(input.source ?? '');
+        if (input.action === 'recordButton') this.recordFrame!.callTarget(input.source ?? '');
+        else if (input.action === 'recordTab') this.recordFrame!.validateTab(input.source ?? '');
         else if (input.action === 'recordList')
           this.recordFrame!.validateList(input.source ?? '', input.choice);
         else if (input.action === 'prompt' || input.action === 'reference')
@@ -629,17 +727,25 @@ export class ScriptExecution {
       if (
         dialog.kind === 'selection' &&
         rowMode === 'none' &&
-        !['returnNull', 'selectionPrompt', 'selectionButton', 'selectionLink'].includes(
-          input.action ?? '',
-        )
+        ![
+          'returnNull',
+          'selectionPrompt',
+          'selectionButton',
+          'selectionLink',
+          'selectionQuery',
+        ].includes(input.action ?? '')
       )
         throw new StorageError('この一覧では行選択が無効です。', 422);
       if (
         dialog.kind === 'selection' &&
         rowMode === 'multiple' &&
-        !['returnNull', 'selectionPrompt', 'selectionButton', 'selectionLink'].includes(
-          input.action ?? '',
-        )
+        ![
+          'returnNull',
+          'selectionPrompt',
+          'selectionButton',
+          'selectionLink',
+          'selectionQuery',
+        ].includes(input.action ?? '')
       ) {
         if (
           input.action !== 'returnRows' ||
@@ -677,9 +783,13 @@ export class ScriptExecution {
       if (
         dialog.kind === 'selection' &&
         rowMode !== 'multiple' &&
-        !['returnNull', 'selectionPrompt', 'selectionButton', 'selectionLink'].includes(
-          input.action ?? '',
-        )
+        ![
+          'returnNull',
+          'selectionPrompt',
+          'selectionButton',
+          'selectionLink',
+          'selectionQuery',
+        ].includes(input.action ?? '')
       ) {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
@@ -849,6 +959,7 @@ export class ScriptExecution {
           action === 'inputPrompt' ||
           action === 'selectionButton' ||
           action === 'selectionLink' ||
+          action === 'selectionQuery' ||
           action === 'headerTab' ||
           action === 'headerButton' ||
           action === 'headerQuery' ||
@@ -868,6 +979,39 @@ export class ScriptExecution {
         if (action === 'check') this.previewDepth++;
         let released = false;
         try {
+          if (action === 'recordButton') {
+            const target = frame.callTarget(reply.source ?? '');
+            const failedBefore = this.failedChild;
+            let child;
+            try {
+              child = await this.invoke(target.functionId, target.parameters, depth + 1);
+              this.guard();
+              if (this.failedChild !== failedBefore)
+                throw new Error(
+                  String(child.returnMap.RETURN_MESSAGE ?? '子の処理が失敗しました。'),
+                );
+            } catch (error) {
+              this.endBoundary(attempt, true);
+              if (this.stopped) throw error;
+              this.failedChild = failedBefore;
+              message =
+                '子の処理を終了しました: ' +
+                (error instanceof Error ? error.message : String(error));
+              this.state.logs.push(message);
+              checked = false;
+              continue;
+            }
+            const completedCall = await frame.afterCall(child.returnMap);
+            this.endBoundary(attempt);
+            if (completedCall.close) {
+              this.endBoundary(boundary, completedCall.returnMap.RETURN_CODE === '99');
+              released = true;
+              return { parameters: frame.rules.parameterMap(), returnMap: completedCall.returnMap };
+            }
+            message = listChildMessage(child.returnMap);
+            checked = false;
+            continue;
+          }
           if (action === 'recordList') {
             frame.chooseList(reply.source ?? '', reply.choice);
             this.endBoundary(attempt);
@@ -1338,7 +1482,7 @@ export class ScriptExecution {
               }
             }
           for (;;) {
-            const reply = await this.dialog(dialog);
+            const reply = await this.dialog(dialog, true);
             for (const field of dialog.fields)
               if (Object.hasOwn(reply.values, field.key)) field.value = reply.values[field.key];
             if (reply.cancel || reply.action !== 'inputPrompt') {
@@ -1396,7 +1540,7 @@ export class ScriptExecution {
               this.state.logs.push(dialog.message);
             }
           }
-        } else result = await this.dialog(parsed.data);
+        } else result = await this.dialog(parsed.data, true);
         break;
       }
       case 'call': {
@@ -1417,7 +1561,12 @@ export class ScriptExecution {
           String(returned.RETURN_TO) === callerId
         )
           delete returned.RETURN_TO;
-        if ((result as { returnMap: ScriptParameters }).returnMap.RETURN_CODE === '99')
+        // Only XF000.callFunction marks errorHasOccured for a normal child 99.
+        // Screen callers keep the returned Map/code and may still close or continue.
+        if (
+          this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000' &&
+          returned.RETURN_CODE === '99'
+        )
           this.failedChild = true;
         break;
       }
@@ -1452,11 +1601,42 @@ export class ScriptExecution {
     returnMap: ScriptParameters;
     normalErrorReturn?: boolean;
   }> {
+    const selection = depth ? this.selectionState() : undefined;
+    if (selection) this.resetSelection();
+    const boundary = this.boundary();
+    try {
+      const result = await this.invokeFrame(functionId, parameters, depth);
+      this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99');
+      return result;
+    } finally {
+      try {
+        this.endBoundary(boundary, true);
+      } finally {
+        if (selection) {
+          this.closeSelectionRules();
+          Object.assign(this, selection);
+        }
+      }
+    }
+  }
+
+  private async invokeFrame(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+  ): Promise<{
+    parameters: ScriptParameters;
+    returnMap: ScriptParameters;
+    normalErrorReturn?: boolean;
+  }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
-    if (fn.type === 'XF200') return this.record(functionId, parameters, depth);
+    if (fn.type === 'XF200') {
+      const result = await this.record(functionId, parameters, depth);
+      return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+    }
     if (fn.type === 'XF300') return this.header(functionId, parameters, depth);
     if (fn.type === 'XF100') {
       promptTarget(this.document, { functionId, put: [], get: [] }, true);
@@ -1486,61 +1666,56 @@ export class ScriptExecution {
       let message = '';
       let actionError = '';
       let repeated = false;
+      let autoAfterQuery = false;
       let normalErrorReturn = false;
       // A detail child can open another XF100 prompt. Suspend, rather than close, the outer
       // listing frame so its offers, VM and last page survive the nested call/return.
-      const outer = {
-        offered: this.offered,
-        offeredOrder: this.offeredOrder,
-        selectionQuery: this.selectionQuery,
-        selectionRules: this.selectionRules,
-        selectionPage: this.selectionPage,
-        selectionAllPage: this.selectionAllPage,
-        selectionAllRefresh: this.selectionAllRefresh,
-        selectionLastQuery: this.selectionLastQuery,
-        selectionFilterDraft: this.selectionFilterDraft,
-        selectionReadCount: this.selectionReadCount,
-        selectionReadKey: this.selectionReadKey,
-        suppressAutoOnNextRead: this.suppressAutoOnNextRead,
-      };
-      this.offered = new Map();
-      this.offeredOrder = new Map();
-      this.selectionQuery = '';
-      this.selectionRules = undefined;
-      this.selectionPage = undefined;
-      this.selectionAllPage = undefined;
-      this.selectionAllRefresh = undefined;
-      this.selectionLastQuery = undefined;
-      this.selectionFilterDraft = undefined;
-      this.selectionReadCount = 0;
-      this.selectionReadKey = '';
-      this.suppressAutoOnNextRead = false;
+      const outer = this.selectionState();
+      this.resetSelection();
+      this.selectionParameters = parameters;
       try {
         for (;;) {
-          const reply = await this.dialog(
-            {
-              kind: 'selection',
-              rowMode,
-              multiple,
-              allowNull: listButtons(this.document, fn).some(
-                (button) => button.action === 'NULL' && button.enabled,
-              ),
-              buttons: listButtons(this.document, fn),
-              selected,
-              page: this.selectionPage,
-              lastQuery: this.selectionLastQuery,
-              filterDraft: this.selectionFilterDraft,
-              metadata: applicationFilterMetadata(this.db, functionId, JSON.stringify(filters)),
-              functionId,
-              parameters: filters,
-              title: fn.name,
-              message,
-              actionError,
-              options: [],
-              fields: [],
-            },
-            repeated,
-          );
+          const listing: Extract<ScriptDialog, { kind: 'selection' }> = {
+            kind: 'selection',
+
+            rowMode,
+            multiple,
+            allowNull: listButtons(this.document, fn).some(
+              (button) => button.action === 'NULL' && button.enabled,
+            ),
+            buttons: listButtons(this.document, fn),
+            selected,
+            page: this.selectionPage,
+            lastQuery: this.selectionLastQuery,
+            filterDraft: this.selectionFilterDraft,
+            metadata: applicationFilterMetadata(this.db, functionId, JSON.stringify(filters)),
+            functionId,
+            parameters: filters,
+            title: fn.name,
+            message,
+            actionError,
+            options: [],
+            fields: [],
+          };
+          const waiting = this.dialog(listing, repeated);
+          if (listing.page && !listing.page.hasMore && autoAfterQuery)
+            this.autoProcessSingleRow(this.state.pending!.stepId, listing, listing.page);
+          autoAfterQuery = false;
+          const reply = await waiting;
+          if (reply.action === 'selectionQuery') {
+            if (reply.selections !== undefined) selected = structuredClone(reply.selections);
+            await this.querySelection(listing, reply.query!, depth);
+            selected = selected.filter(
+              (selection) =>
+                this.offered.get(this.rowKey(selection.key))?.revision === selection.revision,
+            );
+            // The read-rule VM belongs to this XF100 frame; callFunction replaces its Map.
+            returned = this.selectionState().selectionRules?.returnMap() ?? returned;
+            normalErrorReturn = returned.RETURN_CODE === '99';
+            repeated = true;
+            autoAfterQuery = true;
+            continue;
+          }
           if (reply.cancel) {
             if (returned.RETURN_CODE !== '99') this.commit();
             return { parameters, returnMap: returned, normalErrorReturn };

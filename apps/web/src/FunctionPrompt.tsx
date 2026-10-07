@@ -180,7 +180,10 @@ export function FunctionPrompt({
   parameters: RecordValues;
   onClose: () => void;
   onReturn: (returned: ScriptParameters) => void;
-  loadPage?: (query: ExecuteQuery) => Promise<AppPage>;
+  loadPage?: (
+    query: ExecuteQuery,
+    selections?: NonNullable<ExecutionReply['selections']>,
+  ) => Promise<AppPage>;
   initialPage?: AppPage;
   initialQuery?: ExecuteQuery;
   initialFilters?: RecordValues;
@@ -263,7 +266,7 @@ export function FunctionPrompt({
       };
       void (
         loadPage
-          ? loadPage(query)
+          ? loadPage(query, multiple ? selectedRows : undefined)
           : api.api.projects[':id'].execute[':functionId'].records
               .$get({
                 param: { id, functionId: fn.id },
@@ -594,7 +597,7 @@ export function FunctionPrompt({
                       more,
                     };
                     const next = loadPage
-                      ? await loadPage(query)
+                      ? await loadPage(query, multiple ? selectedRows : undefined)
                       : await api.api.projects[':id'].execute[':functionId'].records
                           .$get({
                             param: { id, functionId: fn.id },

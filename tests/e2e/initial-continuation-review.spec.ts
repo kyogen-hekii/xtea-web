@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { newField, newFunction } from '@xtea/model';
 import { initialListingFixture } from '../fixtures/initial-listing';
 
@@ -144,7 +145,7 @@ test('normal one-row CALL returns to its existing page without an automatic requ
   const { project, base } = await create(page, f);
   let queries = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query')) queries++;
+    if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
@@ -196,7 +197,7 @@ test('post-write auto-CALL relists once with retained deferred filters and does 
   const { project, base } = await create(page, f);
   let queries = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query')) queries++;
+    if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
@@ -237,7 +238,7 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
   const { project, base } = await create(page, f);
   let queries = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query')) queries++;
+    if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
 import { initialListingMetadataFixture } from '../fixtures/initial-listing-metadata';
 
@@ -26,7 +27,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   ).toBe(true);
   let queries = 0;
   page.on('request', (request) => {
-    if (request.url().includes('/runs/') && request.url().endsWith('/query')) queries++;
+    if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
@@ -136,11 +137,7 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
   let directReads = 0;
   let heldReads = 0;
   page.on('request', (request) => {
-    if (
-      request.method() === 'POST' &&
-      request.url().includes('/runs/') &&
-      request.url().endsWith('/query')
-    ) {
+    if (isRetainedQuery(request)) {
       directReads++;
       heldReads++;
     }

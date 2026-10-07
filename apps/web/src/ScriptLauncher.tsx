@@ -150,7 +150,41 @@ export function ScriptLauncher({
   }
   const pending = state?.pending;
   const loadSelection = useCallback(
-    async (query: ExecuteQuery): Promise<AppPage> => {
+    async (
+      query: ExecuteQuery,
+      selections?: NonNullable<ExecutionReply['selections']>,
+    ): Promise<AppPage> => {
+      if (pending?.dialog.kind === 'selection' && !pending.dialog.referenceId) {
+        const selectionDialog = pending.dialog;
+        setBusy(true);
+        setError('');
+        try {
+          let next = await request('/runs/' + state!.id + '/reply', 'POST', {
+            stepId: pending.stepId,
+            action: 'selectionQuery',
+            query,
+            selections,
+            values: {},
+          });
+          const page =
+            next.pending?.dialog.kind === 'selection' ? next.pending.dialog.page : undefined;
+          const fn = document.functions.find((item) => item.id === selectionDialog.functionId);
+          if (
+            page &&
+            fn?.attributes.ProcessRowIfOnlyOne === 'T' &&
+            !page.hasMore &&
+            page.records.length === 1 &&
+            ['single', 'detail'].includes(xf100SelectionMode(fn))
+          )
+            next = await request('/runs/' + state!.id, 'GET');
+          receive(next);
+          // A read rule may have suspended into a child/dialog instead of producing a page.
+          // The old picker is unmounted by receive; its load promise still has a valid result.
+          return page ?? { records: [], total: 0, offset: 0, limit: 50 };
+        } finally {
+          if (mounted.current) setBusy(false);
+        }
+      }
       const response = await fetch(base + '/runs/' + state?.id + '/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

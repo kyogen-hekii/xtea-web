@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
 
 test('XF100 only-one row automatically returns once on held and direct launch, including browser reload', async ({
@@ -28,7 +29,7 @@ test('XF100 only-one row automatically returns once on held and direct launch, i
   ).toBe(true);
   let reads = 0;
   page.on('request', (request) => {
-    if (request.url().endsWith('/query') && request.method() === 'POST') reads++;
+    if (isRetainedQuery(request)) reads++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
