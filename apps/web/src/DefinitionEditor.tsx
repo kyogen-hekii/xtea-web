@@ -1,4 +1,5 @@
 import { ButtonEditor } from './ButtonEditor';
+import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useState } from 'react';
 import {
   newFunction,
@@ -12,6 +13,8 @@ import {
   newDetail,
   primaryKey,
   functionFixedWhere,
+  optionTokens,
+  optionArgument,
   type MaintenanceAction,
   type ModelDocument,
   type ModelFunction,
@@ -668,8 +671,10 @@ export function DefinitionEditor({
                 onChange={(columns) => replace({ ...fn, columns })}
               />
             )}
+            {fn.type === 'XF200' && <RecordLayoutEditor fn={fn} onChange={replace} />}
             <FieldList
               title="入力・詳細の項目"
+              recordLayout={fn.type === 'XF200'}
               document={document}
               fn={fn}
               fields={fn.fields}
@@ -1173,6 +1178,7 @@ function FieldList({
   fields,
   onChange,
   search = false,
+  recordLayout = false,
 }: {
   title: string;
   document: ModelDocument;
@@ -1180,6 +1186,7 @@ function FieldList({
   fields: ScreenField[];
   onChange: (fields: ScreenField[]) => void;
   search?: boolean;
+  recordLayout?: boolean;
 }) {
   const table = document.tables.find((table) => table.id === fn.table);
   const options = table
@@ -1214,7 +1221,22 @@ function FieldList({
             onChange={(event) =>
               onChange(
                 fields.map((item, i) =>
-                  i === index ? { ...field, visible: event.target.checked } : item,
+                  i === index
+                    ? {
+                        ...field,
+                        visible: event.target.checked,
+                        ...(recordLayout
+                          ? {
+                              options: [
+                                ...optionTokens(field.options).filter(
+                                  (option) => option !== 'HIDDEN',
+                                ),
+                                ...(event.target.checked ? [] : ['HIDDEN']),
+                              ].join(','),
+                            }
+                          : {}),
+                      }
+                    : item,
                 ),
               )
             }
@@ -1231,12 +1253,46 @@ function FieldList({
               onChange={(event) =>
                 onChange(
                   fields.map((item, i) =>
-                    i === index ? { ...field, options: event.target.value } : item,
+                    i === index
+                      ? {
+                          ...field,
+                          options: event.target.value,
+                          ...(recordLayout
+                            ? {
+                                visible: !optionTokens(event.target.value).includes('HIDDEN'),
+                                caption:
+                                  optionArgument(event.target.value, 'CAPTION') ?? field.caption,
+                              }
+                            : {}),
+                        }
+                      : item,
                   ),
                 )
               }
             />
           </div>
+          {recordLayout && (
+            <select
+              aria-label={field.source + ' の配置先'}
+              value={field.tab ?? ''}
+              onChange={(event) =>
+                onChange(
+                  fields.map((item, i) => {
+                    if (i !== index) return item;
+                    const { tab: _tab, ...main } = item;
+                    return event.target.value ? { ...main, tab: event.target.value } : main;
+                  }),
+                )
+              }
+            >
+              <option value="">基本項目</option>
+              {(fn.tabs ?? []).map((tab, i) => (
+                <option key={tab.id} value={tab.id}>
+                  {tab.caption || 'タブ ' + (i + 1)}
+                </option>
+              ))}
+            </select>
+          )}
           <input
             aria-label={field.source + ' の見出し'}
             placeholder="元の項目名"

@@ -95,6 +95,17 @@ export function promptTarget(document: ModelDocument, call: PromptCall, _allowMu
   return { fn, table };
 }
 
+/** XF200's prompt button calls a function, not necessarily a list. Non-list return maps
+ * are script-owned; values are still read only from the retained child's server result. */
+export function recordPromptFunction(document: ModelDocument, call: PromptCall): ModelFunction {
+  const fn = document.functions.find((item) => item.id === call.functionId);
+  if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
+  if (fn.type === 'XF100') return promptTarget(document, call, true).fn;
+  if (!['XF000', 'XF200', 'XF300'].includes(fn.type))
+    throw new Error('このプロンプトの機能タイプは共通実行への接続待ちです: ' + fn.type);
+  return fn;
+}
+
 /** RETURN_ROWS always returns qualified columns, including implicit key/order columns. */
 export function multipleSelectionReturn(
   fn: ModelFunction,

@@ -5,6 +5,7 @@ import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
 import { editorSystemSchema } from './editor-system';
 import { menuEntries, safeMenuHelpUrl } from './menu';
+import { recordInput, recordAutoDetailField } from './record-controls';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -151,6 +152,10 @@ export const screenFieldSchema = z
     caption: z.string().max(240),
     options: z.string().max(8000),
     visible: z.boolean(),
+    /** XF200 Tab membership; absent means the always-visible main panel. */
+    tab: id.optional(),
+    /** Original Field/TabField attributes retained independently of editable projections. */
+    attributes: attributes.optional(),
   })
   .strict();
 export const modelButtonSchema = z
@@ -195,6 +200,10 @@ export const modelFunctionSchema = z
     description: z.string().max(20000),
     columns: z.array(screenFieldSchema),
     fields: z.array(screenFieldSchema),
+    tabs: z
+      .array(z.object({ id, caption: z.string().max(240), attributes }).strict())
+      .max(100)
+      .optional(),
     filters: z.array(screenFieldSchema),
     buttons: z.array(modelButtonSchema),
     scripts: z.array(modelScriptSchema),
@@ -859,6 +868,27 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           );
         else if (!['XF000', 'XF100', 'XF200'].includes(target.type))
           issue(fn.id, '登録後の呼出で未対応の機能タイプです: ' + target.type, 'warning');
+      }
+      if (fn.type === 'XF200') {
+        if (table && recordAutoDetailField(table))
+          issue(fn.id, '明細行番号の採番はCRUD・採番アダプターへの接続待ちです。', 'warning');
+        for (const value of duplicate((fn.tabs ?? []).map((tab) => tab.id)))
+          issue(fn.id, 'タブIDが重複しています: ' + value);
+        for (const field of fn.fields) {
+          if (field.tab && !fn.tabs?.some((tab) => tab.id === field.tab))
+            issue(fn.id, '項目のタブがありません: ' + field.source);
+          const resolved = table && sourceField(document, table, field.source);
+          if (resolved) {
+            const input = recordInput(resolved.field, field);
+            if (input.unknown.length)
+              issue(
+                fn.id,
+                field.source + ': 未対応・不正な入力オプション: ' + input.unknown.join(', '),
+                'warning',
+              );
+            if (input.blocked) issue(fn.id, field.source + ': ' + input.blocked, 'warning');
+          }
+        }
       }
       if (table)
         for (const field of [

@@ -1,0 +1,95 @@
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import {
+  primaryKey,
+  sourceField,
+  recordFieldVisible,
+  optionTokens,
+  type ModelDocument,
+  type ModelTable,
+  type ModelFunction,
+  type RecordValues,
+  type RecordDialog,
+} from '@xtea/model';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { boundValue, fail, wire } from './application-record-values';
+
+/** XF200_ReferTable.getSelectSQL(true): locked visible keys, primary PKs, upper
+ * compound-key components and keys of other aliases constrain a PROMPT_LIST. */
+export function recordListCandidates(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  source: string,
+  scope: RecordValues,
+  controls: RecordDialog['controls'],
+) {
+  const resolved = sourceField(document, table, source);
+  const ref = table.references.find((ref) => (ref.alias || ref.target) === source.split('.')[0]);
+  if (!resolved || !ref || !resolved.reference)
+    fail('PROMPT_LISTには参照項目を指定してください: ' + source);
+  const target = resolved.table;
+  if (target.attributes.DB || resolved.field.virtual)
+    fail('PROMPT_LISTの外部DB・仮想表示項目は未対応です: ' + source);
+  const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
+  if (keys.length !== ref.fields.length || !keys.length)
+    fail('PROMPT_LISTの参照キー対応を確認してください: ' + source);
+  const local = ref.fields.map((name) => (name.includes('.') ? name : table.id + '.' + name));
+  const where: string[] = [],
+    params: SQLInputValue[] = [];
+  const blank: RecordValues = {};
+  for (const [index, name] of local.entries()) {
+    const field = sourceField(document, table, name);
+    if (!field) fail('PROMPT_LISTのキー項目がありません: ' + name);
+    const item = fn.fields.find((item) => item.source === name);
+    const visible = !!item && recordFieldVisible(item);
+    const controlledElsewhere = fn.fields.some(
+      (item) =>
+        item.source !== source &&
+        optionTokens(item.options).includes('PROMPT_LIST') &&
+        table.references.some(
+          (other) =>
+            (other.alias || other.target) === item.source.split('.')[0] &&
+            other.fields.some((key) => (key.includes('.') ? key : table.id + '.' + key) === name),
+        ),
+    );
+    blank[name] =
+      field.field.nullable && !visible && !controlledElsewhere ? null : (scope[name] ?? null);
+    const constrained =
+      (visible && !controls[name]?.editable) ||
+      (!field.reference &&
+        (primaryKey(table).includes(field.field.id) ||
+          (local.length > 1 && index < local.length - 1))) ||
+      (field.reference && name.split('.')[0] !== source.split('.')[0]);
+    if (constrained) {
+      const value = scope[name] ?? null;
+      where.push(quote(keys[index]!) + (value === null ? ' IS NULL' : ' = ?'));
+      if (value !== null) params.push(boundValue(target, keys[index]!, value));
+    }
+  }
+  const statement = db.prepare(
+    'SELECT * FROM ' +
+      quote(physicalTable(db, document.id, target.id)) +
+      (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+      ' LIMIT 1000',
+  );
+  statement.setReadBigInts(true);
+  const rows = statement.all(...params);
+  if (rows.length === 1000)
+    fail('PROMPT_LISTの候補は空行を含め1000件までです。キー条件で絞り込んでください。');
+  return [
+    { label: '', key: blank },
+    ...rows.map((row) => ({
+      label: wire(row[resolved.field.id], true) ?? '',
+      key: Object.fromEntries(
+        local.map((name, index) => [
+          name,
+          wire(
+            row[keys[index]!],
+            target.fields.find((field) => field.id === keys[index])?.type === 'CHAR',
+          ),
+        ]),
+      ),
+    })),
+  ];
+}

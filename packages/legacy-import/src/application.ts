@@ -41,6 +41,8 @@ const nativeFieldOrderIndices = (nodes: XmlNode[], attribute: string) =>
     }))
     .sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.index - b.index))
     .map((entry) => entry.index);
+const recordOrdered = (nodes: XmlNode[]) =>
+  nativeFieldOrderIndices(nodes, 'Order').map((index) => nodes[index]!);
 const number = (value: string | undefined, fallback: number) =>
   value !== undefined && Number.isFinite(Number(value)) ? Number(value) : fallback;
 function scripts(node: XmlNode | undefined): ModelScript[] {
@@ -54,11 +56,16 @@ function scripts(node: XmlNode | undefined): ModelScript[] {
   }));
 }
 function fields(node: XmlNode | undefined, kind: string): ScreenField[] {
-  return ordered(child(node, kind)).map((item) => ({
+  return (
+    ['Field', 'TabField'].includes(kind)
+      ? recordOrdered(child(node, kind))
+      : ordered(child(node, kind))
+  ).map((item) => ({
     source: item.attributes.DataSource ?? '',
     caption: /CAPTION\(([^)]*)\)/.exec(item.attributes.FieldOptions ?? '')?.[1] ?? '',
     options: item.attributes.FieldOptions ?? '',
     visible: !list(item.attributes.FieldOptions).includes('HIDDEN'),
+    ...(['Field', 'TabField'].includes(kind) ? { attributes: { ...item.attributes } } : {}),
   }));
 }
 function buttons(node: XmlNode | undefined) {
@@ -410,7 +417,23 @@ export function applicationFromLegacy(
             description:
               document.kind === 'design' ? decodeLegacyEol(fn.description) : fn.description,
             columns: fields(node, 'Column'),
-            fields: fields(node, 'Field'),
+            fields: [
+              ...fields(node, 'Field'),
+              ...(fn.type === 'XF200'
+                ? recordOrdered(child(node, 'Tab')).flatMap((tab) =>
+                    fields(tab, 'TabField').map((field) => ({ ...field, tab: tab.id })),
+                  )
+                : []),
+            ],
+            ...(fn.type === 'XF200'
+              ? {
+                  tabs: recordOrdered(child(node, 'Tab')).map((tab) => ({
+                    id: tab.id,
+                    caption: tab.attributes.Caption ?? '',
+                    attributes: { ...tab.attributes },
+                  })),
+                }
+              : {}),
             filters: fields(node, 'Filter'),
             attributes: node?.attributes ?? {},
             buttons: buttons(node),

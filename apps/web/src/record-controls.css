@@ -1,0 +1,63 @@
+.record-tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line, #ccc);
+  margin-bottom: 1rem;
+}
+.record-tabs button {
+  flex-shrink: 0;
+  padding: 0.6rem 0.9rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.record-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--accent, #3567d4);
+  font-weight: 700;
+}
+.record-tabs button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.form-fields.record-layout {
+  display: block;
+}
+.record-panel:not([hidden]) {
+  display: block;
+  margin-bottom: 1rem;
+}
+.record-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-bottom: 0.8rem;
+}
+.record-panel[hidden] {
+  display: none;
+}
+.record-field {
+  flex: 1 1 15rem;
+  min-width: 0;
+  width: 100%;
+}
+.record-field .reference-input {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.record-field .reference-input > input,
+.record-field .reference-input > select,
+.record-field .reference-input > textarea {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 10rem;
+}
+@media (max-width: 600px) {
+  .record-field.horizontal {
+    flex-basis: 100%;
+    max-width: 100% !important;
+    margin-inline-start: 0 !important;
+  }
+}

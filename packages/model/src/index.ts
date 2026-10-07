@@ -80,6 +80,7 @@ export * from './prompt';
 export * from './list-actions';
 export * from './execution';
 export * from './record-buttons';
+export * from './record-controls';
 export * from './button-definitions';
 export * from './header-controls';
 export * from './definition-diagnostics';

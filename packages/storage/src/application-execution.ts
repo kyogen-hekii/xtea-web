@@ -518,7 +518,10 @@ export class ScriptExecution {
           throw new StorageError('表示されたチェック項目を選び直してください。', 422);
       }
       if (dialog.kind === 'record') {
-        if (input.action === 'prompt' || input.action === 'reference')
+        if (input.action === 'recordTab') this.recordFrame!.validateTab(input.source ?? '');
+        else if (input.action === 'recordList')
+          this.recordFrame!.validateList(input.source ?? '', input.choice);
+        else if (input.action === 'prompt' || input.action === 'reference')
           this.recordFrame!.selection(input.action, input.source ?? '');
         else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
           throw new StorageError('この単票では実行できない操作です。', 422);
@@ -808,11 +811,20 @@ export class ScriptExecution {
           action === 'headerCheck'
         )
           throw new Error('単票では行返信を実行できません。');
+        if (action === 'recordTab') {
+          frame.selectTab(reply.source ?? '');
+          continue;
+        }
         const attempt = this.boundary();
         const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
         if (action === 'check') this.previewDepth++;
         let released = false;
         try {
+          if (action === 'recordList') {
+            frame.chooseList(reply.source ?? '', reply.choice);
+            this.endBoundary(attempt);
+            continue;
+          }
           if (action === 'prompt' || action === 'reference') {
             const source = reply.source ?? '';
             const target = frame.selection(action, source);
@@ -940,6 +952,7 @@ export class ScriptExecution {
             released = true;
             return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
           }
+          if (action === 'save') frame.revealError(error.field);
           message = error.message;
           checked = false;
         } finally {

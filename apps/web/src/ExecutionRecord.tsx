@@ -1,8 +1,9 @@
 import type { ModelDocument, RecordDialog, RecordValues, ScriptParameters } from '@xtea/model';
-import { sourceField, autoNumberId } from '@xtea/model';
+import { sourceField, autoNumberId, recordInput, recordFieldRows } from '@xtea/model';
 import { Modal, Notice } from './components';
-import { ChoiceSelect } from './FieldChoices';
+import { RecordInput } from './RecordInput';
 import { fieldColor } from './FieldPresentation';
+import './record-controls.css';
 
 export function ExecutionRecord({
   dialog,
@@ -14,6 +15,7 @@ export function ExecutionRecord({
   onChange,
   onAction,
   onSelect,
+  onControl,
   onClose,
 }: {
   dialog: RecordDialog;
@@ -25,6 +27,7 @@ export function ExecutionRecord({
   onChange: (values: RecordValues) => void;
   onAction: (action: RecordDialog['actions'][number]) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
+  onControl: (action: 'recordTab' | 'recordList', source: string, choice?: number) => void;
   onClose: () => void;
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
@@ -42,6 +45,8 @@ export function ExecutionRecord({
         ))}
       {error && <Notice>{error}</Notice>}
       <form
+        // Validation belongs to the retained execution, which can reveal an inactive error tab.
+        noValidate
         onKeyDown={(event) => {
           if (
             event.key === 'Enter' &&
@@ -57,120 +62,238 @@ export function ExecutionRecord({
           if (dialog.actions.includes('save')) onAction('save');
         }}
       >
-        <fieldset className="form-fields" disabled={busy}>
-          {fn.fields
-            .filter((item) => item.visible)
-            .map((item) => {
-              const resolved = sourceField(document, table, item.source);
-              if (!resolved)
-                return <Notice key={item.source}>項目がありません: {item.source}</Notice>;
-              const field = resolved.field,
-                control = dialog.controls[item.source];
-              const auto = ['ADD', 'COPY'].includes(dialog.mode) && !!autoNumberId(field);
-              const reference =
-                !resolved.reference &&
-                table.references.some((ref) =>
-                  ref.fields.some(
-                    (source) =>
-                      (source.includes('.') ? source : table.id + '.' + source) === item.source,
-                  ),
-                );
-              const prompt = item.options.includes('PROMPT_CALL(');
-              const value = Object.hasOwn(draft, item.source)
-                ? draft[item.source]
-                : dialog.values[item.source];
-              const change = (value: string | null) => onChange({ ...draft, [item.source]: value });
-              const props = {
-                'aria-label': item.caption || field.name,
-                disabled: !control?.editable || !control.enabled,
-                'aria-invalid': !!control?.error,
-                'aria-describedby':
-                  control?.error || control?.warning ? 'field-status-' + item.source : undefined,
-                style: { color: fieldColor(control?.color) },
-                'data-field-color': control?.color && control.color !== 'black' ? '' : undefined,
-                required: !field.nullable && !!control?.editable && control.enabled,
-              };
-              return (
-                <label key={item.source}>
-                  {item.caption || field.name}
-                  {auto && <span className="muted"> 保存時に採番</span>}
-                  <div className="reference-input">
-                    {dialog.choices[item.source] ? (
-                      <ChoiceSelect
-                        {...props}
-                        choices={dialog.choices[item.source]!}
-                        value={value}
-                        onChange={change}
-                      />
-                    ) : ['CLOB', 'LONGVARCHAR', 'LONG VARCHAR'].includes(field.type) ||
-                      (field.type === 'VARCHAR' && field.size > 150) ? (
-                      <textarea
-                        {...props}
-                        placeholder={auto ? '保存時に採番' : undefined}
-                        value={value ?? ''}
-                        rows={3}
-                        onChange={(event) =>
-                          change(event.target.value || (field.nullable ? null : ''))
-                        }
-                      />
-                    ) : (
-                      <input
-                        {...props}
-                        placeholder={auto ? '保存時に採番' : undefined}
-                        type={field.type === 'DATE' ? 'date' : 'text'}
-                        value={value ?? ''}
-                        inputMode={
-                          ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(
-                            field.type,
-                          )
-                            ? 'decimal'
-                            : undefined
-                        }
-                        onChange={(event) =>
-                          change(event.target.value || (field.nullable ? null : ''))
-                        }
-                      />
-                    )}
-                    {prompt ? (
-                      <button
-                        type="button"
-                        className="button secondary small"
-                        aria-label={(item.caption || field.name) + 'を検索して選択'}
-                        disabled={busy || !control?.selectable}
-                        onClick={() => onSelect('prompt', item.source)}
+        {!!dialog.tabs?.length && (
+          <div role="tablist" aria-label="入力タブ" className="record-tabs">
+            {dialog.tabs.map((tab, index) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={'record-tab-' + tab.id}
+                aria-controls={'record-panel-' + tab.id}
+                aria-selected={dialog.tab === tab.id}
+                disabled={busy || !tab.enabled}
+                tabIndex={dialog.tab === tab.id ? 0 : -1}
+                onClick={() => onControl('recordTab', tab.id)}
+                onKeyDown={(event) => {
+                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                  event.preventDefault();
+                  const tabs = dialog.tabs!;
+                  const direction = event.key === 'ArrowLeft' ? -1 : 1;
+                  let next =
+                    event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? tabs.length - 1
+                        : (index + direction + tabs.length) % tabs.length;
+                  for (let count = 0; count < tabs.length && !tabs[next]?.enabled; count++)
+                    next = (next + direction + tabs.length) % tabs.length;
+                  if (tabs[next]?.enabled && !busy) {
+                    globalThis.document.getElementById('record-tab-' + tabs[next]!.id)?.focus();
+                    onControl('recordTab', tabs[next]!.id);
+                  }
+                }}
+              >
+                {tab.caption || 'タブ ' + (index + 1)}
+              </button>
+            ))}
+          </div>
+        )}
+        <fieldset className="form-fields record-layout" disabled={busy}>
+          {[undefined, ...(fn.tabs ?? []).map((tab) => tab.id)].map((tab) => (
+            <div
+              key={tab ?? 'main'}
+              className="record-panel"
+              role={tab ? 'tabpanel' : 'group'}
+              aria-label={tab ? undefined : '基本項目'}
+              id={tab ? 'record-panel-' + tab : undefined}
+              aria-labelledby={tab ? 'record-tab-' + tab : undefined}
+              hidden={!!tab && tab !== dialog.tab}
+            >
+              {recordFieldRows(
+                fn.fields.filter(
+                  (item) => item.tab === tab && dialog.controls[item.source]?.visible !== false,
+                ),
+              ).map((row, index) => (
+                <div className="record-row" key={index}>
+                  {row.map((item) => {
+                    const resolved = sourceField(document, table, item.source);
+                    if (!resolved)
+                      return <Notice key={item.source}>項目がありません: {item.source}</Notice>;
+                    const field = resolved.field,
+                      control = dialog.controls[item.source];
+                    const caption = dialog.captions?.[item.source] || item.caption || field.name;
+                    const input = recordInput(field, item);
+                    const list = dialog.recordLists?.[item.source];
+                    const auto = ['ADD', 'COPY'].includes(dialog.mode) && !!autoNumberId(field);
+                    const reference =
+                      !resolved.reference &&
+                      table.references.some((ref) =>
+                        ref.fields.some(
+                          (source) =>
+                            (source.includes('.') ? source : table.id + '.' + source) ===
+                            item.source,
+                        ),
+                      );
+                    const prompt = item.options.includes('PROMPT_CALL(');
+                    const value = Object.hasOwn(draft, item.source)
+                      ? draft[item.source]
+                      : dialog.values[item.source];
+                    const change = (value: string | null) =>
+                      onChange({ ...draft, [item.source]: value });
+                    const props = {
+                      'aria-label': caption,
+                      disabled: !control?.editable || !control.enabled,
+                      'aria-invalid': !!control?.error,
+                      'aria-describedby':
+                        control?.error || control?.warning
+                          ? 'field-status-' + item.source
+                          : undefined,
+                      style: {
+                        color: fieldColor(control?.color),
+                        textAlign:
+                          input.alignment === 'RIGHT'
+                            ? ('right' as const)
+                            : input.alignment === 'CENTER'
+                              ? ('center' as const)
+                              : undefined,
+                      },
+                      title: field.description || undefined,
+                      'data-field-color':
+                        control?.color && control.color !== 'black' ? '' : undefined,
+                      required: !field.nullable && !!control?.editable && control.enabled,
+                    };
+                    return (
+                      <label
+                        key={item.source}
+                        className={input.horizontal ? 'record-field horizontal' : 'record-field'}
+                        style={{
+                          marginTop: !input.horizontal
+                            ? Math.max(0, Math.min(input.margin, 100))
+                            : undefined,
+                          marginInlineStart: input.horizontal
+                            ? Math.max(0, Math.min(input.margin, 100))
+                            : undefined,
+                          maxWidth: input.width ? 'min(100%, ' + input.width + 'px)' : undefined,
+                        }}
                       >
-                        検索して選択
-                      </button>
-                    ) : (
-                      reference && (
-                        <button
-                          type="button"
-                          className="button secondary small"
-                          disabled={busy || props.disabled}
-                          onClick={() => onSelect('reference', item.source)}
+                        <span
+                          className={input.options.includes('NO_CAPTION') ? 'sr-only' : undefined}
+                          style={{ maxWidth: input.captionWidth ? input.captionWidth : undefined }}
                         >
-                          選択
-                        </button>
-                      )
-                    )}
-                  </div>
-                  {(control?.warning || control?.error) && (
-                    <span id={'field-status-' + item.source}>
-                      {control.warning && (
-                        <small className="field-warning" role="status">
-                          {control.warning}
-                        </small>
-                      )}
-                      {control.error && (
-                        <small className="field-error" role="alert">
-                          {control.error}
-                        </small>
-                      )}
-                    </span>
-                  )}
-                </label>
-              );
-            })}
+                          {caption}
+                        </span>
+                        {auto && <span className="muted"> 保存時に採番</span>}
+                        <div className="reference-input">
+                          {list ? (
+                            <>
+                              <select
+                                {...props}
+                                disabled={busy || !control?.selectable}
+                                value={String(
+                                  list.findIndex(
+                                    (candidate) =>
+                                      candidate.label === (value ?? '') &&
+                                      Object.entries(candidate.key).every(
+                                        ([name, expected]) =>
+                                          (Object.hasOwn(draft, name)
+                                            ? draft[name]
+                                            : dialog.values[name]) === expected,
+                                      ),
+                                  ),
+                                )}
+                                onChange={(event) =>
+                                  onControl('recordList', item.source, Number(event.target.value))
+                                }
+                              >
+                                <option value="-1" disabled>
+                                  {value ?? '選択してください'}
+                                </option>
+                                {list.map((candidate, index) => (
+                                  <option key={index} value={index}>
+                                    {candidate.label || '指定なし'}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="button secondary small"
+                                disabled={busy || !control?.selectable}
+                                aria-label={caption + 'の候補を更新'}
+                                onClick={() => onControl('recordList', item.source)}
+                              >
+                                候補を更新
+                              </button>
+                            </>
+                          ) : (
+                            <RecordInput
+                              field={field}
+                              item={item}
+                              value={value ?? null}
+                              choices={dialog.choices[item.source]}
+                              props={{
+                                ...props,
+                                placeholder: auto ? '保存時に採番' : undefined,
+                                disabled: props.disabled || input.kind === 'binary',
+                              }}
+                              onChange={change}
+                            />
+                          )}
+                          {prompt ? (
+                            <button
+                              type="button"
+                              className="button secondary small"
+                              aria-label={caption + 'を検索して選択'}
+                              disabled={busy || !control?.selectable}
+                              onClick={() => onSelect('prompt', item.source)}
+                            >
+                              検索して選択
+                            </button>
+                          ) : (
+                            reference && (
+                              <button
+                                type="button"
+                                className="button secondary small"
+                                disabled={busy || props.disabled}
+                                onClick={() => onSelect('reference', item.source)}
+                              >
+                                選択
+                              </button>
+                            )
+                          )}
+                        </div>
+                        {input.comment && <small className="muted">{input.comment}</small>}
+                        {input.blocked && (
+                          <small role="status" className="field-warning">
+                            {input.blocked}
+                          </small>
+                        )}
+                        {!!input.unknown.length && (
+                          <small role="status" className="field-warning">
+                            未対応のオプション: {input.unknown.join(', ')}
+                          </small>
+                        )}
+                        {(control?.warning || control?.error) && (
+                          <span id={'field-status-' + item.source}>
+                            {control.warning && (
+                              <small className="field-warning" role="status">
+                                {control.warning}
+                              </small>
+                            )}
+                            {control.error && (
+                              <small className="field-error" role="alert">
+                                {control.error}
+                              </small>
+                            )}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          ))}
         </fieldset>
         <div className="modal-actions">
           {dialog.buttons.map((button) => (

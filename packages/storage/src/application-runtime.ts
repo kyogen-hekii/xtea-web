@@ -19,6 +19,7 @@ import {
   promptTarget,
   promptParameters,
   promptResult,
+  recordPromptFunction,
   optionTokens,
   filterInitialValue,
   isLongTransfer,
@@ -26,6 +27,14 @@ import {
   functionFixedWhere,
   functionKeyFields,
   recordButtons,
+  recordTabs,
+  recordInput,
+  recordFieldVisible,
+  recordInternalValue,
+  recordInputError,
+  recordScalarError,
+  recordAutoDetailField,
+  optionArgument,
   buttonDefinitions,
   disabledButtonNumbers,
   headerRestrictions,
@@ -69,6 +78,8 @@ import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { automaticNumbers } from './application-numbering';
 import { tableFieldChoices, validateFieldChoices } from './application-field-options';
+import { recordListCandidates } from './application-record-controls';
+import { systemVariant } from './application-system-variants';
 
 /** The original XF300 frame holds 20 detail arrays; a larger definition fails like the original. */
 const MAX_DETAIL_TABS = 20;
@@ -731,6 +742,11 @@ export class RecordInvocation {
       ...(message ? { RETURN_MESSAGE: message } : {}),
     });
   }
+  private tabs: NonNullable<RecordDialog['tabs']> = [];
+  private tab = '';
+  private lists: NonNullable<RecordDialog['recordLists']> = {};
+  private captions: Record<string, string> = {};
+  private selectedList?: { source: string; candidate: { label: string; key: RecordValues } };
 
   constructor(
     private db: DatabaseSync,
@@ -749,8 +765,13 @@ export class RecordInvocation {
       (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
     );
     const requested = parameters.INSTANCE_MODE;
-    for (const option of ['DISABLED_TAB_LIST', 'FOCUS_TAB'])
-      if (parameters[option] != null) fail('この単票呼出で未対応の予約引数です: ' + option);
+    try {
+      const layout = recordTabs(fn, parameters);
+      this.tabs = layout.tabs;
+      this.tab = layout.tab;
+    } catch (error) {
+      fail((error as Error).message);
+    }
     if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
       fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
     this.closing = !!requested && requested !== 'ADD' && !completeKey;
@@ -764,6 +785,17 @@ export class RecordInvocation {
         : requested === 'EDIT'
           ? 'EDIT'
           : 'DISPLAY';
+    for (const item of fn.fields) {
+      const caption =
+        item.caption ||
+        optionArgument(item.options, 'CAPTION') ||
+        sourceField(document, table, item.source)?.field.name ||
+        item.source;
+      const match = /^SESSION_ATTRIBUTE:([^:]+)$/.exec(caption);
+      this.captions[item.source] = match
+        ? String(runtimeSession(db).attributes[match[1]!.trim()] ?? '')
+        : caption;
+    }
   }
 
   async open() {
@@ -894,9 +926,18 @@ export class RecordInvocation {
       if (!resolved) continue;
       const state = states[item.source.replace('.', '_')];
       const local = !resolved.reference && resolved.table.id === table.id;
+      const detailNumber = local && recordAutoDetailField(table) === resolved.field.id;
       const interactive =
         this.mode !== 'DISPLAY' &&
-        item.visible &&
+        recordFieldVisible(item) &&
+        (state?.visible ?? true) &&
+        !detailNumber &&
+        (!item.tab || !!this.tabs.find((tab) => tab.id === item.tab)?.enabled) &&
+        !(
+          this.mode === 'EDIT' &&
+          ['T', 'true'].includes(resolved.field.attributes.NoUpdate ?? '') &&
+          !['list', 'prompt'].includes(recordInput(resolved.field, item).kind)
+        ) &&
         !/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
         !(
           local &&
@@ -911,16 +952,43 @@ export class RecordInvocation {
         ) &&
         (state?.editable ?? true);
       controls[item.source] = {
-        editable: interactive && local && !resolved.field.virtual,
+        editable:
+          interactive &&
+          (local ||
+            (recordInput(resolved.field, item).kind === 'list' && !!choices[item.source])) &&
+          !resolved.field.virtual &&
+          recordInput(resolved.field, item).kind !== 'binary',
         selectable:
           interactive &&
           (state?.enabled ?? true) &&
-          (item.options.includes('PROMPT_CALL(') || (local && !resolved.field.virtual)),
+          (item.options.includes('PROMPT_CALL(') ||
+            optionTokens(item.options).includes('PROMPT_LIST') ||
+            (local && !resolved.field.virtual)),
         enabled: state?.enabled ?? true,
-        warning: state?.warning ?? '',
+        visible: recordFieldVisible(item) && (state?.visible ?? true),
+        warning:
+          state?.warning ||
+          (detailNumber && ['ADD', 'COPY'].includes(this.mode)
+            ? '明細行番号の採番はCRUD・採番アダプターへの接続待ちです。'
+            : ''),
         error: state?.error ?? '',
         color: state?.color ?? 'black',
       };
+      const inputKind = recordInput(resolved.field, item).kind;
+      if (!choices[item.source] && inputKind === 'mseq') {
+        const first = document.attributes.VariantsTable
+          ? Number(systemVariant(this.db, document, 'FIRST_MONTH')?.TXVALUE ?? 1)
+          : 1;
+        if (!Number.isInteger(first) || first < 1 || first > 12)
+          fail('FIRST_MONTHは1から12で指定してください。');
+        choices[item.source] = {
+          kind: 'values',
+          items: Array.from({ length: 13 }, (_, index) => ({
+            value: String(index),
+            label: index === 0 ? '指定なし' : String(((first + index - 2) % 12) + 1) + '月度',
+          })),
+        };
+      }
       if (state?.valueList !== null && state?.valueList !== undefined)
         choices[item.source] = {
           kind: 'values',
@@ -932,6 +1000,20 @@ export class RecordInvocation {
             label: value,
           })),
         };
+    }
+    this.lists = {};
+    for (const item of fn.fields) {
+      const resolved = sourceField(document, table, item.source);
+      if (resolved && recordInput(resolved.field, item).kind === 'list' && !choices[item.source])
+        this.lists[item.source] = recordListCandidates(
+          this.db,
+          document,
+          table,
+          fn,
+          item.source,
+          this.scope,
+          controls,
+        );
     }
     const writable =
       !['T', 'true'].includes(table.attributes.NoUpdate ?? '') &&
@@ -949,6 +1031,10 @@ export class RecordInvocation {
       values: { ...this.scope },
       controls,
       choices,
+      tabs: this.tabs,
+      tab: this.tab,
+      recordLists: this.lists,
+      captions: this.captions,
       buttons,
       actions: [
         ...new Set(
@@ -971,26 +1057,95 @@ export class RecordInvocation {
         if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
         continue;
       }
-      accepted[source] = value as string | null;
+      const resolved = sourceField(this.ctx.document, this.ctx.table, source)!;
+      const item = this.ctx.fn.fields.find((item) => item.source === source)!;
+      const internal = recordInternalValue(resolved.field, item, value as string | null);
+      if (internal !== this.scope[source]) {
+        const error = recordInputError(resolved.field, item, internal);
+        if (error) fail(error, source);
+      }
+      accepted[source] = internal;
     }
     // The whole request is checked before applying any value.
     Object.assign(this.scope, accepted);
   }
 
+  validateTab(id: string) {
+    if (!this.tabs.some((tab) => tab.id === id && tab.enabled))
+      fail('このタブは選択できません: ' + id);
+  }
+
+  selectTab(id: string) {
+    this.validateTab(id);
+    this.tab = id;
+  }
+
+  revealError(field?: string) {
+    const states = this.rules.states(this.scope);
+    const item = this.ctx.fn.fields.find(
+      (item) =>
+        item.tab &&
+        this.tabs.some((tab) => tab.id === item.tab && tab.enabled) &&
+        (item.source === field ||
+          item.source === this.ctx.table.id + '.' + field ||
+          !!states[item.source.replace('.', '_')]?.error),
+    );
+    if (item?.tab) this.tab = item.tab;
+  }
+
+  validateList(source: string, choice?: number) {
+    const dialog = this.dialog();
+    if (!dialog.controls[source]?.selectable || !dialog.recordLists?.[source])
+      fail('この項目からリストを選択できません: ' + source);
+    if (choice !== undefined && !dialog.recordLists[source]![choice])
+      fail('提示したリスト候補を選択してください。');
+    this.selectedList =
+      choice === undefined
+        ? undefined
+        : { source, candidate: structuredClone(dialog.recordLists[source]![choice]!) };
+  }
+
+  chooseList(source: string, choice?: number) {
+    if (choice === undefined) return; // Refresh candidates using the newly accepted dependencies.
+    const selected = this.selectedList;
+    this.selectedList = undefined;
+    if (!selected || selected.source !== source) fail('提示したリスト候補を選択してください。');
+    const candidate = selected.candidate;
+    const offered = this.dialog();
+    if (
+      !offered.recordLists?.[source]?.some(
+        (item) => JSON.stringify(item) === JSON.stringify(candidate),
+      )
+    )
+      fail('依存項目が変わりました。候補を更新して選び直してください。');
+    for (const [name, value] of Object.entries(candidate.key)) {
+      const resolved = sourceField(this.ctx.document, this.ctx.table, name)!;
+      if (value !== this.scope[name] && !resolved.reference) {
+        const item = this.ctx.fn.fields.find((item) => item.source === name);
+        if (
+          (this.mode === 'EDIT' && primaryKey(this.ctx.table).includes(resolved.field.id)) ||
+          (item && recordFieldVisible(item) && !offered.controls[name]?.editable)
+        )
+          fail('変更できないリスト依存項目です: ' + name);
+      }
+    }
+    Object.assign(this.scope, candidate.key, { [source]: candidate.label });
+  }
+
   selection(action: 'prompt' | 'reference', source: string) {
     const { document, fn, table } = this.ctx;
-    const field = fn.fields.find((field) => field.source === source && field.visible);
+    const field = fn.fields.find((field) => field.source === source && recordFieldVisible(field));
     const control = this.dialog().controls[source];
     if (!field || !control?.selectable || !control.enabled)
       fail('この項目から候補を選択できません: ' + source);
     if (action === 'prompt') {
       const call = promptCall(field.options);
       if (!call) fail('項目のプロンプト定義がありません: ' + source);
-      const target = promptTarget(document, call, true);
+      const target = recordPromptFunction(document, call);
       return {
-        functionId: target.fn.id,
-        allowNull: target.fn.buttons.some((button) => button.action === 'NULL'),
-        title: target.fn.name,
+        functionId: target.id,
+        allowNull: target.buttons.some((button) => button.action === 'NULL'),
+        title: target.name,
         parameters: {
           ...promptParameters(call, (name) => this.scope[name]),
           RETURN_TO: fn.id,
@@ -1015,7 +1170,7 @@ export class RecordInvocation {
     let mapped: RecordValues;
     if (action === 'prompt') {
       const call = promptCall(fn.fields.find((field) => field.source === source)!.options)!;
-      mapped = promptResult(call, returned, document, promptTarget(document, call).fn);
+      mapped = promptResult(call, returned, document, recordPromptFunction(document, call));
     } else {
       const ref = table.references.find((ref) => ref.id === selection.referenceId)!;
       const target = document.tables.find((table) => table.id === ref.target)!;
@@ -1102,6 +1257,13 @@ export class RecordInvocation {
     this.scope = prepared.scope;
     if (this.closing) return null;
     const offered = this.dialog();
+    if (operation !== 'delete')
+      for (const field of table.fields) {
+        const item = this.ctx.fn.fields.find((item) => item.source === table.id + '.' + field.id);
+        if (!item) continue;
+        const error = recordScalarError(field, item, prepared.values[field.id] ?? null);
+        if (error) fail(error, table.id + '.' + field.id);
+      }
     if (operation !== 'delete')
       for (const field of table.fields.filter((field) => !field.virtual)) {
         const state = this.rules.states(this.scope)[table.id + '_' + field.id];

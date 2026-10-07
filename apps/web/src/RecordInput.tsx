@@ -1,0 +1,139 @@
+import { useState, type InputHTMLAttributes } from 'react';
+import {
+  recordInput,
+  recordDisplayValue,
+  recordInternalValue,
+  type ModelField,
+  type ScreenField,
+  type FieldChoices,
+} from '@xtea/model';
+import { ChoiceSelect } from './FieldChoices';
+
+type Props = Pick<
+  InputHTMLAttributes<HTMLInputElement>,
+  | 'aria-label'
+  | 'aria-invalid'
+  | 'aria-describedby'
+  | 'disabled'
+  | 'required'
+  | 'style'
+  | 'placeholder'
+  | 'title'
+>;
+export function RecordInput({
+  field,
+  item,
+  value,
+  choices,
+  props,
+  onChange,
+}: {
+  field: ModelField;
+  item: ScreenField;
+  value: string | null;
+  choices?: FieldChoices;
+  props: Props;
+  onChange: (value: string | null) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const input = recordInput(field, item);
+  const empty = (text: string) => (text === '' && field.nullable ? null : text);
+  if (choices)
+    return <ChoiceSelect {...props} choices={choices} value={value} onChange={onChange} />;
+  if (input.kind === 'ymonth')
+    return (
+      <input
+        {...props}
+        type="month"
+        value={value?.length === 6 ? value.slice(0, 4) + '-' + value.slice(4) : (value ?? '')}
+        onChange={(event) => onChange(empty(event.target.value.replace('-', '')))}
+      />
+    );
+  if (input.kind === 'fyear') {
+    const year = new Date().getFullYear();
+    const items = Array.from({ length: 41 }, (_, index) => String(year - 30 + index));
+    items.push('9999');
+    return (
+      <ChoiceSelect
+        {...props}
+        choices={{
+          kind: 'values',
+          items: items.map((value) => ({
+            value,
+            label: value === '9999' ? '9999（未定）' : value,
+          })),
+        }}
+        value={value}
+        onChange={onChange}
+      />
+    );
+  }
+  if (input.kind === 'textarea')
+    return (
+      <textarea
+        {...props}
+        rows={input.rows}
+        lang={
+          input.types.includes('KANJI') ||
+          input.types.includes('KATAKANA') ||
+          input.types.includes('ZIPADRS')
+            ? 'ja'
+            : undefined
+        }
+        value={value ?? ''}
+        onChange={(event) => onChange(empty(event.target.value))}
+      />
+    );
+  const safeUrl = value && /^https?:\/\//i.test(value) ? value : undefined;
+  return (
+    <>
+      <input
+        {...props}
+        type={input.kind === 'date' ? 'date' : 'text'}
+        value={focused ? (value ?? '') : recordDisplayValue(field, value)}
+        lang={
+          input.types.includes('KANJI') ||
+          input.types.includes('KATAKANA') ||
+          input.types.includes('ZIPADRS')
+            ? 'ja'
+            : undefined
+        }
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          onChange(recordInternalValue(field, item, value));
+        }}
+        inputMode={
+          input.types.includes('DIAL')
+            ? 'tel'
+            : input.types.includes('ZIPNO') || input.types.includes('HH_MM')
+              ? 'numeric'
+              : [
+                    'INTEGER',
+                    'SMALLINT',
+                    'BIGINT',
+                    'DECIMAL',
+                    'NUMERIC',
+                    'FLOAT',
+                    'DOUBLE',
+                    'REAL',
+                  ].includes(field.type)
+                ? 'decimal'
+                : undefined
+        }
+        onChange={(event) => onChange(empty(event.target.value))}
+      />
+      {input.kind === 'url' && safeUrl && (
+        <a
+          className="button secondary small"
+          href={safeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={String(props['aria-label']) + 'を開く'}
+        >
+          開く
+        </a>
+      )}
+    </>
+  );
+}

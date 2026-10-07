@@ -39,6 +39,7 @@ type FieldState = {
   warning: string;
   editable: boolean;
   enabled: boolean;
+  visible?: boolean;
   color: string;
   valueList: string[] | null;
 };

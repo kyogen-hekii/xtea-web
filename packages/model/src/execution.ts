@@ -60,6 +60,7 @@ export type RecordControl = {
   editable: boolean;
   selectable: boolean;
   enabled: boolean;
+  visible?: boolean;
   warning: string;
   error: string;
   color: string;
@@ -95,6 +96,10 @@ export type RecordDialog = {
   choices: FieldChoiceMap;
   actions: RecordAction[];
   buttons: RecordButton[];
+  tabs?: { id: string; caption: string; enabled: boolean }[];
+  tab?: string;
+  recordLists?: Record<string, { label: string; key: RecordValues }[]>;
+  captions?: Record<string, string>;
 };
 export type HeaderDialog = {
   kind: 'header';
@@ -177,6 +182,8 @@ export const executionReplySchema = z
         'selectionPrompt',
         'selectionButton',
         'selectionLink',
+        'recordTab',
+        'recordList',
         'headerTab',
         'headerButton',
         'headerQuery',
@@ -188,7 +195,7 @@ export const executionReplySchema = z
       .optional(),
     source: z.string().max(256).optional(),
     query: executeQuerySchema.optional(),
-    choice: z.number().int().min(0).max(199).optional(),
+    choice: z.number().int().min(0).max(999).optional(),
     checked: z.array(z.string().max(128)).max(200).optional(),
     selection: z
       .object({ key: recordValuesSchema, revision: z.string().max(256) })

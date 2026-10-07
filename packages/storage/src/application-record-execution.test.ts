@@ -196,7 +196,7 @@ test('direct record calls support add, inspect, copy and delete with mode guards
     DISABLED_TAB_LIST: '1',
   });
   expect(unsupported.status).toBe('failed');
-  expect(unsupported.error).toContain('未対応の予約引数');
+  expect(unsupported.error).toContain('DISABLED_TAB_LISTのタブ番号が範囲外');
   const keyedAdd = await f.start(f.form.id, { ID: 'A', INSTANCE_MODE: 'ADD' });
   expect(record(keyedAdd).mode).toBe('ADD');
   expect(record(keyedAdd).values['Modes_Rows.TITLE']).toBe('before');

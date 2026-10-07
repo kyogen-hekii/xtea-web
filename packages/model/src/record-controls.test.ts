@@ -1,0 +1,201 @@
+import { expect, test } from 'vitest';
+import {
+  newField,
+  newFunction,
+  newTable,
+  validateApplication,
+  type ScreenField,
+} from './application';
+import {
+  recordInput,
+  recordDisplayValue,
+  recordInternalValue,
+  recordInputError,
+  recordScalarError,
+  recordTabs,
+  recordFieldVisible,
+  recordFieldRows,
+} from './record-controls';
+
+const item: ScreenField = { source: 'Any.VALUE', caption: '', visible: true, options: '' };
+test('native special-input dispatch and layout options are generic, with unknown/blocked options visible', () => {
+  for (const [type, options, kind] of [
+    ['CHAR', 'URL', 'url'],
+    ['CHAR', 'IMAGE', 'image'],
+    ['DATE', '', 'date'],
+    ['CHAR', 'YMONTH', 'ymonth'],
+    ['INTEGER', 'MSEQ', 'mseq'],
+    ['CHAR', 'FYEAR', 'fyear'],
+    ['BYTEA', '', 'binary'],
+    ['BINARY', '', 'binary'],
+    ['VARCHAR', 'URL', 'textarea'],
+    ['CHAR', 'VALUES(a;b)', 'choice'],
+    ['CHAR', 'KUBUN(x)', 'choice'],
+    ['CHAR', 'BOOLEAN(Y)', 'boolean'],
+  ])
+    expect(
+      recordInput(
+        { ...newField('VALUE', 'Value'), type: type!, attributes: { TypeOptions: options! } },
+        item,
+      ).kind,
+    ).toBe(kind);
+  const field = {
+    ...newField('VALUE', 'Value'),
+    attributes: { TypeOptions: 'KANJI,KATAKANA,ZIPADRS,FUTURE(x)' },
+  };
+  expect(
+    recordInput(field, {
+      ...item,
+      options: 'ROWS(5),WIDTH(240),HORIZONTAL(12),COMMENT(note),NO_CAPTION,UNKNOWN',
+    }),
+  ).toMatchObject({
+    rows: 5,
+    width: 240,
+    horizontal: true,
+    margin: 12,
+    comment: 'note',
+    unknown: ['UNKNOWN', 'FUTURE(x)'],
+  });
+  expect(recordInput(field, item).blocked).toContain('住所サービス');
+  expect(recordInput({ ...field, type: 'BYTEA' }, item).blocked).toContain('ファイルサービス');
+  expect(recordInput(field, { ...item, options: 'PROMPT_CALL(OTHER)' }).kind).toBe('prompt');
+  expect(recordInput(field, { ...item, options: 'PROMPT_LIST' }).kind).toBe('list');
+  expect(recordFieldVisible({ ...item, options: 'HIDDEN' })).toBe(false);
+  expect(
+    recordInput(field, { ...item, options: 'WIDTH(0),ROWS(no),ALIGNMENT(WRONG),PROMPT_LIST(x)' })
+      .unknown,
+  ).toEqual(['WIDTH(0)', 'ROWS(no)', 'ALIGNMENT(WRONG)', 'PROMPT_LIST(x)', 'FUTURE(x)']);
+  const rows = recordFieldRows([
+    { ...item, source: 'A' },
+    { ...item, source: 'hidden', options: 'HIDDEN' },
+    { ...item, source: 'B', options: 'HORIZONTAL(4)' },
+    { ...item, source: 'C', options: 'VERTICAL(3)' },
+  ]);
+  expect(rows.map((row) => row.map((field) => field.source))).toEqual([['A', 'B'], ['C']]);
+});
+
+test('numeric presentation never rounds long/decimal, and internal/null values remain distinct', () => {
+  const numeric = {
+    ...newField('VALUE', 'Value'),
+    type: 'DECIMAL',
+    size: 20,
+    scale: 2,
+    attributes: { TypeOptions: 'PERCENT,ACCEPT_MINUS' },
+  };
+  expect(recordDisplayValue(numeric, '999999999999999999.99')).toBe('999,999,999,999,999,999.99%');
+  expect(recordInternalValue(numeric, item, '999,999,999,999,999,999.99%')).toBe(
+    '999999999999999999.99',
+  );
+  expect(recordDisplayValue(numeric, null)).toBe('');
+  expect(recordInternalValue(numeric, item, null)).toBeNull();
+  expect(recordInternalValue(numeric, item, '')).toBe('');
+  const int = {
+    ...numeric,
+    type: 'INTEGER',
+    size: 4,
+    scale: 0,
+    attributes: { TypeOptions: 'NO_EDIT' },
+  };
+  expect(recordDisplayValue(int, '7')).toBe('0007');
+  expect(recordInternalValue(int, item, '0007')).toBe('7');
+  int.attributes.TypeOptions = 'HH_MM';
+  expect(recordDisplayValue(int, '930')).toBe('09:30');
+  expect(recordInternalValue(int, item, '09:30')).toBe('930');
+  int.attributes.TypeOptions = 'ZERO_SUPPRESS';
+  expect(recordDisplayValue(int, '1234')).toBe('1234');
+  expect(recordInputError(int, item, '-1')).toContain('ACCEPT_MINUS');
+  expect(recordScalarError(int, item, '-1')).toBeUndefined();
+  expect(recordInputError(numeric, item, '-999999999999999999.99')).toBeUndefined();
+  expect(
+    recordInputError({ ...int, attributes: { TypeOptions: 'VALUES(-1;1)' } }, item, '-1'),
+  ).toBeUndefined();
+  for (const [option, raw, expected] of [
+    ['DIAL', '(03) 1234-5678', '031234-5678'],
+    ['ZIPNO', '1234567', '123-4567'],
+  ]) {
+    const text = {
+      ...newField('VALUE', 'Value'),
+      type: 'CHAR',
+      attributes: { TypeOptions: option! },
+    };
+    expect(recordInternalValue(text, item, raw!)).toBe(expected);
+  }
+  for (const [option, valid, invalid] of [
+    ['YMONTH', '202612', '202613'],
+    ['FYEAR', '9999', '20'],
+    ['MSEQ', '12', '13'],
+  ]) {
+    const field = {
+      ...newField('VALUE', 'Value'),
+      type: option === 'MSEQ' ? 'INTEGER' : 'CHAR',
+      attributes: { TypeOptions: option! },
+    };
+    expect(recordScalarError(field, item, valid!)).toBeUndefined();
+    expect(recordScalarError(field, item, invalid!)).toBeTruthy();
+  }
+});
+
+test('internal conversion follows the selected component, preserving multiline text despite text-field flags', () => {
+  for (const [option, raw, internal] of [
+    ['DIAL', '(03) 1234-5678', '031234-5678'],
+    ['ZIPNO', '1234567', '123-4567'],
+  ]) {
+    const base = { ...newField('VALUE', 'Value'), attributes: { TypeOptions: option! } };
+    const text = { ...base, type: 'CHAR' };
+    expect(recordInput(text, item).kind).toBe('text');
+    expect(recordInternalValue(text, item, raw!)).toBe(internal);
+    for (const type of ['VARCHAR', 'LONG VARCHAR']) {
+      const textarea = { ...base, type };
+      const multiline = '説明: ' + raw + '\n次の行をそのまま残す';
+      expect(recordInput(textarea, item).kind).toBe('textarea');
+      expect(recordInternalValue(textarea, item, multiline)).toBe(multiline);
+      expect(recordInternalValue(textarea, item, null)).toBeNull();
+      expect(recordInternalValue(textarea, item, '')).toBe('');
+      // PROMPT_CALL takes precedence over VARCHAR: its text field still converts.
+      expect(recordInternalValue(textarea, { ...item, options: 'PROMPT_CALL(OTHER)' }, raw!)).toBe(
+        internal,
+      );
+    }
+  }
+  for (const option of ['YMONTH', 'FYEAR', 'MSEQ']) {
+    const textarea = { ...newField('VALUE', 'Value'), attributes: { TypeOptions: option } };
+    expect(recordInput(textarea, item).kind).toBe('textarea');
+    expect(recordScalarError(textarea, item, '文章\n改行')).toBeUndefined();
+  }
+});
+
+test('tab restrictions and schema validation reject orphan membership and retain attributes', () => {
+  const table = newTable('Any', 'Any');
+  const fn = newFunction('Screen', table, 'XF200');
+  fn.tabs = [
+    { id: 'one', caption: 'One', attributes: { Unknown: 'kept' } },
+    { id: 'two', caption: 'Two', attributes: {} },
+  ];
+  expect(recordTabs(fn, { DISABLED_TAB_LIST: '0', FOCUS_TAB: 0 })).toMatchObject({ tab: 'two' });
+  expect(recordTabs(fn, { FOCUS_TAB: '1' })).toMatchObject({ tab: 'two' });
+  expect(() => recordTabs(fn, { FOCUS_TAB: '2' })).toThrow('範囲外');
+  expect(() => recordTabs(fn, { DISABLED_TAB_LIST: '-1' })).toThrow('範囲外');
+  expect(
+    validateApplication({
+      formatVersion: 2,
+      mappings: [],
+      documents: [
+        {
+          id: 'd',
+          kind: 'runtime',
+          name: 'd',
+          sourceHash: '',
+          tables: [table],
+          functions: [{ ...fn, fields: [{ ...item, tab: 'missing' }] }],
+          relationships: [],
+          menus: [],
+          groups: [],
+          scripts: [],
+          diagrams: [],
+          sourceTree: '',
+          attributes: {},
+        },
+      ],
+    }).some((issue) => issue.message.includes('タブがありません')),
+  ).toBe(true);
+});

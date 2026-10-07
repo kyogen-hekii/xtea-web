@@ -33,8 +33,9 @@
 
 既存RecordFormの別HTTP要求による読取/保存を削除し、保持する単票へ統合した。通常一覧・見出し明細からの単票入口も同じ基盤へ接続した。[通常フォームと候補選択](record-prompt-runtime.md)を参照。
 
-単票ルールのcallFunction・InputDialog・明示commit/rollbackは[共通の中断/再開へ接続した](record-rule-call-runtime.md)。XF100/110/300/310の画面全体、全予約引数・機能ボタンを共通実行へ接続する必要がある。DISABLED_BUTTON_LISTは[番号付きボタン](button-runtime.md)で対応した。DISABLED_TAB_LIST、FOCUS_TABはR14の範囲としてこの経路で明示的に未対応とする。キー付きADDとKeyFieldsによる単票照会はR12で対応した。連続追加と登録後機能は[対応済みの範囲と取引境界](record-continuation-runtime.md)を参照。
+単票ルールのcallFunction・InputDialog・明示commit/rollbackは[共通の中断/再開へ接続した](record-rule-call-runtime.md)。XF100/110/300/310の画面全体、全予約引数・機能ボタンを共通実行へ接続する必要がある。DISABLED_BUTTON_LISTは[番号付きボタン](button-runtime.md)で対応した。DISABLED_TAB_LIST、FOCUS_TABとXF200のタブ・入力オプションは[R14の範囲](tasks/R14-evidence.md)で追加した。キー付きADDとKeyFieldsによる単票照会はR12で対応した。連続追加と登録後機能は[対応済みの範囲と取引境界](record-continuation-runtime.md)を参照。
 
 原版PROMPT_LISTの参照値初期化除外はR12で対応した。全型/色変換、特殊入力コントロールの画面イベント全体は未完了。動的候補APIでは公開固定ソースの旧値保持/候補解除を採用しており、配布版の既知の差を全互換として扱わない。G01/G02の全条件を合格にはしない。
+XF200のPROMPT_LIST候補・キー交換は[R14](tasks/R14-evidence.md)で追加した。
 
 RETURN_TO引数は受け取り、保存/取消の戻り値へ保持する。スクリプト呼出とMENU復帰の型別の規則は[戻り先と空値返信](return-routing-runtime.md)を参照。

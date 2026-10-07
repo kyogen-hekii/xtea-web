@@ -4,7 +4,7 @@ export const fieldEnvironment = `
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind;
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
-      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.color='black'; this.valueList=null;
+      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize';
       this.floatRead=false; this.floatValue=0;
     }
@@ -175,6 +175,9 @@ export const fieldEnvironment = `
     setWarning(value) { if (!['column','static-header'].includes(this.kind)) this.warning=this.appendMessage(this.warning,String(value)); }
     isEditable() { return ['column','static-header'].includes(this.kind) ? false : this.editable; }
     setEditable(value) { if (!['column','static-header'].includes(this.kind)) this.editable=!!value && !this.permanent; }
+    // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
+    isVisible() { return this.visible; }
+    setVisible(value) { if(this.kind!=='screen') throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
     isEnabled() { return this.kind==='evaluator' ? true : this.enabled; }
     setEnabled(value) { if (this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
@@ -208,6 +211,7 @@ export const fieldEnvironment = `
     toJSON() {
       return {value:this.raw,oldValue:['column','static-header'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
         ...(this.kind==='column'?{replyValue:this.columnValue(),columnOrigin:this.columnOrigin}:{}),
+        ...(this.kind==='screen'?{visible:this.isVisible()}:{}),
         warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};
     }

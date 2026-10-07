@@ -397,6 +397,7 @@ export function ScriptLauncher({
           onChange={setValues}
           onAction={(action) => reply(false, undefined, action)}
           onSelect={(action, source) => reply(false, undefined, action, source)}
+          onControl={(action, source, choice) => reply(false, choice, action, source)}
           onClose={() => {
             if (!busy) reply(true);
           }}
