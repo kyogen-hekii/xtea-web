@@ -44,6 +44,7 @@ export const dialogFieldSchema = z
       'DATE',
       'LISTBOX',
       'CHECKBOX',
+      'PASSWORD',
     ]),
     area: z.number().int().min(-1).max(1),
     editable: z.boolean(),
@@ -52,6 +53,7 @@ export const dialogFieldSchema = z
     value: z.json(),
     comment: z.string().max(2000),
     items: z.array(z.object({ label: z.string().max(1000), value: z.json() }).strict()).max(200),
+    itemIndex: z.number().int().min(-1).max(199).optional(),
   })
   .strict();
 export const scriptDialogSchema = z
@@ -63,6 +65,7 @@ export const scriptDialogSchema = z
     fields: z.array(dialogFieldSchema).max(40),
     /** Requested dialog width in CSS pixels; the browser clamps it to the viewport. */
     width: z.number().int().optional(),
+    messageHeight: z.number().int().min(0).max(10000).optional(),
   })
   .strict();
 export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' | 'items'> & {
@@ -221,6 +224,7 @@ export const executionReplySchema = z
     query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(999).optional(),
     checked: z.array(z.string().max(128)).max(200).optional(),
+    inputItems: z.record(z.string().max(128), z.number().int().min(-1).max(199)).optional(),
     selection: z
       .object({ key: recordValuesSchema, revision: z.string().max(256) })
       .strict()

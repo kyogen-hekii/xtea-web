@@ -1,5 +1,6 @@
 import { promptParameters, promptReturnValues, isLongTransfer, type PromptCall } from './prompt';
 import type { ScriptDialogField, ScriptParameters } from './execution';
+import { inputFieldSetValue, inputFieldGetValue, createInputFieldAdapters } from './input-field';
 
 /** XFInputDialogField:388–467 uses parm IDs, not captions, and StringTokenizer lists. */
 export function inputPromptCall(field: ScriptDialogField, fields: ScriptDialogField[]): PromptCall {
@@ -96,10 +97,7 @@ export function inputNumericText(value: unknown, decimal: number): string {
 
 /** getValue returns Integer/Float, Boolean and the actual LISTBOX value in the source. */
 export function inputPromptValue(field: ScriptDialogField): unknown {
-  if (field.type === 'NUMERIC')
-    return field.decimal === 0 ? Number(field.value) : Math.fround(Number(field.value));
-  if (field.type === 'ZEROFILL') return String(field.value ?? '').padStart(field.size, '0');
-  return field.value;
+  return inputFieldGetValue(field);
 }
 
 export function inputPromptParameters(
@@ -128,16 +126,14 @@ export function applyInputPrompt(
     if (!field.parmID || !Object.hasOwn(mapped, field.parmID)) return field;
     let value = mapped[field.parmID];
     if (isLongTransfer(value)) value = value.$xteaLong;
-    if (field.type === 'NUMERIC') value = inputNumericText(value, field.decimal);
-    else if (field.type === 'CHECKBOX') value = value === true || String(value) === 'true';
-    else if (field.type === 'LISTBOX') {
-      const item = field.items.find((item) => String(item.value) === String(value));
-      value = item ? item.value : field.value;
-    } else {
-      value = String(value);
-      if (['ALPHA', 'KANJI', 'TEXTAREA'].includes(field.type))
-        value = String(value).slice(0, field.size);
-    }
-    return { ...field, value };
+    const index =
+      field.type === 'LISTBOX'
+        ? createInputFieldAdapters(inputNumericText).itemIndex(field, value)
+        : -1;
+    return {
+      ...field,
+      value: inputFieldSetValue(field, value),
+      ...(index < 0 ? {} : { itemIndex: index }),
+    };
   });
 }

@@ -1,0 +1,43 @@
+.input-dialog-form {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.input-dialog-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.input-dialog-area[data-input-area='0'] {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.input-dialog-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.input-dialog-field label {
+  margin: 0;
+}
+.input-dialog-field small,
+.input-dialog-message {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.input-dialog-message {
+  overflow: auto;
+  max-height: 40vh;
+  min-width: 0;
+}
+.input-dialog-field textarea,
+.input-dialog-field select,
+.input-dialog-field input:not([type='checkbox']) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.input-dialog-field input[aria-invalid='true'] {
+  border-color: var(--danger, #b64747);
+}

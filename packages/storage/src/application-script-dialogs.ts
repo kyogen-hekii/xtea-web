@@ -1,8 +1,11 @@
-import { inputNumericText } from '@xtea/model';
+import { inputNumericText, createInputFieldAdapters } from '@xtea/model';
 
 /** Runs only inside QuickJS. request() suspends the existing VM instead of replaying scripts. */
 export const scriptDialogEnvironment = `
-const __xteaInputNumericText = ${inputNumericText.toString()};
+const inputNumericText = ${inputNumericText.toString()};
+// TSX/esbuild keepNames may emit this helper inside serialized nested functions.
+const __name=(value)=>value;
+const {setValue:inputFieldSetValue,getValue:inputFieldGetValue,getStringNumber:inputFieldStringNumber,itemIndex:inputFieldItemIndex}=(${createInputFieldAdapters.toString()})(inputNumericText);
 class OptionDialog {
   constructor() { this.options=[]; this.width=0; }
   clear() { this.options=[]; }
@@ -21,49 +24,102 @@ class OptionDialog {
 class InputField {
   constructor(caption,type,area,key,parmID) {
     this.parmID=String(parmID);
+    if(!['ALPHA','KANJI','TEXTAREA','ZEROFILL','NUMERIC','DATE','LISTBOX','CHECKBOX','PASSWORD'].includes(String(type)))
+      throw new Error('未対応のInputDialog入力タイプです: '+type);
     this.state={key,parmID:this.parmID,caption:String(caption),type:String(type),area:[-1,0,1].includes(area)?area:0,
-      editable:true,size:20,decimal:0,value:type==='CHECKBOX'?false:type==='NUMERIC'?0:'',comment:'',items:[]};
+      editable:true,size:10,decimal:0,value:type==='CHECKBOX'?false:type==='LISTBOX'?null:'',comment:'',items:[],...(type==='LISTBOX'?{itemIndex:-1}:{})};
   }
   getParmID() { return this.parmID; }
   setEditable(value) { this.state.editable=!!value; }
   isEditable() { return this.state.editable; }
-  setSize(size) { this.state.size=Number(size); }
-  setDecimal(decimal) { this.state.decimal=Number(decimal); }
-  setValue(value) { this.state.value=this.state.type==='NUMERIC' ? __xteaInputNumericText(value,this.state.decimal) : value; }
-  getValue() {
-    if(this.state.type==='NUMERIC') return this.state.decimal===0 ? Number(this.state.value) : Math.fround(Number(this.state.value));
-    if(this.state.type==='ZEROFILL') return String(this.state.value).padStart(this.state.size,'0');
-    return this.state.value;
+  setSize(size) {
+    size=Number(size); if(!Number.isInteger(size)||size<0||size>10000)throw new Error('入力項目の桁数は0〜10000で指定してください。');
+    this.state.size=size;
   }
-  addItem(label,value) { this.state.items.push({label:String(label),value}); if(this.state.items.length===1)this.state.value=value; }
-  getItemCount() { return this.state.items.length; }
+  setDecimal(decimal) {
+    decimal=Number(decimal); if(!Number.isInteger(decimal)||decimal<0||decimal>9)throw new Error('入力数値の小数桁は0〜9で指定してください。');
+    this.state.decimal=decimal;
+  }
+  setValue(value) {
+    if(this.state.type==='LISTBOX') {
+      const index=inputFieldItemIndex(this.state,value);if(index>=0)this.state.itemIndex=index;
+    }
+    this.state.value=inputFieldSetValue(this.state,value);
+  }
+  getValue() { return inputFieldGetValue(this.state); }
+  getStringNumber(text) { return inputFieldStringNumber(text,this.state.decimal); }
+  addItem(label,value) {
+    if(this.state.type!=='LISTBOX')return;
+    this.state.items.push({label:String(label),value}); if(this.state.items.length===1){this.state.value=value;this.state.itemIndex=0;}
+  }
+  getItem() {
+    if(this.state.type!=='LISTBOX')return null;
+    return this.state.items[this.state.itemIndex]?.label ?? null;
+  }
+  getItemCount() { return this.state.type==='LISTBOX'?this.state.items.length:0; }
   setComment(comment) { this.state.comment=String(comment); }
   setPrompter(functionId,sendFrom,sendTo,receiveFrom,receiveTo) {
     if(!['ALPHA','ZEROFILL','NUMERIC'].includes(this.state.type))return;
     this.state.prompt={functionId:String(functionId),sendFrom:String(sendFrom),sendTo:String(sendTo),
       receiveFrom:String(receiveFrom),receiveTo:String(receiveTo)};
   }
-  setFileChooser() { throw new Error('ファイル選択は未対応です。'); }
-  setDirectoryChooser() { throw new Error('フォルダー選択は未対応です。'); }
+  setFileChooser(title,extensions,currentFolder=String(this.state.value??'')) {
+    throw new Error('InputDialog.setFileChooser: native path selection requires an authorized host filesystem adapter (title='+String(title)+', extensions='+String(extensions)+', currentFolder='+String(currentFolder)+'). Browser filenames are not local paths.');
+  }
+  setDirectoryChooser(title,currentFolder=String(this.state.value??'')) {
+    throw new Error('InputDialog.setDirectoryChooser: native directory selection requires an authorized host filesystem adapter (title='+String(title)+', currentFolder='+String(currentFolder)+'). Browser directory names are not local paths.');
+  }
+  jFileChooser_actionPerformed() {
+    throw new Error('InputDialog chooser approval requires an authorized host filesystem adapter. No native chooser is configured.');
+  }
+}
+class InputFieldList extends Array {
+  size() { return this.length; }
+  get(index) { if(!Number.isInteger(index)||index<0||index>=this.length)throw new Error('InputDialog field index out of range'); return this[index]; }
 }
 class InputDialog {
-  constructor() { this.clear(); }
-  clear() { this.fields=[]; this.message=''; }
+  constructor() { this.fields=new InputFieldList(); this.visible=false; this.clear(); }
+  clear() { this.fields.length=0; this.message=''; this.width=300; this.messageHeight=55; }
   setMessage(text) { this.message=String(text); }
-  setWidth() {} setMessageHeight() {}
+  setWidth(width) {
+    width=Number(width); if(!Number.isInteger(width)||width<1||width>10000)throw new Error('入力ダイアログの幅は1〜10000で指定してください。');
+    this.width=width;
+  }
+  setMessageHeight(height) {
+    height=Number(height); if(!Number.isInteger(height)||height<0||height>10000)throw new Error('入力メッセージの高さは0〜10000で指定してください。');
+    this.messageHeight=height;
+  }
+  getFieldList() { return this.fields; }
+  getSession() { return session; }
   addField(caption,type,area=0,parmID='') {
     const field=new InputField(caption,type,Number(area),String(this.fields.length),parmID);
     this.fields.push(field); return field;
   }
-  getValueOfFieldByParmID(id) { return this.fields.find(field=>field.parmID===id)?.getValue() ?? null; }
+  getValueOfFieldByParmID(id) { return this.fields.find(field=>field.parmID===String(id))?.getValue() ?? null; }
   request(title) {
-    const reply=__xteaControl('dialog',{kind:'input',title:String(title),message:this.message,options:[],fields:this.fields.map(f=>f.state)});
-    for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key))field.setValue(reply.values[field.state.key]);
-    return reply.cancel ? -1 : 0;
+    this.visible=true;
+    try {
+      const reply=__xteaControl('dialog',{kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:this.fields.map(f=>f.state)});
+      // Replies are validated drafts or trusted prompt setValue results. Do not format a
+      // second time (or turn a cancelled unfinished numeric draft into a different value).
+      for(const field of this.fields) if(Object.hasOwn(reply.values,field.state.key)) {
+        field.state.value=reply.values[field.state.key];
+        if(field.state.type==='LISTBOX') {
+          const index=reply.inputItems?.[field.state.key] ?? field.state.items.findIndex(item=>JSON.stringify(item.value)===JSON.stringify(field.state.value));
+          field.state.itemIndex=index;
+          field.state.value=index<0?null:field.state.items[index].value;
+        }
+      }
+      return reply.cancel ? -1 : 0;
+    } finally { this.visible=false; }
   }
 }
 session.getOptionDialog=()=>new OptionDialog();
-session.getInputDialog=()=>new InputDialog();
+const __xteaInputDialog=new InputDialog();
+session.getInputDialog=()=>{
+  if(__xteaInputDialog.visible)return new InputDialog();
+  __xteaInputDialog.clear(); return __xteaInputDialog;
+};
 const __xteaCheckList = Object.freeze({
   clear:()=>__xteaControl('checklist','clear'),
   addRow:(key,text,selected=false)=>__xteaControl('checklist','addRow',String(key),String(text),!!selected),

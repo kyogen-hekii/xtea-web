@@ -81,6 +81,7 @@ export const definitionSchema = z.object({
 export type Definition = z.infer<typeof definitionSchema>;
 export * from './prompt';
 export * from './input-prompt';
+export * from './input-field';
 export * from './list-actions';
 export * from './function-keys';
 export * from './execution';

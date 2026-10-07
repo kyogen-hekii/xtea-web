@@ -18,6 +18,7 @@ import { ExecutionHeader } from './ExecutionHeader';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionOption } from './ExecutionOption';
+import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 
@@ -50,6 +51,7 @@ export function ScriptLauncher({
   const [busy, setBusy] = useState(!!initialState || autoStart);
   const [error, setError] = useState('');
   const [values, setValues] = useState<ScriptParameters>({});
+  const [inputItems, setInputItems] = useState<Record<string, number>>({});
   const mounted = useRef(false);
   const current = useRef<ExecutionState | undefined>(initialState);
   const started = useRef<Promise<ExecutionState> | undefined>(undefined);
@@ -79,6 +81,19 @@ export function ScriptLauncher({
       return;
     }
     setState(next);
+    setInputItems(
+      Object.fromEntries(
+        next.pending?.dialog.fields
+          .filter((field) => field.type === 'LISTBOX')
+          .map((field) => [
+            field.key,
+            field.itemIndex ??
+              field.items.findIndex(
+                (item) => JSON.stringify(item.value) === JSON.stringify(field.value),
+              ),
+          ]) ?? [],
+      ),
+    );
     setValues(
       next.pending?.dialog.kind === 'record'
         ? next.pending.dialog.values
@@ -253,6 +268,7 @@ export function ScriptLauncher({
         action,
         source,
         values,
+        ...(pending.dialog.kind === 'input' ? { inputItems } : {}),
       });
   };
   const select = async (row: AppPage['records'][number]) => {
@@ -529,96 +545,34 @@ export function ScriptLauncher({
         <Modal
           title={pending.dialog.title}
           busy={busy}
+          focusResetKey={pending.stepId}
+          width={pending.dialog.kind === 'input' ? inputDialogWidth(pending.dialog) : undefined}
           onClose={() => {
             if (!busy) reply(true);
           }}
         >
           <RuntimeHelp />
           <div className="script-dialog">
-            {pending.dialog.message && <p>{pending.dialog.message}</p>}
+            {pending.dialog.kind !== 'input' && pending.dialog.message && (
+              <p>{pending.dialog.message}</p>
+            )}
             {error && <Notice>{error}</Notice>}
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                reply(false);
-              }}
-            >
-              {pending.dialog.fields
-                .filter((field) => field.area !== -1)
-                .map((field) => {
-                  const value = values[field.key] ?? field.value;
-                  const change = (value: unknown) =>
-                    setValues((previous) => ({ ...previous, [field.key]: value }));
-                  const props = {
-                    disabled: busy || !field.editable,
-                    'aria-label': field.caption,
-                  };
-                  return (
-                    <label key={field.key}>
-                      {field.caption}
-                      {field.type === 'CHECKBOX' ? (
-                        <input
-                          {...props}
-                          type="checkbox"
-                          checked={value === true}
-                          onChange={(event) => change(event.target.checked)}
-                        />
-                      ) : field.type === 'LISTBOX' ? (
-                        <select
-                          {...props}
-                          value={field.items.findIndex(
-                            (item) => JSON.stringify(item.value) === JSON.stringify(value),
-                          )}
-                          onChange={(event) =>
-                            change(field.items[Number(event.target.value)]?.value)
-                          }
-                        >
-                          {field.items.map((item, index) => (
-                            <option key={index} value={index}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : field.type === 'TEXTAREA' ? (
-                        <textarea
-                          {...props}
-                          value={String(value ?? '')}
-                          maxLength={field.size || undefined}
-                          onChange={(event) => change(event.target.value)}
-                        />
-                      ) : (
-                        <input
-                          {...props}
-                          type={field.type === 'DATE' ? 'date' : 'text'}
-                          inputMode={field.type === 'NUMERIC' ? 'decimal' : undefined}
-                          value={String(value ?? '')}
-                          maxLength={field.size || undefined}
-                          onChange={(event) => change(event.target.value)}
-                        />
-                      )}
-                      {field.prompt && (
-                        <button
-                          type="button"
-                          className="button secondary small"
-                          aria-label={field.caption + 'を検索して選択'}
-                          disabled={busy || !field.editable || !!field.promptDiagnostic}
-                          title={field.promptDiagnostic}
-                          onClick={() => reply(false, undefined, 'inputPrompt', field.key)}
-                        >
-                          検索して選択
-                        </button>
-                      )}
-                      {field.promptDiagnostic && (
-                        <small className="field-error">{field.promptDiagnostic}</small>
-                      )}
-                      {field.comment && <small className="muted">{field.comment}</small>}
-                    </label>
-                  );
-                })}
-              <button className="button primary" disabled={busy} type="submit">
-                {busy ? '処理しています…' : '確定'}
-              </button>
-            </form>
+            {pending.dialog.kind === 'input' ? (
+              <ExecutionInputDialog
+                dialog={pending.dialog}
+                values={values}
+                busy={busy}
+                error={error}
+                inputItems={inputItems}
+                onChange={(key, value, index) => {
+                  setValues((previous) => ({ ...previous, [key]: value }));
+                  if (index !== undefined)
+                    setInputItems((previous) => ({ ...previous, [key]: index }));
+                }}
+                onReply={() => reply(false)}
+                onPrompt={(key) => reply(false, undefined, 'inputPrompt', key)}
+              />
+            ) : null}
             <button className="button subtle" disabled={busy} onClick={() => reply(true)}>
               キャンセル
             </button>

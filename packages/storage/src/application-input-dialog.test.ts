@@ -1,0 +1,243 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { ExecutionReply, ExecutionState } from '@xtea/model';
+import { inputDialogFixture } from '../../../tests/fixtures/input-dialog';
+import { recordRuleCallFixture } from '../../../tests/fixtures/record-rule-call';
+import { ProjectStore } from './index';
+
+function setup(prefix = 'InputAPI', script?: string) {
+  const f = inputDialogFixture(prefix);
+  if (script) f.root.scripts[0]!.text = script;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-input-dialog-')));
+  const id = store.create({ name: prefix }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  const start = () =>
+    store.startExecution(
+      id,
+      f.root.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+  const reply = (state: ExecutionState, input: Partial<ExecutionReply> = {}) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      'owner',
+    );
+  return { store, id, start, reply };
+}
+
+test.each(['InputAPI', 'Unrelated_Ids_29'])(
+  'whole API, defaults and field identities survive requests (%s)',
+  async (prefix) => {
+    const f = setup(prefix);
+    let state = await f.start();
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending!.dialog).toMatchObject({ kind: 'input', width: 920, messageHeight: 90 });
+    const fields = state.pending!.dialog.fields;
+    expect(fields[1]).toMatchObject({
+      parmID: 'code',
+      value: 'abcd',
+      size: 4,
+      comment: 'Four characters',
+    });
+    expect(fields[3]!.value).toBe('1.38');
+    expect(fields[12]).toMatchObject({ area: 0, size: 10, value: '' });
+    expect(fields[8]!.type).toBe('PASSWORD');
+    state = await f.reply(state, {
+      values: { '1': '', '3': '', '4': '', '5': null, '6': false, '7': 'edited\nnote' },
+    });
+    expect(state.pending!.dialog.title, state.error).toBe('Repeat input');
+    expect(state.pending!.dialog.fields[3]!.value).toBe('0.00');
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+    state = await f.reply(state, { cancel: true, values: { '1': 'last', '3': '2.25' } });
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result).toMatchObject({
+      REQUEST: 0,
+      SECOND: -1,
+      FIRST: { code: '', amount: 0, date: null, candidate: null, flag: false },
+      VALUES: {
+        code: 'last',
+        padded: '0012',
+        amount: Math.fround(2.25),
+        date: null,
+        candidate: null,
+        flag: false,
+        note: 'edited\nnote',
+        password: null,
+        hidden: 'trusted',
+        locked: 'fixed',
+        emptyList: null,
+      },
+    });
+    expect(state.commits).toBe(1);
+  },
+);
+
+test('constraint/type failures do not consume a request; forged/protected cancel writes also fail', async () => {
+  const f = setup();
+  const state = await f.start();
+  for (const values of [
+    { '1': 'too long' },
+    { '3': '2147483648.999' },
+    { '3': {} },
+    { '4': '2023-02-29' },
+    { '5': 8 },
+    { '6': 'false' },
+    { '7': null },
+    { '9': 'forged' },
+    { '10': 'forged' },
+    { unknown: 'forged' },
+  ]) {
+    expect(() => f.reply(state, { values })).toThrow();
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+  }
+  expect(() => f.reply(state, { cancel: true, values: { '9': 'forged' } })).toThrow('変更できない');
+  expect(() => f.reply(state, { cancel: true, values: { '4': '2023-02-29' } })).toThrow('Date');
+  const input = { stepId: state.pending!.stepId, cancel: true, values: { '1': 'exit', '3': '' } };
+  expect(() => f.store.replyExecution(f.id, state.id, input, 'intruder')).toThrow();
+  const completed = await f.reply(state, input);
+  expect(completed.status, completed.error).toBe('completed');
+  expect(completed.result).toMatchObject({ REQUEST: -1, VALUES: { code: 'exit', amount: 0 } });
+  expect(await f.reply(state, input)).toEqual(completed);
+  expect(() => f.reply(state, { ...input, values: { '1': 'new' } })).toThrow('異なる');
+});
+
+test('candidate index preserves duplicate labels/values and original object identity; forged indexes do not consume a step', async () => {
+  const f = setup(
+    'DuplicateChoices',
+    `
+    var d=session.getInputDialog();var list=d.addField('Choice','LISTBOX',0,'choice');
+    var first={code:7};var second={code:7};list.addItem('First',first);list.addItem('Second',second);
+    d.request('Duplicate choices');
+    if(list.getValue()!==second || list.getItem()!=='Second')throw Error('candidate identity/label lost');
+    d.request('Duplicate repeat');
+    if(list.getValue()!==second || list.getItem()!=='Second')throw Error('repeat candidate identity lost');
+    instance.returnMap.put('LABEL',list.getItem());
+  `,
+  );
+  let state = await f.start();
+  for (const inputItems of [{ '0': 2 }, { '0': -1 }, { '0': 0.5 }, { missing: 0 }] as Record<
+    string,
+    number
+  >[]) {
+    expect(() => f.reply(state, { inputItems })).toThrow();
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+  }
+  expect(() => f.reply(state, { inputItems: { '0': 1 }, values: { '0': { code: 8 } } })).toThrow(
+    '一致',
+  );
+  state = await f.reply(state, { inputItems: { '0': 1 }, values: { '0': { code: 7 } } });
+  expect(state.pending?.dialog.title, state.error).toBe('Duplicate repeat');
+  expect(state.pending!.dialog.fields[0]!.itemIndex).toBe(1);
+  state = await f.reply(state, { cancel: true });
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result!.LABEL).toBe('Second');
+});
+
+test('clear resets dimensions/message and field list remains live; every addField overload works', async () => {
+  const f = setup(
+    'Clear',
+    `
+    var d=session.getInputDialog();var list=d.getFieldList();
+    d.setWidth(900);d.setMessageHeight(200);d.setMessage('discard');d.addField('discard','ALPHA');d.clear();
+    if(list.size()!==0)throw Error('clear live list');
+    d.addField('Two','ALPHA');d.addField('Three','ALPHA',1);d.addField('Four','ALPHA',-1,'id');
+    if(list.size()!==3 || list.get(2).getParmID()!=='id')throw Error('overloads');
+    instance.returnMap.put('REQUEST',d.request('Clear defaults'));
+  `,
+  );
+  const state = await f.start();
+  expect(state.pending!.dialog).toMatchObject({ width: 300, messageHeight: 55, message: '' });
+  expect(state.pending!.dialog.fields.map((field) => field.area)).toEqual([0, 1, -1]);
+  expect((await f.reply(state)).status).toBe('completed');
+});
+
+test('XF200 table-rule caller retains fields, VM variants and transaction across repeated typed requests', async () => {
+  const f = recordRuleCallFixture('InputRules');
+  f.form.scripts = [
+    f.script(
+      'BU',
+      'BR()',
+      `
+    var n=(instance.getVariant('read')||0)+1;instance.setVariant('read',n);
+    if(n===2 && !instance.getVariant('done')) {
+      var held=${f.table.id}_LABEL;instance.setVariant('held',held);
+      var d=session.getInputDialog();var text=d.addField('Rule text','ALPHA',0,'text');text.setSize(40);text.setValue(held.value);
+      if(d.request('Rule input')!==0)throw Error('unexpected cancel');
+      if(d.getFieldList().get(0)!==text || instance.getVariant('held')!==held)throw Error('identity lost');
+      d.request('Rule repeat');held.value=text.getValue();instance.setVariant('done',true);
+    }
+  `,
+    ),
+  ];
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-input-rule-')));
+  const id = store.create({ name: 'Input rule' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  store.writeApplicationRecord(id, f.form.id, 'create', {
+    definitionRevision: 1,
+    values: { ID: 'A', LABEL: 'before' },
+  });
+  let state = await store.startExecution(
+    id,
+    f.form.id,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: { ID: 'A', INSTANCE_MODE: 'EDIT' },
+    },
+    'owner',
+  );
+  const reply = (input: Partial<ExecutionReply> = {}) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      'owner',
+    );
+  expect(state.pending?.dialog.kind, state.error).toBe('record');
+  state = await reply({ action: 'save', values: { [f.table.id + '.LABEL']: 'draft' } });
+  expect(state.pending?.dialog.title, state.error).toBe('Rule input');
+  state = await reply({ values: { '0': 'first input' } });
+  expect(state.pending?.dialog.title, state.error).toBe('Rule repeat');
+  expect(store.executionState(id, state.id, 'owner')).toEqual(state);
+  state = await reply({ cancel: true, values: { '0': 'cancelled but retained' } });
+  expect(state.status, state.error).toBe('completed');
+  expect(state.commits).toBe(1);
+  expect(
+    store.applicationRecord(id, f.form.id, { ID: 'A' }, 'owner').values[f.table.id + '.LABEL'],
+  ).toBe('cancelled but retained');
+});
+
+test.each([
+  'f.setSize(-1)',
+  'f.setDecimal(21)',
+  'd.setWidth(0)',
+  'd.setMessageHeight(-1)',
+  "d.addField('x','FILE_CHOOSER')",
+  "f.setFileChooser('Open','txt;csv')",
+  "f.setFileChooser('Open','txt','C:/private')",
+  "f.setDirectoryChooser('Folder')",
+  "f.setDirectoryChooser('Folder','/private')",
+  'f.jFileChooser_actionPerformed(null)',
+])('invalid or authority-blocked public call is explicit: %s', async (call) => {
+  const f = setup(
+    'Explicit',
+    `var d=session.getInputDialog();var f=d.addField('File','ALPHA');f.setValue('initial');
+    try { ${call}; throw Error('API silently succeeded'); }
+    catch(error){if(String(error).includes('silently'))throw error;instance.returnMap.put('ERROR',String(error));}
+    instance.returnMap.put('VALUE',f.getValue());`,
+  );
+  const state = await f.start();
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result!.VALUE).toBe('initial');
+  expect(state.result!.ERROR).toBeTruthy();
+  if (call.includes('Chooser'))
+    expect(state.result!.ERROR).toContain('authorized host filesystem adapter');
+});

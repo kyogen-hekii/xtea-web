@@ -53,6 +53,7 @@ export function Modal({
   busy = false,
   focusResetKey,
   focusKey,
+  width,
   buttonKeys = {},
   width,
   children,
@@ -62,6 +63,7 @@ export function Modal({
   busy?: boolean;
   focusResetKey?: string;
   focusKey?: string;
+  width?: number;
   buttonKeys?: Record<string, string>;
   /** Optional requested dialog width, clamped for usable controls and small viewports. */
   width?: number;

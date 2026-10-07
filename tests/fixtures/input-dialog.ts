@@ -1,0 +1,52 @@
+import { executionFixture } from './execution';
+
+/** Content-only fixture: the same dialog APIs run with unrelated definition IDs. */
+export function inputDialogFixture(prefix = 'Input') {
+  const f = executionFixture(prefix);
+  f.root.scripts[0]!.text = `
+    function assert(ok,message){if(!ok)throw Error(message);}
+    var input=session.getInputDialog();
+    assert(input.getSession()===session,'getSession');
+    var oldList=input.getFieldList();
+    input.addField('Discarded','ALPHA'); input.setMessage('discarded'); input.setWidth(999); input.setMessageHeight(999);
+    input.clear(); assert(oldList.size()===0,'live list clear');
+    var again=session.getInputDialog(); assert(again===input,'session reuses cleared nonvisible dialog');
+    assert(session.getOptionDialog()!==session.getOptionDialog(),'OptionDialog is fresh');
+    var center=input.addField('Center','KANJI',1,'center'); center.setSize(24); center.setValue('漢字');
+    var code=input.addField('Code','ALPHA',0,'code'); code.setSize(4); code.setValue('abcdef'); code.setComment('Four characters');
+    assert(code.getValue()==='abcd','text setValue truncation');
+    var zero=input.addField('Padded','ZEROFILL',0,'padded'); zero.setSize(4); zero.setValue('12');
+    var number=input.addField('Amount','NUMERIC',0,'amount'); number.setSize(10); number.setDecimal(2); number.setValue(1.375);
+    assert(number.getStringNumber('')==='0.00','numeric empty');
+    var date=input.addField('Date','DATE',1,'date'); assert(date.getValue()===null,'empty date'); date.setValue('20240229');
+    var list=input.addField('Candidate','LISTBOX',1,'candidate');
+    list.addItem('Seven',7); list.addItem('False',false); list.addItem('Null',null); list.addItem('Second seven',7); list.setValue('7');
+    assert(list.getItem()==='Seven' && list.getItemCount()===4,'candidate label/value/count');
+    code.addItem('ignored',1); assert(code.getItem()===null && code.getItemCount()===0,'nonlist item API');
+    var check=input.addField('Flag','CHECKBOX',0,'flag'); check.setValue('true');
+    var note=input.addField('Note','TEXTAREA',1,'note'); note.setSize(40); note.setValue('line one\\nline two');
+    var password=input.addField('Password','PASSWORD',1,'password'); password.setValue('secret');
+    var hidden=input.addField('Hidden','ALPHA',-1,'hidden'); hidden.setValue('trusted');
+    var locked=input.addField('Locked','ALPHA',0,'locked'); locked.setValue('fixed'); locked.setEditable(false);
+    assert(!locked.isEditable() && code.isEditable(),'editable');
+    var empty=input.addField('Empty list','LISTBOX',1,'emptyList');
+    assert(empty.getValue()===null && empty.getItem()===null,'empty candidate');
+    var fallback=input.addField('Fallback','ALPHA',99); fallback.setValue(null);
+    assert(input.getFieldList().get(1)===code && input.getFieldList().size()===13,'field identities');
+    assert(input.getValueOfFieldByParmID('missing')===null && input.getValueOfFieldByParmID('padded')==='0012','parm lookup');
+    input.setMessage('A message below both input areas.'); input.setMessageHeight(90); input.setWidth(920);
+    instance.setVariant('ONCE','retained');
+    var request=input.request('Typed input');
+    function values(){return {code:code.getValue(),padded:zero.getValue(),amount:number.getValue(),date:date.getValue(),candidate:list.getValue(),candidateLabel:list.getItem(),flag:check.getValue(),note:note.getValue(),password:password.getValue(),hidden:hidden.getValue(),locked:locked.getValue(),emptyList:empty.getValue(),center:center.getValue()};}
+    var first=values();
+    if(request===0) {
+      assert(instance.getVariant('ONCE')==='retained','VM lifetime');
+      var second=input.request('Repeat input');
+      instance.returnMap.put('SECOND',second);
+    }
+    instance.returnMap.put('FIRST',first); instance.returnMap.put('VALUES',values()); instance.returnMap.put('REQUEST',request);
+    input.clear(); assert(oldList.size()===0,'same live list after requests');
+    instance.commit(); instance.returnMap.put('RETURN_MESSAGE','Input complete');
+  `;
+  return f;
+}

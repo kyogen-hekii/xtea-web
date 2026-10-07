@@ -6,6 +6,7 @@ import { newAsyncContext } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
   scriptParametersSchema,
+  validateInputFieldValue,
   promptTarget,
   promptCall,
   promptParameters,
@@ -564,6 +565,8 @@ export class ScriptExecution {
       if (input.cancel && input.choice !== undefined)
         throw new StorageError('取消には選択番号を送信できません。', 422);
     }
+    if (input.inputItems && dialog.kind !== 'input')
+      throw new StorageError('この画面では候補インデックスを返信できません。', 422);
     if (input.action === 'inputPrompt') {
       const field = dialog.fields.find((field) => field.key === input.source);
       if (
@@ -579,6 +582,27 @@ export class ScriptExecution {
     if (dialog.kind === 'input') {
       if (input.action && input.action !== 'inputPrompt')
         throw new StorageError('この入力画面では実行できない操作です。', 422);
+      for (const [key, index] of Object.entries(input.inputItems ?? {})) {
+        const field = dialog.fields.find((field) => field.key === key);
+        if (
+          !field ||
+          field.type !== 'LISTBOX' ||
+          !Number.isInteger(index) ||
+          index < -1 ||
+          index >= field.items.length ||
+          (index === -1 && field.items.length)
+        )
+          throw new StorageError('入力候補のインデックスが不正です: ' + key, 422);
+        const currentIndex =
+          field.itemIndex ??
+          field.items.findIndex((item) => isDeepStrictEqual(item.value, field.value));
+        if ((!field.editable || field.area === -1) && index !== currentIndex)
+          throw new StorageError('変更できない入力候補です: ' + key, 422);
+        const selected = index < 0 ? null : field.items[index]!.value;
+        if (Object.hasOwn(input.values, key) && !isDeepStrictEqual(input.values[key], selected))
+          throw new StorageError('入力候補の値とインデックスが一致しません: ' + key, 422);
+        input = { ...input, values: { ...input.values, [key]: selected } };
+      }
       for (const [key, value] of Object.entries(input.values)) {
         const field = dialog.fields.find((field) => field.key === key);
         if (!field) throw new StorageError('入力項目がありません: ' + key, 422);
@@ -588,7 +612,19 @@ export class ScriptExecution {
       if (input.cancel)
         Object.assign(
           values,
-          Object.fromEntries(dialog.fields.map((field) => [field.key, field.value])),
+          Object.fromEntries(
+            dialog.fields.map((field) => {
+              const value = Object.hasOwn(input.values, field.key)
+                ? input.values[field.key]
+                : field.value;
+              if (!field.editable || field.area === -1) return [field.key, field.value];
+              try {
+                return [field.key, validateInputFieldValue(field, value, true)];
+              } catch (error) {
+                throw new StorageError((error as Error).message, 422, field.key);
+              }
+            }),
+          ),
         );
     }
     if (!input.cancel) {
@@ -864,47 +900,30 @@ export class ScriptExecution {
       )
         throw new StorageError('選択肢を選んでください。', 422);
       for (const field of dialog.fields) {
-        const value = input.values[field.key] ?? field.value;
+        const value = Object.hasOwn(input.values, field.key)
+          ? input.values[field.key]
+          : field.value;
         if (!field.editable || field.area === -1) {
           values[field.key] = field.value;
           continue;
         }
-        const invalid = () => {
-          throw new StorageError(
-            field.caption + 'の値・型・桁数を確認してください。',
-            422,
-            field.key,
-          );
-        };
-        if (field.type === 'CHECKBOX') {
-          if (typeof value !== 'boolean') invalid();
-        } else if (field.type === 'LISTBOX') {
-          if (!field.items.some((item) => JSON.stringify(item.value) === JSON.stringify(value)))
-            invalid();
-        } else if (field.type === 'NUMERIC') {
-          const text = String(value);
-          if (
-            !/^-?\d+(\.\d+)?$/.test(text) ||
-            !Number.isFinite(Number(text)) ||
-            (text.split('.')[1]?.length ?? 0) > field.decimal ||
-            text.replace(/[-.]/g, '').length > field.size ||
-            (!field.decimal && (Number(text) < -2147483648 || Number(text) > 2147483647))
-          )
-            invalid();
-        } else {
-          if (typeof value !== 'string' || (field.size > 0 && value.length > field.size)) invalid();
-          if (field.type === 'ZEROFILL' && !/^\d*$/.test(String(value))) invalid();
-          if (
-            field.type === 'DATE' &&
-            value !== '' &&
-            (!/^\d{4}-\d{2}-\d{2}$/.test(String(value)) ||
-              !Number.isFinite(Date.parse(String(value))) ||
-              new Date(String(value)).toISOString().slice(0, 10) !== value)
-          )
-            invalid();
+        try {
+          values[field.key] = validateInputFieldValue(field, value);
+        } catch (error) {
+          throw new StorageError((error as Error).message, 422, field.key);
         }
-        values[field.key] = value;
       }
+    }
+    if (dialog.kind === 'input') {
+      for (const field of dialog.fields)
+        if (field.type === 'LISTBOX') {
+          const unchanged = isDeepStrictEqual(field.value, values[field.key]);
+          field.itemIndex =
+            input.inputItems?.[field.key] ??
+            (unchanged && field.itemIndex !== undefined
+              ? field.itemIndex
+              : field.items.findIndex((item) => isDeepStrictEqual(item.value, values[field.key])));
+        }
     }
     const waiter = this.pending;
     this.pending = undefined;
@@ -1566,6 +1585,16 @@ export class ScriptExecution {
         if (!parsed.success) throw new Error('未対応または不正なダイアログ定義です。');
         if (parsed.data.kind === 'input') {
           const dialog: ScriptDialog = parsed.data;
+          const itemIndexes = () =>
+            Object.fromEntries(
+              dialog.fields
+                .filter((field) => field.type === 'LISTBOX')
+                .map((field) => [
+                  field.key,
+                  field.itemIndex ??
+                    field.items.findIndex((item) => isDeepStrictEqual(item.value, field.value)),
+                ]),
+            );
           for (const field of dialog.fields)
             if (field.prompt) {
               try {
@@ -1581,6 +1610,7 @@ export class ScriptExecution {
             if (reply.cancel || reply.action !== 'inputPrompt') {
               result = {
                 ...reply,
+                inputItems: itemIndexes(),
                 values: Object.fromEntries(dialog.fields.map((field) => [field.key, field.value])),
               };
               break;
@@ -1608,6 +1638,7 @@ export class ScriptExecution {
               if (closeInput) {
                 result = {
                   cancel: true,
+                  inputItems: itemIndexes(),
                   values: Object.fromEntries(
                     dialog.fields.map((field) => [field.key, field.value]),
                   ),
@@ -1621,6 +1652,7 @@ export class ScriptExecution {
               if (closeInput) {
                 result = {
                   cancel: true,
+                  inputItems: itemIndexes(),
                   values: Object.fromEntries(
                     dialog.fields.map((field) => [field.key, field.value]),
                   ),
