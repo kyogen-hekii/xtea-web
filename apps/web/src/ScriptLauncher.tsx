@@ -69,6 +69,17 @@ export function ScriptLauncher({
     return data;
   }
   function receive(next: ExecutionState) {
+    const previous = current.current;
+    if (
+      previous?.pending?.dialog.kind === 'checklist' &&
+      previous.pending.stepId !== next.pending?.stepId
+    ) {
+      try {
+        sessionStorage.removeItem(`xtea-checklist:${id}:${previous.id}:${previous.pending.stepId}`);
+      } catch {
+        // Browser draft storage is optional; server step IDs prevent reuse.
+      }
+    }
     current.current = next;
     if (!mounted.current) {
       if (['waiting', 'running'].includes(next.status))
@@ -519,6 +530,7 @@ export function ScriptLauncher({
       {pending?.dialog.kind === 'checklist' && (
         <ExecutionCheckList
           key={pending.stepId}
+          storageKey={`xtea-checklist:${id}:${state!.id}:${pending.stepId}`}
           dialog={pending.dialog}
           busy={busy}
           error={error}

@@ -546,6 +546,18 @@ export class ScriptExecution {
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
+    if (dialog.kind === 'checklist') {
+      const offered = new Set(dialog.rows.map((row) => row.key));
+      if (
+        input.action ||
+        Object.keys(input.values).length ||
+        (!input.cancel && !input.checked) ||
+        (input.checked &&
+          (new Set(input.checked).size !== input.checked.length ||
+            input.checked.some((key) => !offered.has(key))))
+      )
+        throw new StorageError('表示されたチェック項目を選び直してください。', 422);
+    }
     const rowMode =
       dialog.kind === 'selection' && !dialog.referenceId
         ? xf100SelectionMode(this.document.functions.find((fn) => fn.id === dialog.functionId)!)
@@ -720,14 +732,6 @@ export class ScriptExecution {
         if (!fn.buttons.some((button) => button.action === 'NULL'))
           throw new StorageError('空値返信のボタンが定義されていません。', 422);
         Object.assign(values, nullSelectionReturn(this.document, fn, table));
-      }
-      if (dialog.kind === 'checklist') {
-        if (
-          !input.checked ||
-          new Set(input.checked).size !== input.checked.length ||
-          input.checked.some((key) => !dialog.rows.some((row) => row.key === key))
-        )
-          throw new StorageError('表示されたチェック項目を選び直してください。', 422);
       }
       if (dialog.kind === 'record') {
         if (input.action === 'recordButton') this.recordFrame!.callTarget(input.source ?? '');

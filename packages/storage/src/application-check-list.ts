@@ -7,6 +7,7 @@ export class CheckList {
   private selected = '';
   private direction = 0;
   private displayedCount = 0;
+  private width = 300;
 
   clear() {
     this.rows.clear();
@@ -30,8 +31,6 @@ export class CheckList {
         const key = text(0, 128).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
         const label = text(1);
         if (![...this.rows.values()].includes(key)) {
-          if (!this.rows.has(label) && this.rows.size >= 200)
-            throw new Error('チェックリストの候補は200件までです。');
           this.rows.set(label, key);
           if (args[2]) this.initial.add(key);
         }
@@ -40,14 +39,23 @@ export class CheckList {
       case 'sortList':
         this.direction = args[0] === false ? -1 : 1;
         return null;
-      case 'setWidth':
-        // Layout follows the available viewport.
+      case 'setWidth': {
+        const width = args[0];
+        if (
+          typeof width !== 'number' ||
+          !Number.isInteger(width) ||
+          width <= 0 ||
+          width > 2147483647
+        )
+          throw new Error('チェックリストの幅は正の整数で指定してください。');
+        this.width = width;
         return null;
+      }
       case 'getRowCount':
         // Distributed 1.3.36 counts the last displayed list; pinned 1.3.34 counts pending rows.
         return this.displayedCount;
       case 'setListSelected':
-        this.initial = new Set(text(0, 26000).split(';').filter(Boolean));
+        this.initial = new Set(text(0, Infinity).split(';').filter(Boolean));
         return null;
       case 'getListSelected':
         return this.selected;
@@ -68,6 +76,7 @@ export class CheckList {
     return {
       kind: 'checklist',
       title,
+      width: this.width,
       message: '',
       options: [],
       fields: [],
@@ -78,8 +87,9 @@ export class CheckList {
   accept(dialog: CheckListDialog, checked: string[], cancel: boolean) {
     if (!cancel) {
       // Original returns display order and only inserts ';' after a nonempty prefix.
+      const keys = new Set(checked);
       for (const row of dialog.rows)
-        if (checked.includes(row.key)) this.selected += (this.selected ? ';' : '') + row.key;
+        if (keys.has(row.key)) this.selected += (this.selected ? ';' : '') + row.key;
     }
     this.clear();
     return this.selected ? 0 : -1;

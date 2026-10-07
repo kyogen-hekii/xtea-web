@@ -86,6 +86,8 @@ export type RecordControl = {
 export type CheckListDialog = {
   kind: 'checklist';
   title: string;
+  /** Requested pixel width, constrained to the viewport by the browser. */
+  width?: number;
   message: string;
   options: string[];
   fields: ScriptDialogField[];
@@ -223,7 +225,7 @@ export const executionReplySchema = z
     source: z.string().max(256).optional(),
     query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(999).optional(),
-    checked: z.array(z.string().max(128)).max(200).optional(),
+    checked: z.array(z.string().max(128)).optional(),
     inputItems: z.record(z.string().max(128), z.number().int().min(-1).max(199)).optional(),
     selection: z
       .object({ key: recordValuesSchema, revision: z.string().max(256) })

@@ -7,16 +7,37 @@ export function ExecutionCheckList({
   dialog,
   busy,
   error,
+  storageKey,
   onReply,
 }: {
   dialog: CheckListDialog;
   busy: boolean;
   error: string;
+  storageKey?: string;
   onReply: (cancel: boolean, checked: string[]) => void;
 }) {
-  const [checked, setChecked] = useState(() =>
-    dialog.rows.filter((row) => row.selected).map((row) => row.key),
-  );
+  const [checked, setChecked] = useState<string[]>(() => {
+    // A draft belongs to one authenticated run/step, never to its title or application name.
+    // Reconcile with server offers even if browser storage is stale or malformed.
+    try {
+      const draft: unknown = storageKey
+        ? JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
+        : null;
+      if (Array.isArray(draft) && draft.every((key) => typeof key === 'string'))
+        return dialog.rows.filter((row) => draft.includes(row.key)).map((row) => row.key);
+    } catch {
+      // Storage can be disabled; the authoritative initial selection remains usable.
+    }
+    return dialog.rows.filter((row) => row.selected).map((row) => row.key);
+  });
+  function changeChecked(next: string[]) {
+    setChecked(next);
+    try {
+      if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // Do not block selection when browser storage is unavailable.
+    }
+  }
   const [search, setSearch] = useState('');
   const visible = dialog.rows.filter((row) =>
     row.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
@@ -24,6 +45,7 @@ export function ExecutionCheckList({
   return (
     <Modal
       title={dialog.title}
+      width={dialog.width}
       busy={busy}
       onClose={() => {
         if (!busy) onReply(true, []);
@@ -58,10 +80,10 @@ export function ExecutionCheckList({
                 checked={checked.includes(row.key)}
                 disabled={busy}
                 onChange={(event) =>
-                  setChecked((previous) =>
+                  changeChecked(
                     event.target.checked
-                      ? [...previous, row.key]
-                      : previous.filter((key) => key !== row.key),
+                      ? [...new Set([...checked, row.key])]
+                      : checked.filter((key) => key !== row.key),
                   )
                 }
               />

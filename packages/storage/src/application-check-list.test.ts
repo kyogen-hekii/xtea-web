@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExecutionState, ExecutionReply } from '@xtea/model';
+import { executionReplySchema, type ExecutionState, type ExecutionReply } from '@xtea/model';
+import { CheckList } from './application-check-list';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
 
@@ -167,4 +168,141 @@ test('global stop clears pending choices without publishing provisional business
       'owner',
     ).total,
   ).toBe(0);
+});
+
+test('unsorted replacement order, default sort, Java trim and semicolon edge cases', () => {
+  const d = new CheckList();
+  d.operation('addRow', [' B ', 'Beta', true]);
+  d.operation('addRow', ['A', 'Alpha']);
+  d.operation('addRow', ['B', 'ignored', true]);
+  d.operation('addRow', ['C', 'Beta']);
+  d.operation('addRow', ['B', 'New Beta', true]); // Old B was displaced; can be offered again.
+  d.operation('addRow', ['\u00a0X\u00a0', 'Unicode spaces', true]);
+  expect(d.request('Unsorted').rows.map((row) => row.key)).toEqual([
+    'C',
+    'A',
+    'B',
+    '\u00a0X\u00a0',
+  ]);
+  d.operation('sortList', []);
+  expect(d.request('Ascending').rows.map((row) => row.label)).toEqual([
+    'Alpha',
+    'Beta',
+    'New Beta',
+    'Unicode spaces',
+  ]);
+  d.operation('clear', []);
+  d.operation('addRow', ['', 'Alpha empty', true]);
+  d.operation('addRow', ['A;B', 'Beta token', true]);
+  d.operation('addRow', ['', 'duplicate empty', true]);
+  const dialog = d.request('Semicolon');
+  expect(d.accept(dialog, ['', 'A;B'], false)).toBe(0);
+  expect(d.operation('getListSelected', [])).toBe('A;B');
+  expect(d.operation('isSelected', ['A;B'])).toBe(false);
+  expect(d.operation('isSelected', ['A'])).toBe(true);
+  expect(d.operation('getRowCount', [])).toBe(2);
+  expect(d.request('Repeated empty').rows).toEqual([]);
+  expect(d.operation('getListSelected', [])).toBe('');
+  expect(d.accept(d.request('Cancel'), [], true)).toBe(-1);
+});
+
+test('malformed checklist definitions fail visibly without replacing pending rows', () => {
+  const d = new CheckList();
+  d.operation('addRow', ['A', 'Alpha', true]);
+  for (const args of [
+    [123, 'label'],
+    ['B'.repeat(129), 'label'],
+    ['B', 'label'.repeat(201)],
+  ])
+    expect(() => d.operation('addRow', args)).toThrow('文字列');
+  for (const title of [null, {}, 'T'.repeat(1001)])
+    expect(() => d.request(title)).toThrow('タイトル');
+  expect(() => d.operation('unknown', [])).toThrow('未対応');
+  expect(d.request('Valid').rows).toEqual([{ key: 'A', label: 'Alpha', selected: true }]);
+});
+
+test('setWidth persists through clear/OK/cancel and rejects malformed widths', () => {
+  const d = new CheckList();
+  expect(d.request('Default').width).toBe(300);
+  for (const width of [0, -1, 1.2, Infinity, NaN, '700', 2147483648])
+    expect(() => d.operation('setWidth', [width])).toThrow('幅');
+  d.operation('setWidth', [720]);
+  d.operation('addRow', ['A', 'Alpha', true]);
+  const dialog = d.request('Wide');
+  expect(dialog.width).toBe(720);
+  d.accept(dialog, ['A'], false);
+  d.clear();
+  expect(d.request('Reuse').width).toBe(720);
+  d.accept(d.request('Cancel'), [], true);
+  expect(d.request('Again').width).toBe(720);
+});
+
+test.each(['LargeChoices', 'DifferentChoices'])(
+  'more than 200 rows and answers traverse the suspended VM and boundary schema (%s)',
+  async (prefix) => {
+    const f = setup(
+      prefix,
+      insert +
+        `
+    var d=session.getCheckListDialog();d.clear();d.setWidth(720);
+    for(var i=0;i<260;i++) d.addRow('K'+i,'Row '+String(i).padStart(3,'0'),true);
+    d.sortList(false);
+    d.setListSelected('${Array.from({ length: 260 }, (_, i) => 'K' + i).join(';')}');
+    var held={value:41};instance.setVariant('held',held);
+    var reply=d.request('Large');
+    if(held!==instance.getVariant('held')) throw Error('VM lost');
+    instance.returnMap.put('reply',reply);instance.returnMap.put('selected',d.getListSelected());
+    instance.returnMap.put('count',d.getRowCount());instance.commit();
+  `,
+    );
+    const waiting = await f.start();
+    expect(waiting.status, waiting.error).toBe('waiting');
+    if (waiting.pending?.dialog.kind !== 'checklist') throw Error('Expected checklist');
+    expect(waiting.pending.dialog.rows).toHaveLength(260);
+    expect(waiting.pending.dialog.rows.every((row) => row.selected)).toBe(true);
+    expect(waiting.pending.dialog.width).toBe(720);
+    const checked = Array.from({ length: 260 }, (_, i) => 'K' + i);
+    const input = executionReplySchema.parse({ stepId: waiting.pending.stepId, checked });
+    const done = await f.reply(waiting, input);
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({
+      reply: 0,
+      count: 260,
+      selected: waiting.pending.dialog.rows.map((row) => row.key).join(';'),
+    });
+    expect(done.commits).toBe(1);
+  },
+);
+
+test('owner, stale step, replay mismatch, extraneous action and definition changes are rejected', async () => {
+  const f = setup(
+    'ReplyGuards',
+    `var d=session.getCheckListDialog();d.clear();d.addRow('A','Alpha');d.request('First');d.addRow('B','Beta');d.request('Second');`,
+  );
+  const first = await f.start();
+  const input = { stepId: first.pending!.stepId, cancel: false, values: {}, checked: ['A'] };
+  expect(() => f.store.replyExecution(f.id, first.id, input, 'other')).toThrow();
+  expect(() => f.store.executionState(f.id, first.id, 'other')).toThrow();
+  expect(() => f.store.saveApplication(f.id, 1, f.f.definition)).toThrow('入力待ち');
+  expect(() => f.store.applyApplication(f.id, 1, f.f.document.id)).toThrow('入力待ち');
+  expect(() => f.reply(first, { stepId: randomUUID(), checked: [] })).toThrow('終了');
+  expect(() => f.reply(first, { action: 'save', checked: ['A'] })).toThrow('チェック');
+  expect(() => f.reply(first, { values: { forged: 'value' }, checked: ['A'] })).toThrow('チェック');
+  expect(() => f.reply(first, { cancel: true, checked: ['forged'] })).toThrow('チェック');
+  const second = await f.reply(first, { checked: ['A'] });
+  expect(second.pending?.dialog.title).toBe('Second');
+  expect(await f.reply(first, { checked: ['A'] })).toEqual(second);
+  expect(() => f.reply(first, { checked: [] })).toThrow('異なる');
+  await f.reply(second, { cancel: true });
+  f.store.saveApplication(f.id, 1, f.f.definition);
+  f.store.applyApplication(f.id, 2, f.f.document.id);
+  expect(() => f.start()).toThrow();
+  const fresh = await f.store.startExecution(
+    f.id,
+    f.f.root.id,
+    { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+    'owner',
+  );
+  expect(fresh.pending?.dialog.title).toBe('First');
+  await f.store.cancelExecution(f.id, fresh.id, 'owner');
 });
