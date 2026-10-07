@@ -361,7 +361,7 @@ export class ScriptExecution {
           if (message !== undefined) {
             delete returned.INITIAL_MESSAGE;
             this.selectionContract.message = message;
-            pending.dialog.message = message;
+            selectionDialog.message = message;
           }
         }
         rules.replaceParameters(parameters);

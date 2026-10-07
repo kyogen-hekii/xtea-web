@@ -69,7 +69,12 @@ test('legacy field prompt runs detail and NULL through the retained selection re
     status: 'waiting',
     pending: { dialog: { kind: 'record', functionId: 'DETAILPROMPT_TASK_EDIT' } },
   });
-  expect(returned.logs.map((line: string) => JSON.parse(line))).toContainEqual(
+  expect(returned.logs).toContain('child returned');
+  expect(
+    returned.logs
+      .filter((line: string) => line.startsWith('{'))
+      .map((line: string) => JSON.parse(line)),
+  ).toContainEqual(
     expect.objectContaining({
       RETURN_CODE: '20',
       RETURN_MESSAGE: 'child returned',

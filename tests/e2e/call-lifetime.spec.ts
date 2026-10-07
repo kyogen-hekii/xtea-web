@@ -163,7 +163,13 @@ for (const code of ['00', '20', '30']) {
     }
     expect(result.status, result.error).toBe('completed');
     expect(result.result).toMatchObject({ RETURN_TO: 'MENU', RETURN_CODE: code });
-    await expect(page.getByRole('status')).toContainText('メニューに戻りました');
+    await expect(page.getByRole('status')).toContainText(
+      code === '00'
+        ? '処理は正常に完了しました。'
+        : code === '20'
+          ? 'データは正常に更新されました。'
+          : 'データは正常に削除されました。',
+    );
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 }
