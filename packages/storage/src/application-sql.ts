@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import type { ModelField } from '@xtea/model';
+import { temporalFilterKey, type ModelField } from '@xtea/model';
 import { sqlValue } from './legacy-data';
 import { registerExactDecimalFunctions, registerExactRangeFunctions } from './application-decimal';
 
@@ -23,6 +23,14 @@ export function registerQueryFunctions(db: DatabaseSync) {
   );
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase(),
+  );
+  db.function('xtea_filter_pattern', { deterministic: true }, (value, prefix) => {
+    const text = String(value);
+    const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(text);
+    return (prefix ? '' : '%') + (empty ? '' : text) + '%';
+  });
+  db.function('xtea_filter_time', { deterministic: true }, (value, type) =>
+    value === null ? null : temporalFilterKey(String(type), String(value)),
   );
   registerExactDecimalFunctions(db);
   registerExactRangeFunctions(db);

@@ -6,6 +6,7 @@ import { maintenanceLogSchema } from './model-maintenance';
 import { editorSystemSchema } from './editor-system';
 import { menuEntries, safeMenuHelpUrl } from './menu';
 import { recordInput, recordAutoDetailField } from './record-controls';
+import { filterOperandProblem } from './filter-operands';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -898,6 +899,12 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         ])
           if (!sourceField(document, table, field.source))
             issue(fn.id, '参照項目がありません: ' + field.source);
+      if (table)
+        for (const filter of fn.filters) {
+          const field = sourceField(document, table, filter.source)?.field;
+          const problem = field && filterOperandProblem(field, filter.options);
+          if (problem) issue(fn.id, problem);
+        }
       if (table && ['XF300', 'XF310'].includes(fn.type)) {
         for (const key of fn.headerKeys)
           if (!table.fields.some((field) => field.id === key && !field.virtual))
@@ -923,6 +930,11 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           for (const field of [...detail.columns, ...detail.filters])
             if (!sourceField(document, child, field.source))
               issue(fn.id, '明細の参照項目がありません: ' + field.source);
+          for (const filter of detail.filters) {
+            const field = sourceField(document, child, filter.source)?.field;
+            const problem = field && filterOperandProblem(field, filter.options);
+            if (problem) issue(fn.id, problem);
+          }
           if (fn.type === 'XF300') {
             // 原典と同じく実行時にエラー表示される指定を、無言で消さず警告として残す。
             const target = String(detail.attributes.DetailFunction ?? '');

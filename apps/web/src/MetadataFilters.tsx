@@ -1,5 +1,6 @@
 import {
   filterInitialValue,
+  filterOperand,
   optionTokens,
   sourceField,
   type ModelDocument,
@@ -57,12 +58,11 @@ export function MetadataFilters({
           optionTokens(definition?.attributes.TypeOptions ?? '').some((option) =>
             /^(VALUES|KUBUN|BOOLEAN)\(.+\)$/.test(option),
           );
-        const operand =
-          options.find((option) =>
-            ['EQ', 'SCAN', 'GENERIC', 'GE', 'GT', 'LE', 'LT'].includes(option),
-          ) ?? 'EQ';
+        const operand = filterOperand(item.options);
         const labels: Record<string, string> = {
           EQ: '一致',
+          NE: '不一致',
+          REFLECT: '列に反映（絞り込みなし）',
           SCAN: '含む',
           GENERIC: '前方一致',
           GE: '以上',

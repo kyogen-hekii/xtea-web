@@ -524,6 +524,7 @@ function* listRecordSteps(
     params,
     ordering,
     filterDefaults,
+    reflections,
     evaluated,
   } = compileQuery(db, document, table, fn, query, condition);
   const total = Number(
@@ -593,8 +594,12 @@ function* listRecordSteps(
             ambient,
             readScope,
             readEvents,
-            evaluated?.where
+            evaluated?.where || Object.keys(reflections).length
               ? (scope, alias) => {
+                  // Native selection applies REFLECT after primary BR(), after each
+                  // reference AR(alias), and again after terminal AR(). No DB write.
+                  Object.assign(scope, reflections);
+                  if (!evaluated) return true;
                   const available = [
                     table.id,
                     ...table.references
@@ -632,6 +637,7 @@ function* listRecordSteps(
       throw error;
     }
 
+    Object.assign(values, reflections);
     records.push({
       ...item,
       values,

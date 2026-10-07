@@ -6,6 +6,10 @@ import {
   primaryKey,
   optionTokens,
   filterInitialValue,
+  filterOperand,
+  filterOperandProblem,
+  temporalFilterField,
+  temporalFilterValue,
   functionFixedWhere,
   promptCall,
   promptTarget,
@@ -13,6 +17,7 @@ import {
   type ModelTable,
   type ModelField,
   type ModelFunction,
+  type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
@@ -23,6 +28,7 @@ import {
 import { StorageError } from './errors';
 import { resolveSessionValue } from './application-session';
 import { compileFixedWhere } from './application-fixed-where';
+import { normalizeFieldValue } from './application-record-values';
 
 export type RuntimeQuery = {
   search?: string;
@@ -58,6 +64,7 @@ type Clause = {
   source: string;
   virtual: boolean;
 };
+type FilterGroup = { id: string; clauses: Clause[] };
 
 /** Physical predicates narrow candidates; computed predicates run on complete read-event results. */
 export function compileQuery(
@@ -108,7 +115,15 @@ export function compileQuery(
       alias: ref ? ref.alias || ref.target : table.id,
       before: base + '.' + quote(field.id),
       after: quote(column.name),
-      afterRead: field.virtual || !!ref,
+      afterRead:
+        field.virtual ||
+        !!ref ||
+        fn.filters.some(
+          (filter) =>
+            filterOperand(filter.options) === 'REFLECT' &&
+            (filter.source.includes('.') ? filter.source : table.id + '.' + filter.source) ===
+              canonical,
+        ),
     };
   }
   let supplied: Record<string, string | null> = {};
@@ -123,7 +138,10 @@ export function compileQuery(
     if (Object.keys(supplied).some((key) => Number(key) >= fn.filters.length))
       fail('定義にない検索条件です。');
   }
-  const groups: { id: string; clauses: Clause[] }[] = [];
+  // XF100:1550–1573/5750–5771 and XF300:3941–3962/8405–8424
+  // scan native SQL and evaluated filters independently. A specified filter on
+  // the other path must not split this path's consecutive same-ID OR group.
+  const groups: { sql: FilterGroup[]; evaluated: FilterGroup[] } = { sql: [], evaluated: [] };
   let parameters: Record<string, string | null> = {};
   if (query.parameters) {
     try {
@@ -138,10 +156,11 @@ export function compileQuery(
         fail('検索条件以外への引数の受け渡しは未対応です: ' + key);
   }
   const filterDefaults: Record<string, string> = {};
+  const reflections: RecordValues = {};
   fn.filters.forEach((filter, index) => {
     const tokens = optionTokens(filter.options);
     const allowed =
-      /^(?:EQ|SCAN|GENERIC|GE|GT|LE|LT|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
+      /^(?:EQ|NE|SCAN|GENERIC|GE|GT|LE|LT|REFLECT|IGNORE_IF_ZERO|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
     try {
       const call = promptCall(filter.options);
       // Validate definition exchange independently of the client-only PromptButton.
@@ -154,15 +173,7 @@ export function compileQuery(
       (token) => !allowed.test(token) && !token.startsWith('PROMPT_CALL'),
     );
     if (unsupported) fail('未対応の検索オプションです: ' + unsupported);
-    const operand =
-      tokens.find((token) => ['EQ', 'SCAN', 'GENERIC', 'GE', 'GT', 'LE', 'LT'].includes(token)) ??
-      'EQ';
-    const id = filter.source + ':' + operand;
-    let group = groups.at(-1);
-    if (!group || group.id !== id) {
-      group = { id, clauses: [] };
-      groups.push(group);
-    }
+    const operand = filterOperand(filter.options);
     const hasValue = Object.hasOwn(supplied, String(index));
     const locked = tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(token));
     const initial =
@@ -185,34 +196,83 @@ export function compileQuery(
       if (!value && !explicitEmptyBoolean)
         fail('必須の検索条件が指定されていません: ' + filter.source);
     }
+    const problem = filterOperandProblem(source.field, filter.options);
+    if (problem) fail(problem);
+    // IGNORE_IF_ZERO is intentionally inert, matching the commented checks in
+    // pinned XF100:4418/4491 and XF300:6293/6363. See docs/filter-groups-runtime.md.
     if (!value && !explicitEmptyBoolean) return;
-    let predicate: (sql: string) => string;
+    const id = filter.source + ':' + operand;
+    const pathGroups = source.afterRead || operand === 'REFLECT' ? groups.evaluated : groups.sql;
+    let group = pathGroups.at(-1);
+    if (!group || group.id !== id) {
+      group = { id, clauses: [] };
+      pathGroups.push(group);
+    }
+    if (operand === 'REFLECT') {
+      reflections[filter.source.includes('.') ? filter.source : table.id + '.' + filter.source] =
+        normalizeFieldValue(source.field, value);
+      return;
+    }
+    let predicate: (sql: string, afterRead?: boolean) => string;
     let params: SQLInputValue[];
+    const temporal = temporalFilterField(source.field);
+    const timeExpression = (sql: string) =>
+      'xtea_filter_time(' + sql + ", '" + source.field.type + "')";
+    let timeValue = value;
+    if (temporal) {
+      try {
+        timeValue = temporalFilterValue(source.field, value, operand);
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error));
+      }
+    }
+    const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(value);
     if (operand === 'SCAN' || operand === 'GENERIC') {
-      predicate = (sql) =>
-        'instr(xtea_upper(CAST(' +
-        sql +
-        ' AS TEXT)), xtea_upper(?)) ' +
-        (operand === 'GENERIC' ? '= 1' : '> 0');
-      params = [value];
-    } else if (operand === 'EQ' && ["''", '""', "'", '"'].includes(value)) {
-      predicate = (sql) => '(' + sql + ' IS NULL OR rtrim(CAST(' + sql + " AS TEXT)) = '')";
+      predicate = (sql, afterRead) =>
+        !temporal && !afterRead
+          ? 'xtea_upper(CAST(' +
+            sql +
+            ' AS TEXT)) LIKE xtea_upper(xtea_filter_pattern(?, ' +
+            (operand === 'GENERIC' ? '1' : '0') +
+            '))'
+          : 'instr(' +
+            (temporal
+              ? timeExpression(sql)
+              : 'xtea_upper(CAST(' +
+                (afterRead ? 'coalesce(trim(' + sql + "), '')" : sql) +
+                ' AS TEXT))') +
+            ', ' +
+            (temporal ? '?' : 'xtea_upper(?)') +
+            ') ' +
+            (operand === 'GENERIC' ? '= 1' : '> 0');
+      params = [temporal ? timeValue : empty && operand === 'SCAN' ? '' : value];
+    } else if ((operand === 'EQ' || operand === 'NE') && empty && !temporal) {
+      const blank = (sql: string) =>
+        '(' + sql + ' IS NULL OR rtrim(CAST(' + sql + " AS TEXT)) = '')";
+      predicate = (sql) => (operand === 'NE' ? 'NOT ' : '') + blank(sql);
       params = [];
     } else {
-      const operator = { EQ: '=', GE: '>=', GT: '>', LE: '<=', LT: '<' }[
-        operand as 'EQ' | 'GE' | 'GT' | 'LE' | 'LT'
-      ];
-      predicate = (sql) =>
-        orderedExpression(source.field, sql) +
-        ' ' +
-        operator +
-        ' ' +
-        orderedExpression(source.field, '?');
-      params = [bind(source.field, value)];
+      const operator = { EQ: '=', NE: '!=', GE: '>=', GT: '>', LE: '<=', LT: '<' }[operand];
+      predicate = (sql, afterRead) => {
+        if (temporal) return timeExpression(sql) + ' ' + operator + ' ?';
+        if (
+          afterRead &&
+          ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'TEXT', 'CLOB'].includes(source.field.type)
+        )
+          return 'xtea_upper(coalesce(trim(' + sql + "), '')) " + operator + ' xtea_upper(trim(?))';
+        return (
+          orderedExpression(source.field, sql) +
+          ' ' +
+          operator +
+          ' ' +
+          orderedExpression(source.field, '?')
+        );
+      };
+      params = [temporal ? timeValue : bind(source.field, value)];
     }
     group.clauses.push({
       before: predicate(source.before),
-      after: predicate(source.after),
+      after: predicate(source.after, true),
       params,
       afterRead: source.afterRead,
       alias: source.alias,
@@ -235,10 +295,13 @@ export function compileQuery(
     if (deferred) deferredGroups.push(clauses);
     (deferred ? afterParams : params).push(...clauses.flatMap((clause) => clause.params));
   };
-  groups.forEach((group) => addGroup(group.clauses));
+  for (const pathGroups of Object.values(groups))
+    pathGroups.forEach((group) => addGroup(group.clauses));
   if (query.search) {
     const sources = fn.filters.length
-      ? fn.filters.map((filter) => filter.source)
+      ? fn.filters
+          .filter((filter) => filterOperand(filter.options) !== 'REFLECT')
+          .map((filter) => filter.source)
       : table.fields.filter((field) => !field.virtual).map((field) => field.id);
     addGroup(
       sources.map((name) => {
@@ -286,6 +349,7 @@ export function compileQuery(
     params,
     ordering: (needsEvaluation ? keyOrder : ordering).map((item) => item.before).join(', '),
     filterDefaults,
+    reflections,
     evaluated: needsEvaluation
       ? ({
           columns: [...columns.values()],
