@@ -111,7 +111,7 @@ function setup(
       text: `
    instance.setVariant('parent',{alive:true});
    var op=instance.createTableOperator('Insert','${project.id}');op.addValue('TENANT','2026');op.addValue('CODE','C');op.addValue('TITLE','C計画');op.execute();
-   instance.parmMap.put('YEAR','2026');instance.parmMap.put('INSTANCE_MODE','ADD');instance.callFunction('${form.id}');
+   instance.parmMap.put('YEAR','2026');instance.callFunction('${form.id}');
    if(!instance.getVariant('parent').alive) throw new Error('parent lost');
    if(instance.returnMap.get('RETURN_CODE')==='11') instance.rollback();
  `,
@@ -268,7 +268,7 @@ test('XF200 closeFunction preserves DISPLAY 00 and non-00 codes, upgrades only 0
     for (const [parameters, initial] of [
       [{ YEAR: '2026', OWNER: 'A', SEQ: '1' }, '00'],
       [{ YEAR: '2026', OWNER: 'A', SEQ: '1', INSTANCE_MODE: 'EDIT' }, '21'],
-      [{ YEAR: '2026', INSTANCE_MODE: 'ADD' }, '11'],
+      [{ YEAR: '2026' }, '11'],
     ] as const) {
       const frame = new RecordInvocation(db, f.form.id, { ...parameters, RETURN_TO: 'incoming' });
       try {

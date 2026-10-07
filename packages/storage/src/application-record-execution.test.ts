@@ -198,9 +198,10 @@ test('direct record calls support add, inspect, copy and delete with mode guards
   expect(unsupported.status).toBe('failed');
   expect(unsupported.error).toContain('未対応の予約引数');
   const keyedAdd = await f.start(f.form.id, { ID: 'A', INSTANCE_MODE: 'ADD' });
-  expect(keyedAdd.status).toBe('failed');
-  expect(keyedAdd.error).toContain('キー付きADD');
-  let state = await f.start(f.form.id, { INSTANCE_MODE: 'ADD', TITLE: 'supplied' });
+  expect(record(keyedAdd).mode).toBe('ADD');
+  expect(record(keyedAdd).values['Modes_Rows.TITLE']).toBe('before');
+  await f.store.cancelExecution(f.id, keyedAdd.id, 'owner');
+  let state = await f.start(f.form.id, { TITLE: 'supplied' });
   expect(record(state).controls['Modes_Rows.TITLE']!.editable).toBe(false);
   expect(() => f.reply(state, 'delete')).toThrow('実行できない');
   state = await f.reply(state, 'save', { 'Modes_Rows.ID': 'B', 'Modes_Rows.STATE': 'new' });
@@ -225,6 +226,13 @@ test('direct record calls support add, inspect, copy and delete with mode guards
   state = await f.start(f.form.id, { ID: 'C' });
   record(state);
   state = await f.reply(state, 'delete');
+  expect(state.pending?.dialog.kind).toBe('option');
+  state = await f.store.replyExecution(
+    f.id,
+    state.id,
+    { stepId: state.pending!.stepId, cancel: false, choice: 0, values: {} },
+    'owner',
+  );
   expect(state.status, state.error).toBe('completed');
   expect(state.result?.RETURN_CODE).toBe('30');
   expect(f.rows().map((row) => row.ID)).toEqual(['A', 'B']);
@@ -240,7 +248,7 @@ test('insert-only features do not block an existing record edit or inquiry', asy
   state = await f.reply(state, 'copy');
   expect(record(state).mode).toBe('COPY');
   await f.store.cancelExecution(f.id, state.id, 'owner');
-  const add = await f.start(f.form.id, { INSTANCE_MODE: 'ADD' });
+  const add = await f.start(f.form.id);
   expect(record(add).mode).toBe('ADD');
   await f.store.cancelExecution(f.id, add.id, 'owner');
 });

@@ -1002,7 +1002,7 @@ test('direct and held XF200 ADD/COPY/EDIT/DELETE retain typed old values through
     attributes: {},
     text: `
     var amount=${id}_EXACT;
-    if(instance.parmMap.get('INSTANCE_MODE')==='ADD' && amount.getOldValue()!==0) throw Error('new old');
+    if(!instance.parmMap.containsKey('ID') && amount.getOldValue()!==0) throw Error('new old');
     if(${id}_ID.value==='A' && ${id}_COUNT.value!==42) throw Error('typed copied input');
   `,
   });
@@ -1043,7 +1043,7 @@ test('direct and held XF200 ADD/COPY/EDIT/DELETE retain typed old values through
       { stepId: state.pending!.stepId, cancel: false, action, values },
       'owner',
     );
-  let state = await start({ INSTANCE_MODE: 'ADD' });
+  let state = await start();
   expect(state.status, state.error).toBe('waiting');
   state = await reply(state, 'check', {
     [id + '.ID']: 'B',
@@ -1066,6 +1066,13 @@ test('direct and held XF200 ADD/COPY/EDIT/DELETE retain typed old values through
   expect(state.status, state.error).toBe('completed');
   state = await start({ ID: 'A' });
   state = await reply(state, 'delete');
+  expect(state.pending?.dialog.kind).toBe('option');
+  state = await f.store.replyExecution(
+    f.id,
+    state.id,
+    { stepId: state.pending!.stepId, cancel: false, choice: 0, values: {} },
+    'owner',
+  );
   expect(state.status, state.error).toBe('completed');
   expect(
     f.store

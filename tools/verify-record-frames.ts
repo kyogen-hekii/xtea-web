@@ -84,7 +84,7 @@ for (const fn of document.functions.filter((fn) => fn.type === 'XF200')) {
     const run = await store.startExecution(project.id, fn.id, {
       requestId: randomUUID(),
       definitionRevision: 1,
-      parameters: { ...parameters, INSTANCE_MODE: row ? 'EDIT' : 'ADD' },
+      parameters: { ...parameters, ...(row ? { INSTANCE_MODE: 'EDIT' } : {}) },
     });
     if (run.status === 'waiting' && run.pending!.dialog.kind === 'record') {
       const ended = await store.replyExecution(project.id, run.id, {

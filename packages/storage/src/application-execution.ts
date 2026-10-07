@@ -767,12 +767,22 @@ export class ScriptExecution {
     this.recordFrame = frame;
     try {
       await frame.rules.enableAsync(
-        (input) => this.control(input, depth, functionId),
+        (input) => {
+          if (input.action === 'cancel') {
+            frame.requestClose(String(input.args[0] ?? ''));
+            return Promise.resolve(null);
+          }
+          return this.control(input, depth, functionId);
+        },
         () => {
           this.dirty = true;
         },
       );
       await frame.open();
+      if (frame.isClosing) {
+        this.endBoundary(boundary, true);
+        return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
+      }
       let message = '';
       let checked = false;
       for (;;) {
@@ -853,13 +863,39 @@ export class ScriptExecution {
           }
           if (action === 'edit' || action === 'copy') {
             await frame.transition(action);
+            if (frame.isClosing) {
+              this.endBoundary(attempt, true);
+              this.endBoundary(boundary, true);
+              released = true;
+              return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
+            }
             this.endBoundary(attempt);
             message = '';
             checked = false;
             continue;
           }
-          const result = await frame.write(action);
-          if (action === 'check') {
+          const result = await frame.write(action, async () => {
+            const confirmation = await this.dialog({
+              kind: 'option',
+              title: '削除の確認',
+              message: 'このレコードを削除しますか？',
+              options: ['削除する', '削除しない'],
+              fields: [],
+            });
+            this.guard();
+            return !confirmation.cancel && confirmation.choice === 0;
+          });
+          if (frame.isClosing) {
+            this.endBoundary(attempt, true);
+            this.endBoundary(boundary, true);
+            released = true;
+            return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
+          }
+          if (action === 'delete' && result === null) {
+            this.endBoundary(attempt, true);
+            message = '削除を取り消しました。';
+            checked = false;
+          } else if (action === 'check') {
             this.endBoundary(attempt, true);
             message = '入力内容を確認しました。まだ保存していません。';
             checked = true;
@@ -899,6 +935,11 @@ export class ScriptExecution {
             error.message.startsWith('ルールの実行を取り消しました:')
           )
             throw error;
+          if (frame.isClosing) {
+            this.endBoundary(boundary, true);
+            released = true;
+            return { parameters: frame.rules.parameterMap(), returnMap: frame.closed() };
+          }
           message = error.message;
           checked = false;
         } finally {

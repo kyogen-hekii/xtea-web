@@ -191,12 +191,7 @@ export function ExecutionRecord({
                   ? undefined
                   : () => {
                       if (button.action === 'close') onClose();
-                      else if (
-                        button.action &&
-                        (button.action !== 'delete' ||
-                          window.confirm('このレコードを削除しますか？'))
-                      )
-                        onAction(button.action);
+                      else if (button.action) onAction(button.action);
                     }
               }
             >

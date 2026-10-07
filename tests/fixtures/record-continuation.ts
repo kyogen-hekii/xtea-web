@@ -55,7 +55,7 @@ export function recordContinuationFixture(prefix = 'Continued') {
       `
     instance.setVariant('parent','kept');
     var op=instance.createTableOperator('Insert','${log.id}');op.addValue('ID','PARENT');op.execute();
-    instance.parmMap.put('INSTANCE_MODE','ADD');instance.callFunction('${form.id}');
+    instance.parmMap.remove('INSTANCE_MODE');instance.callFunction('${form.id}');
     if(instance.getVariant('parent')!=='kept') throw new Error('parent variant lost');
     if(instance.returnMap.get('RETURN_CODE')==='11') instance.rollback();
   `,

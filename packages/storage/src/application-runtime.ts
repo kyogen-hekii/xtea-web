@@ -218,8 +218,16 @@ function rawRecord(
   table: ModelTable,
   key: RecordValues,
   fn?: ModelFunction,
+  lookupKeys?: string[],
 ) {
-  const condition = keyCondition(table, key);
+  if (lookupKeys && Object.keys(key).length !== lookupKeys.length)
+    fail('レコードのキーを確認してください。');
+  const condition = lookupKeys
+    ? {
+        sql: lookupKeys.map((id) => quote(id) + ' = ?').join(' AND '),
+        params: lookupKeys.map((id) => (key[id] == null ? null : boundValue(table, id, key[id]!))),
+      }
+    : keyCondition(table, key);
   const fixed = compileFixedWhere(db, table, fn ? functionFixedWhere(fn) : '');
   const statement = db.prepare(
     'SELECT * FROM ' +
@@ -227,12 +235,16 @@ function rawRecord(
       ' WHERE (' +
       condition.sql +
       ')' +
-      (fixed.sql ? ' AND (' + fixed.sql + ')' : ''),
+      (fixed.sql ? ' AND (' + fixed.sql + ')' : '') +
+      (lookupKeys ? ' LIMIT 2' : ''),
   );
   statement.setReadBigInts(true);
-  const row = statement.get(...condition.params, ...fixed.params);
-  if (!row) throw new StorageError('レコードが見つかりません。', 404);
-  return row;
+  const rows = lookupKeys
+    ? statement.all(...condition.params, ...fixed.params)
+    : [statement.get(...condition.params, ...fixed.params)];
+  if (!rows[0]) throw new StorageError('レコードが見つかりません。', 404);
+  if (rows.length > 1) fail('機能のキーでレコードを一意に選択できません。');
+  return rows[0];
 }
 const SKIP_READ_ROW = Symbol('read row excluded before reference stages');
 function references(...args: Parameters<typeof referenceSteps>): RecordValues {
@@ -307,13 +319,32 @@ function* referenceSteps(
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
     if (fn?.type === 'XF200')
-      for (const field of target.fields)
-        result[(reference.alias || reference.target) + '.' + field.id] = null;
-    const params = reference.fields.map((id, index) => {
-      const value = result[id.includes('.') ? id : table.id + '.' + id] ?? null;
-      return value === null ? null : boundValue(target, keys[index]!, value);
-    });
-    if (params.every((value) => value === null || value === '')) continue;
+      for (const field of target.fields) {
+        const source = (reference.alias || reference.target) + '.' + field.id;
+        if (
+          !fn.fields.some(
+            (item) => item.source === source && optionTokens(item.options).includes('PROMPT_LIST'),
+          )
+        )
+          result[source] = null;
+      }
+    const referenceValues = reference.fields.map(
+      (id) => result[id.includes('.') ? id : table.id + '.' + id] ?? null,
+    );
+    // XF200's isKeyNullable/isKeyNull are independent predicates on the composite key.
+    const nullableKey = reference.fields.some(
+      (id) =>
+        sourceField(document, table, id.includes('.') ? id : table.id + '.' + id)?.field.nullable,
+    );
+    const nullKey = referenceValues.some((value) => value === null || value === '');
+    if (
+      (nullableKey && nullKey) ||
+      referenceValues.every((value) => value === null || value === '')
+    )
+      continue;
+    const params = referenceValues.map((value, index) =>
+      value === null ? null : boundValue(target, keys[index]!, value),
+    );
     const statement = db.prepare(
       'SELECT * FROM ' +
         quote(physicalTable(db, document.id, target.id)) +
@@ -322,9 +353,26 @@ function* referenceSteps(
     );
     statement.setReadBigInts(true);
     const row = statement.get(...params);
+    if (
+      !row &&
+      fn?.type === 'XF200' &&
+      checkErrors &&
+      /^B[CDU]$/.test(event) &&
+      reference.attributes.Optional !== 'T'
+    ) {
+      const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
+      const states = rules.states(result);
+      const visible = sources.filter(
+        (source) =>
+          fn.fields.some((item) => item.source === source && item.visible) &&
+          states[source.replace('.', '_')]?.editable !== false,
+      );
+      for (const source of visible.length ? visible : sources.slice(0, 1))
+        rules.setFieldError(result, source, '参照先の' + target.name + 'が見つかりません。');
+    }
     // XF100 only loads reference columns when a row exists. A missing reference
     // keeps initialized values and assignments from BR(alias).
-    if (row || fn?.type !== 'XF100')
+    if (row || !['XF100', 'XF200'].includes(fn?.type ?? ''))
       for (const field of target.fields.filter((field) => !field.virtual))
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? wire(row[field.id], field.type === 'CHAR')
@@ -668,6 +716,21 @@ export class RecordInvocation {
   private supplied = new Set<string>();
   private savedKey: RecordValues = {};
   private buttonParameters: ScriptParameters = {};
+  private readOnAdd = false;
+  private closing = false;
+
+  get isClosing() {
+    return this.closing;
+  }
+
+  requestClose(message: string) {
+    this.closing = true;
+    this.rules.replaceReturnMap({
+      ...this.rules.returnMap(),
+      RETURN_CODE: this.mode === 'DISPLAY' ? '01' : this.mode === 'EDIT' ? '21' : '11',
+      ...(message ? { RETURN_MESSAGE: message } : {}),
+    });
+  }
 
   constructor(
     private db: DatabaseSync,
@@ -682,7 +745,7 @@ export class RecordInvocation {
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
     this.rules = new RuleExecution(db, document, fn.id, parameters);
-    const completeKey = primaryKey(table).every(
+    const completeKey = functionKeyFields(fn, table).every(
       (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
     );
     const requested = parameters.INSTANCE_MODE;
@@ -690,11 +753,17 @@ export class RecordInvocation {
       if (parameters[option] != null) fail('この単票呼出で未対応の予約引数です: ' + option);
     if (requested != null && !['ADD', 'EDIT', 'INQ'].includes(String(requested)))
       fail('単票のINSTANCE_MODEはADD/EDIT/INQで指定してください。');
-    if (requested && requested !== 'ADD' && !completeKey) fail('単票を開くキーが不足しています。');
-    if (requested === 'ADD' && completeKey)
-      fail('キー付きADDによる原版の読出・複写はこの経路では未対応です。照会から複写してください。');
-    this.mode =
-      requested === 'ADD' || !completeKey ? 'ADD' : requested === 'EDIT' ? 'EDIT' : 'DISPLAY';
+    this.closing = !!requested && requested !== 'ADD' && !completeKey;
+    // Explicit ADD fetches through BR even when that rule must supply the initial keys.
+    // Only implicit creation (no complete key and no INSTANCE_MODE) skips the read.
+    this.readOnAdd = requested === 'ADD';
+    this.mode = this.closing
+      ? 'EDIT'
+      : requested === 'ADD' || !completeKey
+        ? 'ADD'
+        : requested === 'EDIT'
+          ? 'EDIT'
+          : 'DISPLAY';
   }
 
   async open() {
@@ -704,6 +773,7 @@ export class RecordInvocation {
       ...this.rules.returnMap(),
       RETURN_CODE: this.mode === 'DISPLAY' ? '00' : this.mode === 'EDIT' ? '21' : '11',
     });
+    if (this.closing) return;
     const input: RecordValues = {};
     for (const field of table.fields) {
       const source = table.id + '.' + field.id;
@@ -715,7 +785,7 @@ export class RecordInvocation {
         this.supplied.add(source);
       } else input[field.id] = null;
     }
-    if (this.mode !== 'ADD') {
+    if (this.mode !== 'ADD' || this.readOnAdd) {
       const prepared = await this.rules.evaluateAsync(
         table,
         fn,
@@ -725,18 +795,33 @@ export class RecordInvocation {
         undefined,
         this.scope,
       );
-      this.before = record(
-        this.db,
-        document,
-        table,
-        rawRecord(
+      if (this.closing) return;
+      try {
+        this.before = record(
           this.db,
           document,
           table,
-          Object.fromEntries(primaryKey(table).map((id) => [id, prepared[id] ?? null])),
-          fn,
-        ),
-      );
+          rawRecord(
+            this.db,
+            document,
+            table,
+            Object.fromEntries(
+              functionKeyFields(fn, table).map((id) => [id, prepared[id] ?? null]),
+            ),
+            fn,
+            functionKeyFields(fn, table),
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof StorageError) || error.status !== 404) throw error;
+        this.closing = true;
+        this.rules.replaceReturnMap({
+          ...this.rules.returnMap(),
+          RETURN_CODE: '01',
+          RETURN_MESSAGE: error.message,
+        });
+        return;
+      }
       const values = { ...this.before.values };
       for (const field of table.fields.filter((field) => field.virtual))
         values[field.id] = prepared[field.id] ?? null;
@@ -776,7 +861,7 @@ export class RecordInvocation {
       fail('元定義からボタン番号を復元できません。Editorでボタン番号を設定してください。');
   }
 
-  private async initializeInput() {
+  private async initializeInput(checkErrors = false) {
     const { document, fn, table } = this.ctx;
     await runRuleStepsAsync(
       this.rules,
@@ -794,7 +879,7 @@ export class RecordInvocation {
         this.scope,
         undefined,
         true,
-        false,
+        checkErrors,
       ),
     );
   }
@@ -813,7 +898,12 @@ export class RecordInvocation {
         this.mode !== 'DISPLAY' &&
         item.visible &&
         !/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
-        !(local && this.mode === 'EDIT' && primaryKey(table).includes(resolved.field.id)) &&
+        !(
+          local &&
+          this.mode === 'EDIT' &&
+          ([...primaryKey(table), ...functionKeyFields(fn, table)].includes(resolved.field.id) ||
+            ['T', 'true'].includes(resolved.field.attributes.NoUpdate ?? ''))
+        ) &&
         !(
           local &&
           (this.mode === 'ADD' || this.mode === 'COPY') &&
@@ -945,7 +1035,10 @@ export class RecordInvocation {
       const resolved = sourceField(document, table, name);
       if (!resolved) fail('受け取る項目がありません: ' + name);
       if (!resolved.reference && value !== this.scope[name]) {
-        if (this.mode === 'EDIT' && primaryKey(table).includes(resolved.field.id))
+        if (
+          this.mode === 'EDIT' &&
+          [...primaryKey(table), ...functionKeyFields(fn, table)].includes(resolved.field.id)
+        )
           fail('変更できないキー項目です: ' + name);
         // Returned values are server-observed. Hidden local fields can be explicit exchange
         // destinations, while visible disabled fields retain their protection.
@@ -965,17 +1058,21 @@ export class RecordInvocation {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
+    if (action === 'edit')
+      // XF200.doButtonActionSetEditMode initializes 21 before BU; later child maps still replace it.
+      this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '21' });
     if (action === 'copy') {
       this.supplied.clear();
       this.rules.resetEditable(this.scope);
       for (const field of table.fields)
         if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
     }
-    await this.initializeInput();
     this.rules.clearErrors(this.scope);
+    await this.initializeInput(action === 'edit');
+    if (action === 'copy') this.rules.clearErrors(this.scope);
   }
 
-  async write(action: 'save' | 'check' | 'delete') {
+  async write(action: 'save' | 'check' | 'delete', confirmDelete?: () => Promise<boolean>) {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.rules.clearErrors(this.scope);
@@ -1003,6 +1100,7 @@ export class RecordInvocation {
       ),
     );
     this.scope = prepared.scope;
+    if (this.closing) return null;
     const offered = this.dialog();
     if (operation !== 'delete')
       for (const field of table.fields.filter((field) => !field.virtual)) {
@@ -1017,6 +1115,8 @@ export class RecordInvocation {
           fail('候補から選択してください。', table.id + '.' + field.id);
       }
     if (action === 'check') return null;
+    // BD/reference validation precedes confirmation; no caller can bypass this in a retained invocation.
+    if (action === 'delete' && (!confirmDelete || !(await confirmDelete()))) return null;
     const saved = await runRuleStepsAsync(
       this.rules,
       persistWriteSteps(this.db, this.rules, this.ctx.document, prepared),
@@ -1025,6 +1125,14 @@ export class RecordInvocation {
     return {
       ...this.rules.returnMap(),
       ...this.savedKey,
+      ...Object.fromEntries(
+        functionKeyFields(this.ctx.fn, table).map((id) => [
+          id,
+          table.fields.find((field) => field.id === id)?.type === 'CHAR'
+            ? (prepared.values[id]?.trimEnd() ?? null)
+            : (prepared.values[id] ?? null),
+        ]),
+      ),
       RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30',
     };
   }
@@ -1073,11 +1181,9 @@ export class RecordInvocation {
   }
 
   cancelled() {
-    return {
-      ...this.rules.returnMap(),
-      ...this.savedKey,
-      RETURN_CODE: this.mode === 'DISPLAY' ? '01' : this.mode === 'EDIT' ? '21' : '11',
-    };
+    // Closing the window/EXIT is not cancelWithMessage: DISPLAY keeps 00 and a child's
+    // non-00 return code survives (XF200.closeFunction:896).
+    return this.closed();
   }
   close() {
     this.rules.close();
@@ -1125,7 +1231,7 @@ function* readValueSteps(
     scope,
     undefined,
     false,
-    true,
+    fn.type !== 'XF200',
     selectedAt,
   );
 }
@@ -1921,7 +2027,7 @@ function* prepareWriteSteps(
     );
   let values =
     operation === 'delete'
-      ? before!.values
+      ? { ...before!.values, ...(retained ? localValues(table, scope) : {}) }
       : {
           ...before?.values,
           ...(retained ? localValues(table, scope) : {}),
@@ -1945,7 +2051,14 @@ function* prepareWriteSteps(
       continue;
     }
     const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
-    if (!spec || /(?:^|,)NO_EDIT(?:,|$)/.test(spec.options)) {
+    const definition = table.fields.find((item) => item.id === field);
+    if (
+      !spec ||
+      !spec.visible ||
+      definition?.virtual ||
+      /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(spec.options) ||
+      (operation === 'update' && ['T', 'true'].includes(definition?.attributes.NoUpdate ?? ''))
+    ) {
       if (!before || input.values[field] !== before.values[field])
         fail('この画面では変更できない項目です: ' + field, field);
     }
@@ -2003,16 +2116,23 @@ function* prepareWriteSteps(
     validateFieldChoices(db, document, table, values, auto);
     validateReferences(db, document, table, values);
     validateUniqueKeys(db, document, table, values, before?.values, auto);
-  } else guardDelete(db, document, table, values);
+  } else {
+    validateReferences(db, document, table, values);
+    guardDelete(db, document, table, values);
+  }
   const prepared = { table, fn, operation, values, before, event, scope, scopeWrites };
   assertWriteKeys(prepared, links);
   return prepared;
 }
 function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
-  const { table, before, values } = prepared;
+  const { table, before, values, fn } = prepared;
+  const protectedKeys =
+    fn.type === 'XF200'
+      ? [...new Set([...primaryKey(table), ...functionKeyFields(fn, table)])]
+      : primaryKey(table);
   if (
     before &&
-    primaryKey(table).some(
+    protectedKeys.some(
       (id) =>
         String(boundValue(table, id, values[id] ?? null)) !==
         String(boundValue(table, id, before.values[id] ?? null)),

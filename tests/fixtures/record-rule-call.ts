@@ -38,7 +38,7 @@ export function recordRuleCallFixture(prefix = 'RuleCall') {
       var input=session.getInputDialog();var field=input.addField('確認用の名前','KANJI');field.setValue('初期値');
       var answer=input.request('親ルールからの入力');
       instance.setVariant('answer',answer===-1?'取消':field.getValue());
-      instance.parmMap.clear();instance.parmMap.put('INSTANCE_MODE','ADD');
+      instance.parmMap.clear();
       instance.callFunction('${child.id}');
       instance.setVariant('childCode',instance.returnMap.get('RETURN_CODE'));
       var after=instance.createTableOperator('Insert','${log.id}');after.addValue('ID','AFTER');after.execute();

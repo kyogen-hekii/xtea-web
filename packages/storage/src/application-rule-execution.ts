@@ -426,6 +426,14 @@ export class RuleExecution {
     ).dispose();
   }
 
+  setFieldError(scope: RecordValues, source: string, message: string) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.eval(`{
+      const cell=__scopes[${this.id(scope)}]?.[${JSON.stringify(source.replace('.', '_'))}];
+      if (cell && !cell.invalid) cell.setError(${JSON.stringify(message)});
+    }`).dispose();
+  }
+
   parameterMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.eval('__stringify(instance.parmMap)');

@@ -173,11 +173,8 @@ export function validateReferences(
     );
     if (
       local.every((id) => values[id] == null || values[id] === '') ||
-      local.some(
-        (id) =>
-          table.fields.find((field) => field.id === id)?.nullable &&
-          (values[id] == null || values[id] === ''),
-      )
+      (local.some((id) => table.fields.find((field) => field.id === id)?.nullable) &&
+        local.some((id) => values[id] == null || values[id] === ''))
     )
       continue;
     const params = local.map((id, index) =>

@@ -33,7 +33,7 @@ export function RecordForm({
       parameters={
         recordKey
           ? { ...recordKey, ...(!copy && !inspect ? { INSTANCE_MODE: 'EDIT' } : {}) }
-          : { ...initialValues, INSTANCE_MODE: 'ADD' }
+          : { ...initialValues }
       }
       embedded
       autoStart

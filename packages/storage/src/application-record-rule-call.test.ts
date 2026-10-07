@@ -141,7 +141,8 @@ test.each(
     expect(record(state).values[f.source + 'AMOUNT']).toBe('999999999999999999.99');
     state = await f.reply(state, { cancel: true });
     expect(state.status, state.error).toBe('completed');
-    expect(state.result?.RETURN_CODE).toBe('21');
+    // XF200.closeFunction keeps a child's non-00 code; EXIT is not cancelWithMessage.
+    expect(state.result?.RETURN_CODE).toBe(saveChild ? '10' : '11');
     expect(state.commits).toBe(saveChild ? 1 : 0);
     expect(f.snapshot().log.map((r) => r.ID)).toEqual(saveChild ? ['BEFORE', 'CHILD'] : []);
     expect(f.snapshot().rows[0]!.LABEL).toBe('保存前');

@@ -52,8 +52,11 @@ test('imported definitions use generic forms, reference selection, copying, conf
     .filter({ hasText: '複写した部門' })
     .getByRole('button', { name: '照会', exact: true })
     .click();
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '削除', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: '削除の確認' })
+    .getByRole('button', { name: '削除する', exact: true })
+    .click();
   await expect(page.getByRole('cell', { name: '複写した部門', exact: true })).toHaveCount(0);
   const before = await (
     await page.request.post(base + '/execute/AF012/record', { data: { CDBUMON: 'WEB' } })

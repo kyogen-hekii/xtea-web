@@ -5,7 +5,7 @@
 ## 対応した操作
 
 - XF000→XF200、および単票の直接起動API。既存のXF000親子呼出と組み合わせられる。親は子の入力中に中断し、戻り値を受け取って続行する。
-- キーによる照会、INSTANCE_MODE=EDIT/INQ、キーなしADD、照会からの編集/複写/削除。成功10/20/30・子取消01/11/21、キーとreturnMapを返す。INITIAL_MESSAGEを表示する。
+- キーによる照会、INSTANCE_MODE=EDIT/INQ、キーなし・モード省略の新規ADD、明示INSTANCE_MODE=ADDのBR・読出（BRによるキー補完も可）、照会からの編集/複写/削除。成功10/20/30、キーとreturnMapを返す。通常の閉じる操作はDISPLAYの00と子の非00コードを保持し、EDIT/ADDの00だけ21/11にする。cancelWithMessageは01/21/11を明示設定する。INITIAL_MESSAGEを表示する。R12の追加証拠は[CRUD実装記録](r12-record-crud-runtime.md)を参照。
 - 同じ実行環境で初期BU/BC、入力検査、保存前後のルールを実行する。検査エラー時は入力・variant・項目状態を保ち、修正して再送できる。
 - 定義とルールによる編集可/有効、警告/エラー、色、動的候補を表示する。サーバーが提示した非表示/編集不可/主キーの値を変更した要求は、入力状態を変更する前に拒否する。動的候補は保存前ルール実行後にも型を正規化して検査する。
 - VALUES/KUBUN/BOOLEANの静的候補を共通解釈する。新規の非NULL候補は先頭値、nullable項目はNULL、真偽値は定義の偽値で初期化する。20桁小数を文字列として保持する。
@@ -33,8 +33,8 @@
 
 既存RecordFormの別HTTP要求による読取/保存を削除し、保持する単票へ統合した。通常一覧・見出し明細からの単票入口も同じ基盤へ接続した。[通常フォームと候補選択](record-prompt-runtime.md)を参照。
 
-単票ルールのcallFunction・InputDialog・明示commit/rollbackは[共通の中断/再開へ接続した](record-rule-call-runtime.md)。XF100/110/300/310の画面全体、全予約引数・機能ボタンを共通実行へ接続する必要がある。DISABLED_BUTTON_LISTは[番号付きボタン](button-runtime.md)で対応した。DISABLED_TAB_LIST、FOCUS_TAB、キー付きADDはこの経路で明示的に未対応とする。連続追加と登録後機能は[対応済みの範囲と取引境界](record-continuation-runtime.md)を参照。
+単票ルールのcallFunction・InputDialog・明示commit/rollbackは[共通の中断/再開へ接続した](record-rule-call-runtime.md)。XF100/110/300/310の画面全体、全予約引数・機能ボタンを共通実行へ接続する必要がある。DISABLED_BUTTON_LISTは[番号付きボタン](button-runtime.md)で対応した。DISABLED_TAB_LIST、FOCUS_TABはR14の範囲としてこの経路で明示的に未対応とする。キー付きADDとKeyFieldsによる単票照会はR12で対応した。連続追加と登録後機能は[対応済みの範囲と取引境界](record-continuation-runtime.md)を参照。
 
-原版PROMPT_LISTの参照値初期化除外、全型/色変換、画面イベントの全順序も未完了。動的候補APIでは公開固定ソースの旧値保持/候補解除を採用しており、配布版の既知の差を全互換として扱わない。G01/G02の全条件を合格にはしない。
+原版PROMPT_LISTの参照値初期化除外はR12で対応した。全型/色変換、特殊入力コントロールの画面イベント全体は未完了。動的候補APIでは公開固定ソースの旧値保持/候補解除を採用しており、配布版の既知の差を全互換として扱わない。G01/G02の全条件を合格にはしない。
 
 RETURN_TO引数は受け取り、保存/取消の戻り値へ保持する。スクリプト呼出とMENU復帰の型別の規則は[戻り先と空値返信](return-routing-runtime.md)を参照。
