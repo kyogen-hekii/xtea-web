@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExecutionState, RecordDialog, ExecutionReply } from '@xtea/model';
+import {
+  newFunction,
+  type ExecutionState,
+  type RecordDialog,
+  type ExecutionReply,
+} from '@xtea/model';
 import { recordContinuationFixture } from '../../../tests/fixtures/record-continuation';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -117,6 +122,92 @@ test('continuous insertion commits before the choice, retains field objects and 
   }
 });
 
+test('COPY runs BC against source values before clearing automatic numbers, restores input editability, and cancels with 11', async () => {
+  const f = setup('CopyAuto', (m) => {
+    m.table.fields.find((field) => field.id === 'LABEL')!.attributes.NoUpdate = 'T';
+    m.table.scripts[0]!.text += `${m.table.id}_TRACE.value=${m.table.id}_ID.value;`;
+  });
+  let state = await f.start();
+  state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'source' } });
+  state = await f.reply(state, { choice: 0 });
+  const baseline = f.snapshot();
+  state = await f.start(f.form.id, { ID: 'N9' });
+  state = await f.reply(state, { action: 'copy' });
+  expect(record(state).values).toMatchObject({
+    [f.source + 'ID']: null,
+    [f.source + 'LABEL']: 'source',
+    [f.source + 'TRACE']: 'N9',
+  });
+  expect(record(state).controls[f.source + 'LABEL']!.editable).toBe(true);
+  expect(record(state).controls[f.source + 'ID']!.editable).toBe(false);
+  state = await f.reply(state, { cancel: true });
+  expect(state.result?.RETURN_CODE).toBe('11');
+  expect(f.snapshot()).toEqual(baseline);
+});
+
+for (const type of ['XF000', 'XF100', 'XF200', 'XF300'])
+  test(
+    'post-insert common dispatch supports ' + type + ' and ignores its returned map',
+    async () => {
+      const f = setup('Dispatch' + type, (m) => {
+        m.form.attributes.FunctionAfterInsert = m.child.id;
+        Object.assign(m.child, newFunction(m.child.id, m.table, type));
+        if (type === 'XF000')
+          m.child.scripts = [
+            {
+              id: 'run',
+              name: '',
+              event: 'execute',
+              phase: '',
+              attributes: {},
+              text: `
+      if(instance.parmMap.get('ID')!=='N9') throw new Error('missing inserted key');
+      if(instance.parmMap.containsKey('LABEL') || instance.parmMap.containsKey('INSTANCE_MODE')) throw new Error('not key-only');
+      instance.returnMap.put('ID','child-key');instance.returnMap.put('RETURN_CODE','01');
+    `,
+            },
+          ];
+      });
+      let state = await f.start();
+      state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
+      if (type !== 'XF000') {
+        expect(state.pending?.dialog.kind).toBe(
+          type === 'XF100' ? 'selection' : type === 'XF300' ? 'header' : 'record',
+        );
+        if (type === 'XF200') expect(record(state).values[f.source + 'LABEL']).toBe('saved');
+        if (type === 'XF300')
+          expect((state.pending!.dialog as { header: { key: unknown } }).header.key).toEqual({
+            ID: 'N9',
+          });
+        state = await f.reply(state, { cancel: true });
+      }
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9' });
+      expect(f.snapshot().rows.map((row) => row.LABEL)).toEqual(['saved']);
+    },
+  );
+
+for (const type of ['XF110', 'XF290', 'XF310', 'XF390'])
+  test(
+    'absent post-insert owning runtime ' +
+      type +
+      ' remains explicit and preserves the committed parent',
+    async () => {
+      const f = setup('Unavailable' + type, (m) => {
+        m.form.attributes.FunctionAfterInsert = m.child.id;
+        m.child.type = type;
+      });
+      let state = await f.start();
+      state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
+      expect(state.pending?.dialog.title).toBe('登録後の処理');
+      expect(state.pending?.dialog.message).toContain(type);
+      expect(state.pending?.dialog.message).toContain('未対応');
+      state = await f.reply(state, { choice: 0 });
+      expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9' });
+      expect(f.snapshot().rows.map((row) => row.LABEL)).toEqual(['saved']);
+    },
+  );
+
 test('closing the continue choice returns insertion success; stopping the whole run preserves committed insertion', async () => {
   for (const exit of ['choice', 'dismiss', 'stop']) {
     const f = setup('Exit' + exit);
@@ -179,6 +270,34 @@ test('FunctionAfterInsert takes priority over ContinueAdd, receives saved keys, 
   expect(state.status, state.error).toBe('completed');
   expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9' });
   expect(f.snapshot()).toEqual(saved);
+});
+
+test('post-insert arguments use explicit function KeyFields rather than substituting the physical PK', async () => {
+  const f = setup('AlternateKey', (m) => {
+    m.form.attributes.KeyFields = 'LABEL';
+    m.form.attributes.FunctionAfterInsert = m.child.id;
+    m.child.type = 'XF000';
+    m.child.scripts = [
+      {
+        id: 'run',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `
+      if(instance.parmMap.get('LABEL')!=='saved' || instance.parmMap.containsKey('ID')) throw new Error('wrong key arguments');
+      instance.returnMap.put('RETURN_CODE','00');
+    `,
+      },
+    ];
+  });
+  let state = await f.start();
+  state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9', LABEL: 'saved' });
+  expect(state.logs).not.toEqual(
+    expect.arrayContaining([expect.stringContaining('wrong key arguments')]),
+  );
 });
 
 test('a failing post-insert child loses only pending work and reports the committed parent before returning', async () => {

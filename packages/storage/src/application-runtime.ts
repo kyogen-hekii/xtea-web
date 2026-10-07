@@ -78,6 +78,7 @@ import { compileQuery, type RuntimeQuery } from './application-query';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { automaticNumbers } from './application-numbering';
+import { automaticDetailNumber } from './application-detail-numbering';
 import { tableFieldChoices, validateFieldChoices } from './application-field-options';
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
@@ -727,6 +728,7 @@ export class RecordInvocation {
   private mode: RecordDialog['mode'];
   private supplied = new Set<string>();
   private savedKey: RecordValues = {};
+  private savedFunctionKey: RecordValues = {};
   private buttonParameters: ScriptParameters = {};
   private readOnAdd = false;
   private closing = false;
@@ -967,11 +969,7 @@ export class RecordInvocation {
             (local && !resolved.field.virtual)),
         enabled: state?.enabled ?? true,
         visible: recordFieldVisible(item) && (state?.visible ?? true),
-        warning:
-          state?.warning ||
-          (detailNumber && ['ADD', 'COPY'].includes(this.mode)
-            ? '明細行番号の採番はCRUD・採番アダプターへの接続待ちです。'
-            : ''),
+        warning: state?.warning || '',
         error: state?.error ?? '',
         color: state?.color ?? 'black',
       };
@@ -1218,14 +1216,19 @@ export class RecordInvocation {
       // XF200.doButtonActionSetEditMode initializes 21 before BU; later child maps still replace it.
       this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '21' });
     if (action === 'copy') {
+      this.rules.replaceReturnMap({ ...this.rules.returnMap(), RETURN_CODE: '11' });
       this.supplied.clear();
       this.rules.resetEditable(this.scope);
-      for (const field of table.fields)
-        if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
     }
     this.rules.clearErrors(this.scope);
     await this.initializeInput(action === 'edit');
-    if (action === 'copy') this.rules.clearErrors(this.scope);
+    if (action === 'copy') {
+      // Source COPY runs BC on the source values, then resets generated fields.
+      for (const field of table.fields)
+        if (autoNumberId(field) || recordAutoDetailField(table) === field.id)
+          this.scope[table.id + '.' + field.id] = null;
+      this.rules.clearErrors(this.scope);
+    }
   }
 
   async write(action: 'save' | 'check' | 'delete', confirmDelete?: () => Promise<boolean>) {
@@ -1285,17 +1288,18 @@ export class RecordInvocation {
       persistWriteSteps(this.db, this.rules, this.ctx.document, prepared),
     );
     this.savedKey = saved?.key ?? this.before?.key ?? {};
+    this.savedFunctionKey = Object.fromEntries(
+      functionKeyFields(this.ctx.fn, table).map((id) => [
+        id,
+        table.fields.find((field) => field.id === id)?.type === 'CHAR'
+          ? (prepared.values[id]?.trimEnd() ?? null)
+          : (prepared.values[id] ?? null),
+      ]),
+    );
     return {
       ...this.rules.returnMap(),
       ...this.savedKey,
-      ...Object.fromEntries(
-        functionKeyFields(this.ctx.fn, table).map((id) => [
-          id,
-          table.fields.find((field) => field.id === id)?.type === 'CHAR'
-            ? (prepared.values[id]?.trimEnd() ?? null)
-            : (prepared.values[id] ?? null),
-        ]),
-      ),
+      ...this.savedFunctionKey,
       RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30',
     };
   }
@@ -1305,7 +1309,7 @@ export class RecordInvocation {
     const { fn } = this.ctx;
     return {
       functionId: fn.attributes.FunctionAfterInsert || '',
-      parameters: { ...this.savedKey },
+      parameters: { ...this.savedFunctionKey },
       continueAdd: fn.attributes.ContinueAdd === 'T',
     };
   }
@@ -1314,7 +1318,8 @@ export class RecordInvocation {
     const { table, fn } = this.ctx;
     // Original XF200 keeps the invocation and inputs; only generated numbers are reset.
     for (const field of table.fields)
-      if (autoNumberId(field)) this.scope[table.id + '.' + field.id] = null;
+      if (autoNumberId(field) || recordAutoDetailField(table) === field.id)
+        this.scope[table.id + '.' + field.id] = null;
     return fn.attributes.InitialMsg || '登録しました。次の内容を入力してください。';
   }
 
@@ -2242,7 +2247,10 @@ function* prepareWriteSteps(
   for (const field of Object.keys(input.values)) {
     if (
       operation === 'create' &&
-      table.fields.some((item) => item.id === field && autoNumberId(item))
+      table.fields.some(
+        (item) =>
+          item.id === field && (autoNumberId(item) || recordAutoDetailField(table) === item.id),
+      )
     )
       continue;
     if (Object.hasOwn(links, field)) {
@@ -2312,7 +2320,11 @@ function* prepareWriteSteps(
     const auto =
       operation === 'create'
         ? table.fields
-            .filter((field) => !field.virtual && autoNumberId(field))
+            .filter(
+              (field) =>
+                !field.virtual &&
+                (autoNumberId(field) || recordAutoDetailField(table) === field.id),
+            )
             .map((field) => field.id)
         : [];
     values = { ...values, ...normalized(table, values, auto) };
@@ -2368,7 +2380,10 @@ function* persistWriteSteps(
     );
   let values = prepared.values;
   if (operation === 'create') {
-    const generated = automaticNumbers(db, document, table);
+    const generated = {
+      ...automaticNumbers(db, document, table),
+      ...automaticDetailNumber(db, document, table, values),
+    };
     values = { ...values, ...generated };
     values = { ...values, ...normalized(table, values) };
     validateFieldChoices(db, document, table, values);

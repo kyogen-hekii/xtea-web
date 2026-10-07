@@ -312,19 +312,19 @@ test('dynamic panel visibility is retained across tabs/reload and protects hidde
   await f.store.cancelExecution(f.id, state.id, 'owner');
 });
 
-test('automatic detail-row fields are protected and generation dependency is visible, not silently accepted', async () => {
+test('automatic detail-row fields are protected and generation is available in ADD', async () => {
   const f = setup('DetailNumber', (model) => {
     model.table.attributes.DetailRowNumberAuto = 'T';
     model.table.keys = [{ type: 'PK', fields: ['ID', 'TIME'] }];
   });
-  const state = await f.start({ TIME: '930' });
+  const state = await f.start({ TIME: '1' });
   expect(record(state).controls[f.table.id + '.TIME']!.editable).toBe(false);
   expect(() =>
     f.reply(state, { action: 'check', values: { [f.table.id + '.TIME']: '931' } }),
   ).toThrow('変更できない');
   await f.store.cancelExecution(f.id, state.id, 'owner');
   const add = await f.start({ ID: null, INSTANCE_MODE: null });
-  expect(record(add).controls[f.table.id + '.TIME']!.warning).toContain('接続待ち');
+  expect(record(add).controls[f.table.id + '.TIME']!.warning).toBe('');
   await f.store.cancelExecution(f.id, add.id, 'owner');
 });
 

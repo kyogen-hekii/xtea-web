@@ -598,6 +598,35 @@ export function DefinitionEditor({
                 <label className="check-label">
                   <input
                     type="checkbox"
+                    checked={
+                      document.tables.find((table) => table.id === fn.table)?.attributes
+                        .DetailRowNumberAuto === 'T'
+                    }
+                    onChange={(event) =>
+                      onChange({
+                        ...document,
+                        tables: document.tables.map((table) =>
+                          table.id === fn.table
+                            ? {
+                                ...table,
+                                attributes: {
+                                  ...table.attributes,
+                                  DetailRowNumberAuto: event.target.checked ? 'T' : 'F',
+                                },
+                              }
+                            : table,
+                        ),
+                      })
+                    }
+                  />
+                  明細行番号を自動採番する
+                </label>
+                <small className="muted">
+                  テーブル共通の設定です。複合主キーの末尾の整数項目を、それ以前のキーごとに採番します。
+                </small>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
                     checked={fn.attributes.ContinueAdd === 'T'}
                     onChange={(event) =>
                       replace({
