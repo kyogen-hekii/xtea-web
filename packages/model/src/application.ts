@@ -390,6 +390,10 @@ export const executeQuerySchema = z.object({
     .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
     .optional(),
   refresh: z.uuid().optional(),
+  /** User-initiated search; automatic initial listing must not save filter preferences. */
+  remember: z
+    .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
+    .optional(),
 });
 export type ExecuteQuery = z.input<typeof executeQuerySchema>;
 export function optionTokens(options: string): string[] {

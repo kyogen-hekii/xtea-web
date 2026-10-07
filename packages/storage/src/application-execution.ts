@@ -163,6 +163,7 @@ export class ScriptExecution {
       query.sort ?? '',
       query.direction ?? 'asc',
       query.refresh ?? null,
+      query.remember ?? false,
     ]);
     const continuation = query.more === true && !pending.dialog.referenceId;
     // Identical requests are redraw/retry, not another source block. A new refresh
@@ -257,6 +258,7 @@ export class ScriptExecution {
             {
               ...query,
               parameters: JSON.stringify(pending.dialog.parameters),
+              initialFilters: pending.dialog.metadata?.filterDefaults,
             },
             this.selectionRules ?? freshRules,
             true,

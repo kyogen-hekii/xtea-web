@@ -214,15 +214,18 @@ export function FunctionPrompt({
   const [page, setPage] = useState<AppPage | undefined>(initialPage);
   const [searched, setSearched] = useState(!!initialPage || !!initialQuery || xf100ListsOnOpen(fn));
   const [searchRequest, setSearchRequest] = useState(initialQuery?.refresh ?? crypto.randomUUID());
+  const [remember, setRemember] = useState(
+    initialQuery?.remember === true || initialQuery?.remember === 'true',
+  );
   const restored = useRef(!!initialPage);
   const [search, setSearch] = useState(initialQuery?.search ?? '');
   const [filters, setFilters] = useState<RecordValues>(() => {
-    if (initialFilters) return initialFilters;
+    if (initialFilters) return { ...initialMetadata?.filterDefaults, ...initialFilters };
     try {
       const value: unknown = JSON.parse(initialQuery?.filters ?? '{}');
       return value && typeof value === 'object' && !Array.isArray(value)
-        ? (value as RecordValues)
-        : {};
+        ? { ...initialMetadata?.filterDefaults, ...(value as RecordValues) }
+        : { ...initialMetadata?.filterDefaults };
     } catch {
       return {};
     }
@@ -249,6 +252,7 @@ export function FunctionPrompt({
       const query = {
         search,
         refresh: searchRequest,
+        remember: remember ? ('true' as const) : ('false' as const),
         offset: String(offset),
         ...(sort ? { sort } : {}),
         direction,
@@ -300,6 +304,7 @@ export function FunctionPrompt({
     loadPage,
     searched,
     searchRequest,
+    remember,
   ]);
   const columns = fn.columns.filter(
     (column) => column.visible && !column.options.split(',').includes('HIDDEN'),
@@ -377,13 +382,22 @@ export function FunctionPrompt({
             value={search}
             onChange={(event) => {
               setSearch(event.target.value);
+              setRemember(true);
               setOffset(0);
               setSelectedRows([]);
             }}
           />
         </label>
         {!searched && (
-          <button type="button" className="button secondary" onClick={() => setSearched(true)}>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => {
+              setFilters((values) => ({ ...metadata?.filterDefaults, ...values }));
+              setSearched(true);
+              setRemember(true);
+            }}
+          >
             検索
           </button>
         )}
@@ -392,9 +406,15 @@ export function FunctionPrompt({
             type="button"
             className="button secondary small"
             onClick={() => {
+              setFilters((values) => ({
+                ...page?.filterDefaults,
+                ...metadata?.filterDefaults,
+                ...values,
+              }));
               setOffset(0);
               setSelectedRows([]);
               setSearchRequest(crypto.randomUUID());
+              setRemember(true);
             }}
           >
             再検索
@@ -413,6 +433,7 @@ export function FunctionPrompt({
           onPrompt={onFilterPrompt}
           onChange={(values) => {
             setFilters(values);
+            setRemember(true);
             setOffset(0);
             setSelectedRows([]);
           }}
@@ -563,6 +584,7 @@ export function FunctionPrompt({
                       sort,
                       direction,
                       refresh: searchRequest,
+                      remember,
                       filters: JSON.stringify(filters),
                       parameters: parameterKey,
                       offset: page.readCount ?? 0,

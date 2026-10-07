@@ -8,6 +8,7 @@ import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
 import { systemVariant, setSystemVariant, webProjectRoot } from './application-system-variants';
 import { parseFiniteFloat32 } from './application-float32';
+import { getFilterValueMap, setFilterValue, type RuntimeUser } from './application-filter-history';
 
 export type RuntimeSession = {
   id: string;
@@ -15,6 +16,8 @@ export type RuntimeSession = {
   revision: number;
   startedAt: string;
   attributes: RecordValues;
+  /** Never populated from a runtime cookie or invocation parameters. */
+  user?: RuntimeUser;
   offDates: string[];
   calendarConfigured: boolean;
 };
@@ -345,6 +348,13 @@ export function sessionApi(
     getNextNumber: (id) => getNextNumber(db, document, id),
     setNextNumber: (id, value) => setNextNumber(db, document, id, value),
     getSessionID: () => state.id,
+    getFilterValueMap: (functionId) => getFilterValueMap(db, document, functionId),
+    getFilterValue: (functionId, source) =>
+      getFilterValueMap(db, document, functionId)[String(source)] ?? '',
+    setFilterValue: (functionId, source, value) => {
+      setFilterValue(db, document, functionId, source, value);
+      return null;
+    },
     getAttribute: (id) =>
       Object.hasOwn(state.attributes, String(id)) ? (state.attributes[String(id)] ?? null) : null,
     setAttribute: (id, value) => {
@@ -530,10 +540,23 @@ export function sessionApi(
 }
 
 export function resolveSessionValue(db: DatabaseSync, value: string): string {
-  if (value.startsWith('USER_ATTRIBUTE:'))
-    throw new StorageError('この検索条件には利用者の選択・認証が必要です（未対応）: ' + value, 422);
+  if (value.startsWith('VALUE:')) return value.slice('VALUE:'.length).trim();
+  if (value.startsWith('USER_ATTRIBUTE:')) {
+    const name = value.slice('USER_ATTRIBUTE:'.length).trim();
+    if (!['ID', 'Name', 'EmployeeNo'].includes(name))
+      throw new StorageError('利用者属性の定義を確認してください: ' + name, 422);
+    const user = runtimeSession(db).user;
+    if (!user)
+      throw new StorageError(
+        'この検索条件には利用者の選択・認証が必要です（S12未接続）: ' + value,
+        422,
+      );
+    const resolved = user[name as keyof RuntimeUser];
+    if (resolved == null) throw new StorageError('利用者属性が初期化されていません: ' + name, 422);
+    return resolved;
+  }
   if (!value.startsWith('SESSION_ATTRIBUTE:')) return value;
-  const name = value.slice('SESSION_ATTRIBUTE:'.length);
+  const name = value.slice('SESSION_ATTRIBUTE:'.length).trim();
   const attributes = runtimeSession(db).attributes;
   if (!Object.hasOwn(attributes, name) || attributes[name] === null)
     throw new StorageError('セッション属性が初期化されていません: ' + name, 422);

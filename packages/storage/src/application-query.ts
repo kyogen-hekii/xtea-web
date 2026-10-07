@@ -5,7 +5,6 @@ import {
   sourceField,
   primaryKey,
   optionTokens,
-  filterInitialValue,
   filterOperand,
   filterOperandProblem,
   temporalFilterField,
@@ -26,7 +25,12 @@ import {
   registerQueryFunctions,
 } from './application-sql';
 import { StorageError } from './errors';
-import { resolveSessionValue } from './application-session';
+import {
+  filterDefault,
+  getFilterValueMap,
+  historyEligible,
+  validateFilterDefault,
+} from './application-filter-history';
 import { compileFixedWhere } from './application-fixed-where';
 import { normalizeFieldValue } from './application-record-values';
 
@@ -40,6 +44,9 @@ export type RuntimeQuery = {
   more?: boolean;
   /** Explicit user refresh nonce; repeating the same nonce is an idempotent replay. */
   refresh?: string;
+  remember?: boolean | 'true' | 'false';
+  /** Server-owned invocation snapshot; not accepted from HTTP query schemas. */
+  initialFilters?: Record<string, string | null>;
 };
 export type EvaluatedQuery = {
   columns: { source: string; name: string; field: ModelField }[];
@@ -146,7 +153,15 @@ export function compileQuery(
   if (query.parameters) {
     try {
       parameters = z
-        .record(z.string().max(256), z.string().max(1000).nullable())
+        .record(
+          z.string().max(256),
+          z.union([
+            z.string().max(1000),
+            z.number().finite().transform(String),
+            z.boolean().transform(String),
+            z.null(),
+          ]),
+        )
         .parse(JSON.parse(query.parameters));
     } catch {
       fail('呼び出し引数の形式を確認してください。');
@@ -157,8 +172,10 @@ export function compileQuery(
   }
   const filterDefaults: Record<string, string> = {};
   const reflections: RecordValues = {};
+  const saved = fn.type === 'XF100' ? getFilterValueMap(db, document, fn.id) : {};
   fn.filters.forEach((filter, index) => {
     const tokens = optionTokens(filter.options);
+    validateFilterDefault(filter.options);
     const allowed =
       /^(?:EQ|NE|SCAN|GENERIC|GE|GT|LE|LT|REFLECT|IGNORE_IF_ZERO|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
     try {
@@ -176,19 +193,33 @@ export function compileQuery(
     const operand = filterOperand(filter.options);
     const hasValue = Object.hasOwn(supplied, String(index));
     const locked = tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(token));
-    const initial =
+    const source = expression(filter.source);
+    // HIDDEN is locked against HTTP edits, but remains native-editable. Its initial
+    // value (including restored history) belongs to the server-owned invocation snapshot.
+    const nativeEditable = !tokens.some((token) => ['NON_EDITABLE', 'NO_EDIT'].includes(token));
+    let initial =
       !hasValue || locked
-        ? Object.hasOwn(parameters, filter.source)
-          ? (parameters[filter.source] ?? '')
-          : resolveSessionValue(db, filterInitialValue(filter.options))
+        ? nativeEditable && Object.hasOwn(query.initialFilters ?? {}, String(index))
+          ? (query.initialFilters![String(index)] ?? '')
+          : Object.hasOwn(parameters, filter.source)
+            ? (parameters[filter.source] ?? '')
+            : filterDefault(db, source.field, filter.options)
         : '';
+    // Native order: default, invocation parameter, then saved STRING when still empty.
+    // A submitted search value (including blank) is current UI state, not initialization.
+    if (
+      (!hasValue || locked) &&
+      !Object.hasOwn(query.initialFilters ?? {}, String(index)) &&
+      initial === '' &&
+      historyEligible(document, table, fn, index)
+    )
+      initial = saved[filter.source] ?? '';
     if (!hasValue || locked) filterDefaults[String(index)] = initial;
     const value = hasValue ? (supplied[String(index)] ?? '') : initial;
-    const source = expression(filter.source);
     const fieldOption = fieldOptionDefinition(source.field);
     const explicitEmptyBoolean =
-      hasValue &&
-      supplied[String(index)] === '' &&
+      value === '' &&
+      (!hasValue || supplied[String(index)] === '') &&
       fieldOption?.kind === 'boolean' &&
       fieldOption.values.includes('');
     if (locked) {

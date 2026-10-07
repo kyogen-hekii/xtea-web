@@ -148,7 +148,7 @@ test('forms save codes and exact decimals; undefined choices and post-rule inval
   }
 });
 
-test('an explicit empty-string false code filters separately from an unspecified or NULL search condition', () => {
+test('the native false default and explicit empty-string false code filter separately from an explicit NULL search condition', () => {
   const { db, store, id, edit, list, values } = setup();
   try {
     store.writeApplicationRecord(id, edit.id, 'create', { definitionRevision: 1, values });
@@ -156,7 +156,7 @@ test('an explicit empty-string false code filters separately from an unspecified
       definitionRevision: 1,
       values: { ...values, ID: 'B', CONFIRM: 'Y', STATE: 'Z', AMOUNT: '1.5' },
     });
-    expect(store.applicationList(id, list.id, {}).total).toBe(2);
+    expect(store.applicationList(id, list.id, {}).total).toBe(1); // native BOOLEAN default is its false code
     expect(store.applicationList(id, list.id, { filters: JSON.stringify({ 1: null }) }).total).toBe(
       2,
     );
@@ -167,7 +167,7 @@ test('an explicit empty-string false code filters separately from an unspecified
     ).toEqual([{ ID: 'A' }]);
     expect(
       store
-        .applicationList(id, list.id, { filters: JSON.stringify({ 0: 'Z' }) })
+        .applicationList(id, list.id, { filters: JSON.stringify({ 0: 'Z', 1: null }) })
         .records.map((row) => row.key),
     ).toEqual([{ ID: 'B' }]);
   } finally {

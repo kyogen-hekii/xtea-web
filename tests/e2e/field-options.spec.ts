@@ -136,9 +136,8 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
   // Metadata remains usable even while the separate, explicitly requested list read is pending.
   await expect(page.getByRole('combobox', { name: '検索条件 確認済み' })).toBeEnabled();
   releaseChoices();
-  await expect(page.getByLabel('検索条件 確認済み').locator('option:checked')).toHaveText(
-    '指定なし',
-  );
+  // Native BOOLEAN initialization selects its false code, even when that code is empty.
+  await expect(page.getByLabel('検索条件 確認済み').locator('option:checked')).toHaveText('いいえ');
   await page.getByLabel('検索条件 確認済み').selectOption({ label: 'いいえ' });
   await expect(page.getByRole('cell', { name: '受付', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: '最後', exact: true })).toHaveCount(0);

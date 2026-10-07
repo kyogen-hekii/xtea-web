@@ -309,6 +309,7 @@ function FunctionRunner({
   const [page, setPage] = useState<AppPage>();
   const [search, setSearch] = useState('');
   const [filterValues, setFilterValues] = useState<RecordValues>({});
+  const [remember, setRemember] = useState(false);
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState('');
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
@@ -347,6 +348,7 @@ function FunctionRunner({
             ...(sort ? { sort } : {}),
             direction,
             filters: JSON.stringify(filterValues),
+            remember: remember ? 'true' : 'false',
           },
         })
         .then(readResponse)
@@ -372,6 +374,7 @@ function FunctionRunner({
     refresh,
     readToken,
     filterValues,
+    remember,
     editing,
     searched,
   ]);
@@ -424,6 +427,7 @@ function FunctionRunner({
             value={search}
             onChange={(event) => {
               setSearch(event.target.value);
+              setRemember(true);
               setReadToken(crypto.randomUUID());
               setOffset(0);
             }}
@@ -432,7 +436,13 @@ function FunctionRunner({
         <button
           className="button subtle"
           onClick={() => {
+            setFilterValues((values) => ({
+              ...prepared.value?.filterMetadata?.filterDefaults,
+              ...page?.filterDefaults,
+              ...values,
+            }));
             setSearched(true);
+            setRemember(true);
             setReadToken(crypto.randomUUID());
             setRefresh((value) => value + 1);
           }}
@@ -452,6 +462,7 @@ function FunctionRunner({
         choices={page?.fieldChoices ?? prepared.value?.filterMetadata?.fieldChoices}
         onChange={(values) => {
           setFilterValues(values);
+          setRemember(true);
           setReadToken(crypto.randomUUID());
           setOffset(0);
         }}

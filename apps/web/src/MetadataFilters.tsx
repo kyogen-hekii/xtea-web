@@ -45,6 +45,11 @@ export function MetadataFilters({
     const initial = defaults?.[String(index)] ?? filterInitialValue(fields[index]!.options);
     return /^(SESSION_ATTRIBUTE|USER_ATTRIBUTE):/.test(initial) ? '' : initial;
   };
+  const update = (next: RecordValues) =>
+    onChange({
+      ...Object.fromEntries(fields.map((_, index) => [String(index), current(index) ?? ''])),
+      ...next,
+    });
   return (
     <div className="metadata-filters" role="group" aria-label="定義された検索条件">
       {fields.map((item, index) => {
@@ -84,10 +89,16 @@ export function MetadataFilters({
               <ChoiceSelect
                 choices={choices[item.source]!}
                 aria-label={'検索条件 ' + caption}
-                value={!Object.hasOwn(values, String(index)) && value === '' ? null : value}
+                value={
+                  !Object.hasOwn(values, String(index)) &&
+                  value === '' &&
+                  choices[item.source]!.kind !== 'boolean'
+                    ? null
+                    : value
+                }
                 disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
                 emptyLabel="指定なし"
-                onChange={(value) => onChange({ ...values, [index]: value })}
+                onChange={(value) => update({ ...values, [index]: value })}
               />
             ) : expectsChoices && operand === 'EQ' ? (
               <select aria-label={'検索条件 ' + caption} disabled>
@@ -99,7 +110,7 @@ export function MetadataFilters({
                 value={value ?? ''}
                 disabled={options.some((option) => ['NON_EDITABLE', 'NO_EDIT'].includes(option))}
                 placeholder={unresolved ? '初期値を取得できていません' : '指定なし'}
-                onChange={(event) => onChange({ ...values, [index]: event.target.value })}
+                onChange={(event) => update({ ...values, [index]: event.target.value })}
               />
             )}
             {onPrompt && options.some((option) => option.startsWith('PROMPT_CALL')) ? (
@@ -149,7 +160,7 @@ export function MetadataFilters({
                     )
                       next[String(index)] = mapped[field.source]!;
                   });
-                  onChange(next);
+                  update(next);
                 }}
               />
             )}

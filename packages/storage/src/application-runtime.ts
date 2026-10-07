@@ -69,6 +69,7 @@ import {
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication, runtimeSession } from './application-session';
+import { saveFilterValues } from './application-filter-history';
 import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent } from './application-rule-events';
@@ -447,7 +448,19 @@ export function applicationList(
       fn.type === 'XF100' ? count || -1 : 50,
       fullList,
     );
-  return retainedRules ? read(retainedRules) : withRules(db, document, fn, read);
+  const page = retainedRules ? read(retainedRules) : withRules(db, document, fn, read);
+  // Only a successful explicit search saves preferences; initial listing/pagination do not.
+  if (
+    fn.type === 'XF100' &&
+    query.refresh &&
+    (query.remember === true || query.remember === 'true') &&
+    !query.more &&
+    !(query.offset ?? 0)
+  ) {
+    const values = { ...page.filterDefaults, ...JSON.parse(query.filters ?? '{}') };
+    saveFilterValues(db, document, table, fn, values);
+  }
+  return page;
 }
 
 /** Sort all retained evaluated rows once, after each native read block, without running read rules. */

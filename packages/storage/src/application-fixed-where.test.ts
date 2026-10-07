@@ -89,7 +89,7 @@ test('LIKE wildcards/escape and session attributes remain bound values even when
       2, 3,
     ]);
     expect(() => run("DAY >= 'SESSION_ATTRIBUTE:Missing'")).toThrow('初期化');
-    expect(() => run('ID = USER_ATTRIBUTE:Employee')).toThrow('認証');
+    expect(() => run('ID = USER_ATTRIBUTE:EmployeeNo')).toThrow('認証');
   } finally {
     db.close();
   }

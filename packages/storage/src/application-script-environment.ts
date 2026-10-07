@@ -108,6 +108,8 @@ export function scriptHostEnvironment(
       parmMap: new ScriptMap(__parameters),
       returnMap: new ScriptMap({...__parameters,RETURN_CODE:'00'}),
       getFunctionID() { return this.functionID; },
+      getUserValueOf: (source) => session.getFilterValue(${JSON.stringify(functionId)},String(source)),
+      setUserValueOf: (source,value) => session.setFilterValue(${JSON.stringify(functionId)},String(source),value == null ? null : String(value)),
       getParmMap() { return this.parmMap; }, getReturnMap() { return this.returnMap; },
       createTableOperator: (operation,table) => new TableOperator(operation,table),
       createTableEvaluator: (table) => new TableEvaluator(table),
@@ -135,7 +137,11 @@ export function scriptHostEnvironment(
       }
     });
     for (const name of ${JSON.stringify(methods)}) {
-      session[name] = (...args) => __parse(__session(__stringify({name,args})));
+      session[name] = (...args) => {
+        if (name==='setFilterValue') args=[String(args[0]),String(args[1]),args[2]==null ? null : String(args[2])];
+        const value = __parse(__session(__stringify({name,args})));
+        return name==='getFilterValueMap' ? new ScriptMap(value) : value;
+      };
     }
     Object.defineProperties(session, {
       today: { get: () => session.getToday() },

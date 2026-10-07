@@ -55,6 +55,8 @@ import {
 } from './application-runtime';
 import { openDatabase, transaction } from './sqlite';
 import { StorageError } from './errors';
+import type { RuntimeUser } from './application-filter-history';
+export type { RuntimeUser } from './application-filter-history';
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
 import { applicationFromV1 } from './application-v1';
 import {
@@ -124,6 +126,7 @@ export class ProjectStore {
     {
       project: string;
       client: string;
+      userId?: string;
       requestId: string;
       execution: ScriptExecution;
       first: Promise<ExecutionState>;
@@ -137,8 +140,24 @@ export class ProjectStore {
       };
     }
   >();
-  constructor(readonly root: string) {
+  constructor(
+    readonly root: string,
+    private readonly resolveUser?: (project: string, client: string) => RuntimeUser | undefined,
+  ) {
     mkdirSync(root, { recursive: true });
+  }
+
+  private authenticatedUser(project: string, client: string) {
+    const user = this.resolveUser?.(project, client);
+    if (
+      user &&
+      (typeof user.ID !== 'string' ||
+        !user.ID.trim() ||
+        user.ID.length > 256 ||
+        [user.Name, user.EmployeeNo].some((value) => value != null && typeof value !== 'string'))
+    )
+      throw new StorageError('認証済み利用者の属性を確認してください。', 422);
+    return user ? structuredClone(user) : undefined;
   }
 
   /** Explicitly imported project assets only; no access to arbitrary host paths. */
@@ -442,8 +461,11 @@ export class ProjectStore {
       const active = activeApplication(db);
       const key = (client ?? this.localClient) + ':' + id;
       const previous = this.sessions.get(key);
+      const user = this.authenticatedUser(id, client ?? this.localClient);
       const reusable =
-        previous?.document === active.document.id && previous.revision === active.revision;
+        previous?.document === active.document.id &&
+        previous.revision === active.revision &&
+        previous.user?.ID === user?.ID;
       if (!previous && this.sessions.size >= 1000)
         throw new StorageError(
           '実行セッション数の上限です。不要なセッションを終了してください。',
@@ -452,6 +474,7 @@ export class ProjectStore {
       const session = reusable
         ? structuredClone(previous)
         : newRuntimeSession(db, active.document, active.revision);
+      session.user = user;
       bindSession(db, session, active.document);
       // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
       if (!reusable) evaluateLoginScript(db, active.document);
@@ -476,7 +499,11 @@ export class ProjectStore {
           entry.client === (client ?? this.localClient) &&
           ['running', 'waiting'].includes(entry.execution.state.status),
       );
-      if (running) return { ...running.active, execution: running.execution.state };
+      if (running) {
+        if (running.userId !== this.authenticatedUser(id, client ?? this.localClient)?.ID)
+          throw new StorageError('実行中の処理が見つかりません。', 404);
+        return { ...running.active, execution: running.execution.state };
+      }
     }
     return this.withRuntime(id, client, (db, session) => ({
       ...runtimeApplication(db),
@@ -514,6 +541,8 @@ export class ProjectStore {
         entry.client === client &&
         entry.requestId === input.requestId
       ) {
+        if (entry.userId !== this.authenticatedUser(id, client)?.ID)
+          throw new StorageError('実行中の処理が見つかりません。', 404);
         if (entry.fingerprint !== fingerprint)
           throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
         return entry.execution.nextState();
@@ -572,6 +601,7 @@ export class ProjectStore {
     this.executions.set(execution.state.id, {
       project: id,
       client,
+      userId: session.user?.ID,
       requestId: input.requestId,
       execution,
       first,
@@ -584,7 +614,12 @@ export class ProjectStore {
   private execution(id: string, executionId: string, client: string = this.localClient) {
     this.get(id);
     const entry = this.executions.get(executionId);
-    if (!entry || entry.project !== id || entry.client !== client)
+    if (
+      !entry ||
+      entry.project !== id ||
+      entry.client !== client ||
+      entry.userId !== this.authenticatedUser(id, client)?.ID
+    )
       throw new StorageError('実行中の処理が見つかりません。', 404);
     return entry.execution;
   }
@@ -629,6 +664,7 @@ export class ProjectStore {
           active.revision,
           functionId,
           query.refresh,
+          query.remember ?? false,
           query.search ?? '',
           query.filters ?? '',
           query.sort ?? '',
