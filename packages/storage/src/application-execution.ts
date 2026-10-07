@@ -19,6 +19,11 @@ import {
   selectionDetailParameters,
   multipleSelectionReturn,
   nullSelectionReturn,
+  listButtons,
+  listCallTarget,
+  listLinkedCall,
+  listLinkedParameters,
+  listChildMessage,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
@@ -409,6 +414,7 @@ export class ScriptExecution {
         throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
       return repeated.result;
     }
+    const originalInput = input;
     const pending = this.state.pending;
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
@@ -419,6 +425,78 @@ export class ScriptExecution {
         : 'single';
     const values: ScriptParameters = {};
     if (!input.cancel) {
+      if (
+        ['selectionButton', 'selectionLink'].includes(input.action ?? '') &&
+        (dialog.kind !== 'selection' || dialog.referenceId)
+      )
+        throw new StorageError('この画面では一覧操作を実行できません。', 422);
+      if (dialog.kind === 'selection' && !dialog.referenceId) {
+        const fn = this.document.functions.find((item) => item.id === dialog.functionId)!;
+        const buttons = listButtons(this.document, fn);
+        if (input.action === 'selectionButton') {
+          const button = buttons.find((item) => item.id === input.source);
+          if (!button?.enabled)
+            throw new StorageError(button?.reason ?? '一覧ボタンがありません。', 422);
+          if (button.action === 'NULL') input = { ...input, action: 'returnNull' };
+          if (button.action === 'RETURN_ROWS') input = { ...input, action: 'returnRows' };
+        }
+        if (input.action === 'returnRows' || input.action === 'returnNull') {
+          const action = input.action === 'returnRows' ? 'RETURN_ROWS' : 'NULL';
+          if (!buttons.some((button) => button.action === action && button.enabled))
+            throw new StorageError(
+              input.action === 'returnRows'
+                ? 'この一覧では複数行返信を実行できません。'
+                : 'この画面では空値を返信できません。',
+              422,
+            );
+        }
+        if (input.action === 'selectionLink') {
+          const column = fn.columns.find(
+            (item) =>
+              item.source === input.source &&
+              item.visible &&
+              !optionTokens(item.options).includes('HIDDEN'),
+          );
+          const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
+          if (!column) throw new StorageError('リンク呼出が定義されていません。', 422);
+          if (!row || row.revision !== input.selection?.revision)
+            throw new StorageError('候補を再検索して行を選び直してください。', 409);
+          const table = this.document.tables.find((item) => item.id === fn.table)!;
+          try {
+            if (!listLinkedCall(column.options))
+              throw new Error('リンク呼出が定義されていません。');
+            listLinkedParameters(this.document, table, column.options, row);
+          } catch (error) {
+            throw new StorageError((error as Error).message, 422);
+          }
+        }
+        if (['selectionButton', 'selectionLink'].includes(input.action ?? '') && input.selections) {
+          // A child call suspends the row models, not just their last confirmed return map.
+          // Validate unconfirmed checks against retained offers before accepting the step.
+          if (input.selections.length > 200 || (rowMode !== 'multiple' && input.selections.length))
+            throw new StorageError('この一覧のチェック行が不正です。', 422);
+          const keys = new Set<string>();
+          for (const selection of input.selections) {
+            const key = this.rowKey(selection.key);
+            const row = this.offered.get(key);
+            if (!row || row.revision !== selection.revision)
+              throw new StorageError('候補を再検索して行を選び直してください。', 409);
+            if (keys.has(key)) throw new StorageError('同じ行を重複してチェックできません。', 422);
+            keys.add(key);
+          }
+        }
+        if (
+          input.action &&
+          ![
+            'returnRows',
+            'returnNull',
+            'selectionPrompt',
+            'selectionButton',
+            'selectionLink',
+          ].includes(input.action)
+        )
+          throw new StorageError('この一覧では実行できない操作です。', 422);
+      }
       if (input.action === 'returnNull') {
         if (dialog.kind !== 'selection' || !dialog.allowNull || dialog.referenceId)
           throw new StorageError('この画面では空値を返信できません。', 422);
@@ -463,17 +541,21 @@ export class ScriptExecution {
           this.headerFrame!.validateCheck(input.selection);
         else throw new StorageError('この見出し・明細画面では実行できない操作です。', 422);
       }
-      if (dialog.kind === 'selection' && input.action === 'selectionPrompt') {
+      if (
+        dialog.kind === 'selection' &&
+        ['selectionPrompt', 'selectionButton', 'selectionLink'].includes(input.action ?? '')
+      ) {
         const fn = this.document.functions.find((item) => item.id === dialog.functionId);
         const field = fn?.filters.find((item) => item.source === input.source);
         if (
           !fn ||
           dialog.referenceId ||
-          !field ||
-          optionTokens(field.options).some((item) =>
-            ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(item),
-          ) ||
-          !promptCall(field.options)
+          (input.action === 'selectionPrompt' &&
+            (!field ||
+              optionTokens(field.options).some((item) =>
+                ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(item),
+              ) ||
+              !promptCall(field.options)))
         )
           throw new StorageError('この一覧の検索条件から候補を呼び出せません。', 422);
         for (const [index, value] of Object.entries(input.values)) {
@@ -498,13 +580,17 @@ export class ScriptExecution {
       if (
         dialog.kind === 'selection' &&
         rowMode === 'none' &&
-        !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
+        !['returnNull', 'selectionPrompt', 'selectionButton', 'selectionLink'].includes(
+          input.action ?? '',
+        )
       )
         throw new StorageError('この一覧では行選択が無効です。', 422);
       if (
         dialog.kind === 'selection' &&
         rowMode === 'multiple' &&
-        !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
+        !['returnNull', 'selectionPrompt', 'selectionButton', 'selectionLink'].includes(
+          input.action ?? '',
+        )
       ) {
         if (
           input.action !== 'returnRows' ||
@@ -542,7 +628,9 @@ export class ScriptExecution {
       if (
         dialog.kind === 'selection' &&
         rowMode !== 'multiple' &&
-        !['returnNull', 'selectionPrompt'].includes(input.action ?? '')
+        !['returnNull', 'selectionPrompt', 'selectionButton', 'selectionLink'].includes(
+          input.action ?? '',
+        )
       ) {
         const row = input.selection && this.offered.get(this.rowKey(input.selection.key));
         if (!row || row.revision !== input.selection?.revision)
@@ -614,7 +702,7 @@ export class ScriptExecution {
     this.state = { ...this.state, status: 'running', pending: undefined };
     this.next = deferred<ExecutionState>();
     const result = this.next.promise;
-    this.replies.set(input.stepId, { input: structuredClone(input), result });
+    this.replies.set(input.stepId, { input: structuredClone(originalInput), result });
     waiter.resolve({ ...input, values });
     return result;
   }
@@ -699,6 +787,8 @@ export class ScriptExecution {
           action === 'returnRows' ||
           action === 'returnNull' ||
           action === 'selectionPrompt' ||
+          action === 'selectionButton' ||
+          action === 'selectionLink' ||
           action === 'headerTab' ||
           action === 'headerButton' ||
           action === 'headerQuery' ||
@@ -1180,6 +1270,7 @@ export class ScriptExecution {
       let returned: ScriptParameters = { ...parameters, RETURN_CODE: '00' };
       let selected: NonNullable<ExecutionReply['selections']> = [];
       let message = '';
+      let actionError = '';
       let repeated = false;
       let normalErrorReturn = false;
       // A detail child can open another XF100 prompt. Suspend, rather than close, the outer
@@ -1217,7 +1308,10 @@ export class ScriptExecution {
               kind: 'selection',
               rowMode,
               multiple,
-              allowNull: fn.buttons.some((button) => button.action === 'NULL'),
+              allowNull: listButtons(this.document, fn).some(
+                (button) => button.action === 'NULL' && button.enabled,
+              ),
+              buttons: listButtons(this.document, fn),
               selected,
               page: this.selectionPage,
               lastQuery: this.selectionLastQuery,
@@ -1227,6 +1321,7 @@ export class ScriptExecution {
               parameters: filters,
               title: fn.name,
               message,
+              actionError,
               options: [],
               fields: [],
             },
@@ -1323,18 +1418,68 @@ export class ScriptExecution {
             } else repeated = true;
             continue;
           }
-          if (rowMode === 'detail' && reply.selection && reply.action !== 'returnNull') {
+          const button =
+            reply.action === 'selectionButton'
+              ? listButtons(this.document, fn).find((item) => item.id === reply.source)
+              : undefined;
+          if (button?.action === 'EXIT') {
+            if (returned.RETURN_CODE !== '99') this.commit();
+            return { parameters, returnMap: returned, normalErrorReturn };
+          }
+          const linked = reply.action === 'selectionLink';
+          actionError = '';
+          if (linked || button) {
+            const lastQuery = this.selectionLastQuery as
+              | Parameters<typeof applicationList>[2]
+              | undefined;
+            this.selectionFilterDraft = {
+              ...JSON.parse(lastQuery?.filters ?? '{}'),
+              ...this.selectionFilterDraft,
+              ...(reply.values as RecordValues),
+            };
+          }
+          const buttonCall = button?.action === 'ADD' || button?.action.startsWith('CALL(');
+          if (multiple && (linked || buttonCall) && reply.selections !== undefined)
+            selected = structuredClone(reply.selections);
+          if (
+            linked ||
+            buttonCall ||
+            (rowMode === 'detail' && reply.selection && reply.action !== 'returnNull')
+          ) {
             const attempt = this.boundary();
             const failedBefore = this.failedChild;
-            const row = this.offered.get(this.rowKey(reply.selection.key));
-            // The reply was validated against the offered revision before suspending this frame.
-            const childParameters = selectionDetailParameters(
-              fn,
-              promptTarget(this.document, { functionId, put: [], get: [] }, true).table,
-              row!,
-              parameters,
-              this.document,
-            );
+            const row = reply.selection && this.offered.get(this.rowKey(reply.selection.key));
+            const table = promptTarget(this.document, { functionId, put: [], get: [] }, true).table;
+            const column = linked
+              ? fn.columns.find((item) => item.source === reply.source)!
+              : undefined;
+            // Offered row values are authoritative; browser values never enter the child's map.
+            const target = linked
+              ? {
+                  functionId: listLinkedCall(column!.options)!.functionId,
+                  parameters: listLinkedParameters(this.document, table, column!.options, row!),
+                }
+              : buttonCall
+                ? button!.action === 'ADD'
+                  ? { functionId: fn.attributes.DetailFunction!, parameters: {} }
+                  : listCallTarget(button!.action)
+                : {
+                    functionId: fn.attributes.DetailFunction!,
+                    parameters: selectionDetailParameters(
+                      fn,
+                      table,
+                      row!,
+                      parameters,
+                      this.document,
+                    ),
+                  };
+            if (linked) {
+              const missing = listLinkedCall(column!.options)!.put.filter(
+                (pair) => (row!.replyValues ?? row!.values)[pair.from] == null,
+              );
+              if (missing.length)
+                actionError = '送信できない列: ' + missing.map((pair) => pair.from).join(', ');
+            }
             const parentOffers = this.offered;
             const parentOrder = this.offeredOrder;
             const parentQuery = this.selectionQuery;
@@ -1342,7 +1487,7 @@ export class ScriptExecution {
             this.offeredOrder = new Map();
             let child;
             try {
-              child = await this.invoke(fn.attributes.DetailFunction!, childParameters, depth + 1);
+              child = await this.invoke(target.functionId, target.parameters, depth + 1);
               this.guard();
               if (this.failedChild !== failedBefore)
                 throw new Error(
@@ -1353,10 +1498,14 @@ export class ScriptExecution {
               this.endBoundary(attempt, true);
               if (this.stopped) throw error;
               this.failedChild = failedBefore;
-              message =
+              // ADD/CALL source errors close the list; row/LINKED errors leave it usable.
+              if (buttonCall) throw error;
+              const failure =
                 '子の処理を終了しました: ' +
                 (error instanceof Error ? error.message : String(error));
-              this.state.logs.push(message);
+              if (linked) actionError = failure;
+              else message = failure;
+              this.state.logs.push(failure);
               repeated = true;
               continue;
             } finally {
@@ -1366,20 +1515,29 @@ export class ScriptExecution {
             }
             const route = child.returnMap.RETURN_TO;
             if (route != null) {
-              returned = { ...returned, ...child.returnMap };
-              normalErrorReturn = child.returnMap.RETURN_CODE === '99';
+              // Only processRow adopts the child's map. ADD/CALL/LINKED route on the parent map.
+              if (!buttonCall && !linked) {
+                returned = { ...returned, ...child.returnMap };
+                normalErrorReturn = child.returnMap.RETURN_CODE === '99';
+              }
               const routed = xf100ReturnTo(functionId, returned, route);
               returned = routed.returnMap;
               if (routed.close) {
-                if (child.returnMap.RETURN_CODE !== '99') this.commit();
+                if (returned.RETURN_CODE !== '99') this.commit();
                 return { parameters, returnMap: returned, normalErrorReturn };
               }
             }
-            message = String(child.returnMap.RETURN_MESSAGE ?? '子画面から戻りました。');
+            if (linked) {
+              // callLinkedFunction does not relist or replace the parent's message, even on 10/20/30.
+              repeated = true;
+              continue;
+            }
+            message = listChildMessage(child.returnMap);
             // Native XF100 relists only for create/update/delete return codes. A normal
             // return retains the offered page and the browser must not auto-read it again.
             // A write relists once, but never auto-CALLs the same child recursively.
             if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) {
+              selected = [];
               this.selectionPage = undefined;
               this.selectionAllPage = undefined;
               this.selectionAllRefresh = undefined;
@@ -1392,13 +1550,15 @@ export class ScriptExecution {
               const previousQuery = this.selectionLastQuery as
                 | Parameters<typeof applicationList>[2]
                 | undefined;
-              if (previousQuery)
-                this.selectionLastQuery = {
-                  ...previousQuery,
-                  offset: 0,
-                  more: undefined,
-                  refresh: randomUUID(),
-                };
+              this.selectionLastQuery = {
+                ...previousQuery,
+                ...(this.selectionFilterDraft
+                  ? { filters: JSON.stringify(this.selectionFilterDraft) }
+                  : {}),
+                offset: 0,
+                more: undefined,
+                refresh: randomUUID(),
+              };
               // Relist even when InitialListing otherwise defers the first search.
               this.suppressAutoOnNextRead = true;
               repeated = false;

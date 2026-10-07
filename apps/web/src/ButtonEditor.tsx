@@ -3,10 +3,12 @@ import type { ModelButton } from '@xtea/model';
 export function ButtonEditor({
   title,
   buttons,
+  functionType,
   onChange,
 }: {
   title: string;
   buttons: ModelButton[];
+  functionType?: string;
   onChange: (buttons: ModelButton[]) => void;
 }) {
   const change = (index: number, update: Partial<ModelButton>) =>
@@ -15,8 +17,17 @@ export function ButtonEditor({
     <section aria-label={title} className="screen-fields">
       <h3>{title}</h3>
       <p className="muted">
-        番号は呼出時のボタン無効指定に使います。原版の番号と配置位置を別々に設定できます。
+        {functionType === 'XF100'
+          ? '番号はF2〜F12のショートカットです。配置位置は0〜6（同じ位置は後の定義が優先）。XF100ではDISABLED_BUTTON_LISTは適用しません。'
+          : '番号は呼出時のボタン無効指定に使います。原版の番号と配置位置を別々に設定できます。'}
       </p>
+      {functionType === 'XF100' && (
+        <p className="muted">
+          EXIT / ADD（明細機能へ空引数）/ CALL(機能ID,名前:値;名前:値) / NULL / RETURN_ROWS。
+          CALLは指定した引数だけを渡します。OUTPUTはR32の共通Excel出力待ちです。
+          列のオプションにはLINKED_CALL(機能ID),LINKED_CALL_TO_PUT(送信列;送信列),LINKED_CALL_TO_PUT_TO(引数;引数)を設定できます。
+        </p>
+      )}
       {buttons.map((button, index) => (
         <fieldset className="button-definition" key={index}>
           <legend>ボタン {index + 1}</legend>

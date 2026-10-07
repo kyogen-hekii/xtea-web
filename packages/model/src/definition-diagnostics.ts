@@ -1,6 +1,7 @@
 import { menuEntries } from './menu';
 import { headerCallTarget, headerRowMode } from './header-controls';
 import { optionTokens } from './application';
+import { listLinkedCall } from './list-actions';
 import type { ModelDocument, ModelButton, ScreenField } from './application';
 import type { XmlNode } from './legacy';
 
@@ -272,7 +273,13 @@ export function definitionInspection(document: ModelDocument): {
       if (!target || /[;\s]/.test(target))
         issue('malformed', location, at, `CALL の呼び出し先を確認してください: ${button.action}`);
       else use('function', target, location, at);
-      if (match[2].includes(','))
+      if (
+        match[2].includes(',') &&
+        !(
+          location.kind === 'function' &&
+          document.functions.find((fn) => fn.id === location.id)?.type === 'XF100'
+        )
+      )
         issue(
           'limited',
           location,
@@ -456,6 +463,29 @@ export function definitionInspection(document: ModelDocument): {
       fn.type === 'XF100' || fn.type === 'XF110',
     );
     fields(fn.columns, loc, 'columns', fn.table);
+    if (fn.type === 'XF100') {
+      fn.buttons.forEach((button, index) => {
+        if ((button.position ?? index) > 6)
+          issue('malformed', loc, `function.buttons[${index + 1}]`, 'XF100 の配置位置は0〜6です');
+        if (button.action === 'ADD' && fn.attributes.DetailFunction === 'NONE')
+          issue('malformed', loc, `function.buttons[${index + 1}]`, 'ADD には明細機能が必要です');
+      });
+      fn.columns.forEach((column, index) => {
+        try {
+          const call = listLinkedCall(column.options);
+          call?.put.forEach((pair, position) =>
+            fieldSource(
+              pair.from,
+              fn.table,
+              loc,
+              `columns[${index + 1}].LINKED_CALL_TO_PUT[${position + 1}]`,
+            ),
+          );
+        } catch (error) {
+          issue('malformed', loc, `columns[${index + 1}]`, (error as Error).message);
+        }
+      });
+    }
     fields(fn.fields, loc, 'fields', fn.table);
     fields(fn.filters, loc, 'filters', fn.table);
     scripts(fn.scripts, loc, 'scripts');

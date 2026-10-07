@@ -9,6 +9,10 @@ import {
   selectionReturn,
   xf100ListsOnOpen,
   xf100SelectionMode,
+  listButtons,
+  listButtonKeys,
+  listLinkedCall,
+  type HeaderDialog,
   nullSelectionReturn,
   sourceField,
   type AppPage,
@@ -161,6 +165,9 @@ export function FunctionPrompt({
   onSelectRows,
   onReturnNull,
   onFilterPrompt,
+  buttons,
+  onButton,
+  onLink,
   selected = [],
   message,
   busy = false,
@@ -182,6 +189,18 @@ export function FunctionPrompt({
   onSelectRows?: (records: NonNullable<ExecutionReply['selections']>) => Promise<void>;
   onReturnNull?: () => void;
   onFilterPrompt?: (source: string, values: RecordValues) => void;
+  buttons?: HeaderDialog['buttons'];
+  onButton?: (
+    source: string,
+    selections: NonNullable<ExecutionReply['selections']>,
+    filters: RecordValues,
+  ) => void;
+  onLink?: (
+    source: string,
+    row: AppRecord,
+    filters: RecordValues,
+    selections: NonNullable<ExecutionReply['selections']>,
+  ) => void;
   selected?: NonNullable<ExecutionReply['selections']>;
   message?: string;
   busy?: boolean;
@@ -282,7 +301,35 @@ export function FunctionPrompt({
     searched,
     searchRequest,
   ]);
-  const columns = fn.columns.filter((column) => column.visible);
+  const columns = fn.columns.filter(
+    (column) => column.visible && !column.options.split(',').includes('HIDDEN'),
+  );
+  const actions = buttons ?? listButtons(document, fn);
+  const buttonKeys = listButtonKeys(document, fn);
+  const actionDisabled = (button: HeaderDialog['buttons'][number]) =>
+    busy ||
+    !button.enabled ||
+    (button.action === 'RETURN_ROWS' &&
+      (!onSelectRows || !page || !selectedRows.length || selectedRows.length > 200)) ||
+    (!onButton && !['EXIT', 'NULL', 'RETURN_ROWS'].includes(button.action));
+  const activate = (button: HeaderDialog['buttons'][number]) => {
+    if (actionDisabled(button)) return;
+    // Keep R06/R07's NULL/RETURN_ROWS wire actions; availability is still server-validated.
+    if (button.action === 'RETURN_ROWS') void onSelectRows?.(selectedRows);
+    else if (button.action === 'NULL') {
+      if (onReturnNull) onReturnNull();
+      else
+        onReturn({ ...parameters, RETURN_CODE: '00', ...nullSelectionReturn(document, fn, table) });
+    } else if (onButton) onButton(button.id, multiple ? selectedRows : [], filters);
+    else if (button.action === 'EXIT') close();
+  };
+  const linked = (options: string) => {
+    try {
+      return { call: listLinkedCall(options), error: '' };
+    } catch (error) {
+      return { call: undefined, error: errorMessage(error) };
+    }
+  };
   const close = () => {
     if (loadPage) onClose();
     else {
@@ -295,7 +342,21 @@ export function FunctionPrompt({
   };
   return (
     <Modal title={fn.name} onClose={close} busy={busy}>
-      <div className="function-prompt" data-runtime-prompt>
+      <fieldset
+        className="function-prompt"
+        disabled={busy}
+        style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+        data-runtime-prompt
+        onKeyDown={(event) => {
+          if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+          if (!/^F(?:[2-9]|1[0-2])$/.test(event.key)) return;
+          const button = actions.find((item) => item.id === buttonKeys[event.key.slice(1)]);
+          if (button) {
+            event.preventDefault();
+            activate(button);
+          }
+        }}
+      >
         <p className="muted">
           {multiple
             ? '返信する行にチェックを付けてください。検索条件や並び順を変えると選択を解除します。'
@@ -397,10 +458,38 @@ export function FunctionPrompt({
                     <tr key={JSON.stringify(record.key)}>
                       {columns.map((column, index) => (
                         <td key={index}>
-                          {fieldChoiceLabel(
-                            page.fieldChoices?.[column.source],
-                            record.values[column.source] ?? null,
-                          ) ?? '—'}
+                          {linked(column.options).call || linked(column.options).error ? (
+                            <button
+                              type="button"
+                              className="text-button"
+                              aria-label={
+                                'リンク ' +
+                                (column.caption || column.source) +
+                                ' ' +
+                                Object.values(record.key).join(' / ')
+                              }
+                              disabled={busy || !onLink || !!linked(column.options).error}
+                              title={linked(column.options).error || undefined}
+                              onClick={() =>
+                                onLink?.(
+                                  column.source,
+                                  record,
+                                  filters,
+                                  multiple ? selectedRows : [],
+                                )
+                              }
+                            >
+                              {fieldChoiceLabel(
+                                page.fieldChoices?.[column.source],
+                                record.values[column.source] ?? null,
+                              ) ?? '—'}
+                            </button>
+                          ) : (
+                            (fieldChoiceLabel(
+                              page.fieldChoices?.[column.source],
+                              record.values[column.source] ?? null,
+                            ) ?? '—')
+                          )}
                         </td>
                       ))}
                       <td className="prompt-selection">
@@ -546,77 +635,37 @@ export function FunctionPrompt({
           </>
         )}
         <div className="modal-actions">
-          {(onReturnNull || !loadPage) && fn.buttons.some((button) => button.action === 'NULL') && (
+          {multiple && <span className="muted">{selectedRows.length}件を選択</span>}
+          {actions.map((button) => (
             <button
+              key={button.id}
               type="button"
               className="button secondary"
-              disabled={busy}
+              disabled={actionDisabled(button)}
+              title={button.reason}
+              aria-keyshortcuts={
+                Object.entries(buttonKeys)
+                  .filter(([, id]) => id === button.id)
+                  .map(([number]) => 'F' + number)
+                  .join(' ') || undefined
+              }
               onClick={() => {
                 try {
-                  if (onReturnNull) onReturnNull();
-                  else
-                    onReturn({
-                      ...parameters,
-                      RETURN_CODE: '00',
-                      ...Object.fromEntries(
-                        Object.entries(nullSelectionReturn(document, fn, table)).map(
-                          ([key, value]) => [key, value == null ? null : String(value)],
-                        ),
-                      ),
-                    });
+                  activate(button);
                 } catch (error) {
                   setError(errorMessage(error));
                 }
               }}
             >
-              {fn.buttons.find((button) => button.action === 'NULL')?.caption || '空値を返信'}
+              {button.caption}
+              {!button.enabled && button.action !== 'RETURN_ROWS' ? '（未対応）' : ''}
             </button>
-          )}
-          {fn.buttons.some((button) => button.action === 'RETURN_ROWS') && (
-            <>
-              {multiple && <span className="muted">{selectedRows.length}件を選択</span>}
-              <button
-                type="button"
-                className="button primary"
-                disabled={
-                  busy ||
-                  !multiple ||
-                  !onSelectRows ||
-                  !page ||
-                  !selectedRows.length ||
-                  selectedRows.length > 200
-                }
-                title={rowMode === 'detail' ? '行から詳細処理を開いてください。' : undefined}
-                onClick={() => void onSelectRows?.(selectedRows)}
-              >
-                {fn.buttons.find((button) => button.action === 'RETURN_ROWS')?.caption ||
-                  '選択した行を返信'}
-              </button>
-            </>
-          )}
-          {fn.buttons
-            .filter(
-              (button) =>
-                button.action !== 'EXIT' &&
-                button.action !== 'RETURN_ROWS' &&
-                !((onReturnNull || !loadPage) && button.action === 'NULL'),
-            )
-            .map((button, index) => (
-              <button
-                key={index}
-                type="button"
-                className="button secondary small"
-                disabled
-                title={'未対応: ' + button.action}
-              >
-                {button.caption}（未対応）
-              </button>
-            ))}
+          ))}
           <button type="button" className="button secondary" disabled={busy} onClick={close}>
             閉じて戻る
           </button>
         </div>
-      </div>
+      </fieldset>
     </Modal>
   );
 }

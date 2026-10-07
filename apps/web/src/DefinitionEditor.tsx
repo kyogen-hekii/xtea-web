@@ -777,6 +777,7 @@ export function DefinitionEditor({
             )}
             <ButtonEditor
               title="操作と呼び出し"
+              functionType={fn.type}
               buttons={buttonDefinitions(document, fn)}
               onChange={(buttons) => replace({ ...fn, buttons })}
             />

@@ -135,6 +135,10 @@ export type ScriptDialog =
       /** Derived from rowMode=multiple, never from RETURN_ROWS presence alone. */
       multiple?: boolean;
       allowNull?: boolean;
+      /** Authoritative Position-resolved XF100 buttons, including visible dependencies. */
+      buttons?: HeaderDialog['buttons'];
+      /** LINKED warnings/errors are separate from the retained list return message. */
+      actionError?: string;
       selected?: { key: RecordValues; revision: string }[];
       /** Last explicitly loaded page, retained with the suspended invocation across browser reloads. */
       page?: AppPage;
@@ -171,6 +175,8 @@ export const executionReplySchema = z
         'returnRows',
         'returnNull',
         'selectionPrompt',
+        'selectionButton',
+        'selectionLink',
         'headerTab',
         'headerButton',
         'headerQuery',

@@ -315,8 +315,32 @@ export function ScriptLauncher({
           initialQuery={selection.lastQuery}
           initialFilters={selection.filterDraft}
           initialMetadata={selection.metadata}
+          buttons={selection.buttons}
+          onButton={(source, selections, filters) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                action: 'selectionButton',
+                source,
+                selections,
+                cancel: false,
+                values: filters,
+              });
+          }}
+          onLink={(source, row, filters, selections) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                action: 'selectionLink',
+                source,
+                selections,
+                selection: { key: row.key, revision: row.revision },
+                cancel: false,
+                values: filters,
+              });
+          }}
           busy={busy}
-          externalError={error}
+          externalError={error || selection.actionError}
           onClose={() => {
             if (!busy) reply(true);
           }}
