@@ -340,11 +340,17 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
     .getByRole('button', { name: 'この行を選択' })
     .click();
   await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('A計画');
+  // Ordinary success reopens the retained XF310 invocation. Wait for its read
+  // transaction to finish before inspecting records through the legacy API.
+  const restarted = page.waitForResponse((response) => response.url().endsWith('/WEB_BATCH/start'));
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(
     page.getByRole('status').filter({ hasText: '見出しと明細をまとめて保存しました' }),
   ).toBeVisible();
-  const result = await (await page.request.get(base + '/execute/WEB_TASK_EDIT/records')).json();
+  expect((await (await restarted).json()).status).toBe('waiting');
+  const records = await page.request.get(base + '/execute/WEB_TASK_EDIT/records');
+  expect(records.ok(), await records.text()).toBe(true);
+  const result = await records.json();
   expect(result.total).toBe(1);
   expect(result.records[0].key).toEqual({ YEAR: '2026', OWNER: 'A', SEQ: '1' });
   expect(errors).toEqual([]);

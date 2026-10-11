@@ -59,7 +59,12 @@ for (const kind of ['references', 'header-primary', 'detail-primary'] as const)
           ),
         ];
         f.fn.details[0]!.scripts.push(
-          script('preview-key', 'BC', 'BR()', `${f.detail.id}_REF.setValue('B');`),
+          script(
+            'preview-key',
+            'BC',
+            'BR()',
+            `if(${f.detail.id}_LABEL.value!=='missing') ${f.detail.id}_REF.setValue('B');`,
+          ),
           script(
             'preview-priority',
             'BC',
@@ -183,6 +188,42 @@ for (const kind of ['references', 'header-primary', 'detail-primary'] as const)
               warning: '',
               enabled: true,
             });
+          }
+        }
+        if (kind === 'references') {
+          const rowId = randomUUID();
+          for (const version of [1, 2]) {
+            const values = { SEQ: '3', LABEL: 'missing' };
+            let preview;
+            if (state) {
+              state = await store.replyExecution(
+                id,
+                state.id,
+                {
+                  stepId: state.pending!.stepId,
+                  cancel: false,
+                  action: 'aggregateRow',
+                  row: { rowId, version, values },
+                  values: {},
+                },
+                'owner',
+              );
+              preview = offer().previews[rowId]!;
+            } else
+              preview = store.previewAggregateRow(id, f.fn.id, {
+                key,
+                revision: snapshot.revision,
+                rowId,
+                version,
+                values,
+              });
+            expect(preview.values[f.alias + '.NUMBER']).toBeNull();
+            expect(preview.fieldStates![f.alias + '.NUMBER']).toMatchObject({
+              color: 'black',
+              warning: '',
+              enabled: true,
+            });
+            if (state) checkDisplay(offer().snapshot);
           }
         }
         if (state) {

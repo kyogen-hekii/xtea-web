@@ -3567,7 +3567,7 @@ export class AggregateFrame {
       assertNewRowInput(table, detail.columns, values, links);
       const input = { ...values, ...links };
       const scope = {
-        ...this.offer.header.values,
+        ...nonlocalValues(document, table, this.offer.header.values),
         ...Object.fromEntries(
           table.fields.map((field) => [table.id + '.' + field.id, input[field.id] ?? null]),
         ),
@@ -4406,6 +4406,8 @@ function* stageAggregateAdditionSteps(
         fail('行追加の所属見出しが異なります。');
     }
     Object.assign(input, links);
+    // Destination seeds belong to the detail scope, not ambient header data.
+    const initialScope = { ...nonlocalValues(document, table, headerScope), ...referenceSeeds };
     const scope = yield* referenceSteps(
       frame.db,
       frame.rules,
@@ -4413,8 +4415,11 @@ function* stageAggregateAdditionSteps(
       table,
       input,
       detailFunction(fn, detail),
-      { ...headerScope, ...referenceSeeds },
+      headerScope,
       'BC',
+      undefined,
+      undefined,
+      initialScope,
     );
     const local = localValues(table, scope);
     const key = identity(local);
