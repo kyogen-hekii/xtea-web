@@ -39,6 +39,7 @@ export type RuntimeQuery = {
   offset?: number;
   sort?: string;
   direction?: 'asc' | 'desc';
+  reverseOrder?: boolean | 'true' | 'false';
   filters?: string;
   parameters?: string;
   more?: boolean;
@@ -384,6 +385,7 @@ export function compileQuery(
       afterRead: value.afterRead,
     };
   };
+  const reverseOrder = query.reverseOrder === true || query.reverseOrder === 'true';
   const ordering = query.sort
     ? [order(query.sort, query.direction === 'desc')]
     : (fn.attributes.OrderBy ?? '')
@@ -391,9 +393,10 @@ export function compileQuery(
         .filter(Boolean)
         .map((entry) => {
           const match = /^(.*?)(?:\((A|D)\)|\s+(ASC|DESC))?$/.exec(entry.trim())!;
-          return order(match[1]!, match[2] === 'D' || match[3] === 'DESC');
+          const descending = match[2] === 'D' || match[3] === 'DESC';
+          return order(match[1]!, reverseOrder ? !descending : descending);
         });
-  const keyOrder = primaryKey(table).map((id) => order(id, false));
+  const keyOrder = primaryKey(table).map((id) => order(id, !query.sort && reverseOrder));
   ordering.push(...keyOrder);
   const where = (parts: string[]) =>
     parts.length ? ' WHERE ' + parts.map((part) => '(' + part + ')').join(' AND ') : '';

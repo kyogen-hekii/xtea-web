@@ -32,6 +32,7 @@ import {
   batchButtons,
   batchListsOnOpen,
   aggregateOperations,
+  aggregateButtons,
   applyFormPrompt,
   detailKeyMapping,
   primaryKey,
@@ -245,6 +246,7 @@ export class ScriptExecution {
       query.filters ?? '',
       query.sort ?? '',
       query.direction ?? 'asc',
+      query.reverseOrder ?? false,
       query.refresh ?? null,
       query.remember ?? false,
     ]);
@@ -875,6 +877,26 @@ export class ScriptExecution {
             this.rowKey(input.aggregateAddition.key) !== this.rowKey(dialog.snapshot.header.key))
         )
           throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+        const addition = input.aggregateAddition;
+        if (addition?.action === 'call') {
+          const button = dialog.buttons?.find((button) => button.id === String(addition.button));
+          if (!button?.enabled || !button.action.startsWith('CALL_TO_ADD'))
+            throw new StorageError('表示された有効な行追加ボタンを選んでください。', 422);
+        }
+        if (addition?.action === 'list' && !dialog.snapshot.rowAddition?.offerId) {
+          const fn = this.document.functions.find((fn) => fn.id === dialog.functionId)!;
+          const selectedButton =
+            addition.button === undefined
+              ? undefined
+              : dialog.buttons?.find((button) => button.id === String(addition.button));
+          if (
+            (addition.button !== undefined &&
+              (!selectedButton?.enabled || selectedButton.action !== 'ADD_SELECTED')) ||
+            (fn.buttons.some((button) => button.action === 'ADD_SELECTED') &&
+              !dialog.buttons?.some((button) => button.action === 'ADD_SELECTED' && button.enabled))
+          )
+            throw new StorageError('ADD_SELECTED ボタンは無効です。', 422);
+        }
         if (input.aggregate && input.aggregate.revision !== dialog.snapshot.revision)
           throw new StorageError('一括編集の版が変更されています。', 409);
         const operations = dialog.operations ?? {
@@ -887,10 +909,16 @@ export class ScriptExecution {
           throw new StorageError('UPDATE ボタンは無効です。', 422);
         if (!operations.check && input.action === 'check')
           throw new StorageError('CHECK ボタンは無効です。', 422);
+        // Disabling ADD_ROW must not disable rows already authorized by CALL_TO_ADD.
+        // Preview ids are owned by the retained frame, not supplied by the requester.
         if (
           !operations.add &&
-          (input.action === 'aggregateRow' ||
-            input.aggregate?.rows.some((row) => row.operation === 'create'))
+          (((input.action === 'aggregateRow' || input.action === 'aggregateRowPrepare') &&
+            !Object.hasOwn(dialog.previews, input.row?.rowId ?? '')) ||
+            input.aggregate?.rows.some(
+              (row) =>
+                row.operation === 'create' && !Object.hasOwn(dialog.previews, row.rowId ?? ''),
+            ))
         )
           throw new StorageError('ADD_ROW ボタンは無効です。', 422);
         if (!operations.remove && input.aggregate?.rows.some((row) => row.operation === 'delete'))
@@ -1298,6 +1326,7 @@ export class ScriptExecution {
               query?.filters ?? '',
               query?.sort ?? '',
               query?.direction ?? 'asc',
+              query?.reverseOrder ?? false,
               query?.refresh ?? null,
             ]);
           const fresh = !query.more && readKey(query) !== readKey(this.selectionLastQuery);
@@ -1777,6 +1806,7 @@ export class ScriptExecution {
         | {
             parameters: ScriptParameters;
             operations: ReturnType<typeof aggregateOperations>;
+            buttons: ReturnType<typeof aggregateButtons>;
           }
         | undefined;
       const reconcileControls = () => {
@@ -1785,6 +1815,7 @@ export class ScriptExecution {
           cachedControls = {
             parameters,
             operations: aggregateOperations(this.document, fn, parameters),
+            buttons: aggregateButtons(this.document, fn, parameters),
           };
         } finally {
           // Serialization is guest execution too. Even a throwing getter keeps
@@ -1812,6 +1843,7 @@ export class ScriptExecution {
           fields: [],
           snapshot: offered,
           operations: { ...cachedControls!.operations },
+          buttons: structuredClone(cachedControls!.buttons),
           choices,
           input: draft,
           previews: Object.fromEntries([...frame.rowPreviews].map(([id, row]) => [id, row.offer])),
@@ -1825,8 +1857,8 @@ export class ScriptExecution {
         if (!['aggregateRowDiscard', 'aggregateRow'].includes(reply.action ?? ''))
           frame.finishRowPreview();
         if (reply.cancel) {
-          // XF310 window close logs the current map; it does not reset an adopted code.
-          const result = closedResult();
+          // XF310 window close retains the current code; MENU adds only its route.
+          const result = closedResult(undefined, reply.source === 'MENU' ? { RETURN_TO: 'MENU' } : {});
           this.endBoundary(boundary, true);
           return result;
         }

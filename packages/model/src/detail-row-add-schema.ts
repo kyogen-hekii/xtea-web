@@ -6,6 +6,8 @@ export const aggregateAdditionSchema = z.discriminatedUnion('action', [
   base
     .extend({
       action: z.literal('list'),
+      /** Final-slot definition index used to open a list; absent for Web fallbacks/re-search. */
+      button: z.number().int().min(0).optional(),
       draft: draftSchema,
       query: executeQuerySchema.default({ search: '', offset: 0, direction: 'asc' }),
     })

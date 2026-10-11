@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   primaryKey,
   autoNumberId,
@@ -7,6 +7,7 @@ import {
   applyFormPrompt,
   buttonDefinitions,
   aggregateOperations,
+  definitionButtonKeys,
   type AppAggregate,
   type AppRecord,
   type AggregateWrite,
@@ -25,7 +26,7 @@ import { Loading, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
-import { runtimeKeyDown, RuntimeHelp } from './runtime-controls';
+import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-controls';
 import { AggregateRowAdditions } from './AggregateRowAdditions';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
@@ -52,6 +53,7 @@ export function AggregateEditor({
     busy: boolean;
     submit: (input: AggregateWrite, check: boolean) => void;
     reload: () => void;
+    close: (menu?: boolean) => void;
     addition: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
     prompt: (input: AggregateWrite, source: string, row?: number) => void;
     preview: (
@@ -62,7 +64,7 @@ export function AggregateEditor({
     ) => Promise<AggregateDialog | undefined>;
   };
 }) {
-  const [snapshot, setSnapshot] = useState<AppAggregate>();
+  const [snapshot, setSnapshot] = useState<AppAggregate | undefined>(retained?.dialog.snapshot);
   const [header, setHeader] = useState<RecordValues>({});
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -86,11 +88,16 @@ export function AggregateEditor({
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
   const operations = retained?.dialog.operations ?? aggregateOperations(document, fn);
+  const controlBusy = busy || !!retained?.busy || !!previewing || adding || !snapshot;
+  const buttonKeys = retained
+    ? definitionButtonKeys(buttonDefinitions(document, fn), 'definition-')
+    : {};
+  const rememberFocus = useRuntimeScreenFocus(root, fn.id, controlBusy, snapshot?.offerRevision);
   const table = document.tables.find((item) => item.id === detail?.table);
   const route = api.api.projects[':id'].execute[':functionId'].aggregate;
   const previewRoute = route.row;
   const param = { id, functionId: fn.id };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!table) return;
     if (retained) {
       if (retainedPreview.current) {
@@ -272,7 +279,7 @@ export function AggregateEditor({
     );
   }
   async function save(check = false) {
-    if (!snapshot || !(check ? operations.check : operations.save)) return;
+    if (controlBusy || !snapshot || !(check ? operations.check : operations.save)) return;
     if (retained) {
       retained.submit(input(), check);
       return;
@@ -438,16 +445,89 @@ export function AggregateEditor({
     <div
       ref={root}
       className="aggregate-editor"
-      onKeyDown={(event) =>
+      tabIndex={-1}
+      onFocusCapture={rememberFocus}
+      onKeyDown={(event) => {
+        // React portals bubble through this owner without belonging to its DOM screen.
+        // Even ignored-input default suppression must not cancel a child form's Enter.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         runtimeKeyDown(
           event,
-          event.target instanceof HTMLInputElement ? { Enter: 'check' } : {},
-          busy || !!retained?.busy || !!previewing || !snapshot,
-        )
-      }
+          {
+            ...buttonKeys,
+            ...(retained ? { Escape: 'runtime-menu' } : {}),
+            ...(event.target instanceof HTMLInputElement ? { Enter: 'check' } : {}),
+          },
+          controlBusy,
+        );
+        // Input Enter means CHECK, never implicit form SAVE (also for ignored keys).
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement)
+          event.preventDefault();
+      }}
     >
       <RuntimeHelp />
-      {!!fn.buttons.length && (
+      {retained && (
+        <div className="definition-tools" aria-label="XF310定義操作">
+          <button
+            type="button"
+            className="button secondary"
+            data-function-button="runtime-exit"
+            disabled={controlBusy}
+            onClick={() => retained.close()}
+          >
+            画面を閉じる
+          </button>
+          <button
+            type="button"
+            hidden
+            data-function-button="runtime-menu"
+            disabled={controlBusy}
+            onClick={() => retained.close(true)}
+          >
+            メニューに戻る
+          </button>
+          {retained.dialog.buttons
+            ?.filter(
+              (button) =>
+                !button.action.startsWith('CALL_TO_ADD') &&
+                !(button.action === 'ADD_SELECTED' && fn.addRowList),
+            )
+            .map((button) => (
+              <span key={button.id}>
+                <button
+                  type="button"
+                  className="button secondary"
+                  data-function-button={'definition-' + button.id}
+                  aria-label={button.caption + '（定義操作）'}
+                  aria-keyshortcuts={
+                    Object.entries(buttonKeys)
+                      .filter(([, id]) => id === 'definition-' + button.id)
+                      .map(([key]) => key)
+                      .join(' ') || undefined
+                  }
+                  disabled={
+                    controlBusy ||
+                    !button.enabled ||
+                    (button.action === 'ADD_ROW' &&
+                      (!operations.add || rows.length >= 1000 || missingKey.length > 0))
+                  }
+                  title={button.reason}
+                  onClick={() => {
+                    if (button.action === 'UPDATE') void save();
+                    else if (button.action === 'CHECK') void save(true);
+                    else if (button.action === 'ADD_ROW') add();
+                    else if (button.action === 'EXIT') retained.close();
+                  }}
+                >
+                  {button.caption}
+                  {!button.enabled && button.reason?.includes('未実装') ? '（未対応）' : ''}
+                </button>
+                {button.reason && <small>{button.reason}</small>}
+              </span>
+            ))}
+        </div>
+      )}
+      {!retained && !!fn.buttons.length && (
         <div className="definition-tools" aria-label="未対応のXF310定義操作">
           {buttonDefinitions(document, fn)
             .filter(
@@ -496,6 +576,8 @@ export function AggregateEditor({
         }}
         disabled={busy || !!retained?.busy || !!previewing || !snapshot}
         retainedRequest={retained?.addition}
+        buttons={retained?.dialog.buttons}
+        buttonKeys={buttonKeys}
         onPending={setAdding}
         onApply={(state) => {
           if (!state.draft) return;
@@ -725,7 +807,7 @@ export function AggregateEditor({
               <button
                 className="button secondary"
                 type="button"
-                disabled={!operations.check || busy || previewing > 0}
+                disabled={!operations.check || controlBusy}
                 onClick={() => void save(true)}
                 data-function-button="check"
               >
@@ -752,24 +834,25 @@ export function AggregateEditor({
                 {busy ? '保存中…' : 'まとめて保存'}
               </button>
             </div>
-            {fn.buttons
-              .filter(
-                (button) =>
-                  !['UPDATE', 'CHECK', 'ADD_ROW', 'ADD_SELECTED', 'REMOVE_ROW', 'EXIT'].includes(
-                    button.action,
-                  ) && !button.action.startsWith('CALL_TO_ADD'),
-              )
-              .map((button, index) => (
-                <button
-                  className="button secondary small"
-                  type="button"
-                  key={index}
-                  disabled
-                  title={'未対応: ' + button.action}
-                >
-                  {button.caption}（未対応）
-                </button>
-              ))}
+            {!retained &&
+              fn.buttons
+                .filter(
+                  (button) =>
+                    !['UPDATE', 'CHECK', 'ADD_ROW', 'ADD_SELECTED', 'REMOVE_ROW', 'EXIT'].includes(
+                      button.action,
+                    ) && !button.action.startsWith('CALL_TO_ADD'),
+                )
+                .map((button, index) => (
+                  <button
+                    className="button secondary small"
+                    type="button"
+                    key={index}
+                    disabled
+                    title={'未対応: ' + button.action}
+                  >
+                    {button.caption}（未対応）
+                  </button>
+                ))}
           </fieldset>
         </form>
       )}

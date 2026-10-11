@@ -406,6 +406,10 @@ export const executeQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(500000).default(0),
   sort: z.string().max(256).optional(),
   direction: z.enum(['asc', 'desc']).default('asc'),
+  /** Native Ctrl+Shift+L reverses the whole definition ordering, not a guessed column. */
+  reverseOrder: z
+    .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
+    .optional(),
   filters: z.string().max(20000).optional(),
   parameters: z.string().max(20000).optional(),
   more: z

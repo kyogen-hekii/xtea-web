@@ -49,6 +49,7 @@ test('checkbox Enter selection and arrows use row controls without stealing edit
           <tr>
             <td>
               <input type="checkbox" data-row-control aria-label="row one" />
+              <input aria-label="editable cell" />
             </td>
           </tr>
           <tr>
@@ -69,9 +70,12 @@ test('checkbox Enter selection and arrows use row controls without stealing edit
   expect((one as HTMLInputElement).checked).toBe(true);
   fireEvent.keyDown(one, { key: 'ArrowDown' });
   expect(window.document.activeElement).toBe(two);
-  view.getByLabelText('filter').focus();
-  fireEvent.keyDown(view.getByLabelText('filter'), { key: 'ArrowDown' });
-  expect(window.document.activeElement).toBe(view.getByLabelText('filter'));
+  for (const label of ['filter', 'editable cell']) {
+    const input = view.getByLabelText(label);
+    input.focus();
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(window.document.activeElement).toBe(input);
+  }
 });
 
 test('tab arrows skip disabled tabs and ignore repeated navigation', () => {
@@ -96,4 +100,33 @@ test('tab arrows skip disabled tabs and ignore repeated navigation', () => {
   fireEvent.keyDown(tabs[0]!, { key: 'ArrowRight' });
   expect(selected).toBe('three');
   expect(window.document.activeElement).toBe(tabs[2]);
+});
+
+test('Shift+Enter in editable batch cells activates only their enabled prompt, not a background field', () => {
+  let calls = 0;
+  const view = render(
+    <dialog open onKeyDown={(event) => runtimeKeyDown(event)}>
+      <table>
+        <tbody>
+          <tr>
+            <td data-prompt-field>
+              <input aria-label="batch prompt" />
+              <button data-prompt-button onClick={() => calls++}>
+                lookup
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </dialog>,
+  );
+  const input = view.getByLabelText('batch prompt');
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+  expect(calls).toBe(1);
+  for (const extra of [{ repeat: true }, { isComposing: true }, { ctrlKey: true }])
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true, ...extra });
+  expect(calls).toBe(1);
+  view.getByRole('button').setAttribute('disabled', '');
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+  expect(calls).toBe(1);
 });

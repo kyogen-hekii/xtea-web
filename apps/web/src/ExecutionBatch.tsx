@@ -129,6 +129,27 @@ export function ExecutionBatch({
         className="execution-batch"
         onKeyDownCapture={(event) => {
           if (
+            !edit &&
+            event.ctrlKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            event.key.toLowerCase() === 'l' &&
+            !busy &&
+            acceptsRuntimeKey(event)
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            query({
+              offset: 0,
+              more: undefined,
+              sort: undefined,
+              reverseOrder: event.shiftKey,
+              refresh: crypto.randomUUID(),
+              remember: true,
+            });
+            return;
+          }
+          if (
             edit &&
             event.key === 'Enter' &&
             !busy &&
@@ -179,6 +200,7 @@ export function ExecutionBatch({
             />
             <button
               className="button primary"
+              data-runtime-search
               disabled={busy}
               onClick={() =>
                 query({ offset: 0, more: undefined, refresh: crypto.randomUUID(), remember: true })
@@ -255,6 +277,7 @@ export function ExecutionBatch({
                     ) && (
                       <button
                         className="button secondary small"
+                        data-prompt-button
                         disabled={busy || !dialog.batch!.editable[item.source]}
                         onClick={() =>
                           onReply({
@@ -288,7 +311,7 @@ export function ExecutionBatch({
           </section>
         )}
         <div className="table-scroll batch-table">
-          <table>
+          <table onKeyDown={runtimeRowKeyDown}>
             <thead>
               <tr>
                 {!edit && (
@@ -375,7 +398,7 @@ export function ExecutionBatch({
                         <input
                           type="checkbox"
                           aria-label={`${index + 1}行を選択`}
-                          onKeyDown={runtimeRowKeyDown}
+                          data-row-control
                           disabled={busy}
                           checked={selected.some(
                             (selection) => rowKey(selection.key) === rowKey(row.key),
@@ -389,7 +412,7 @@ export function ExecutionBatch({
                       const field = sourceField(document, table, column.source)!.field;
                       const state = row.fieldStates?.[column.source];
                       return (
-                        <td key={column.source}>
+                        <td key={column.source} data-prompt-field>
                           {edit && dialog.lists[index]?.[column.source] ? (
                             <select
                               aria-label={`${index + 1}行 ${column.caption || field.name}`}
@@ -474,6 +497,7 @@ export function ExecutionBatch({
                             ) && (
                               <button
                                 className="button secondary small"
+                                data-prompt-button
                                 disabled={busy || !dialog.editable[index]?.[column.source]}
                                 aria-label={`${index + 1}行 ${column.caption || field.name}を検索して選択`}
                                 onClick={() =>

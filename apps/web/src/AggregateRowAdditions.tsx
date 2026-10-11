@@ -9,8 +9,9 @@ import type {
   ModelDocument,
   ModelFunction,
   RecordValues,
+  HeaderDialog,
 } from '@xtea/model';
-import { listChildMessage } from '@xtea/model';
+import { listChildMessage, aggregateButtons, buttonDefinitions } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { Modal, Notice } from './components';
 import { ScriptLauncher } from './ScriptLauncher';
@@ -28,6 +29,8 @@ export function AggregateRowAdditions({
   onApply,
   onPending,
   retainedRequest,
+  buttons,
+  buttonKeys = {},
 }: {
   id: string;
   document: ModelDocument;
@@ -39,6 +42,8 @@ export function AggregateRowAdditions({
   onApply: (state: AggregateAdditionState) => void;
   onPending: (pending: boolean) => void;
   retainedRequest?: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
+  buttons?: HeaderDialog['buttons'];
+  buttonKeys?: Record<string, string>;
 }) {
   const [state, setState] = useState<AggregateAdditionState>({});
   const [selected, setSelected] = useState<string[]>([]);
@@ -121,36 +126,71 @@ export function AggregateRowAdditions({
   const list = fn.addRowList;
   const calls = fn.buttons
     .map((button, index) => ({ ...button, index }))
-    .filter((button) => button.action.startsWith('CALL_TO_ADD'));
+    .filter(
+      (button) =>
+        button.action.startsWith('CALL_TO_ADD') &&
+        (!buttons || buttons.some((slot) => slot.id === String(button.index))),
+    );
+  const listButtons = (buttons ?? aggregateButtons(document, fn)).filter(
+    (button) => button.action === 'ADD_SELECTED',
+  );
+  // An unnumbered Web fallback exists only when no ADD_SELECTED definition was supplied.
+  const listEntries = listButtons.length
+    ? listButtons
+    : buttonDefinitions(document, fn).some((button) => button.action === 'ADD_SELECTED')
+      ? []
+      : [{ id: '', caption: '候補から行を追加', enabled: true, reason: undefined }];
+  const shortcuts = (id: string) =>
+    Object.entries(buttonKeys)
+      .filter(([, target]) => target === id)
+      .map(([key]) => key)
+      .join(' ') || undefined;
   if (!list && !calls.length) return null;
   return (
     <>
       <div className="definition-tools" aria-label="明細行の追加操作">
-        {list && (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={disabled || busy || !!state.child || !!state.offerId}
-            onClick={() => {
-              setSearch('');
-              setFilters({});
-              setSelected([]);
-              void send({
-                action: 'list',
-                draft,
-                query: { search: '', offset: 0, direction: 'asc' },
-              });
-            }}
-          >
-            {fn.buttons.find((b) => b.action === 'ADD_SELECTED')?.caption || '候補から行を追加'}
-          </button>
-        )}
+        {list &&
+          listEntries.map((button) => (
+            <span key={button.id}>
+              <button
+                type="button"
+                className="button secondary"
+                data-function-button={button.id ? 'definition-' + button.id : undefined}
+                aria-keyshortcuts={button.id ? shortcuts('definition-' + button.id) : undefined}
+                disabled={disabled || busy || !!state.child || !!state.offerId || !button.enabled}
+                title={button.reason}
+                onClick={() => {
+                  setSearch('');
+                  setFilters({});
+                  setSelected([]);
+                  void send({
+                    action: 'list',
+                    ...(button.id ? { button: Number(button.id) } : {}),
+                    draft,
+                    query: { search: '', offset: 0, direction: 'asc' },
+                  });
+                }}
+              >
+                {button.caption}
+              </button>
+              {button.reason && <small>{button.reason}</small>}
+            </span>
+          ))}
         {calls.map((button) => (
           <button
             type="button"
             className="button secondary"
             key={button.index}
-            disabled={disabled || busy || !!state.child || !!state.offerId}
+            data-function-button={'definition-' + button.index}
+            aria-keyshortcuts={shortcuts('definition-' + button.index)}
+            title={buttons?.find((slot) => slot.id === String(button.index))?.reason}
+            disabled={
+              disabled ||
+              busy ||
+              !!state.child ||
+              !!state.offerId ||
+              (!!buttons && !buttons.find((slot) => slot.id === String(button.index))?.enabled)
+            }
             onClick={() => void send({ action: 'call', button: button.index, draft })}
           >
             {button.caption || '外部から行を追加'}

@@ -1,4 +1,12 @@
-import { createContext, useContext, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { safeMenuHelpUrl } from '@xtea/model';
 
 export const RuntimeHelpContext = createContext<{ name: string; url: string } | undefined>(
@@ -22,6 +30,7 @@ export function focusIdentity(element: HTMLElement) {
     element.getAttribute('data-function-button'),
     element.getAttribute('role'),
     element.getAttribute('id'),
+    element.closest('section[aria-label]')?.getAttribute('aria-label'),
     element instanceof HTMLButtonElement ? element.textContent : null,
   ]);
 }
@@ -32,6 +41,35 @@ export function focusable(root: HTMLElement) {
       !element.closest('[hidden]') &&
       element.getClientRects().length > 0,
   );
+}
+
+/** Inline retained screens share launcher-local focus memory with modal screens. */
+export function useRuntimeScreenFocus(
+  root: RefObject<HTMLElement | null>,
+  screen: string,
+  busy: boolean,
+  version?: string,
+) {
+  const memory = useRuntimeFocus();
+  const previous = useRef<{ busy: boolean; version?: string }>({ busy: true });
+  useLayoutEffect(() => {
+    const reset = previous.current.busy || previous.current.version !== version;
+    previous.current = { busy, version };
+    if (busy || !reset || !root.current) return;
+    const elements = focusable(root.current);
+    const target =
+      elements.find((element) => element.getAttribute('aria-invalid') === 'true') ??
+      elements.find((element) => focusIdentity(element) === memory?.get(screen)) ??
+      elements.find((element) => element.matches('input,select,textarea')) ??
+      elements.find((element) => element.matches('button,a[href]')) ??
+      elements[0] ??
+      root.current;
+    target.focus({ preventScroll: true });
+  }, [root, screen, busy, version, memory]);
+  return (event: { target: EventTarget }) => {
+    if (!busy && event.target instanceof HTMLElement && root.current?.contains(event.target))
+      memory?.set(screen, focusIdentity(event.target));
+  };
 }
 
 export function acceptsRuntimeKey(event: KeyboardEvent<HTMLElement>) {
@@ -69,7 +107,7 @@ export function runtimeKeyDown(
   if (event.shiftKey) {
     if (event.key === 'Enter' && event.target instanceof HTMLElement) {
       const prompt = event.target
-        .closest('label,.reference-input')
+        .closest('label,.reference-input,[data-prompt-field]')
         ?.querySelector<HTMLButtonElement>('[data-prompt-button]');
       if (prompt && !prompt.matches(':disabled')) {
         event.preventDefault();
@@ -115,6 +153,8 @@ export function runtimeRowKeyDown(event: KeyboardEvent<HTMLElement>) {
   }
   if (!['ArrowUp', 'ArrowDown'].includes(event.key) || !(event.target instanceof HTMLElement))
     return;
+  // Never replace caret/selection arrows inside editable cells.
+  if (!event.target.hasAttribute('data-row-control')) return;
   const row = event.target.closest('tr');
   if (!row) return;
   const rows = [...event.currentTarget.querySelectorAll('tbody tr')];
@@ -122,7 +162,9 @@ export function runtimeRowKeyDown(event: KeyboardEvent<HTMLElement>) {
   const target = next?.querySelector<HTMLElement>('[data-row-control]:not(:disabled)');
   const firstFilter = event.currentTarget
     .closest('dialog')
-    ?.querySelector<HTMLElement>('input:not(:disabled),select:not(:disabled)');
+    ?.querySelector<HTMLElement>(
+      'input:not([data-row-control]):not(:disabled),select:not(:disabled),[data-runtime-search]:not(:disabled)',
+    );
   const destination =
     target ?? (event.key === 'ArrowUp' && rows.indexOf(row) === 0 ? firstFilter : undefined);
   if (destination) {

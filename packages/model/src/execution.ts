@@ -189,6 +189,8 @@ export type AggregateDialog = {
   fields: ScriptDialogField[];
   snapshot: AppAggregate;
   operations?: import('./aggregate-operations').AggregateOperations;
+  /** Authoritative final definition slots, shared by click/key and reply validation. */
+  buttons?: HeaderDialog['buttons'];
   input?: AggregateWrite;
   previews: Record<string, AppRecord>;
   /** Script-free row intent; only this turn may be discarded, never executed BC. */

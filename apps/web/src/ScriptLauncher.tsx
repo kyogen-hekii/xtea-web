@@ -380,6 +380,9 @@ export function ScriptLauncher({
                 retained={{
                   dialog,
                   busy,
+                  close: (menu) => {
+                    if (!busy) reply(true, undefined, undefined, menu ? 'MENU' : undefined);
+                  },
                   prompt: (aggregate, source, aggregatePromptRow) => {
                     if (!busy)
                       void act('/runs/' + state!.id + '/reply', 'POST', {
@@ -497,6 +500,11 @@ export function ScriptLauncher({
           ) : (
             <Modal
               title={dialog.title}
+              busy={busy}
+              focusKey={dialog.functionId}
+              onEscape={() => {
+                if (!busy) reply(true, undefined, undefined, 'MENU');
+              }}
               onClose={() => {
                 if (!busy) reply(true);
               }}
