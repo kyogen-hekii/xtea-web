@@ -5,11 +5,19 @@ export const fieldEnvironment = `
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind;
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
-      this.columnOrigin='initialize'; this.ruleAssigned=false;
+      this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
     }
-    get value() { return this.kind==='column' ? this.columnValue() : this.kind==='detail310' ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
-    set value(value) { this.raw=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; }
+    get value() { return this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
+    // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
+    // persistence rather than accidentally rejecting it as a submitted empty number.
+    set value(value) {
+      this.raw=value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : ['screen','batch','static-header'].includes(this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
+    }
+    // XFUtility.setValueToEditableField shares numeric conversion with detail columns,
+    // but permits the current INTEGER auto-number marker. Physical loads never call it.
+    editableAssignment(value) { return value==='*AUTO' && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? value : this.detailAssignment(value); }
     // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
     // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
     detailTrim(value) {
@@ -18,14 +26,16 @@ export const fieldEnvironment = `
       while(end>start && text.charCodeAt(end-1)<=32) end--;
       return text.slice(start,end);
     }
+    isDetail() { return ['detail110','detail310'].includes(this.kind); }
     detailNumeric() { return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type); }
     detailLiteral() { return ['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type); }
     detailAssignment(value) {
       if(value==null || value==='') return this.detailNumeric() || this.definition.type==='DATE' ? '' : value==null ? null : '';
       if(this.detailNumeric()) {
-        // XFUtility.getStringNumber branches on contains("E"), not on valid exponent
-        // syntax: invalid upper-case E becomes 0; lower-case e is simply discarded.
-        const text=String(value);
+        // Java numeric arguments stringify scientific notation with upper-case E.
+        // Preserve that distinction from literal strings: XFUtility.getStringNumber
+        // filters lower-case e in string inputs rather than parsing an exponent.
+        const text=typeof value==='number' ? Object.is(value,-0) ? '-0.0' : String(value).replace('e','E') : String(value);
         const number=text.includes('E') ? this.detailExponent(text) : text.replace(/[^-0-9.]/g,'');
         if(!number || number==='NaN') return '';
         if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) {
@@ -41,22 +51,45 @@ export const fieldEnvironment = `
       return this.detailLiteral() ? this.detailTrim(value) : value;
     }
     detailExponent(text) {
-      // XFUtility expands upper-case E via DecimalFormat before Double/Long parsing;
-      // its NumberFormatException path returns "0" for malformed upper-case input.
-      // Expand the JS Double's shortest decimal representation without exponent notation.
+      // XFUtility:190 formats the parsed Double with 30 fractional places and
+      // DecimalFormat's default HALF_EVEN before any INTEGER .0 removal. A
+      // shortest-decimal expansion alone changes tiny INTEGER assignments to 1.
+      // Malformed upper-case input still follows the source's return-0 branch.
       const parsed=Number(text);
       if(Number.isNaN(parsed)) return '0';
       if(!Number.isFinite(parsed)) throw Error('数値範囲を確認してください: '+text);
-      const short=String(parsed);
-      const match=/^(-?)(\\d+)(?:\\.(\\d+))?e([+-]?\\d+)$/.exec(short);
-      if(!match) return short;
-      const digits=match[2]+(match[3]||'');
-      const point=match[2].length+Number(match[4]);
-      const expanded=point<=0 ? '0.'+'0'.repeat(-point)+digits : point>=digits.length ? digits+'0'.repeat(point-digits.length) : digits.slice(0,point)+'.'+digits.slice(point);
-      return match[1]+expanded;
+      const negative=parsed<0 || Object.is(parsed,-0);
+      const short=String(Math.abs(parsed));
+      const match=/^(\\d+)(?:\\.(\\d+))?e([+-]?\\d+)$/.exec(short);
+      let expanded=short;
+      if(match) {
+        const digits=match[1]+(match[2]||'');
+        const point=match[1].length+Number(match[3]);
+        expanded=point<=0 ? '0.'+'0'.repeat(-point)+digits : point>=digits.length ? digits+'0'.repeat(point-digits.length) : digits.slice(0,point)+'.'+digits.slice(point);
+      }
+      if((expanded.split('.')[1]||'').length>30) {
+        // Round the actual IEEE754 value, not the shortest decimal's apparent
+        // tie (e.g. Double 5e-31 is just above halfway). BigInt keeps the scale
+        // multiplication exact and avoids a second binary floating-point round.
+        const bits=new DataView(new ArrayBuffer(8));bits.setFloat64(0,Math.abs(parsed));
+        const high=bits.getUint32(0),low=bits.getUint32(4),biased=(high>>>20)&2047;
+        const significand=(BigInt(high&1048575)<<32n)|BigInt(low)|(biased?1n<<52n:0n);
+        const exponent=biased?biased-1023-52:-1074;
+        let numerator=significand*10n**30n,denominator=1n;
+        if(exponent<0) denominator<<=BigInt(-exponent);else numerator<<=BigInt(exponent);
+        let scaled=numerator/denominator;
+        const twiceRemainder=(numerator%denominator)*2n;
+        if(twiceRemainder>denominator || twiceRemainder===denominator && scaled%2n===1n) scaled++;
+        const decimal=scaled.toString().padStart(31,'0');
+        const fraction=decimal.slice(-30).replace(/0+$/,'');
+        // The formatter's mandatory .0 is immaterial to Long/Double parsing;
+        // omit it for exact DB transfer into a scale-zero DECIMAL definition.
+        expanded=decimal.slice(0,-30)+(fraction?'.'+fraction:'');
+      }
+      return (negative?'-':'')+expanded;
     }
-    detailValue(raw) {
-      if (raw==null && this.columnOrigin==='read') return this.detailNumeric() ? 0 : '';
+    detailValue(raw,origin=this.columnOrigin) {
+      if ((raw==null || raw==='') && origin==='read') return this.detailNumeric() ? ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? '0' : '0.0' : '';
       if (raw==null) return this.detailNumeric() || this.definition.type==='DATE' ? '' : null;
       if (raw==='') return '';
       return this.detailLiteral() ? this.detailTrim(raw) : this.scriptValue(raw,false);
@@ -66,7 +99,10 @@ export const fieldEnvironment = `
     scriptValue(raw, old) {
       const type=this.definition.type;
       if (['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type)) {
-        if (raw==null || raw==='') return 0;
+        if (raw==null || raw==='') {
+          if(old && raw==='' && this.previousOrigin==='set') throw new Error('旧値の数値形式を確認してください: '+String(raw));
+          return 0;
+        }
         const text=String(raw).trim();
         const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
         const valid=integer ? /^[-+]?\\d+$/.test(text) : /^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?$/.test(text);
@@ -84,7 +120,7 @@ export const fieldEnvironment = `
       const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
       const float=['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type);
       if(integer || float) {
-        if(this.raw!==null && this.raw!=='') return this.raw;
+        if(this.raw!==null && this.raw!=='') return this.scriptValue(this.raw,false);
         if(this.columnOrigin==='read') return integer?'0':'0.0';
         return this.columnOrigin==='initialize'?0:'';
       }
@@ -98,8 +134,20 @@ export const fieldEnvironment = `
       while(end>start && value.charCodeAt(end-1)<=32)end--;
       return value.slice(start,end);
     }
-    get oldValue() { return this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.kind==='detail310' ? this.previous===null ? this.getNullValue() : this.detailValue(this.previous) : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
-    set oldValue(value) { if (!['column','static-header','batch'].includes(this.kind)) this.previous=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; }
+    // DB/display transfer stays exact; the script-facing column getter is Long/Double.
+    columnReplyValue() { return this.detailNumeric() && this.raw!=null && this.raw!=='' ? this.raw : this.columnValue(); }
+    get oldValue() { return this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.isDetail() ? this.previousOrigin==='read' ? this.detailValue(this.previous,'read') : this.kind==='detail310' && this.previous===null ? this.getNullValue() : this.detailValue(this.previous,'set') : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
+    set oldValue(value) {
+      if (!['column','static-header','batch'].includes(this.kind)) {
+        this.previous=this.isDetail() || this.kind==='screen' && this.detailNumeric() ? this.detailAssignment(value) : value === undefined ? null : value;
+        this.previousOrigin='set';
+      }
+    }
+    capturePrevious(value,fromRead) {
+      if (['column','static-header','batch'].includes(this.kind)) return;
+      if(fromRead) { this.previous=value===undefined ? null : value; this.previousOrigin='read'; }
+      else this.oldValue=value;
+    }
     // JS Number is the script-facing Long approximation. Compare valid Long *identities*
     // before rounding, so adjacent DB integers above 2^53 do not collapse together.
     integerIdentity(raw, exposed) {
@@ -113,8 +161,11 @@ export const fieldEnvironment = `
     get valueChanged() {
       if(['column','batch'].includes(this.kind)) return false;
       const current=this.value, old=this.oldValue;
-      if(['screen','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
+      if(['screen','detail110','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
         return this.integerIdentity(this.raw,current)!==this.integerIdentity(this.previous,old);
+      // Java Double.equals distinguishes -0.0 from +0.0, including a negative
+      // tiny exponent rounded to zero. Preserve numeric and read-string origins.
+      if(['screen','detail110','detail310'].includes(this.kind) && this.detailNumeric() && typeof current==='number' && typeof old==='number') return !Object.is(current,old);
       return current!==old;
     }
     get error() { return this.getError(); } set error(value) { this.setError(value); }
@@ -122,10 +173,19 @@ export const fieldEnvironment = `
     getOldValue() { return this.oldValue; } setOldValue(value) { this.oldValue=value; }
     isValueChanged() { return this.valueChanged; }
     getNullValue() {
-      if (['CHAR','VARCHAR','LONGVARCHAR','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type)) return '';
+      if (['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type)) return '';
       return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type) ? 0 : null;
     }
-    isNull() { return this.value === this.getNullValue(); }
+    isNull() {
+      const value=this.value;
+      // XFUtility.isNullValue tests numeric sentinels by toString(), including
+      // physical-read "0"/"0.0" and the explicit-set empty value. Do not coerce
+      // arbitrary strings to zero or change the getter/old snapshot's type.
+      // Java Double.toString(-0.0) is "-0.0", not a numeric NULL sentinel;
+      // Long has no signed zero. JS String(-0) alone would lose this distinction.
+      const numericText=Object.is(value,-0) && !['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? '-0.0' : String(value);
+      return this.detailNumeric() ? ['','0','0.0'].includes(numericText) : value===this.getNullValue();
+    }
     getFieldID() { return this.definition.id; } getTableID() { return this.table; }
     getBasicType() {
       const type=this.definition.type;
@@ -158,7 +218,7 @@ export const fieldEnvironment = `
     getTableAlias() { return this.alias; } getName() { return this.definition.name; }
     getError() { return ['column','static-header'].includes(this.kind) ? '' : this.message; }
     appendMessage(current,value) {
-      if (!value || (this.kind==='screen' && current.includes(value))) return current;
+      if (!value || (['screen','detail110'].includes(this.kind) && current.includes(value))) return current;
       return current ? current+' '+value : value;
     }
     setError(value) {
@@ -177,7 +237,7 @@ export const fieldEnvironment = `
     setEditable(value) { if (!['column','static-header'].includes(this.kind)) this.editable=!!value && !this.permanent; }
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
     isVisible() { return this.visible; }
-    setVisible(value) { if(!['screen','batch'].includes(this.kind)) throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
+    setVisible(value) { if(!['screen','detail110','batch'].includes(this.kind)) throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
     isEnabled() { return this.kind==='evaluator' ? true : this.enabled; }
     setEnabled(value) { if (this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
@@ -198,7 +258,7 @@ export const fieldEnvironment = `
       this.ruleAssigned=false;
       if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
       this.floatRead=false;
-      if (this.kind==='detail310') this.columnOrigin=fromRead?'read':'set';
+      if (this.isDetail()) this.columnOrigin=fromRead?'read':'set';
       if (this.kind==='evaluator' && value != null) {
         if (['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) && Number.isSafeInteger(Number(value))) value=Number(value);
         if (['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type)) {
@@ -211,8 +271,8 @@ export const fieldEnvironment = `
     }
     toJSON() {
       return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
-        ...(this.kind==='column'?{replyValue:this.columnValue(),columnOrigin:this.columnOrigin}:{}),
-        ...(this.kind==='screen'?{visible:this.isVisible()}:{}),
+        ...(this.kind==='column'?{replyValue:this.columnReplyValue(),columnOrigin:this.columnOrigin}:{}),
+        ...(['screen','detail110'].includes(this.kind)?{visible:this.isVisible()}:{}),
         warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};
     }

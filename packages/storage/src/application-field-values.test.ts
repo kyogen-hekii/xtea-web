@@ -61,6 +61,110 @@ function evaluate(
   return rules.evaluate(f.table, fn, values, 'AR', '', previous, scope);
 }
 
+test('XF110 sublist columns use basic-type setters and retain source-specific old NULL values', () => {
+  const f = fixture('SublistTypes');
+  const fn = f.functions.find((item) => item.type === 'XF110')!;
+  const rules = new RuleExecution(f.db, f.document, fn.id);
+  const t = f.table.id;
+  const scope = { [t + '.ID']: 'A', [t + '.COUNT']: null, [t + '.LABEL']: null };
+  rules.setBatchEditing(true);
+  try {
+    evaluate(
+      rules,
+      f,
+      fn,
+      scope,
+      undefined,
+      `
+      const n=${t}_COUNT, text=${t}_LABEL;
+      if(n.getValue()!=='0' || n.getOldValue()!=='0' || n.valueChanged || text.value!=='' || text.oldValue!=='') throw Error('physical read');
+      n.setValue(0);
+      if(n.value!==0 || n.oldValue!=='0' || !n.valueChanged) throw Error('read sentinel versus assigned Long');
+      n.setValue(null);n.setOldValue(null);
+      if(n.value!=='' || n.oldValue!=='' || n.valueChanged) throw Error('explicit numeric NULL');
+      n.setValue('1,234.0');n.setOldValue('1234');
+      if(n.value!==1234 || n.oldValue!==1234 || n.valueChanged) throw Error('formatted Long');
+      for(const [input,value] of [['1E3',1000],['1e3',13],['badE',0],['bade','']]) {
+        n.setValue(input);n.setOldValue(input);
+        if(n.value!==value || n.oldValue!==value || n.valueChanged) throw Error('exponent branch');
+      }
+      try {n.setOldValue('1e-2');throw Error('invalid old accepted');}
+      catch(error) {if(!String(error).includes('数値形式')) throw error;}
+      text.setValue(null);text.setOldValue(null);
+      if(text.value!==null || text.oldValue!==null) throw Error('literal old NULL');
+      text.setValue(' A ');text.setOldValue('A');
+      if(text.value!=='A' || text.valueChanged) throw Error('literal trim');
+      const date=${t}_DAY,time=${t}_CLOCK;
+      date.setValue(null);date.setOldValue(null);time.setValue(null);time.setOldValue(null);
+      if(date.value!=='' || date.oldValue!=='' || time.value!==null || time.oldValue!==null) throw Error('temporal NULL');
+      n.setValue(null);
+      if(n.value!=='') throw Error('numeric setter sentinel');
+    `,
+    );
+    expect(rules.states(scope)[t + '_COUNT']!.value).toBeNull();
+  } finally {
+    rules.close();
+    f.db.close();
+  }
+});
+
+test('XF110 batch fields retain current as old and ignore old setters for every scalar type', () => {
+  const f = fixture('BatchFieldValues');
+  const fn = f.functions.find((item) => item.type === 'XF110')!;
+  const rules = new RuleExecution(f.db, f.document, fn.id);
+  const t = f.table.id;
+  const scope = { [t + '.ID']: 'A', [t + '.COUNT']: '42', [t + '.EXACT']: '1.50' };
+  rules.setBatchFieldScope(scope);
+  try {
+    evaluate(
+      rules,
+      f,
+      fn,
+      scope,
+      undefined,
+      `
+      for(const field of [${t}_COUNT,${t}_EXACT,${t}_LABEL,${t}_DAY,${t}_CLOCK,${t}_STAMP,${t}_FIXED]) {
+        field.setOldValue('ignored');
+        if(field.oldValue!==field.value || field.valueChanged) throw Error('batch old setter');
+        field.setValue(null);
+        if(field.oldValue!==field.value || field.valueChanged) throw Error('batch NULL old');
+      }
+    `,
+    );
+  } finally {
+    rules.close();
+    f.db.close();
+  }
+});
+
+test.each(['TEXT', 'LONG VARCHAR', 'LONGVARCHAR', 'CLOB'])(
+  '%s screen NULL uses the STRING sentinel without replacing stored NULL',
+  (type) => {
+    const f = fixture('TextSentinel');
+    const fn = f.functions.find((item) => item.type === 'XF200')!;
+    f.table.fields.find((field) => field.id === 'LABEL')!.type = type;
+    const rules = new RuleExecution(f.db, f.document, fn.id);
+    const scope = { [f.table.id + '.ID']: 'A', [f.table.id + '.LABEL']: null };
+    try {
+      evaluate(
+        rules,
+        f,
+        fn,
+        scope,
+        undefined,
+        `
+      const text=${f.table.id}_LABEL;
+      if(text.getBasicType()!=='STRING' || text.value!=='' || text.oldValue!=='' || !text.isNull() || text.valueChanged) throw Error('STRING sentinel');
+    `,
+      );
+      expect(scope[f.table.id + '.LABEL']).toBeNull();
+    } finally {
+      rules.close();
+      f.db.close();
+    }
+  },
+);
+
 test('imported and Web definitions share column old/current semantics', () => {
   const xml = `<System Name="Imported"><Table ID="ImportedRow" Name="Row"><Field ID="ID" Name="ID" Type="CHAR" Size="8" Nullable="F"/><Key Type="PK" Fields="ID"/></Table><Function ID="ImportedList" Name="List" Type="XF100" PrimaryTable="ImportedRow"><Column DataSource="ImportedRow.ID"/></Function></System>`;
   const { bundle, sources } = importLegacyFiles({
@@ -122,6 +226,183 @@ test('XF300 header numeric getter and old internal text retain their source type
   }
 });
 
+// XFUtility.java:179–210,1005–1138: Java Number.toString uses upper-case E;
+// literal lower-case exponent strings must keep their separate filtering behavior.
+test.each(
+  (['DECIMAL', 'FLOAT'] as const).flatMap((type) =>
+    (
+      [
+        'column100',
+        'column110',
+        'detail110',
+        'batch',
+        'screen200',
+        'header300',
+        'screen310',
+        'detail310',
+      ] as const
+    ).map((kind) => ({ type, kind })),
+  ),
+)(
+  'RV-06/RV-08: $type $kind distinguishes numeric arguments and source-rounded exponents',
+  ({ type, kind }) => {
+    const f = fixture('NumericArgument' + kind);
+    const fnType =
+      kind === 'column100'
+        ? 'XF100'
+        : ['column110', 'detail110', 'batch'].includes(kind)
+          ? 'XF110'
+          : kind === 'screen200'
+            ? 'XF200'
+            : kind === 'header300'
+              ? 'XF300'
+              : 'XF310';
+    const fn = f.functions.find((item) => item.type === fnType)!;
+    // FLOAT is a script basic-type alias, not an additional physical-data schema type.
+    f.table.fields.find((field) => field.id === 'EXACT')!.type = type;
+    if (kind === 'detail310') {
+      const parent = newTable('NumericArgumentParent', 'Parent');
+      parent.fields = [newField('ID', 'ID')];
+      f.document.tables.push(parent);
+      fn.table = parent.id;
+    }
+    const rules = new RuleExecution(f.db, f.document, fn.id);
+    const t = f.table.id;
+    const scope = {
+      [t + '.ID']: 'A',
+      [t + '.COUNT']: '1',
+      [t + '.EXACT']: '0.' + '0'.repeat(30) + '1',
+    };
+    if (kind === 'detail110') rules.setBatchEditing(true);
+    if (kind === 'batch') rules.setBatchFieldScope(scope);
+    const noOldSetter = ['column100', 'column110', 'batch', 'header300'].includes(kind);
+    try {
+      evaluate(
+        rules,
+        f,
+        fn,
+        scope,
+        undefined,
+        `
+      const amount=${t}_EXACT, integer=${t}_COUNT;
+      if(amount.value!==1e-31 || Number(amount.oldValue)!==1e-31 || amount.valueChanged!==${kind === 'header300'}) throw Error('physical numeric read must bypass setter rounding');
+      for(const [input,expected] of [[1e21,1e21],[1e-7,1e-7],[-1e21,-1e21],[-1e-7,-1e-7],[1.25e-7,1.25e-7],['1e21',121],['1E21',1e21],['1E-7',1e-7]]) {
+        amount.setValue(input);amount.setOldValue(input);
+        if(amount.getValue()!==expected || Number(amount.getOldValue())!==expected) throw Error('numeric argument value '+input);
+        if(amount.valueChanged!==${kind === 'header300'}) throw Error('numeric argument changed '+input);
+      }
+      for(const field of [amount,integer]) {
+        const before=field.value;
+        try {field.setValue('1e-7');throw Error('literal negative exponent accepted');}
+        catch(error) {if(!String(error).includes('数値形式')) throw error;}
+        if(field.value!==before) throw Error('failed assignment modified current');
+        ${noOldSetter ? '' : "const old=field.oldValue;try {field.setOldValue('1e-7');throw Error('literal old exponent accepted');} catch(error) {if(!String(error).includes('数値形式')) throw error;} if(field.oldValue!==old) throw Error('failed assignment modified old');"}
+      }
+      for(const input of [1e21,-1e21]) {
+        try {integer.setValue(input);throw Error('numeric Long overflow accepted');}
+        catch(error) {if(!String(error).includes('数値範囲')) throw error;}
+        ${noOldSetter ? '' : "try {integer.setOldValue(input);throw Error('numeric old Long overflow accepted');} catch(error) {if(!String(error).includes('数値範囲')) throw error;}"}
+      }
+      // Source INTEGER conversion literally removes ".0", even at the start
+      // of a fractional expansion: 0.0000001 -> 0000001 -> Long 1.
+      for(const [input,expected] of [[1e-7,1],[-1e-7,-1]]) {
+        integer.setValue(input);integer.setOldValue(input);
+        if(integer.value!==expected || Number(integer.oldValue)!==expected) throw Error('numeric Long .0 removal');
+      }
+      // XFUtility:190 limits DecimalFormat to 30 fractional digits BEFORE .0
+      // removal. Reads and non-E literal strings do not pass through this formatter.
+      for(const input of [1e-40,-1e-40,'1E-40','-1E-40',5e-324,-5e-324,'1E-320','-1E-320','1E-400','-1E-400']) {
+        integer.setValue(0);integer.setOldValue(0);integer.setValue(input);
+        if(integer.value!==0 || Number(integer.oldValue)!==0 || !integer.isNull() || integer.valueChanged!==${kind === 'header300'}) throw Error('RV-08 rounded Long current '+input);
+        integer.setValue(1);integer.setOldValue(input);
+        if(Number(integer.oldValue)!==${noOldSetter ? '1' : '0'} || integer.valueChanged!==${!['column100', 'column110', 'batch'].includes(kind)}) throw Error('RV-08 rounded Long old '+input);
+      }
+      for(const [input,expected] of [['5.1E-31',1],['1.51E-30',2],['9.99E-30',1],['-9.99E-30',-1],['1.2345678901234567E-25',123457]]) {
+        integer.setValue(input);integer.setOldValue(input);
+        if(integer.value!==expected || Number(integer.oldValue)!==expected) throw Error('RV-08 rounded Long boundary/carry '+input);
+      }
+      for(const [input,expected] of [[1e-40,0],[-1e-40,-0],['1E-40',0],['-1E-40',-0],[5e-324,0],[-5e-324,-0],['1E-320',0],['-1E-320',-0],['1E-400',0],['-1E-400',-0],['4.9E-31',0],['5.1E-31',1e-30],['1.49E-30',1e-30],['1.51E-30',2e-30],['-1.51E-30',-2e-30],['9.99E-30',1e-29],['1E-30',1e-30],['1.2345678901234567E-25',1.23457e-25]]) {
+        amount.setValue(0);amount.setOldValue(0);amount.setValue(input);
+        const changed=${kind === 'header300' ? 'true' : noOldSetter ? 'false' : '!Object.is(expected,0)'};
+        if(!Object.is(amount.value,expected) || amount.valueChanged!==changed || amount.isNull()!==Object.is(expected,0)) throw Error('RV-08 rounded Double current '+input);
+        amount.setOldValue(input);
+        if(!Object.is(Number(amount.oldValue),expected) || amount.valueChanged!==${kind === 'header300'}) throw Error('RV-08 rounded Double old '+input);
+      }
+      // HALF_EVEN operates on the parsed IEEE Double, not an exact decimal tie:
+      // 5e-31's stored binary value is just above the decimal halfway boundary.
+      for(const [input,expected] of [['5E-31',1e-30],['-5E-31',-1e-30]]) {
+        amount.setValue(input);amount.setOldValue(input);
+        if(amount.value!==expected || Number(amount.oldValue)!==expected) throw Error('RV-08 binary halfway rounding');
+      }
+      amount.setValue(-0);amount.setOldValue(-0);
+      if(!Object.is(amount.value,-0) || !Object.is(Number(amount.oldValue),-0) || amount.isNull() || amount.valueChanged!==${kind === 'header300'}) throw Error('RV-08 explicit negative zero');
+      const nonExponent='0.'+'0'.repeat(39)+'1';
+      amount.setValue(nonExponent);amount.setOldValue(nonExponent);
+      if(amount.value!==1e-40 || Number(amount.oldValue)!==1e-40) throw Error('non-E literal must not be rounded');
+    `,
+      );
+    } finally {
+      rules.close();
+      f.db.close();
+    }
+  },
+);
+
+// XF110_SubList.java:6501–6502 / XF310.java:7646–7647 call
+// XFUtility.java:374–380: numeric NULL uses exactly "", "0", "0.0" sentinels.
+test.each(
+  (['XF110', 'XF310'] as const).flatMap((type) => [null, '0', ''].map((raw) => ({ type, raw }))),
+)(
+  'RV-07: $type numeric NULL/zero/empty read and setter transitions retain getter and old types ($raw)',
+  ({ type, raw }) => {
+    const f = fixture('NullTransitions' + type);
+    const fn = f.functions.find((item) => item.type === type)!;
+    if (type === 'XF310') {
+      const parent = newTable('NullTransitionsParent', 'Parent');
+      parent.fields = [newField('ID', 'ID')];
+      f.document.tables.push(parent);
+      fn.table = parent.id;
+    }
+    const rules = new RuleExecution(f.db, f.document, fn.id);
+    if (type === 'XF110') rules.setBatchEditing(true);
+    const t = f.table.id;
+    const scope = { [t + '.ID']: 'A', [t + '.COUNT']: raw, [t + '.EXACT']: raw };
+    try {
+      evaluate(
+        rules,
+        f,
+        fn,
+        scope,
+        undefined,
+        `
+      for(const [field,read] of [[${t}_COUNT,${raw === '0' ? '0' : "'0'"}],[${t}_EXACT,${raw === '0' ? '0' : "'0.0'"}]]) {
+        if(field.value!==read || field.oldValue!==read || !field.isNull() || field.valueChanged) throw Error('physical sentinel');
+        field.setValue(0);
+        if(field.value!==0 || field.oldValue!==read || !field.isNull() || field.valueChanged!==(typeof read==='string')) throw Error('assigned zero versus read origin');
+        field.setOldValue(0);
+        if(field.oldValue!==0 || field.valueChanged) throw Error('assigned old zero');
+        field.setValue('');
+        if(field.value!=='' || field.oldValue!==0 || !field.isNull() || !field.valueChanged) throw Error('empty transition');
+        field.setValue(null);
+        if(field.value!=='' || field.raw!==null || !field.isNull() || !field.valueChanged) throw Error('explicit NULL transition');
+        field.setOldValue(null);
+        if(field.oldValue!=='' || field.valueChanged) throw Error('explicit old NULL');
+        field.setValue(2);
+        if(field.value!==2 || field.oldValue!=='' || field.isNull() || !field.valueChanged) throw Error('nonzero transition');
+        field.setOldValue(2);
+        if(field.oldValue!==2 || field.valueChanged) throw Error('nonzero old');
+        field.setValue('0.0');
+        if(field.value!==0 || field.oldValue!==2 || !field.isNull() || !field.valueChanged) throw Error('formatted zero transition');
+      }
+    `,
+      );
+    } finally {
+      rules.close();
+      f.db.close();
+    }
+  },
+);
+
 test('screen NULL, empty, invalid numeric and date/time types retain raw values independently of script sentinels', () => {
   const f = fixture('Types');
   const fn = f.functions.find((item) => item.type === 'XF200')!;
@@ -153,12 +434,11 @@ test('screen NULL, empty, invalid numeric and date/time types retain raw values 
       ${prefix}_COUNT.setOldValue('not a number');
       try { ${prefix}_COUNT.getOldValue(); throw Error('invalid old accepted'); }
       catch(error) { if(!String(error).includes('旧値の数値形式')) throw error; }
-      ${prefix}_COUNT.setOldValue('9223372036854775808');
-      try { ${prefix}_COUNT.getOldValue(); throw Error('overflow old accepted'); }
-      catch(error) { if(!String(error).includes('旧値の数値形式')) throw error; }
-      ${prefix}_COUNT.setValue('9223372036854775808');
-      if(${prefix}_COUNT.getValue()!==0) throw Error('overflow current');
-      ${prefix}_COUNT.setOldValue(null);
+      try { ${prefix}_COUNT.setOldValue('9223372036854775808'); throw Error('overflow old accepted'); }
+      catch(error) { if(!String(error).includes('数値範囲')) throw error; }
+      try { ${prefix}_COUNT.setValue('9223372036854775808'); throw Error('overflow current accepted'); }
+      catch(error) { if(!String(error).includes('数値範囲')) throw error; }
+      ${prefix}_COUNT.setOldValue(0);
       ${prefix}_COUNT.setValue(null);
       if(${prefix}_COUNT.isValueChanged()) throw Error('null transition');
     `,
@@ -849,9 +1129,9 @@ test('XF310 offer reads DB NULL sentinels but explicit NULL input keeps setter s
       // The prior AR visit, not either field's change predicate, identifies the write.
       if(instance.getVariant('offerSeen')) {
         if(memo.getValue()!==null || memo.getOldValue()!=='' || !memo.isValueChanged()) throw Error('explicit text NULL input');
-        if(cost.getValue()!=='' || cost.getOldValue()!==0 || !cost.isValueChanged()) throw Error('explicit numeric NULL input');
+        if(cost.getValue()!=='' || cost.getOldValue()!=='0.0' || !cost.isValueChanged()) throw Error('explicit numeric NULL input');
         instance.setVariant('inputSeen',true);
-      } else if(memo.getValue()!=='' || cost.getValue()!==0 || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer in BR');
+      } else if(memo.getValue()!=='' || cost.getValue()!=='0.0' || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer in BR');
     `,
     },
     {
@@ -864,9 +1144,9 @@ test('XF310 offer reads DB NULL sentinels but explicit NULL input keeps setter s
       const memo=${detail.id}_MEMO, cost=${detail.id}_COST;
       if(instance.getVariant('offerSeen')) {
         if(!instance.getVariant('inputSeen')) throw Error('explicit NULL write must visit BR');
-        if(memo.getValue()!==null || cost.getValue()!=='' || memo.getOldValue()!=='' || cost.getOldValue()!==0) throw Error('explicit NULL lost after offer');
+        if(memo.getValue()!==null || cost.getValue()!=='' || memo.getOldValue()!=='' || cost.getOldValue()!=='0.0') throw Error('explicit NULL lost after offer');
       } else {
-        if(memo.getValue()!=='' || cost.getValue()!==0 || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer');
+        if(memo.getValue()!=='' || cost.getValue()!=='0.0' || memo.isValueChanged() || cost.isValueChanged()) throw Error('physical NULL offer');
         instance.setVariant('offerSeen',true);
       }
     `,
@@ -921,7 +1201,7 @@ test('XF310 aggregate read/update/create/delete retains old values across rows a
     var cost=${detail.id}_COST;
     if(${header.id}_TENANT.value!==2026) throw Error('aggregate header type in detail');
     if(${detail.id}_SEQ.value===1 && cost.oldValue!==1000000000000000000) throw Error('update baseline');
-    if(${detail.id}_SEQ.value===2 && (cost.getValue()!==0 || cost.getOldValue()!==0 || cost.isValueChanged())) throw Error('read null baseline');
+    if(${detail.id}_SEQ.value===2 && (cost.getValue()!=='0.0' || cost.getOldValue()!=='0.0' || cost.isValueChanged())) throw Error('read null baseline');
     if(${detail.id}_SEQ.value===3 && cost.oldValue==='') {
       if(cost.oldValue!=='') throw Error('create baseline');
       cost.setValue(null); cost.setOldValue(null);

@@ -1264,6 +1264,10 @@ export class ScriptExecution {
           };
         }
         frame.accept(reply);
+        for (const edit of reply.edits ?? []) {
+          const row = frame.rows.find((row) => batchRowKey(row.key) === batchRowKey(edit.key))!;
+          this.selectionRules?.markDetailInputs(row.values, Object.keys(edit.values));
+        }
         message = '';
         if (reply.action === 'batchQuery') {
           const query = reply.query!;
@@ -1372,11 +1376,12 @@ export class ScriptExecution {
             (row) => batchRowKey(row.key) === batchRowKey(reply.selection!.key),
           );
           try {
-            frame.applyList(
-              frame.rows[index]!,
+            const candidate = dialog.lists[index]![reply.source!]![reply.choice!]!;
+            frame.applyList(frame.rows[index]!, reply.source!, candidate);
+            this.selectionRules?.markDetailInputs(frame.rows[index]!.values, [
+              ...Object.keys(candidate.key),
               reply.source!,
-              dialog.lists[index]![reply.source!]![reply.choice!]!,
-            );
+            ]);
           } catch (error) {
             message = error instanceof Error ? error.message : String(error);
           }
@@ -1408,11 +1413,9 @@ export class ScriptExecution {
               };
               return { parameters, returnMap: returned };
             }
-            frame.applyPrompt(
-              row,
-              promptResult(call, child.returnMap, this.document, target, 'non99'),
-              dialog,
-            );
+            const mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
+            frame.applyPrompt(row, mapped, dialog);
+            this.selectionRules?.markDetailInputs(row.values, Object.keys(mapped));
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
             this.endBoundary(attempt);
           } catch (error) {
@@ -1435,7 +1438,10 @@ export class ScriptExecution {
           rules.setBatchEditing(true);
           frame.stage = 'edit';
           frame.grouping.prepare(rules);
-          frame.enter(await applicationBatchRows(this.db, functionId, offers, rules));
+          frame.enter(
+            await applicationBatchRows(this.db, functionId, offers, rules, frame.rows),
+            (row, sources) => rules.markDetailInputs(row.values, sources),
+          );
           await frame.grouping.initialize(frame.rows, rules);
         } else if (reply.action === 'batchCheck' || button?.action === 'UPDATE') {
           const checking = reply.action === 'batchCheck';

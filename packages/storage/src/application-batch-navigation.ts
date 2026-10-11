@@ -346,13 +346,18 @@ export class BatchNavigation {
       },
     });
   }
-  enter(rows: AppRecord[]) {
+  enter(rows: AppRecord[], restoredInput?: (row: AppRecord, sources: string[]) => void) {
     this.rows = rows.map((row) => {
       const draft = this.drafts.get(batchRowKey(row.key));
       if (draft?.revision === row.revision) {
         const editable = this.editable(row);
+        const restored: string[] = [];
         for (const [source, value] of Object.entries(draft.values))
-          if (editable[source]) row.values[source] = value;
+          if (editable[source]) {
+            row.values[source] = value;
+            restored.push(source);
+          }
+        restoredInput?.(row, restored);
       }
       return row;
     });

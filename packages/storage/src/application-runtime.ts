@@ -520,6 +520,7 @@ export async function applicationBatchRows(
   functionId: string,
   offers: AppRecord[],
   rules: RuleExecution,
+  retainedRows: AppRecord[] = [],
 ): Promise<AppRecord[]> {
   const { document, table, fn } = context(db, functionId);
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
@@ -537,10 +538,14 @@ export async function applicationBatchRows(
       for (const field of target.fields)
         scope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
+    const retained = retainedRows.find((row) =>
+      primaryKey(table).every((field) => row.key[field] === item.key[field]),
+    );
+    if (retained) rules.transferScope(retained.values, scope);
     const entry = function* (): RuleSteps<RecordValues> {
       // SubList:1276–1280: BU BR(), the entire AR reference fetch, then BU AR().
       // Initialize once: AR must preserve assignments and field state made by BU BR().
-      rules.initialize(table, item.values, scope);
+      rules.initialize(table, item.values, scope, item.values);
       const prepared = yield [
         table,
         fn,

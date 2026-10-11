@@ -195,7 +195,7 @@ export class RuleExecution {
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent);
-            if (!inherited) cell.oldValue=spec.kind==='detail310' && spec.previous==null && spec.value==null ? cell.getNullValue() : spec.previous;
+            if (!inherited) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
@@ -314,13 +314,15 @@ export class RuleExecution {
                 ? 'batch'
                 : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
                   ? 'column'
-                  : owner?.type === 'XF300'
-                    ? table.id === owner.table || alias === owner.table
-                      ? 'static-header'
-                      : 'column'
-                    : owner?.type === 'XF310' && alias !== owner.table
-                      ? 'detail310'
-                      : 'screen',
+                  : owner?.type === 'XF110'
+                    ? 'detail110'
+                    : owner?.type === 'XF300'
+                      ? table.id === owner.table || alias === owner.table
+                        ? 'static-header'
+                        : 'column'
+                      : owner?.type === 'XF310' && alias !== owner.table
+                        ? 'detail310'
+                        : 'screen',
               header: (owner?.type === 'XF300' || owner?.type === 'XF310') && alias === owner.table,
               headerOwner:
                 (owner?.type === 'XF300' || owner?.type === 'XF310') &&
@@ -397,11 +399,20 @@ export class RuleExecution {
     this.setOld(
       scope,
       Object.fromEntries(table.fields.map((field) => [table.id + '.' + field.id, null])),
+      false,
+      true,
     );
   }
 
   /** Capture DB values before AR scripts, never the latest phase's computed value. */
   captureOld(scope: RecordValues, sources: string[]) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    // XF110 references are physical reads, even when SQL NULL equals the last
+    // explicit assignment. Keep identity/control state but reset the value origin.
+    this.eval(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if(cell?.kind==='detail110') cell.load(value,true);
+    }`).dispose();
     this.setOld(
       scope,
       Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])),
@@ -415,7 +426,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(`for (const source of ${JSON.stringify(sources)}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.kind==='detail310') cell.columnOrigin='set';
+      if(cell?.isDetail()) cell.columnOrigin='set';
     }`).dispose();
   }
 
@@ -449,13 +460,16 @@ export class RuleExecution {
     );
   }
 
-  private setOld(scope: RecordValues, snapshot: RecordValues, fromRead = false) {
+  private setOld(scope: RecordValues, snapshot: RecordValues, fromRead = false, create = false) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const values = Object.fromEntries(
       Object.entries(snapshot).map(([source, value]) => [source.replace('.', '_'), value]),
     );
     this.eval(`for (const [key,value] of Object.entries(${JSON.stringify(values)})) {
-      const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) cell.oldValue=${fromRead} && cell.kind==='detail310' && value==null ? cell.getNullValue() : value;
+      const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) {
+        if (${create} && cell.kind==='screen') cell.capturePrevious(cell.getNullValue(),true);
+        else cell.capturePrevious(value,${fromRead});
+      }
     }`).dispose();
   }
 

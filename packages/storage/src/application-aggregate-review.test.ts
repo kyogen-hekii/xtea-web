@@ -325,10 +325,10 @@ for (const mode of ['legacy', 'ordinary', 'child'] as const) {
       if(Review_TASK_SEQ.value===1) {
         if(instance.getVariant('nullOffered')) {
           if(Review_TASK_MEMO.getValue()!==null || Review_TASK_COST.getValue()!=='' ||
-              Review_TASK_MEMO.getOldValue()!=='' || Review_TASK_COST.getOldValue()!==0)
+              Review_TASK_MEMO.getOldValue()!=='' || Review_TASK_COST.getOldValue()!=='0.0')
             throw Error('explicit NULL input lost setter semantics');
           Review_TASK_MEMO.setWarning('setter input');
-        } else if(Review_TASK_MEMO.getValue()!=='' || Review_TASK_COST.getValue()!==0)
+        } else if(Review_TASK_MEMO.getValue()!=='' || Review_TASK_COST.getValue()!=='0.0')
           throw Error('DB NULL did not use read semantics');
       }`,
       ),

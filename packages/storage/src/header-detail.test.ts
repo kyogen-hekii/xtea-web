@@ -62,7 +62,7 @@ test('XF300 header/detail rule colors are per-record; read-only APIs do not crea
     name: '',
     event: 'AR',
     phase: 'AR()',
-    text: `Status_TASK_LABEL.setColor(Status_TASK_SEQ.value==='1'?'blue':'magenta'); Status_TASK_LABEL.setWarning('ignored'); Status_TASK_LABEL.setValueList(['hidden']);`,
+    text: `Status_TASK_LABEL.setColor(Status_TASK_SEQ.value===1?'blue':'magenta'); Status_TASK_LABEL.setWarning('ignored'); Status_TASK_LABEL.setValueList(['hidden']);`,
     attributes: {},
   });
   store.saveApplication(id, 1, definition);

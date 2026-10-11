@@ -29,7 +29,15 @@ export function computedQueryFixture(prefix = 'QUERY') {
       attributes: {},
       text: `${task.id}_STATE.value = Number(${task.id}_SEQ.value) >= 30 ? '対象' : '対象外';
         ${task.id}_RANK.value = 100 - Number(${task.id}_SEQ.value);
-        ${task.id}_EXACT.value = ${task.id}_COST.value;`,
+        // The field getter is a source Double; use a raw operator read when the
+        // fixture intentionally tests exact twenty-digit query values, not arithmetic.
+        var exactRows=instance.getVariant('exactQueryRows');
+        if(!exactRows) {
+          exactRows={};var exactRead=instance.createTableOperator('Select','${task.id}');
+          while(exactRead.next()) exactRows[JSON.stringify([String(exactRead.getValueOf('YEAR')),String(exactRead.getValueOf('OWNER')).trim(),String(exactRead.getValueOf('SEQ'))])]=exactRead.getValueOf('COST').toString();
+          instance.setVariant('exactQueryRows',exactRows);
+        }
+        ${task.id}_EXACT.value = exactRows[JSON.stringify([String(${task.id}_YEAR.value),String(${task.id}_OWNER.value).trim(),String(${task.id}_SEQ.value)])];`,
     },
   ];
   const list = newFunction(prefix + '_COMPUTED', task, 'XF100');
