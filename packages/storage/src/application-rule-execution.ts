@@ -28,6 +28,10 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { scriptHostEnvironment } from './application-script-environment';
 import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 import { scriptDialogEnvironment } from './application-script-dialogs';
+import {
+  assertTransactionCheckpointAllowed,
+  beginCheckpointProhibition,
+} from './application-transaction-preview';
 import type { MapTransfer } from './application-map-transfer';
 
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
@@ -165,17 +169,23 @@ export class RuleExecution {
       return result;
     });
     if (this.asyncVm && this.control) {
-      const handle = this.asyncVm.newAsyncifiedFunction('__control', async (request) => {
+      const handle = this.asyncVm.newAsyncifiedFunction('__control', (request) => {
         this.countApi();
         const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
         evaluators.assertActive();
+        // Recovery serialization uses synchronous evalCode. Reject before returning
+        // a Promise, so Asyncify cannot suspend that getter or mutate the SQL checkpoint.
+        if (['commit', 'rollback'].includes(input.action))
+          assertTransactionCheckpointAllowed(this.db);
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
-        try {
-          return vm.newString(JSON.stringify(await this.control!(input)));
-        } finally {
-          this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-        }
+        return (async () => {
+          try {
+            return vm.newString(JSON.stringify(await this.control!(input)));
+          } finally {
+            this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+          }
+        })();
       });
       vm.setProp(vm.global, '__control', handle);
       handle.dispose();
@@ -241,6 +251,15 @@ export class RuleExecution {
   private eval(text: string, label = '') {
     const result = this.context().evalCode(text);
     return this.unwrap(result, label);
+  }
+
+  private serialize(text: string) {
+    const endCheckpoints = beginCheckpointProhibition(this.db);
+    try {
+      return this.eval(text);
+    } finally {
+      endCheckpoints();
+    }
   }
 
   private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
@@ -624,7 +643,7 @@ export class RuleExecution {
   states(scope: RecordValues, includeValueOrigin = false): Record<string, FieldState> {
     if (!this.vm) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval(
+    const result = this.serialize(
       includeValueOrigin
         ? `JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,cell]) => [key,{...cell.toJSON(),ruleAssigned:cell.ruleAssigned}])))`
         : `JSON.stringify(__scopes[${this.id(scope)}] ?? {})`,
@@ -680,7 +699,9 @@ export class RuleExecution {
 
   mapGraph(): MapTransfer {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval('__stringify(__exportGraph(instance.parmMap,instance.returnMap))');
+    const result = this.serialize(
+      '__stringify(__exportGraph(instance.parmMap,instance.returnMap))',
+    );
     try {
       return JSON.parse(this.vm!.getString(result));
     } finally {
@@ -690,7 +711,7 @@ export class RuleExecution {
 
   parameterMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval('__stringify(instance.parmMap)');
+    const result = this.serialize('__stringify(instance.parmMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
     } finally {
@@ -725,7 +746,7 @@ export class RuleExecution {
 
   returnMap(): ScriptParameters {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval('__stringify(instance.returnMap)');
+    const result = this.serialize('__stringify(instance.returnMap)');
     try {
       return JSON.parse(this.vm!.getString(result));
     } finally {

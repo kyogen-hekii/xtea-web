@@ -85,7 +85,7 @@ import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
-import { beginNumberingPreview } from './numbering-journal';
+import { beginTransactionPreview } from './application-transaction-preview';
 import { consumeInitialMessage } from './application-argument-contracts';
 import type { MapTransfer } from './application-map-transfer';
 import { tableFieldChoices, validateFieldChoices } from './application-field-options';
@@ -3847,7 +3847,7 @@ export class AggregateFrame {
       ]),
     );
     const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
-    const endPreview = beginNumberingPreview(this.db);
+    const endPreview = beginTransactionPreview(this.db);
     this.db.exec('SAVEPOINT ' + name);
     try {
       return operation();
@@ -3887,7 +3887,7 @@ export class AggregateFrame {
       ]),
     );
     const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
-    const endPreview = beginNumberingPreview(this.db);
+    const endPreview = beginTransactionPreview(this.db);
     this.db.exec('SAVEPOINT ' + name);
     try {
       return await operation();
@@ -4081,11 +4081,11 @@ export class AggregateFrame {
       completed = true;
       return result;
     } finally {
-      // Match synchronous failed-write recovery. The action's SQL boundary is
-      // still open, but its outer dry-numbering recovery has not begun yet.
-      // Protect only failed reconciliation, never real rule/child reservations.
+      // The action's outer recovery boundary has not begun yet. Reconciliation
+      // runs guest getters: protect SQL checkpoints as well as dry numbering,
+      // without suppressing legitimate commits in real rule/child execution.
       const endRecoveryPreview =
-        !completed && !checkOnly ? beginNumberingPreview(this.db) : undefined;
+        !completed || checkOnly ? beginTransactionPreview(this.db) : undefined;
       try {
         this.retainAccepted(accepted);
       } finally {
@@ -4103,7 +4103,7 @@ export class AggregateFrame {
     const session = runtimeSession(this.db);
     const checkpoint = structuredClone(session);
     let failed = false;
-    const endPreview = checkOnly ? beginNumberingPreview(this.db) : undefined;
+    const endPreview = checkOnly ? beginTransactionPreview(this.db) : undefined;
     try {
       return transaction(this.db, () => {
         if (checkOnly) this.db.exec('SAVEPOINT aggregate_check');
@@ -4117,7 +4117,7 @@ export class AggregateFrame {
           return result;
         } finally {
           const endRecoveryPreview =
-            !completed && !checkOnly ? beginNumberingPreview(this.db) : undefined;
+            !completed && !checkOnly ? beginTransactionPreview(this.db) : undefined;
           try {
             // Reconcile before CHECK or the transaction helper rolls SQL back,
             // including accessors encountered while publishing failed rules.

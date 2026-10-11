@@ -69,7 +69,11 @@ import {
   validateAggregateAdditionDraft,
 } from './application-runtime';
 import { endTransaction } from './sqlite';
-import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
+import { numberingChanges, recoverNumbering } from './numbering-journal';
+import {
+  assertTransactionCheckpointAllowed,
+  beginTransactionPreview,
+} from './application-transaction-preview';
 import { CheckList } from './application-check-list';
 import { RuleExecution, RuleScriptError } from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
@@ -128,9 +132,6 @@ export class ScriptExecution {
   private batchFrame?: BatchNavigation;
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
-  /** XF310 owns a single atomic business boundary, including common children. */
-  private aggregateDepth = 0;
-  private additionCallDepth = 0;
   private aggregateParked = false;
   /** Runtime requests may use another connection only during a clean top-level aggregate wait. */
   get runtimeIdleAggregate() {
@@ -142,7 +143,9 @@ export class ScriptExecution {
     // the VM and immutable revisions, then recreate empty savepoint boundaries.
     endTransaction(this.db, false);
     this.db.exec('BEGIN');
-    this.rebaseBoundaries();
+    // Parking is not a shared checkpoint: pending session effects still belong
+    // to the original frame cancellation boundary, even without SQL writes.
+    this.rebaseBoundaries(false);
     this.aggregateParked = true;
   }
 
@@ -173,10 +176,12 @@ export class ScriptExecution {
     }
   }
 
-  private rebaseBoundaries() {
+  private rebaseBoundaries(checkpoint = true) {
     for (const boundary of this.boundaries) {
-      boundary.session = structuredClone(this.session);
-      boundary.dirty = this.dirty;
+      if (checkpoint) {
+        boundary.session = structuredClone(this.session);
+        boundary.dirty = this.dirty;
+      }
       this.db.exec('SAVEPOINT ' + boundary.name);
     }
   }
@@ -184,8 +189,8 @@ export class ScriptExecution {
   private rollback() {
     if (TableEvaluators.inOperation(this.db))
       throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
-    if (this.previewDepth || (this.aggregateDepth && !this.additionCallDepth))
-      throw new Error('一括編集・入力確認中は共有取引を取り消せません。');
+    if (this.previewDepth) throw new Error('入力確認中は共有取引を取り消せません。');
+    assertTransactionCheckpointAllowed(this.db);
     endTransaction(this.db, false);
     this.dirty = false;
     this.resetSession();
@@ -1139,12 +1144,7 @@ export class ScriptExecution {
    * Explicit script commits remain independent of a transient return map. */
   private commitReturn(returnMap: ScriptParameters, functionId: string) {
     validateReturnMap(returnMap, functionId);
-    if (
-      returnMap.RETURN_CODE !== '99' &&
-      !this.aggregateDepth &&
-      !TableEvaluators.inOperation(this.db)
-    )
-      this.commit();
+    if (returnMap.RETURN_CODE !== '99' && !TableEvaluators.inOperation(this.db)) this.commit();
   }
   private markWrite() {
     TableEvaluators.noteWrite(this.db, () => {
@@ -1154,8 +1154,8 @@ export class ScriptExecution {
   private commit() {
     if (TableEvaluators.inOperation(this.db))
       throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
-    if (this.previewDepth || (this.aggregateDepth && !this.additionCallDepth))
-      throw new Error('一括編集・入力確認中は変更を確定できません。');
+    if (this.previewDepth) throw new Error('入力確認中は変更を確定できません。');
+    assertTransactionCheckpointAllowed(this.db);
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
     endTransaction(this.db, true);
     this.dirty = false;
@@ -1457,7 +1457,7 @@ export class ScriptExecution {
           await frame.grouping.initialize(frame.rows, rules);
         } else if (reply.action === 'batchCheck' || button?.action === 'UPDATE') {
           const checking = reply.action === 'batchCheck';
-          const endPreview = checking ? beginNumberingPreview(this.db) : undefined;
+          const endPreview = checking ? beginTransactionPreview(this.db) : undefined;
           const attempt = this.boundary();
           const rules = this.selectionRules!;
           const failedBefore = this.failedChild;
@@ -1605,7 +1605,6 @@ export class ScriptExecution {
     const boundary = this.boundary();
     const parentGraph = this.graphOwner;
     this.graphOwner = rules;
-    this.aggregateDepth++;
     let frame: AggregateFrame | undefined;
     let draft: ExecutionReply['aggregate'];
     let closing = false;
@@ -1613,7 +1612,7 @@ export class ScriptExecution {
     let message = '';
     let closingGraph: MapTransfer | undefined;
     const closedResult = (code: string, extra: ScriptParameters = {}) => {
-      const endPreview = beginNumberingPreview(this.db);
+      const endPreview = beginTransactionPreview(this.db);
       this.previewDepth++;
       try {
         const result = {
@@ -1801,14 +1800,14 @@ export class ScriptExecution {
           reply.action === 'aggregateRowDiscard' ||
           (reply.action === 'aggregateAddition' && reply.aggregateAddition?.action !== 'call');
         const failedBefore = this.failedChild;
-        const endPreview = check ? beginNumberingPreview(this.db) : undefined;
+        const endPreview = check ? beginTransactionPreview(this.db) : undefined;
         if (check) this.previewDepth++;
         let reconciliationAttempted = false;
         const finishAttempt = (rollback = false, recovery?: () => void) => {
           // Failed SAVE/prompt and external-addition recovery also need dry
           // numbering. Only the actual external child may commit/reserve.
           const endRecoveryPreview =
-            rollback && !check && !scriptFreeIntent ? beginNumberingPreview(this.db) : undefined;
+            rollback && !check && !scriptFreeIntent ? beginTransactionPreview(this.db) : undefined;
           if (endRecoveryPreview) this.previewDepth++;
           try {
             recovery?.();
@@ -2002,7 +2001,6 @@ export class ScriptExecution {
             else if (operation.action === 'cancel') state = addition.cancel(operation.offerId);
             else if (operation.action === 'call') {
               const call = addition.prepareCall(operation.button, operation.draft);
-              this.additionCallDepth++;
               let child: Awaited<ReturnType<typeof this.invoke>>;
               try {
                 child = await this.invoke(call.functionId, call.parameters, depth + 1);
@@ -2015,8 +2013,6 @@ export class ScriptExecution {
               } catch (error) {
                 if (this.stopped || error instanceof StorageError) throw error;
                 throw new StorageError(error instanceof Error ? error.message : String(error), 422);
-              } finally {
-                this.additionCallDepth--;
               }
               // Only the real child may commit. Mapped-row BC is always speculative.
               this.previewDepth++;
@@ -2095,13 +2091,9 @@ export class ScriptExecution {
           finishAttempt();
           closingGraph = graph;
           this.endBoundary(boundary);
-          // The outermost aggregate publishes once; nested ordinary saves only release savepoints.
-          this.aggregateDepth--;
-          try {
-            this.commitReturn(returned, functionId);
-          } finally {
-            this.aggregateDepth++;
-          }
+          // XF310 update and ordinary child saves use the shared Session checkpoint,
+          // rebasing every suspended parent rather than deferring the child's save.
+          this.commitReturn(returned, functionId);
           return { parameters: cachedControls!.parameters, returnMap: returned };
         } catch (error) {
           if (this.stopped) throw error;
@@ -2130,8 +2122,7 @@ export class ScriptExecution {
       }
     } finally {
       this.aggregateParked = false;
-      this.aggregateDepth--;
-      const endPreview = closingGraph ? undefined : beginNumberingPreview(this.db);
+      const endPreview = closingGraph ? undefined : beginTransactionPreview(this.db);
       if (endPreview) this.previewDepth++;
       try {
         // Export before releasing the invocation boundary, never after SAVE's
@@ -2234,7 +2225,7 @@ export class ScriptExecution {
           continue;
         }
         const attempt = this.boundary();
-        const endPreview = action === 'check' ? beginNumberingPreview(this.db) : undefined;
+        const endPreview = action === 'check' ? beginTransactionPreview(this.db) : undefined;
         if (action === 'check') this.previewDepth++;
         let released = false;
         try {

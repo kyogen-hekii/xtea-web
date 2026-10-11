@@ -176,7 +176,7 @@ test('ordinary XF310 and common child retain CHECK, interactive rule waits, old 
   }
 });
 
-test('CHECK side effects, later-row/AU failures and common child writes roll back together; correction retries the held VM', async () => {
+test('a child save checkpoints before later-row failure; uncommitted aggregate writes roll back and correction retries the held VM', async () => {
   const f = setup('Children');
   const child = newFunction('ChildEdit', f.document.tables[2]!, 'XF200');
   f.document.functions.push(child);
@@ -217,18 +217,23 @@ test('CHECK side effects, later-row/AU failures and common child writes roll bac
       values: {
         'Children_NOTE.DAY': '2026-10-01',
         'Children_NOTE.REF': 'A',
-        'Children_NOTE.TEXT': 'must roll back',
+        'Children_NOTE.TEXT': 'child checkpoint',
       },
     },
     'owner',
   );
   expect(dialog(rejected).message).toContain('later row failure');
-  expect(f.raw()).toEqual(before);
+  const checkpoint = f.raw();
+  expect(checkpoint.header).toEqual(before.header);
+  expect(checkpoint.rows).toEqual(before.rows);
+  expect(checkpoint.notes).toMatchObject([{ TEXT: 'child checkpoint' }]);
+  expect(checkpoint.history.length).toBe(before.history.length + 1);
+  expect(checkpoint.versions.length).toBe(before.versions.length + 1);
   const corrected = structuredClone(request);
   corrected.header = { TITLE: 'corrected' };
   corrected.rows[1]!.values = { LABEL: 'corrected' };
   const checked = await f.send(rejected, corrected, 'check');
-  expect(f.raw()).toEqual(before);
+  expect(f.raw()).toEqual(checkpoint);
   const saved = await f.send(checked, corrected);
   expect(saved.status, saved.error).toBe('completed');
   const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
@@ -238,7 +243,7 @@ test('CHECK side effects, later-row/AU failures and common child writes roll bac
         'SELECT COUNT(*) AS n FROM ' + quote(physicalTable(db, f.prefix, f.document.tables[2]!.id)),
       )
       .get()!.n,
-  ).toBe(0);
+  ).toBe(1);
   db.close();
 });
 

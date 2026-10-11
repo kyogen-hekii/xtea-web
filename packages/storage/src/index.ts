@@ -512,7 +512,18 @@ export class ProjectStore {
       if (running) {
         if (running.userId !== this.authenticatedUser(id, client ?? this.localClient)?.ID)
           throw new StorageError('実行中の処理が見つかりません。', 404);
-        return { ...running.active, execution: running.execution.state };
+        // The launch snapshot predates child/explicit checkpoints. Expose only
+        // the owner's published session, never the retained VM's pending effects.
+        const session = this.sessions.get((client ?? this.localClient) + ':' + id)!;
+        return {
+          ...running.active,
+          session: {
+            id: session.id,
+            startedAt: session.startedAt,
+            attributes: { ...session.attributes },
+          },
+          execution: running.execution.state,
+        };
       }
     }
     return this.withRuntime(id, client, (db, session) => ({

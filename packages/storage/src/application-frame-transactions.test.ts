@@ -1,0 +1,756 @@
+import { expect, test } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  newFunction,
+  type AggregateDialog,
+  type AggregateWrite,
+  type BatchDialog,
+  type ExecutionReply,
+  type ExecutionState,
+  type ModelScript,
+} from '@xtea/model';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { batchFixture } from '../../../tests/fixtures/batch-list';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+
+const script = (text: string, event = 'execute', phase = ''): ModelScript => ({
+  id: randomUUID(),
+  name: '',
+  event,
+  phase,
+  attributes: {},
+  text,
+});
+
+function aggregateSetup(
+  prefix: string,
+  configure: (f: ReturnType<typeof headerDetailFixture>) => void,
+  rootText = '',
+) {
+  const definition = headerDetailFixture(prefix);
+  const document = definition.documents[0]!;
+  const fn = document.functions.find((item) => item.type === 'XF310')!;
+  const root = newFunction(prefix + '_Root', document.tables[0]!, 'XF000');
+  root.table = '';
+  root.scripts = [script(rootText || `instance.callFunction('${fn.id}');`)];
+  document.functions.push(root);
+  configure(definition);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-frame-tx-')));
+  const id = store.create({ name: prefix }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { TENANT: '2026', CODE: 'A', TITLE: 'before' },
+  });
+  store.writeApplicationRecord(id, prefix + '_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
+  });
+  const start = (functionId = root.id, client = 'owner') =>
+    store.startExecution(
+      id,
+      functionId,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: { TENANT: '2026', CODE: 'A' } },
+      client,
+    );
+  const reply = (state: ExecutionState, input: Partial<ExecutionReply>, client = 'owner') =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      client,
+    );
+  const raw = () => {
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      return {
+        tables: document.tables.map((table) =>
+          db
+            .prepare(
+              'SELECT * FROM ' + quote(physicalTable(db, document.id, table.id)) + ' ORDER BY 1,2',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const session = (client = 'owner') => store.activeApplication(id, client).session.attributes;
+  const dialog = (state: ExecutionState) => {
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending!.dialog.kind).toBe('aggregate');
+    return state.pending!.dialog as AggregateDialog;
+  };
+  const input = (state: ExecutionState, title = 'after'): AggregateWrite => {
+    const snapshot = dialog(state).snapshot;
+    return {
+      definitionRevision: snapshot.definitionRevision,
+      revision: snapshot.revision,
+      key: snapshot.header.key,
+      header: { TITLE: title },
+      rows: snapshot.rows.map((row) => ({
+        operation: 'update',
+        key: row.key,
+        revision: row.revision,
+        values: {},
+      })),
+    };
+  };
+  return { store, id, document, fn, root, start, reply, raw, session, dialog, input };
+}
+const note = (prefix: string, day: number) =>
+  `var op=instance.createTableOperator('Insert','${prefix}_NOTE');op.setValueOf('DAY','2026-10-0${day}');op.setValueOf('REF','A');op.setValueOf('TEXT','note ${day}');op.execute();`;
+
+for (const operation of ['commit', 'rollback'] as const)
+  for (const serialization of ['warning', 'parameter'] as const)
+    test(`S09-RV01 recovery ${serialization} getter cannot ${operation} shared work; corrected retry preserves the last real checkpoint`, async () => {
+      const prefix =
+        (operation === 'commit' ? 'RecoveryCommit' : 'RecoveryRollback') + serialization;
+      const f = aggregateSetup(
+        prefix,
+        (definition) => {
+          const fn = definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!;
+          fn.scripts.push(
+            script(
+              `var armed=false;var consumed=0;var rejected=false;var warning='';var heldTitle=${prefix}_PROJECT_TITLE;
+          var payload={};${serialization === 'warning' ? '' : "instance.parmMap.put('RECOVERY',payload);"}
+          Object.defineProperty(${serialization === 'warning' ? "heldTitle,'warning'" : "payload,'value'"},{enumerable:true,get:function(){if(armed && !consumed){consumed++;instance.${operation}();}return warning+' consumed '+consumed;},set:function(value){warning=value;}});`,
+              'AR',
+              'AR()',
+            ),
+            script(
+              `if(${prefix}_PROJECT_TITLE.value==='reject' && !rejected){rejected=true;${note(prefix, 2)}session.setAttribute('pending','discard');armed=true;throw Error('failed SAVE');}
+          if(armed && consumed!==1)throw Error('getter was replayed');`,
+              'BU',
+              'AR()',
+            ),
+          );
+        },
+        `${note(prefix, 1)}session.setAttribute('checkpoint','kept');instance.commit();${note(prefix, 4)}session.setAttribute('parent','retained');instance.callFunction('${prefix}_BATCH');`,
+      );
+      const state = await f.start();
+      const checkpoint = f.raw();
+      expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
+      const failed = await f.reply(state, { action: 'save', aggregate: f.input(state, 'reject') });
+      expect(f.dialog(failed).message).toContain('取引');
+      expect(failed.commits).toBe(1);
+      expect(f.raw()).toEqual(checkpoint);
+      expect(f.session()).toMatchObject({ checkpoint: 'kept' });
+      expect(f.session().pending).toBeUndefined();
+      expect(f.session().parent).toBeUndefined();
+      if (serialization === 'warning')
+        expect(
+          f.dialog(failed).snapshot.header.fieldStates![prefix + '_PROJECT.TITLE']!.warning,
+        ).toContain('consumed 1');
+      const saved = await f.reply(failed, {
+        action: 'save',
+        aggregate: f.input(failed, 'corrected'),
+      });
+      expect(saved.status, saved.error).toBe('completed');
+      expect(saved.commits).toBe(2);
+      const after = f.raw();
+      expect(after.tables[0]![0]!.TITLE).toBe('corrected');
+      expect(after.tables[2]).toMatchObject([{ TEXT: 'note 1' }, { TEXT: 'note 4' }]);
+      expect(after.history.length).toBe(checkpoint.history.length + 3);
+      expect(after.versions.length).toBe(checkpoint.versions.length + 1);
+      expect(f.session()).toMatchObject({ checkpoint: 'kept', parent: 'retained' });
+      expect(f.session().pending).toBeUndefined();
+    });
+
+test('R13 RV-01: XF200 successor XF310 AR commit then pending write/exception keeps registration, successor checkpoint and parent code 10', async () => {
+  const prefix = 'SuccessorAggregateCheckpoint';
+  const f = aggregateSetup(prefix, (definition) => {
+    const document = definition.documents[0]!;
+    const fn = document.functions.find((fn) => fn.type === 'XF310')!;
+    document.functions.find(
+      (fn) => fn.id === prefix + '_PROJECT_EDIT',
+    )!.attributes.FunctionAfterInsert = fn.id;
+    fn.scripts.push(
+      script(
+        `${note(prefix, 1)}session.setAttribute('successor','kept');instance.commit();${note(prefix, 2)}session.setAttribute('pending','discard');throw Error('successor after checkpoint');`,
+        'AR',
+        'AR()',
+      ),
+    );
+  });
+  const before = f.raw();
+  const state = await f.store.startExecution(
+    f.id,
+    prefix + '_PROJECT_EDIT',
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+  expect(state.pending!.dialog.kind).toBe('record');
+  const failedSuccessor = await f.reply(state, {
+    action: 'save',
+    values: {
+      [prefix + '_PROJECT.TENANT']: '2027',
+      [prefix + '_PROJECT.CODE']: 'B',
+      [prefix + '_PROJECT.TITLE']: 'registered',
+    },
+  });
+  expect(failedSuccessor.pending!.dialog.title).toBe('登録後の処理');
+  expect(failedSuccessor.pending!.dialog.message).toContain('successor after checkpoint');
+  expect(failedSuccessor.commits).toBe(2);
+  const checkpoint = f.raw();
+  expect(checkpoint.tables[0]).toMatchObject([{ TITLE: 'before' }, { TITLE: 'registered' }]);
+  expect(checkpoint.tables[1]).toEqual(before.tables[1]);
+  expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
+  expect(checkpoint.history.length).toBe(before.history.length + 2);
+  expect(checkpoint.versions.length).toBe(before.versions.length + 2);
+  expect(f.session().successor).toBe('kept');
+  expect(f.session().pending).toBeUndefined();
+  const done = await f.reply(failedSuccessor, { choice: 0 });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2027', CODE: 'B' });
+  expect(f.raw()).toEqual(checkpoint);
+  expect(await f.reply(failedSuccessor, { choice: 0 })).toEqual(done);
+  expect(f.session().successor).toBe('kept');
+  expect(f.session().pending).toBeUndefined();
+});
+
+test('R13 RV-01: XF310 caller to XF200 commits registration before its successor; successor commit survives outer cancel', async () => {
+  const prefix = 'AggregateFormSuccessor';
+  const f = aggregateSetup(prefix, (definition) => {
+    const document = definition.documents[0]!;
+    const child = document.functions.find((fn) => fn.id === prefix + '_NOTE_EDIT')!;
+    const successor = newFunction(prefix + '_Successor', document.tables[2]!, 'XF000');
+    successor.table = '';
+    successor.scripts = [
+      script(
+        `if(instance.parmMap.get('DAY')!=='2026-10-03')throw Error('successor inserted key lost');${note(prefix, 1)}session.setAttribute('successor','kept');instance.commit();`,
+      ),
+    ];
+    document.functions.push(successor);
+    child.attributes.FunctionAfterInsert = successor.id;
+    child.scripts.push(script(`session.setAttribute('registered','yes');`, 'AC'));
+    document.functions
+      .find((fn) => fn.type === 'XF310')!
+      .scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='child'){${note(prefix, 4)}session.setAttribute('parent','kept');instance.callFunction('${child.id}');${note(prefix, 2)}session.setAttribute('pending','discard');var option=session.getOptionDialog();option.addOption('wait');option.request('After successor');}`,
+          'BU',
+          'AR()',
+        ),
+      );
+  });
+  const before = f.raw();
+  const state = await f.start();
+  const child = await f.reply(state, { action: 'save', aggregate: f.input(state, 'child') });
+  expect(child.pending!.dialog.kind).toBe('record');
+  expect(f.raw()).toEqual(before);
+  const returned = await f.reply(child, {
+    action: 'save',
+    values: {
+      [prefix + '_NOTE.DAY']: '2026-10-03',
+      [prefix + '_NOTE.REF']: 'A',
+      [prefix + '_NOTE.TEXT']: 'registered',
+    },
+  });
+  expect(returned.pending!.dialog.title).toBe('After successor');
+  expect(returned.commits).toBe(2);
+  const checkpoint = f.raw();
+  expect(checkpoint.tables[0]).toEqual(before.tables[0]);
+  expect(checkpoint.tables[1]).toEqual(before.tables[1]);
+  expect(checkpoint.tables[2]).toMatchObject([
+    { TEXT: 'note 1' },
+    { TEXT: 'registered' },
+    { TEXT: 'note 4' },
+  ]);
+  expect(checkpoint.history.length).toBe(before.history.length + 3);
+  expect(checkpoint.versions.length).toBe(before.versions.length + 3);
+  expect(f.session()).toMatchObject({ registered: 'yes', successor: 'kept', parent: 'kept' });
+  expect(f.session().pending).toBeUndefined();
+  const cancelled = await f.store.cancelExecution(f.id, returned.id, 'owner');
+  expect(cancelled.status).toBe('cancelled');
+  expect(f.raw()).toEqual(checkpoint);
+  expect(f.session()).toMatchObject({ registered: 'yes', successor: 'kept', parent: 'kept' });
+  expect(f.session().pending).toBeUndefined();
+});
+
+test('parking XF310 is not a session checkpoint: ordinary cancel and repeated restore discard read-rule attributes', async () => {
+  const f = aggregateSetup('ParkSession', (definition) =>
+    definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+      script(`session.setAttribute('pending','read effect');`, 'AR', 'AR()'),
+    ),
+  );
+  const before = f.raw();
+  const state = await f.start(f.fn.id);
+  expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+  expect(f.session().pending).toBeUndefined();
+  const done = await f.reply(state, { cancel: true });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result!.RETURN_CODE).toBe('21');
+  expect(f.session().pending).toBeUndefined();
+  expect(f.raw()).toEqual(before);
+  expect(await f.reply(state, { cancel: true })).toEqual(done);
+});
+
+test('XF310 save is a shared checkpoint: parent cancel retains parent/aggregate business, history, revisions and session only before save', async () => {
+  for (const prefix of ['SaveCheckpoint', 'DifferentKeys']) {
+    const f = aggregateSetup(
+      prefix,
+      (definition) =>
+        definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+          script(`session.setAttribute('saved','yes');`, 'AU'),
+        ),
+      `${note(prefix, 1)} instance.callFunction('${prefix}_BATCH'); ${note(prefix, 3)} session.setAttribute('later','discard'); var d=session.getOptionDialog();d.addOption('cancel');d.request('Parent wait');`,
+    );
+    const before = f.raw();
+    const state = await f.start();
+    expect(f.raw()).toEqual(before);
+    const saved = await f.reply(state, { action: 'save', aggregate: f.input(state) });
+    expect(saved.pending!.dialog.kind).toBe('option');
+    expect(saved.commits).toBe(1);
+    const checkpoint = f.raw();
+    expect(checkpoint.tables[0]![0]!.TITLE).toBe('after');
+    expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
+    expect(checkpoint.history.length).toBe(before.history.length + 3);
+    expect(f.session()).toMatchObject({ saved: 'yes' });
+    expect(() => f.store.cancelExecution(f.id, state.id, 'other')).toThrow();
+    expect(() => f.reply(saved, { cancel: true }, 'other')).toThrow();
+    await f.store.cancelExecution(f.id, saved.id, 'owner');
+    expect(f.raw()).toEqual(checkpoint);
+    expect(f.session().later).toBeUndefined();
+    expect(f.session('other').saved).toBeUndefined();
+  }
+});
+
+test('XF310 explicit commit then rule failure restores its checkpoint and permits corrected CHECK/save without replay', async () => {
+  const prefix = 'RuleCheckpoint';
+  const f = aggregateSetup(
+    prefix,
+    (definition) =>
+      definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='checkpoint') { ${note(prefix, 2)} session.setAttribute('mark','kept');instance.commit(); ${note(prefix, 3)} session.setAttribute('mark','discard');throw Error('after checkpoint'); }`,
+          'BU',
+          'AR()',
+        ),
+      ),
+    `${note(prefix, 1)} instance.callFunction('${prefix}_BATCH');`,
+  );
+  const before = f.raw();
+  const state = await f.start();
+  const failed = await f.reply(state, { action: 'save', aggregate: f.input(state, 'checkpoint') });
+  expect(f.dialog(failed).message).toContain('after checkpoint');
+  expect(failed.commits).toBe(1);
+  const checkpoint = f.raw();
+  expect(checkpoint.tables[0]).toEqual(before.tables[0]);
+  expect(checkpoint.tables[1]).toEqual(before.tables[1]);
+  expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }, { TEXT: 'note 2' }]);
+  expect(checkpoint.history.length).toBe(before.history.length + 2);
+  expect(f.session().mark).toBe('kept');
+  const checked = await f.reply(failed, {
+    action: 'check',
+    aggregate: f.input(failed, 'corrected'),
+  });
+  expect(f.raw()).toEqual(checkpoint);
+  const saved = await f.reply(checked, {
+    action: 'save',
+    aggregate: f.input(checked, 'corrected'),
+  });
+  expect(saved.status, saved.error).toBe('completed');
+  expect(saved.commits).toBe(2);
+  expect(f.raw().tables[0]![0]!.TITLE).toBe('corrected');
+  expect(f.session().mark).toBe('kept');
+});
+
+test('XF310 explicit rollback discards shared parent/rule work but not an earlier commit', async () => {
+  const prefix = 'RuleRollback';
+  const f = aggregateSetup(
+    prefix,
+    (definition) =>
+      definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+        script(
+          `${note(prefix, 3)} session.setAttribute('pending','rule');instance.rollback();`,
+          'BU',
+          'AR()',
+        ),
+      ),
+    `${note(prefix, 1)} session.setAttribute('mark','kept');instance.commit();${note(prefix, 2)} session.setAttribute('pending','parent');instance.callFunction('${prefix}_BATCH');`,
+  );
+  const state = await f.start();
+  const saved = await f.reply(state, { action: 'save', aggregate: f.input(state) });
+  expect(saved.status, saved.error).toBe('completed');
+  expect(f.raw().tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
+  expect(f.session().mark).toBe('kept');
+  expect(f.session().pending).toBeUndefined();
+});
+
+test('XF310 CHECK cannot commit or rollback through a nested child; corrected save checkpoints the same shared connection', async () => {
+  for (const operation of ['commit', 'rollback']) {
+    const prefix = operation === 'commit' ? 'CheckCommit' : 'CheckRollback';
+    const f = aggregateSetup(prefix, (definition) => {
+      const document = definition.documents[0]!;
+      const child = newFunction(prefix + '_Child', document.tables[2]!, 'XF000');
+      child.table = '';
+      child.scripts = [
+        script(`${note(prefix, 2)} session.setAttribute('child','saved');instance.${operation}();`),
+      ];
+      document.functions.push(child);
+      document.functions
+        .find((fn) => fn.type === 'XF310')!
+        .scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='child') instance.callFunction('${child.id}');`,
+            'BU',
+            'AR()',
+          ),
+        );
+    });
+    const before = f.raw();
+    const state = await f.start();
+    const checked = await f.reply(state, { action: 'check', aggregate: f.input(state, 'child') });
+    expect(f.dialog(checked).message).toContain('入力確認中');
+    expect(f.raw()).toEqual(before);
+    expect(f.session().child).toBeUndefined();
+    const saved = await f.reply(checked, { action: 'save', aggregate: f.input(checked, 'child') });
+    expect(saved.status, saved.error).toBe('completed');
+    expect(f.raw().tables[2]).toHaveLength(operation === 'commit' ? 1 : 0);
+    expect(f.session().child).toBe(operation === 'commit' ? 'saved' : undefined);
+  }
+});
+
+test('XF310 after-event commit keeps every persisted row/audit/revision across exception, stale retry, reload and cancel', async () => {
+  const prefix = 'AfterCheckpoint';
+  const f = aggregateSetup(prefix, (definition) =>
+    definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+      script(
+        `if(${prefix}_PROJECT_TITLE.value==='after') { session.setAttribute('after','kept');instance.commit();${note(prefix, 3)}session.setAttribute('pending','discard');throw Error('after persisted checkpoint'); }`,
+        'AU',
+      ),
+    ),
+  );
+  const before = f.raw();
+  const state = await f.start();
+  const failed = await f.reply(state, { action: 'save', aggregate: f.input(state) });
+  expect(f.dialog(failed).message).toContain('after persisted checkpoint');
+  expect(failed.commits).toBe(1);
+  const checkpoint = f.raw();
+  expect(checkpoint.tables[0]![0]!.TITLE).toBe('after');
+  expect(checkpoint.tables[2]).toEqual([]);
+  expect(checkpoint.history.length).toBe(before.history.length + 2);
+  expect(checkpoint.versions).not.toEqual(before.versions);
+  expect(f.session().after).toBe('kept');
+  expect(f.session().pending).toBeUndefined();
+  const stale = await f.reply(failed, { action: 'save', aggregate: f.input(failed, 'overwrite') });
+  expect(f.dialog(stale).message).toContain('別の画面');
+  expect(f.raw()).toEqual(checkpoint);
+  const reloaded = await f.reply(stale, { action: 'aggregateReload' });
+  expect(f.dialog(reloaded).snapshot.header.values[prefix + '_PROJECT.TITLE']).toBe('after');
+  await f.reply(reloaded, { cancel: true });
+  expect(f.raw()).toEqual(checkpoint);
+  expect(f.session().after).toBe('kept');
+});
+
+test('XF310 CHECK rejects an ordinary child form save without publishing parent, child or session changes', async () => {
+  const prefix = 'CheckForm';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      const document = definition.documents[0]!;
+      document.functions
+        .find((fn) => fn.type === 'XF310')!
+        .scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='child') instance.callFunction('${prefix}_NOTE_EDIT');`,
+            'BU',
+            'AR()',
+          ),
+        );
+      document.tables[2]!.scripts.push(script(`session.setAttribute('child','pending');`, 'AC'));
+    },
+    `${note(prefix, 1)}instance.callFunction('${prefix}_BATCH');`,
+  );
+  const before = f.raw();
+  const state = await f.start();
+  const child = await f.reply(state, { action: 'check', aggregate: f.input(state, 'child') });
+  expect(child.pending!.dialog.kind).toBe('record');
+  const rejected = await f.reply(child, {
+    action: 'save',
+    values: {
+      [prefix + '_NOTE.DAY']: '2026-10-02',
+      [prefix + '_NOTE.REF']: 'A',
+      [prefix + '_NOTE.TEXT']: 'child',
+    },
+  });
+  expect(f.dialog(rejected).message).toContain('入力確認中');
+  expect(rejected.commits).toBe(0);
+  expect(f.raw()).toEqual(before);
+  expect(f.session().child).toBeUndefined();
+  await f.reply(rejected, { cancel: true });
+  expect(f.raw()).toEqual(before);
+});
+
+test('XF310 CHECK does not reserve numbers; real child checkpoint and later parent cancel retain independent reservations', async () => {
+  const prefix = 'FrameNumbers';
+  const numbers = numberingFixture(prefix);
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      const document = definition.documents[0]!;
+      document.tables.push(numbers.numbers);
+      document.attributes.NumberingTable = numbers.numbers.id;
+      document.functions.push(newFunction('ControlEdit', numbers.numbers, 'XF200'));
+      document.functions
+        .find((fn) => fn.type === 'XF310')!
+        .scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='after') session.setAttribute('number',session.getNextNumber('PLAIN'));`,
+            'BU',
+            'AR()',
+          ),
+        );
+    },
+    `instance.callFunction('${prefix}_BATCH');session.getNextNumber('PLAIN');var d=session.getOptionDialog();d.addOption('cancel');d.request('number parent');`,
+  );
+  f.store.writeApplicationRecord(f.id, 'ControlEdit', 'create', {
+    definitionRevision: 1,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '8', NRNUMDIGIT: '4', TXPREFIX: 'P', FGWITHCD: 'F' },
+  });
+  const journal = () => {
+    const db = new DatabaseSync(join(f.store.root, f.id, 'data.sqlite3.numbers'), {
+      readOnly: true,
+    });
+    try {
+      return db.prepare('SELECT * FROM events ORDER BY sequence').all();
+    } finally {
+      db.close();
+    }
+  };
+  const state = await f.start();
+  const before = journal();
+  const checked = await f.reply(state, { action: 'check', aggregate: f.input(state) });
+  expect(journal()).toEqual(before);
+  expect(f.session().number).toBeUndefined();
+  const saved = await f.reply(checked, { action: 'save', aggregate: f.input(checked) });
+  expect(saved.pending!.dialog.kind).toBe('option');
+  const reserved = journal();
+  expect(reserved.length).toBe(before.length + 2);
+  const committedNumber = f.session().number;
+  await f.store.cancelExecution(f.id, saved.id, 'owner');
+  expect(journal()).toEqual(reserved);
+  expect(f.session().number).toBe(committedNumber);
+  expect(f.raw().tables[0]![0]!.TITLE).toBe('after');
+  const control = f.store.applicationRecord(f.id, 'ControlEdit', { IDNUMBER: 'PLAIN' });
+  expect(control.values[numbers.numbers.id + '.NRCURRENT']).toBe('10');
+});
+
+for (const type of ['XF110', 'XF310'] as const)
+  test(`${type} imported and Web-edited definitions checkpoint composite-key business/history/version state through the same frame`, async () => {
+    const xml = `<System Name="ImportedFrames">
+      <Table ID="H" Name="H"><Field ID="TENANT" Type="INTEGER" Size="4" Nullable="F"/><Field ID="ID" Type="CHAR" Size="8" Nullable="F"/><Field ID="VALUE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="TENANT;ID"/></Table>
+      <Table ID="D" Name="D"><Field ID="YEAR" Type="INTEGER" Size="4" Nullable="F"/><Field ID="OWNER" Type="CHAR" Size="8" Nullable="F"/><Field ID="SEQ" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TEXT" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="YEAR;OWNER;SEQ"/></Table>
+      <Function ID="ImportedChild" Type="${type}" ${type === 'XF110' ? 'PrimaryTable="H" InitialListing="T"' : 'HeaderTable="H" HeaderKeyFields="TENANT;ID" DetailTable="D" DetailKeyFields="YEAR;OWNER;SEQ"'}>
+        ${type === 'XF110' ? '<Column DataSource="H.TENANT"/><Column DataSource="H.ID"/><Column DataSource="H.VALUE"/><Button Action="NEXT" Caption="Next"/><Button Action="UPDATE" Caption="Update"/>' : '<Field DataSource="H.TENANT"/><Field DataSource="H.ID"/><Field DataSource="H.VALUE"/><Column DataSource="D.YEAR"/><Column DataSource="D.OWNER"/><Column DataSource="D.SEQ"/><Column DataSource="D.TEXT"/>'}
+      </Function><Function ID="ImportedRoot" Type="XF000"/>
+    </System>`;
+    const { bundle, sources } = importLegacyFiles({
+      name: 'frames',
+      files: [{ name: 'frames.xeaf', base64: Buffer.from(xml).toString('base64') }],
+    });
+    const definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+    );
+    const document = definition.documents[0]!;
+    document.functions.find((fn) => fn.id === 'ImportedRoot')!.scripts = [
+      script(`instance.callFunction('ImportedChild');throw Error('parent after imported save');`),
+    ];
+    const seed = newFunction('WebAddedSeed', document.tables[0]!, 'XF000');
+    seed.table = '';
+    seed.scripts = [
+      script(
+        `var h=instance.createTableOperator('Insert','H');h.setValueOf('TENANT',2026);h.setValueOf('ID','A');h.setValueOf('VALUE','before');h.execute();var d=instance.createTableOperator('Insert','D');d.setValueOf('YEAR',2026);d.setValueOf('OWNER','A');d.setValueOf('SEQ',1);d.setValueOf('TEXT','before');d.execute();instance.commit();`,
+      ),
+    ];
+    document.functions.push(seed);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-import-frame-')));
+    const id = store.create({ name: type }).id;
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, document.id);
+    const start = (functionId: string) =>
+      store.startExecution(
+        id,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: { TENANT: '2026', ID: 'A' } },
+        'owner',
+      );
+    const send = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+      store.replyExecution(
+        id,
+        state.id,
+        { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+        'owner',
+      );
+    const observe = () => {
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        return {
+          rows: db.prepare('SELECT * FROM ' + quote(physicalTable(db, document.id, 'H'))).all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    expect((await start(seed.id)).status).toBe('completed');
+    const before = observe();
+    let state = await start('ImportedRoot');
+    if (type === 'XF110') {
+      const main = state.pending!.dialog as BatchDialog;
+      state = await send(state, {
+        action: 'batchButton',
+        source: main.buttons.find((button) => button.action === 'NEXT')!.id,
+        selections: main.page!.records.map(({ key, revision }) => ({ key, revision })),
+      });
+      const edit = state.pending!.dialog as BatchDialog;
+      const checked = await send(state, {
+        action: 'batchCheck',
+        edits: edit.rows.map((row) => ({
+          key: row.key,
+          revision: row.revision,
+          values: { 'H.VALUE': 'imported checkpoint' },
+        })),
+      });
+      expect(observe()).toEqual(before);
+      state = await send(checked, {
+        action: 'batchButton',
+        source: (checked.pending!.dialog as BatchDialog).buttons.find(
+          (button) => button.action === 'UPDATE',
+        )!.id,
+      });
+    } else {
+      const snapshot = (state.pending!.dialog as AggregateDialog).snapshot;
+      const input: AggregateWrite = {
+        definitionRevision: 1,
+        key: snapshot.header.key,
+        revision: snapshot.revision,
+        header: { VALUE: 'imported checkpoint' },
+        rows: snapshot.rows.map((row) => ({
+          operation: 'update',
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+      };
+      const checked = await send(state, { action: 'check', aggregate: input });
+      expect(observe()).toEqual(before);
+      state = await send(checked, { action: 'save', aggregate: input });
+    }
+    expect(state.status, state.error).toBe('failed');
+    expect(state.error).toContain('parent after imported save');
+    expect(state.commits).toBe(1);
+    const after = observe();
+    expect(after.rows[0]!.VALUE).toBe('imported checkpoint');
+    expect(after.history.length).toBe(before.history.length + (type === 'XF110' ? 1 : 2));
+    expect(after.versions).not.toEqual(before.versions);
+  });
+
+test('XF110 ordinary close never commits, but UPDATE checkpoints the parent and child before parent error', async () => {
+  for (const update of [false, true]) {
+    const prefix = update ? 'BatchCheckpoint' : 'BatchPending';
+    const f = batchFixture(prefix);
+    f.batch.filters = [];
+    f.batch.attributes.InitialListing = 'T';
+    f.batch.scripts = [script(`session.setAttribute('batch','saved');`, 'AU')];
+    f.root.scripts = [
+      script(
+        `var op=instance.createTableOperator('Update','${f.groups.id}');op.addKeyValue('TENANT','2026');op.addKeyValue('CODE','1');op.setValueOf('NAME','parent write');op.execute();instance.callFunction('${f.batch.id}');throw Error('parent error');`,
+      ),
+    ];
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-batch-tx-')));
+    const id = store.create({ name: prefix }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const start = (functionId: string) =>
+      store.startExecution(
+        id,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      );
+    const send = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+      store.replyExecution(
+        id,
+        state.id,
+        { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+        'owner',
+      );
+    const observe = () => {
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        return {
+          rows: db
+            .prepare(
+              'SELECT ID,COUNT FROM ' +
+                quote(physicalTable(db, f.document.id, f.table.id)) +
+                ' ORDER BY ID',
+            )
+            .all(),
+          groups: db
+            .prepare(
+              'SELECT NAME FROM ' +
+                quote(physicalTable(db, f.document.id, f.groups.id)) +
+                ' ORDER BY CODE',
+            )
+            .all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    await start(f.seed.id);
+    const before = observe();
+    let state = await start(f.root.id);
+    const batch = () => state.pending!.dialog as BatchDialog;
+    expect(observe()).toEqual(before);
+    if (update) {
+      state = await send(state, {
+        action: 'batchButton',
+        source: batch().buttons.find((button) => button.action === 'NEXT')!.id,
+        selections: batch()
+          .page!.records.slice(0, 1)
+          .map(({ key, revision }) => ({ key, revision })),
+      });
+      state = await send(state, {
+        action: 'batchCheck',
+        edits: batch().rows.map((row) => ({
+          key: row.key,
+          revision: row.revision,
+          values: { [f.table.id + '.COUNT']: '12' },
+        })),
+      });
+      expect(observe()).toEqual(before);
+      state = await send(state, {
+        action: 'batchButton',
+        source: batch().buttons.find((button) => button.action === 'UPDATE')!.id,
+      });
+    } else state = await send(state, { cancel: true });
+    expect(state.status).toBe('failed');
+    expect(state.error).toContain('parent error');
+    const after = observe();
+    if (update) {
+      expect(after.groups[0]!.NAME).toBe('parent write');
+      expect(after.rows.at(-1)!.COUNT).toBe(12);
+      expect(after.history.length).toBe(before.history.length + 2);
+      expect(store.activeApplication(id, 'owner').session.attributes.batch).toBe('saved');
+    } else expect(after).toEqual(before);
+  }
+});
