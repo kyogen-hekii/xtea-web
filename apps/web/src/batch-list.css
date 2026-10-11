@@ -23,3 +23,7 @@
 .batch-table small {
   display: block;
 }
+.execution-batch .modal-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}

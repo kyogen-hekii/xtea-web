@@ -1,4 +1,4 @@
-import { test, expect, type APIResponse, type Page } from '@playwright/test';
+import { test, expect, type APIResponse, type Page, type Response } from '@playwright/test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
 
 async function setup(
@@ -54,14 +54,51 @@ async function setup(
   await expect(page.getByLabel('見出し名', { exact: true })).toBeVisible();
   return { model, project, base };
 }
-
+const isReply = (response: Response, action: string) =>
+  response.request().method() === 'POST' &&
+  /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+  response.request().postDataJSON().action === action;
+const runState = async (page: Page, base: string) =>
+  (await (await page.request.get(base + '/execute')).json()).execution;
+async function records(page: Page, base: string, fn: string) {
+  let data: { total: number; records: { values: Record<string, string | null> }[] } | undefined;
+  // Ordinary SAVE opens a fresh retained editor; wait for its clean idle boundary, not a race with start.
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(base + '/execute/' + fn + '/records');
+      data = await response.json();
+      return response.ok();
+    })
+    .toBe(true);
+  if (!data) throw Error('No records response');
+  return data;
+}
+async function select(page: Page, count = 1) {
+  await page.getByRole('button', { name: '候補から行を追加' }).click();
+  const candidates = page.getByRole('dialog', { name: '行追加候補' });
+  for (let i = 0; i < count; i++) await candidates.getByRole('checkbox').nth(i).check();
+  await candidates.getByRole('button', { name: '選択した行を追加' }).click();
+  await expect(candidates).toHaveCount(0);
+}
+async function refreshRow(page: Page) {
+  const reply = page.waitForResponse((response) => isReply(response, 'aggregateRow'));
+  await page
+    .getByRole('region', { name: '明細行 1', exact: true })
+    .getByRole('button', { name: '行の初期値・候補を確認' })
+    .click();
+  return reply;
+}
+async function save(page: Page) {
+  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
+}
 async function delayNextRowPreview(page: Page) {
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => (release = resolve));
   let received!: (response: APIResponse) => void;
   const response = new Promise<APIResponse>((resolve) => (received = resolve));
   await page.route(
-    '**/aggregate/row',
+    '**/runs/*/reply',
     async (route) => {
       const reply = await route.fetch();
       received(reply);
@@ -88,34 +125,20 @@ for (const alternate of [false, true])
     await dialog.getByRole('button', { name: '追加を取り消す' }).click();
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('保持する見出し');
     await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: '候補から行を追加' }).click();
-    await dialog.getByRole('checkbox').nth(0).check();
-    await dialog.getByRole('checkbox').nth(1).check();
-    await dialog.getByRole('button', { name: '選択した行を追加' }).click();
-    await expect(dialog).toHaveCount(0);
+    await select(page, 2);
     await expect(
       page
         .getByRole('region', { name: '明細行 2', exact: true })
         .getByLabel('内容', { exact: true }),
     ).toHaveValue('');
-    const pending = await (
-      await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')
-    ).json();
-    expect(pending.total).toBe(0);
-    // A second candidate offer cannot stage a duplicate row or corrupt existing edits.
+    expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(0);
     await page.getByRole('button', { name: '候補から行を追加' }).click();
     await dialog.getByRole('checkbox').nth(0).check();
     await dialog.getByRole('button', { name: '選択した行を追加' }).click();
     await expect(dialog.getByRole('alert')).toContainText('重複');
     await dialog.getByRole('button', { name: '追加を取り消す' }).click();
-    await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-    await expect(
-      page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
-    ).toBeVisible();
-    const saved = await (
-      await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')
-    ).json();
-    expect(saved.total).toBe(2);
+    await save(page);
+    expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(2);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: '候補から行を追加' }).click();
     await expect(dialog).toBeVisible();
@@ -125,7 +148,7 @@ for (const alternate of [false, true])
     await dialog.getByRole('button', { name: '追加を取り消す' }).click();
   });
 
-test('external-add waits use common execution, reload the parent with edits, cancel safely and consume replies once', async ({
+test('external-add waits use the parent common execution, restore edits and reject forged/replayed steps', async ({
   page,
 }) => {
   const { model, base } = await setup(page, false, true);
@@ -133,78 +156,78 @@ test('external-add waits use common execution, reload the parent with edits, can
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
   const child = page.getByRole('dialog', { name: '外部追加の確認' });
   await expect(child).toBeVisible();
+  const cancelled = await runState(page, base);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(child).toHaveCount(0);
   await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('子の待機中も保持');
-  // A common-run cancellation can arrive before a stale modal reply (including timeout cancellation).
-  await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
-  await expect(child).toBeVisible();
-  const cancelled = await (
-    await page.request.post(base + '/execute/' + model.edit.id + '/aggregate', {
-      data: model.key,
-      headers: { 'x-xtea-restore': '1' },
-    })
-  ).json();
   expect(
     (
-      await page.request.delete(base + '/execute/runs/' + cancelled.rowAddition.child.id, {
-        data: {},
+      await page.request.post(base + '/execute/runs/' + cancelled.id + '/reply', {
+        data: { stepId: cancelled.pending.stepId, choice: 0, values: {} },
       })
-    ).ok(),
-  ).toBe(true);
-  await child.getByRole('button', { name: '行を受け取る', exact: true }).click();
-  await expect(child).toHaveCount(0);
-  await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toHaveCount(0);
+    ).status(),
+  ).toBe(409);
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
   await expect(child).toBeVisible();
-  const held = await (
-    await page.request.post(base + '/execute/' + model.edit.id + '/aggregate', {
-      data: model.key,
-      headers: { 'x-xtea-restore': '1' },
-    })
-  ).json();
-  expect(held.rowAddition.draft.header.TITLE).toBe('子の待機中も保持');
-  const run = held.rowAddition.child;
+  const held = await runState(page, base);
+  expect(held.id).toBe(cancelled.id); // Not a second unowned invocation.
   expect(
     (
-      await page.request.post(base + '/execute/' + model.edit.id + '/aggregate/add', {
+      await page.request.post(base + '/execute/runs/' + held.id + '/reply', {
         data: {
-          key: model.key,
-          revision: held.revision,
-          action: 'finish',
-          executionId: run.id,
-          result: { RETURN_CODE: '00', ITEM: 'forged', VERSION: '1', LABEL: 'forged' },
+          stepId: held.pending.stepId,
+          values: {},
+          result: { RETURN_CODE: '00', ITEM: 'forged' },
         },
       })
     ).status(),
   ).toBe(422);
   expect(
     (
-      await page.request.post(base + '/execute/' + model.edit.id + '/aggregate/add', {
-        data: { key: model.key, revision: held.revision, action: 'finish', executionId: run.id },
+      await page.request.post(base + '/execute/runs/' + held.id + '/reply', {
+        data: {
+          stepId: held.pending.stepId,
+          action: 'aggregateAddition',
+          aggregateAddition: {
+            key: model.key,
+            revision: '0'.repeat(64),
+            action: 'finish',
+            executionId: held.id,
+          },
+          values: {},
+        },
       })
     ).status(),
-  ).toBe(409);
-  page.once('dialog', (dialog) => dialog.accept());
+  ).toBe(422);
   await page.reload();
   await expect(child).toBeVisible();
-  await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('子の待機中も保持');
+  const received = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/runs/' + held.id + '/reply'),
+  );
   await child.getByRole('button', { name: '行を受け取る', exact: true }).click();
+  const response = await received;
   await expect(child).toHaveCount(0);
+  await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('子の待機中も保持');
   await expect(page.getByRole('region', { name: '明細行 2', exact: true })).toBeVisible();
   expect(
     (
-      await page.request.post(base + '/execute/' + model.edit.id + '/aggregate/add', {
-        data: { key: model.key, revision: held.revision, action: 'finish', executionId: run.id },
+      await page.request.post(base + '/execute/runs/' + held.id + '/reply', {
+        data: response.request().postDataJSON(),
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/runs/' + held.id + '/reply', {
+        data: { ...response.request().postDataJSON(), cancel: true },
       })
     ).status(),
   ).toBe(409);
-  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
-  const saved = await (
-    await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')
-  ).json();
-  expect(saved.total).toBe(2);
+  await expect(page.getByRole('region', { name: /^明細行/ })).toHaveCount(2);
+  await save(page);
+  expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(2);
 });
 
 test('RV-R21-03 multi-row BC updates the visible header, readonly constraint and next external PUT', async ({
@@ -231,157 +254,110 @@ test('RV-R21-03 multi-row BC updates the visible header, readonly constraint and
       child.scripts[0]!.text = `if(instance.parmMap.get('TEXT')!=='計算後') throw Error('stale header'); instance.returnMap.put('RETURN_CODE','01');`;
     },
   );
-  await page.getByRole('button', { name: '候補から行を追加' }).click();
-  const dialog = page.getByRole('dialog', { name: '行追加候補' });
-  await dialog.getByRole('checkbox').nth(0).check();
-  await dialog.getByRole('checkbox').nth(1).check();
-  await dialog.getByRole('button', { name: '選択した行を追加' }).click();
+  await select(page, 2);
   await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('計算後');
   await expect(page.getByLabel('見出し名', { exact: true })).toBeDisabled();
   const called = page.waitForResponse(
     (response) =>
-      response.request().method() === 'POST' &&
-      response.url().endsWith('/aggregate/add') &&
-      response.request().postDataJSON().action === 'call',
+      isReply(response, 'aggregateAddition') &&
+      response.request().postDataJSON().aggregateAddition.action === 'call',
   );
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
-  expect((await (await called).json()).child.status).toBe('completed');
+  const state = await (await called).json();
+  expect(state.pending.dialog.kind).toBe('aggregate');
+  expect(state.pending.dialog.message).toBe('');
   await expect(page.getByRole('region', { name: '明細行 2', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
-  expect(
-    (await (await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')).json())
-      .total,
-  ).toBe(2);
+  await save(page);
+  expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(2);
 });
 
 test('RV-R21-02 accepted row versions survive child-wait reload and preserve the first new edit', async ({
   page,
 }) => {
   const { model, base } = await setup(page, false, true);
-  await page.getByRole('button', { name: '候補から行を追加' }).click();
-  const candidates = page.getByRole('dialog', { name: '行追加候補' });
-  await candidates.getByRole('checkbox').nth(0).check();
-  await candidates.getByRole('button', { name: '選択した行を追加' }).click();
+  await select(page);
   const label = page
     .getByRole('region', { name: '明細行 1', exact: true })
     .getByLabel('内容', { exact: true });
-  const edited = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' && response.url().endsWith('/aggregate/row'),
-  );
   await label.fill('待機前の編集');
-  await edited;
+  const held = await (await refreshRow(page)).json();
+  const version = held.pending.dialog.snapshot.rowAddition.added[0].version;
+  expect(version).toBeGreaterThan(0);
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
   const child = page.getByRole('dialog', { name: '外部追加の確認' });
   await expect(child).toBeVisible();
-  const held = await (
-    await page.request.post(base + '/execute/' + model.edit.id + '/aggregate', {
-      data: model.key,
-      headers: { 'x-xtea-restore': '1' },
-    })
-  ).json();
-  expect(held.rowAddition.added[0].version).toBeGreaterThan(0);
-  page.once('dialog', (dialog) => dialog.accept());
   await page.reload();
   await expect(child).toBeVisible();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(child).toHaveCount(0);
-  const preview = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' && response.url().endsWith('/aggregate/row'),
-  );
+  await expect(label).toHaveValue('待機前の編集');
   await label.fill('復元後の最初の編集');
-  const response = await preview;
-  expect(response.request().postDataJSON().version).toBeGreaterThan(
-    held.rowAddition.added[0].version,
-  );
+  const response = await refreshRow(page);
+  expect(response.request().postDataJSON().row.version).toBeGreaterThan(version);
   await expect(label).toHaveValue('復元後の最初の編集');
-  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
-  const saved = await (
-    await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')
-  ).json();
-  expect(saved.records[0].values[model.detail.id + '.LABEL']).toBe('復元後の最初の編集');
+  await save(page);
+  expect(
+    (await records(page, base, model.detail.id + '_CRUD')).records[0]!.values[
+      model.detail.id + '.LABEL'
+    ],
+  ).toBe('復元後の最初の編集');
 });
 
 for (const scenario of ['deleted row', 'deleted row error', 'newer header preview'] as const)
-  test(`RV-R21-06 ${scenario} ignores a delayed reply and preserves final saved input`, async ({
+  test(`RV-R21-06 ${scenario} ignores a delayed common reply and preserves final saved input`, async ({
     page,
   }) => {
     const { model, base } = await setup(page, false, false, undefined, ({ detail }) => {
-      if (scenario !== 'deleted row error') return;
-      detail.scripts.push({
-        id: 'reject-late-preview',
-        name: '',
-        event: 'BC',
-        phase: 'BR()',
-        attributes: {},
-        text: `if(${detail.id}_LABEL.value==='遅延する行の編集') throw Error('遅延した行エラー');`,
-      });
+      if (scenario === 'deleted row error')
+        detail.scripts.push({
+          id: 'reject-late-preview',
+          name: '',
+          event: 'BC',
+          phase: 'BR()',
+          attributes: {},
+          text: `if(${detail.id}_LABEL.value==='遅延する行の編集') throw Error('遅延した行エラー');`,
+        });
     });
-    await page.getByRole('button', { name: '候補から行を追加' }).click();
-    const candidates = page.getByRole('dialog', { name: '行追加候補' });
-    await candidates.getByRole('checkbox').nth(0).check();
-    await candidates.getByRole('button', { name: '選択した行を追加' }).click();
+    await select(page);
     const row = page.getByRole('region', { name: '明細行 1', exact: true });
     const delayed = await delayNextRowPreview(page);
     try {
       await row.getByLabel('内容', { exact: true }).fill('遅延する行の編集');
+      await row.getByRole('button', { name: '行の初期値・候補を確認' }).click();
       const original = await delayed.response;
-      if (scenario === 'deleted row error') {
-        expect(original.ok()).toBe(false);
-        expect((await original.json()).error).toContain('遅延した行エラー');
-      } else {
-        expect(original.ok()).toBe(true);
-        expect((await original.json()).headerOffer.values[model.header.id + '.TITLE']).toBe(
-          '元の見出し',
-        );
-      }
+      expect(original.ok()).toBe(true);
+      const offered = (await original.json()).pending.dialog;
+      if (scenario === 'deleted row error') expect(offered.message).toContain('遅延した行エラー');
+      else expect(offered.snapshot.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
       if (scenario !== 'newer header preview') {
         await row.getByRole('button', { name: '行を削除', exact: true }).click();
         await expect(row).toHaveCount(0);
       }
       const newTitle = '遅延返信より新しい入力';
-      const newer =
-        scenario === 'newer header preview'
-          ? page.waitForResponse(
-              (response) =>
-                response.url().endsWith('/aggregate/row') &&
-                response.request().postDataJSON().header.TITLE === newTitle,
-            )
-          : undefined;
       await page.getByLabel('見出し名', { exact: true }).fill(newTitle);
-      if (newer) {
-        expect((await newer).ok()).toBe(true);
-        await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue(newTitle);
-      }
-      const replied = page.waitForResponse(
-        (response) =>
-          response.url().endsWith('/aggregate/row') &&
-          response.request().postDataJSON().header.TITLE === '元の見出し',
-      );
+      const replied = page.waitForResponse((response) => isReply(response, 'aggregateRow'));
       delayed.release();
       await replied;
-      // Enabled save means all preview UI continuations have finished, not just HTTP arrival.
       await expect(page.getByRole('button', { name: 'まとめて保存', exact: true })).toBeEnabled();
       await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue(newTitle);
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect(row).toHaveCount(scenario === 'newer header preview' ? 1 : 0);
-      await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-      await expect(
-        page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
-      ).toBeVisible();
-      const savedHeader = await (
-        await page.request.get(base + '/execute/' + model.header.id + '_CRUD/records')
-      ).json();
-      expect(savedHeader.records[0].values[model.header.id + '.TITLE']).toBe(newTitle);
-      const savedRows = await (
-        await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')
-      ).json();
-      expect(savedRows.total).toBe(scenario === 'newer header preview' ? 1 : 0);
+      if (scenario === 'newer header preview') {
+        // Common steps serialize previews. The next explicit refresh uses the newer draft,
+        // while local generation rejection above prevents the older response overwriting it.
+        expect((await refreshRow(page)).request().postDataJSON().row.header.TITLE).toBe(newTitle);
+        await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue(newTitle);
+      }
+      await save(page);
+      expect(
+        (await records(page, base, model.header.id + '_CRUD')).records[0]!.values[
+          model.header.id + '.TITLE'
+        ],
+      ).toBe(newTitle);
+      const saved = await records(page, base, model.detail.id + '_CRUD');
+      expect(saved.total).toBe(scenario === 'newer header preview' ? 1 : 0);
       if (scenario === 'newer header preview')
-        expect(savedRows.records[0].values[model.detail.id + '.LABEL']).toBe('遅延する行の編集');
+        expect(saved.records[0]!.values[model.detail.id + '.LABEL']).toBe('遅延する行の編集');
     } finally {
       delayed.release();
     }
@@ -401,22 +377,16 @@ test('external child failure and malformed mapped replies show useful errors wit
     );
     await page.getByLabel('見出し名', { exact: true }).fill('失敗しても保持');
     await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
-    if (failure) {
-      const dialog = page.getByRole('dialog', { name: '外部候補' });
-      await expect(dialog.getByRole('alert')).toContainText('外部処理の失敗');
-      await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-    } else await expect(page.getByRole('alert')).toContainText('返信行数');
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: failure ? '外部処理の失敗' : '返信行数' })
+        .first(),
+    ).toBeVisible();
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('失敗しても保持');
     await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
     await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toHaveCount(0);
-    expect(
-      (
-        await (
-          await page.request.get(base + '/execute/' + model.detail.id + '_CRUD/records')
-        ).json()
-      ).total,
-    ).toBe(0);
+    expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(0);
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('元の見出し');

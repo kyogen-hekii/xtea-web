@@ -380,6 +380,27 @@ export function ScriptLauncher({
                 retained={{
                   dialog,
                   busy,
+                  addition: async (aggregateAddition) => {
+                    if (busy) return;
+                    setBusy(true);
+                    setError('');
+                    try {
+                      const next = await request('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: 'aggregateAddition',
+                        aggregateAddition,
+                        values: {},
+                      });
+                      receive(next);
+                      if (next.pending?.dialog.kind === 'aggregate') {
+                        if (next.pending.dialog.message)
+                          throw new Error(next.pending.dialog.message);
+                        return next.pending.dialog.snapshot.rowAddition;
+                      }
+                    } finally {
+                      if (mounted.current) setBusy(false);
+                    }
+                  },
                   reload: () => {
                     if (!busy)
                       void act('/runs/' + state!.id + '/reply', 'POST', {
@@ -397,9 +418,12 @@ export function ScriptLauncher({
                         values: {},
                       });
                   },
-                  preview: (aggregate, row) => {
-                    if (!busy)
-                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                  preview: async (aggregate, row) => {
+                    if (busy) return;
+                    setBusy(true);
+                    setError('');
+                    try {
+                      const next = await request('/runs/' + state!.id + '/reply', 'POST', {
                         stepId: pending.stepId,
                         action: 'aggregateRow',
                         aggregate,
@@ -410,6 +434,15 @@ export function ScriptLauncher({
                         },
                         values: {},
                       });
+                      receive(next);
+                      return next.pending?.dialog.kind === 'aggregate'
+                        ? next.pending.dialog
+                        : undefined;
+                    } catch (cause) {
+                      setError(errorMessage(cause));
+                    } finally {
+                      if (mounted.current) setBusy(false);
+                    }
                   },
                 }}
               />

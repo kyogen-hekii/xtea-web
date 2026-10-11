@@ -12,6 +12,7 @@ import {
 } from './application';
 import type { FieldChoiceMap } from './field-options';
 import type { XF100SelectionMode } from './prompt';
+import { aggregateAdditionSchema } from './detail-row-add-schema';
 
 export const scriptParametersSchema = z.record(z.string().max(128), z.json());
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
@@ -277,9 +278,11 @@ export const executionReplySchema = z
         'batchFieldList',
         'aggregateRow',
         'aggregateReload',
+        'aggregateAddition',
       ])
       .optional(),
     aggregate: aggregateWriteSchema.optional(),
+    aggregateAddition: aggregateAdditionSchema.optional(),
     row: z
       .object({
         rowId: z.uuid(),
@@ -348,6 +351,8 @@ export type ExecutionReply = Omit<z.infer<typeof executionReplySchema>, 'values'
 export type ExecutionState = {
   /** Borrowed XF310 child: restore the retained parent rather than presenting a standalone run. */
   aggregateOwner?: { functionId: string; key: RecordValues };
+  /** Ordinary retained XF310 key also survives nested child dialogs on reload. */
+  aggregateKey?: RecordValues;
   id: string;
   functionId: string;
   status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';

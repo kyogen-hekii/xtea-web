@@ -17,6 +17,8 @@ import {
   type ScreenField,
   type FieldChoiceMap,
   type AggregateDialog,
+  type AggregateAdditionInput,
+  type AggregateAdditionState,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
@@ -50,10 +52,11 @@ export function AggregateEditor({
     busy: boolean;
     submit: (input: AggregateWrite, check: boolean) => void;
     reload: () => void;
+    addition: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
     preview: (
       input: AggregateWrite,
       row: { rowId: string; version: number; values: RecordValues },
-    ) => void;
+    ) => Promise<AggregateDialog | undefined>;
   };
 }) {
   const [snapshot, setSnapshot] = useState<AppAggregate>();
@@ -66,6 +69,8 @@ export function AggregateEditor({
   const rowPreviews = useRef(new Map<string, number>());
   // A row version alone cannot protect a replaced draft or newer header input.
   const previewGeneration = useRef(0);
+  const retainedPreview = useRef(false);
+  const [suppressedMessage, setSuppressedMessage] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -82,7 +87,15 @@ export function AggregateEditor({
   useEffect(() => {
     if (!table) return;
     if (retained) {
+      if (retainedPreview.current) {
+        retainedPreview.current = false;
+        return;
+      }
       const value = retained.dialog.snapshot;
+      previewGeneration.current++;
+      rowPreviews.current.clear();
+      for (const row of value.rowAddition?.added ?? [])
+        rowPreviews.current.set(row.rowId, row.version);
       setSnapshot(value);
       const draft = retained.dialog.input;
       setHeader({ ...localValues(headerTable, value.header), ...draft?.header });
@@ -300,17 +313,28 @@ export function AggregateEditor({
     const current = () =>
       rowPreviews.current.get(rowId) === version && previewGeneration.current === generation;
     if (retained) {
-      retained.preview(
-        {
-          ...input(drafts.map((row) => (row.id === rowId ? { ...row, values } : row))),
-          header: headerInput,
-        },
-        {
-          rowId,
-          version,
-          values,
-        },
-      );
+      retainedPreview.current = true;
+      setPreviewing((count) => count + 1);
+      try {
+        const dialog = await retained.preview(
+          {
+            ...input(drafts.map((row) => (row.id === rowId ? { ...row, values } : row))),
+            header: headerInput,
+          },
+          { rowId, version, values },
+        );
+        if (dialog) {
+          if (current()) {
+            receiveOffer(dialog.snapshot);
+            setSuppressedMessage('');
+          } else {
+            setSnapshot(dialog.snapshot);
+            setSuppressedMessage(dialog.message);
+          }
+        } else retainedPreview.current = false;
+      } finally {
+        setPreviewing((count) => count - 1);
+      }
       return;
     }
 
@@ -411,7 +435,9 @@ export function AggregateEditor({
             ))}
         </div>
       )}
-      {retained?.dialog.message && <Notice>{retained.dialog.message}</Notice>}
+      {retained?.dialog.message &&
+        retained.dialog.message !== suppressedMessage &&
+        !snapshot?.rowAddition?.offerId && <Notice>{retained.dialog.message}</Notice>}
       <AggregateRowAdditions
         id={id}
         document={document}
@@ -428,7 +454,8 @@ export function AggregateEditor({
             ...(operation === 'create' ? { rowId } : {}),
           })),
         }}
-        disabled={busy || !!previewing || !snapshot}
+        disabled={busy || !!retained?.busy || !!previewing || !snapshot}
+        retainedRequest={retained?.addition}
         onPending={setAdding}
         onApply={(state) => {
           if (!state.draft) return;
@@ -481,7 +508,7 @@ export function AggregateEditor({
           }}
         >
           <fieldset
-            disabled={busy || retained?.busy || adding || !choices.value}
+            disabled={busy || (!!retained?.busy && !previewing) || adding || !choices.value}
             className="aggregate-fieldset"
           >
             <div className="aggregate-heading">
@@ -502,8 +529,10 @@ export function AggregateEditor({
                 onChange={(values) => {
                   previewGeneration.current++;
                   setHeader(values);
-                  for (const row of rows.filter((row) => row.operation === 'create'))
-                    void previewRow(row.id, row.values, rows, values);
+                  // Retained runtime refresh is explicit; typing never suspends the editor.
+                  if (!retained)
+                    for (const row of rows.filter((row) => row.operation === 'create'))
+                      void previewRow(row.id, row.values, rows, values);
                   setDirty(true);
                   setMessage('');
                 }}
@@ -617,6 +646,7 @@ export function AggregateEditor({
                               item.id === row.id ? { ...item, values } : item,
                             ),
                           );
+                          previewGeneration.current++;
                           // BC runs on add, explicit refresh, CHECK and SAVE, not per keystroke.
                           setDirty(true);
                           setMessage('');

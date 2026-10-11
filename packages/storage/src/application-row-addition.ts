@@ -14,8 +14,8 @@ import {
 } from '@xtea/model';
 import {
   AggregateFrame,
-  aggregateAdditionSource,
-  stageAggregateAddition,
+  aggregateAdditionSourceAsync,
+  stageAggregateAdditionAsync,
   validateAggregateAdditionDraft,
 } from './application-runtime';
 import { runtimeApplication, runtimeSession } from './application-session';
@@ -91,8 +91,8 @@ export class AggregateRowAddition {
         ]),
     );
   }
-  private preview<T>(operation: () => T): T {
-    return this.frame.preview(operation);
+  private preview<T>(operation: () => Promise<T>): Promise<T> {
+    return this.frame.previewAsync(operation);
   }
   private definition(scope: 'list' | 'call' = 'call'): ModelFunction {
     const { document } = runtimeApplication(this.frame.db);
@@ -105,13 +105,13 @@ export class AggregateRowAddition {
     if (this.busy() || (!allowTerminalReply && this.pendingReply()))
       throw new StorageError('行追加の子処理が入力待ち、または返信が未受取です。', 409);
   }
-  list(input: Extract<AggregateAdditionInput, { action: 'list' }>) {
+  async list(input: Extract<AggregateAdditionInput, { action: 'list' }>) {
     this.idle();
     const list = this.definition('list').addRowList;
     if (!list) throw new StorageError('行追加候補が定義されていません。', 422);
     validateAggregateAdditionDraft(this.frame, input.draft);
-    const page = this.preview(() =>
-      aggregateAdditionSource(this.frame, list, input.draft, input.query),
+    const page = await this.preview(() =>
+      aggregateAdditionSourceAsync(this.frame, list, input.draft, input.query),
     );
     this.query = structuredClone(input.query);
     this.value = {
@@ -122,13 +122,15 @@ export class AggregateRowAddition {
     };
     return this.state();
   }
-  select(input: Extract<AggregateAdditionInput, { action: 'select' }>) {
+  async select(input: Extract<AggregateAdditionInput, { action: 'select' }>) {
     this.idle();
     if (input.offerId !== this.value.offerId || !this.value.draft)
       throw new StorageError('行追加候補を読み直してください。', 409);
     const list = this.definition('list').addRowList!;
-    const current = this.preview(() =>
-      aggregateAdditionSource(this.frame, list, this.value.draft!, this.query),
+    const current = (
+      await this.preview(() =>
+        aggregateAdditionSourceAsync(this.frame, list, this.value.draft!, this.query),
+      )
     ).records;
     const seen = new Set<string>();
     const rows = input.selections.map((selection) => {
@@ -202,7 +204,7 @@ export class AggregateRowAddition {
   attach(action: string, execution: ScriptExecution) {
     this.call = { action, execution, consumed: false };
   }
-  finish(executionId: string) {
+  async finish(executionId: string) {
     this.idle(true);
     if (!this.call || this.call.consumed || this.call.execution.state.id !== executionId)
       throw new StorageError('この行追加返信は終了しています。', 409);
@@ -212,7 +214,7 @@ export class AggregateRowAddition {
         state.status === 'completed' && state.result
           ? externalAdditionRows(this.call.action, state.result, this.frame.functionId)
           : [];
-      return rows.length ? this.stage(rows) : this.stateWithoutChild();
+      return rows.length ? await this.stage(rows) : this.stateWithoutChild();
     } catch (error) {
       if (error instanceof StorageError) throw error;
       throw new StorageError((error as Error).message, 422);
@@ -223,8 +225,19 @@ export class AggregateRowAddition {
   private stateWithoutChild() {
     return structuredClone(this.value);
   }
-  private stage(rows: RecordValues[]) {
-    const added = this.preview(() => stageAggregateAddition(this.frame, this.value.draft!, rows));
+  async complete(action: string, returned: ScriptParameters) {
+    try {
+      const rows = externalAdditionRows(action, returned, this.frame.functionId);
+      return rows.length ? await this.stage(rows) : this.stateWithoutChild();
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      throw new StorageError((error as Error).message, 422);
+    }
+  }
+  private async stage(rows: RecordValues[]) {
+    const added = await this.preview(() =>
+      stageAggregateAdditionAsync(this.frame, this.value.draft!, rows),
+    );
     this.value = {
       added,
       draft: {

@@ -488,18 +488,17 @@ export class RuleExecution {
   }
 
   /** Restore guest field objects in place on rejected staged previews, preserving retained identities. */
-  withFieldCheckpoint<T>(operation: () => T): T {
+  private fieldCheckpoint() {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(`globalThis.__fieldCheckpoint={
       scopes:Object.fromEntries(Object.entries(__scopes).map(([id,cells])=>[id,{...cells}])),
       headers:{...__headerCells}, current:{...__cells},
       cells:new Map(Object.values(__scopes).flatMap(cells=>Object.values(cells)).map(cell=>[cell,{...cell,valueList:cell.valueList?.slice()??null}]))
     };`).dispose();
-    try {
-      return operation();
-    } catch (error) {
+    return (restore: boolean) => {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-      this.eval(`{
+      if (restore)
+        this.eval(`{
         const saved=__fieldCheckpoint;
         for(const [cell,properties] of saved.cells) {
           for(const key of Object.keys(cell)) if(!Object.hasOwn(properties,key)) delete cell[key];
@@ -513,9 +512,29 @@ export class RuleExecution {
         __cells=saved.current;
         for(const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
       }`).dispose();
-      throw error;
-    } finally {
       this.eval('delete globalThis.__fieldCheckpoint').dispose();
+    };
+  }
+  withFieldCheckpoint<T>(operation: () => T): T {
+    const end = this.fieldCheckpoint();
+    try {
+      const result = operation();
+      end(false);
+      return result;
+    } catch (error) {
+      end(true);
+      throw error;
+    }
+  }
+  async withFieldCheckpointAsync<T>(operation: () => Promise<T>): Promise<T> {
+    const end = this.fieldCheckpoint();
+    try {
+      const result = await operation();
+      end(false);
+      return result;
+    } catch (error) {
+      end(true);
+      throw error;
     }
   }
 

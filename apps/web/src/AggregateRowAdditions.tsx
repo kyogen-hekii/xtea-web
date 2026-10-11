@@ -27,6 +27,7 @@ export function AggregateRowAdditions({
   disabled,
   onApply,
   onPending,
+  retainedRequest,
 }: {
   id: string;
   document: ModelDocument;
@@ -37,6 +38,7 @@ export function AggregateRowAdditions({
   disabled: boolean;
   onApply: (state: AggregateAdditionState) => void;
   onPending: (pending: boolean) => void;
+  retainedRequest?: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
 }) {
   const [state, setState] = useState<AggregateAdditionState>({});
   const [selected, setSelected] = useState<string[]>([]);
@@ -48,9 +50,12 @@ export function AggregateRowAdditions({
   const opener = useRef<HTMLElement | undefined>(undefined);
   useEffect(() => {
     setState(snapshot?.rowAddition ?? {});
+    if (!snapshot?.rowAddition?.draft) setError('');
+  }, [snapshot?.revision, snapshot?.rowAddition]);
+  useEffect(() => {
     setSelected([]);
     setError('');
-  }, [snapshot?.revision, snapshot?.rowAddition]);
+  }, [snapshot?.revision, snapshot?.rowAddition?.offerId]);
   useEffect(() => {
     const pending = busy || !!state.offerId || !!state.child;
     onPending(pending);
@@ -76,16 +81,24 @@ export function AggregateRowAdditions({
     setBusy(true);
     setError('');
     try {
-      const next = await readResponse(
-        await route.$post({
-          param: { id, functionId: fn.id },
-          json: {
-            ...operation,
-            key: headerKey,
-            revision: snapshot.revision,
-          } as AggregateAdditionInput,
-        }),
-      );
+      const input = {
+        ...operation,
+        key: headerKey,
+        revision: snapshot.revision,
+      } as AggregateAdditionInput;
+      const next = retainedRequest
+        ? await retainedRequest(input)
+        : await readResponse(
+            await route.$post({
+              param: { id, functionId: fn.id },
+              json: {
+                ...operation,
+                key: headerKey,
+                revision: snapshot.revision,
+              } as AggregateAdditionInput,
+            }),
+          );
+      if (!next) return;
       setState(next);
       if (next.added?.length) onApply(next);
       return next;

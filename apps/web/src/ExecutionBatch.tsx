@@ -126,6 +126,7 @@ export function ExecutionBatch({
       onEscape={() => onReply({ cancel: true, source: 'MENU', values: {} })}
     >
       <div
+        className="execution-batch"
         onKeyDownCapture={(event) => {
           if (
             edit &&

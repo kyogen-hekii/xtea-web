@@ -291,6 +291,7 @@ export class BatchGrouping {
       !input ||
       ![
         'batchEdit',
+        'batchCheck',
         'batchButton',
         'batchCellPrompt',
         'batchList',
@@ -383,7 +384,7 @@ export class BatchGrouping {
       }
       const checked = { ...values, ...normalized(config.table, values, skip) };
       validateFieldChoices(this.db, this.document, config.table, checked, skip);
-      validateReferences(this.db, this.document, config.table, checked);
+      validateReferences(this.db, this.document, config.table, { ...this.values, ...checked });
       validateUniqueKeys(this.db, this.document, config.table, checked, undefined, skip);
     }
   }

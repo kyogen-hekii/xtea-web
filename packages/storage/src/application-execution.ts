@@ -70,6 +70,7 @@ import { RuleExecution, RuleScriptError } from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
 import type { MapTransfer } from './application-map-transfer';
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
+import { aggregateRowAddition } from './application-row-addition';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -124,6 +125,7 @@ export class ScriptExecution {
   private previewDepth = 0;
   /** XF310 owns a single atomic business boundary, including common children. */
   private aggregateDepth = 0;
+  private additionCallDepth = 0;
   private aggregateParked = false;
   /** Runtime requests may use another connection only during a clean top-level aggregate wait. */
   get runtimeIdleAggregate() {
@@ -175,7 +177,7 @@ export class ScriptExecution {
   }
 
   private rollback() {
-    if (this.previewDepth || this.aggregateDepth)
+    if (this.previewDepth || (this.aggregateDepth && !this.additionCallDepth))
       throw new Error('一括編集・入力確認中は共有取引を取り消せません。');
     endTransaction(this.db, false);
     this.dirty = false;
@@ -635,6 +637,8 @@ export class ScriptExecution {
       if (input.cancel && input.choice !== undefined)
         throw new StorageError('取消には選択番号を送信できません。', 422);
     }
+    if (input.aggregateAddition && dialog.kind !== 'aggregate')
+      throw new StorageError('この画面では明細行を追加できません。', 422);
     if (input.inputItems && dialog.kind !== 'input')
       throw new StorageError('この画面では候補インデックスを返信できません。', 422);
     if (dialog.kind === 'batch') {
@@ -804,13 +808,29 @@ export class ScriptExecution {
         Object.assign(values, nullSelectionReturn(this.document, fn, table));
       }
       if (dialog.kind === 'aggregate') {
-        if (!['save', 'check', 'aggregateRow', 'aggregateReload'].includes(input.action ?? 'save'))
+        if (
+          !['save', 'check', 'aggregateRow', 'aggregateReload', 'aggregateAddition'].includes(
+            input.action ?? 'save',
+          )
+        )
           throw new StorageError('この一括編集では実行できない操作です。', 422);
         if (
           input.action !== 'aggregateReload' &&
-          (input.action === 'aggregateRow' ? !input.row : !input.aggregate)
+          (input.action === 'aggregateAddition'
+            ? !input.aggregateAddition
+            : input.action === 'aggregateRow'
+              ? !input.row
+              : !input.aggregate)
         )
           throw new StorageError('一括編集の入力がありません。', 422);
+        if (input.aggregateAddition && input.action !== 'aggregateAddition')
+          throw new StorageError('行追加操作ではありません。', 422);
+        if (
+          input.aggregateAddition &&
+          (input.aggregateAddition.revision !== dialog.snapshot.revision ||
+            this.rowKey(input.aggregateAddition.key) !== this.rowKey(dialog.snapshot.header.key))
+        )
+          throw new StorageError('表示された一括編集画面を読み直してください。', 409);
         if (input.aggregate && input.aggregate.revision !== dialog.snapshot.revision)
           throw new StorageError('一括編集の版が変更されています。', 409);
         const operations = dialog.operations ?? {
@@ -1086,7 +1106,7 @@ export class ScriptExecution {
     if (returnMap.RETURN_CODE !== '99' && !this.aggregateDepth) this.commit();
   }
   private commit() {
-    if (this.previewDepth || this.aggregateDepth)
+    if (this.previewDepth || (this.aggregateDepth && !this.additionCallDepth))
       throw new Error('一括編集・入力確認中は変更を確定できません。');
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
     endTransaction(this.db, true);
@@ -1187,9 +1207,6 @@ export class ScriptExecution {
           buttons: batchButtons(this.document, fn, frame.stage),
           batch: frame.stage === 'edit' ? frame.grouping.input(this.selectionRules) : undefined,
           dependencies: [
-            ...(fn.attributes.BatchTable
-              ? ['R11: バッチ項目・バッチ参照・バッチレコード作成は未実装です。']
-              : []),
             'CHECKは業務データを保存しません。更新検査のエラーは修正して再試行できます。',
           ],
         };
@@ -1398,7 +1415,9 @@ export class ScriptExecution {
               functionId,
               frame.rows,
               rules,
+              frame.grouping.configuration?.links.map((link) => link.source),
             );
+            await frame.grouping.check(rules, frame.rows);
             if (frame.close) {
               this.endBoundary(attempt, true);
               continue;
@@ -1414,12 +1433,30 @@ export class ScriptExecution {
               this.endBoundary(attempt, true);
               message = '全行の更新検査が完了しました。業務データは未保存です。';
             } else {
-              for (const entry of validation.prepared) {
-                await applicationPersistBatchRow(this.db, rules, this.document, entry);
-                this.dirty = true;
-                if (frame.close || this.failedChild !== failedBefore)
-                  throw new Error('更新中の子処理が終了または失敗しました。');
-              }
+              const prepared = new Map(
+                validation.prepared.map((entry) => [batchRowKey(entry.before!.key), entry]),
+              );
+              await frame.grouping.update(
+                rules,
+                frame.rows,
+                async (row) => {
+                  const entry = prepared.get(batchRowKey(row.key))!;
+                  await applicationPersistBatchRow(this.db, rules, this.document, entry, row);
+                  this.dirty = true;
+                  if (frame.close || this.failedChild !== failedBefore)
+                    throw new Error('更新中の子処理が終了または失敗しました。');
+                },
+                async (target, parameters) => {
+                  const failedBeforeCall = this.failedChild;
+                  const child = await this.invoke(target, parameters, depth + 1);
+                  this.guard();
+                  if (this.failedChild !== failedBeforeCall)
+                    throw new Error(
+                      String(child.returnMap.RETURN_MESSAGE ?? '子の処理が失敗しました。'),
+                    );
+                  return child;
+                },
+              );
               const returned = {
                 ...rules.returnMap(),
                 RETURN_CODE: '20',
@@ -1616,9 +1653,12 @@ export class ScriptExecution {
         };
       }
       frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot });
+      if (!depth && this.state.functionId === functionId)
+        this.state.aggregateKey = structuredClone(key);
       for (;;) {
         const choices = applicationFieldOptions(this.db, functionId);
-        const offered = frame.restore();
+        const addition = aggregateRowAddition(frame);
+        const offered = { ...frame.restore(), rowAddition: addition.state() };
         this.parkAggregate(depth);
         const reply = await this.dialog({
           kind: 'aggregate',
@@ -1655,7 +1695,10 @@ export class ScriptExecution {
           for (const open of this.boundaries) open.session = structuredClone(published);
         }
         const attempt = this.boundary();
-        const check = reply.action === 'check' || reply.action === 'aggregateRow';
+        const check =
+          reply.action === 'check' ||
+          reply.action === 'aggregateRow' ||
+          (reply.action === 'aggregateAddition' && reply.aggregateAddition?.action !== 'call');
         const failedBefore = this.failedChild;
         const endPreview = check ? beginNumberingPreview(this.db) : undefined;
         if (check) this.previewDepth++;
@@ -1668,15 +1711,67 @@ export class ScriptExecution {
             message = '';
             continue;
           }
+          if (reply.action === 'aggregateAddition') {
+            const operation = reply.aggregateAddition!;
+            if ('draft' in operation)
+              draft = {
+                ...frame.restore(),
+                key,
+                header: operation.draft.header,
+                rows: operation.draft.rows,
+              };
+            let state;
+            if (operation.action === 'list') state = await addition.list(operation);
+            else if (operation.action === 'select') state = await addition.select(operation);
+            else if (operation.action === 'cancel') state = addition.cancel(operation.offerId);
+            else if (operation.action === 'call') {
+              const call = addition.prepareCall(operation.button, operation.draft);
+              this.additionCallDepth++;
+              let child: Awaited<ReturnType<typeof this.invoke>>;
+              try {
+                child = await this.invoke(call.functionId, call.parameters, depth + 1);
+                this.guard();
+                if (this.failedChild !== failedBefore)
+                  throw new StorageError(
+                    String(child.returnMap.RETURN_MESSAGE ?? '子の処理が失敗しました。'),
+                    422,
+                  );
+              } catch (error) {
+                if (this.stopped || error instanceof StorageError) throw error;
+                throw new StorageError(error instanceof Error ? error.message : String(error), 422);
+              } finally {
+                this.additionCallDepth--;
+              }
+              // Only the real child may commit. Mapped-row BC is always speculative.
+              this.previewDepth++;
+              try {
+                state = await addition.complete(call.action, child.returnMap);
+              } finally {
+                this.previewDepth--;
+              }
+            } else throw new StorageError('共通行追加では返信の二重受取はできません。', 422);
+            if (state.draft)
+              draft = {
+                ...frame.restore(),
+                key,
+                header: state.draft.header,
+                rows: state.draft.rows,
+              };
+            this.endBoundary(attempt, true);
+            message = '';
+            continue;
+          }
           if (reply.action === 'aggregateRow') {
             const row = reply.row!;
-            await frame.previewRowAsync(
+            const previousVersion = frame.rowPreviews.get(row.rowId)?.version ?? -1;
+            const preview = await frame.previewRowAsync(
               row.rowId,
-              (frame.rowPreviews.get(row.rowId)?.version ?? 0) + 1,
+              row.version,
               row.values,
               row.header ?? draft?.header,
               row.offerRevision ?? reply.aggregate?.offerRevision,
             );
+            if (row.version > previousVersion) addition.observePreview(row.rowId, preview);
             this.endBoundary(attempt, true);
             message = '';
             continue;
@@ -1808,7 +1903,8 @@ export class ScriptExecution {
           action === 'batchFieldPrompt' ||
           action === 'batchFieldList' ||
           action === 'aggregateRow' ||
-          action === 'aggregateReload'
+          action === 'aggregateReload' ||
+          action === 'aggregateAddition'
         )
           throw new Error('単票では行返信を実行できません。');
         if (action === 'recordTab') {

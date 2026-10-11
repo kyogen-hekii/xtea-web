@@ -245,7 +245,7 @@ export function ApplicationRunner({
               ) : fn.type === 'XF000' ||
                 fn.type === 'XF100' ||
                 fn.type === 'XF110' ||
-                active.execution?.functionId === fn.id ? (
+                (fn.type !== 'XF310' && active.execution?.functionId === fn.id) ? (
                 <ScriptLauncher
                   key={fn.id}
                   id={id}
@@ -282,6 +282,12 @@ export function ApplicationRunner({
                   fn={fn}
                   definitionRevision={active.revision}
                   initialKey={parameters}
+                  initialState={
+                    active.execution?.functionId === fn.id &&
+                    ['running', 'waiting'].includes(active.execution.status)
+                      ? active.execution
+                      : undefined
+                  }
                 />
               ) : (
                 <FunctionRunner

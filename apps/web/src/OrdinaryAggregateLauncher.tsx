@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { primaryKey, type ModelDocument, type ModelFunction, type RecordValues } from '@xtea/model';
+import {
+  primaryKey,
+  type ModelDocument,
+  type ModelFunction,
+  type RecordValues,
+  type ExecutionState,
+} from '@xtea/model';
 import { HeaderPicker } from './HeaderDetailRunner';
 import { ScriptLauncher } from './ScriptLauncher';
 import { Notice } from './components';
@@ -11,15 +17,18 @@ export function OrdinaryAggregateLauncher({
   fn,
   definitionRevision,
   initialKey,
+  initialState,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
   definitionRevision: number;
   initialKey?: RecordValues;
+  initialState?: ExecutionState;
 }) {
   const table = document.tables.find((item) => item.id === fn.table);
   const keys = fn.headerKeys.length ? fn.headerKeys : table ? primaryKey(table) : [];
+  initialKey = initialState?.aggregateKey ?? initialKey;
   const initial = Object.fromEntries(
     keys.map((key) => [key, initialKey?.[key] ?? initialKey?.[fn.table + '.' + key] ?? '']),
   );
@@ -74,6 +83,7 @@ export function OrdinaryAggregateLauncher({
             document={document}
             definitionRevision={definitionRevision}
             parameters={selected}
+            initialState={generation === 0 ? initialState : undefined}
             autoStart
             aggregateInline
             onFinished={(state) => {

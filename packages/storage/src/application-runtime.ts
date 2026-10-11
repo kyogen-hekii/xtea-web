@@ -313,6 +313,7 @@ function* referenceSteps(
   assignedSources: string[] = [],
   terminalEmpty = true,
   onValidationStage?: (scope: RecordValues) => void,
+  deferredSources: string[] = [],
 ): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -363,6 +364,13 @@ function* referenceSteps(
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
     yield* run('BR(' + (reference.alias || reference.target) + ')');
+    // Generated/group links are assigned only after the owning batch insert.
+    if (
+      reference.fields.some((id) =>
+        deferredSources.includes(id.includes('.') ? id : table.id + '.' + id),
+      )
+    )
+      continue;
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
     if (fn?.type === 'XF200')
@@ -575,6 +583,7 @@ export async function applicationValidateBatchRows(
   functionId: string,
   rows: AppRecord[],
   rules: RuleExecution,
+  deferredSources: string[] = [],
 ): Promise<{ prepared: PreparedWrite[]; errors: string[] }> {
   const ctx = context(db, functionId);
   const { document, table, fn } = ctx;
@@ -631,6 +640,7 @@ export async function applicationValidateBatchRows(
         [],
         true,
         retainFailures,
+        deferredSources,
       ),
     );
     // Restore transient failures for actionable redisplay. The next CHECK/UPDATE
@@ -644,6 +654,7 @@ export async function applicationValidateBatchRows(
     };
     for (const field of table.fields.filter((field) => !field.virtual)) {
       const source = table.id + '.' + field.id;
+      if (deferredSources.includes(source)) continue;
       try {
         current[field.id] = normalizeFieldValue(
           field,
@@ -683,7 +694,14 @@ export async function applicationValidateBatchRows(
         fail('このテーブルは更新禁止です。');
       assertWriteKeys(entry);
       if (!Object.values(offeredStates(rules, scope)).some((state) => state.invalid))
-        validateUniqueKeys(db, document, table, current, before[index]!.values);
+        validateUniqueKeys(
+          db,
+          document,
+          table,
+          current,
+          before[index]!.values,
+          deferredSources.map((source) => source.slice(table.id.length + 1)),
+        );
     } catch (error) {
       const field = error instanceof StorageError ? error.field : undefined;
       report(
@@ -705,6 +723,12 @@ export async function applicationValidateBatchRows(
     const row = rows[index]!;
     if (Object.values(row.fieldStates ?? {}).some((state) => state.invalid)) continue;
     for (const reference of table.references) {
+      if (
+        reference.fields.some((id) =>
+          deferredSources.includes(id.includes('.') ? id : table.id + '.' + id),
+        )
+      )
+        continue;
       try {
         validateReferences(
           db,
@@ -727,7 +751,12 @@ export async function applicationValidateBatchRows(
   for (const key of table.keys.filter((key) => key.type === 'SK')) {
     const seen = new Map<string, number>();
     for (const [index, entry] of prepared.entries()) {
-      if (key.fields.some((id) => entry.values[id] == null)) continue;
+      if (
+        key.fields.some(
+          (id) => entry.values[id] == null || deferredSources.includes(table.id + '.' + id),
+        )
+      )
+        continue;
       const token = JSON.stringify(key.fields.map((id) => entry.values[id]));
       const previous = seen.get(token);
       if (previous !== undefined) {
@@ -753,7 +782,16 @@ export async function applicationPersistBatchRow(
   rules: RuleExecution,
   document: ModelDocument,
   prepared: PreparedWrite,
+  row?: AppRecord,
 ): Promise<AppRecord | null> {
+  if (row) {
+    prepared.scope = row.values;
+    prepared.values = normalized(prepared.table, localValues(prepared.table, row.values));
+    assertWriteKeys(prepared);
+    validateFieldChoices(db, document, prepared.table, prepared.values);
+    validateReferences(db, document, prepared.table, { ...prepared.scope, ...prepared.values });
+    validateUniqueKeys(db, document, prepared.table, prepared.values, prepared.before?.values);
+  }
   return runRuleStepsAsync(rules, persistWriteSteps(db, rules, document, prepared));
 }
 
@@ -3479,9 +3517,11 @@ export class AggregateFrame {
     offerRevision?: string,
   ) {
     try {
-      return await runRuleStepsAsync(
-        this.rules,
-        this.previewRowSteps(rowId, version, values, header, offerRevision),
+      return await this.previewAsync(() =>
+        runRuleStepsAsync(
+          this.rules,
+          this.previewRowSteps(rowId, version, values, header, offerRevision),
+        ),
       );
     } finally {
       this.refreshOffer();
@@ -3524,7 +3564,34 @@ export class AggregateFrame {
     } catch (error) {
       Object.assign(session, checkpoint);
       this.offer.header = header;
-      this.accepted = accepted;
+      Object.assign(this.accepted, accepted);
+      for (const [id, row] of previews) this.rowPreviews.set(id, row);
+      throw error;
+    } finally {
+      this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+      endPreview();
+    }
+  }
+  async previewAsync<T>(operation: () => Promise<T>): Promise<T> {
+    const session = runtimeSession(this.db);
+    const checkpoint = structuredClone(session);
+    const header = structuredClone(this.offer.header);
+    const accepted = structuredClone(this.accepted);
+    const previews = new Map(
+      [...this.rowPreviews].map(([id, row]) => [
+        id,
+        { ...row, accepted: structuredClone(row.accepted) },
+      ]),
+    );
+    const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
+    const endPreview = beginNumberingPreview(this.db);
+    this.db.exec('SAVEPOINT ' + name);
+    try {
+      return await this.rules.withFieldCheckpointAsync(operation);
+    } catch (error) {
+      Object.assign(session, checkpoint);
+      this.offer.header = header;
+      Object.assign(this.accepted, accepted);
       for (const [id, row] of previews) this.rowPreviews.set(id, row);
       throw error;
     } finally {
@@ -3791,23 +3858,26 @@ export function aggregateAdditionHeaderScope(frame: AggregateFrame, input: Recor
     ),
   };
   frame.rules.transferScope(frame.snapshot.header.values, scope);
-  frame.rules.initialize(
-    headerTable,
-    localValues(headerTable, scope),
-    scope,
-    localValues(headerTable, frame.snapshot.header.values),
-    frame.snapshot.header.values,
-  );
+  frame.rules.applyInput(headerTable, localValues(headerTable, scope), scope);
   return scope;
 }
 
 /** Additive row-source adapter: same typed query/reference/filter machinery as normal lists. */
-export function aggregateAdditionSource(
+export function aggregateAdditionSource(...args: Parameters<typeof aggregateAdditionSourceSteps>) {
+  return runRuleSteps(args[0].rules, aggregateAdditionSourceSteps(...args));
+}
+export function aggregateAdditionSourceAsync(
+  ...args: Parameters<typeof aggregateAdditionSourceSteps>
+) {
+  if (!args[0].rules.interactive) return Promise.resolve(aggregateAdditionSource(...args));
+  return runRuleStepsAsync(args[0].rules, aggregateAdditionSourceSteps(...args));
+}
+function* aggregateAdditionSourceSteps(
   frame: AggregateFrame,
   list: AddRowList,
   draft: AggregateAdditionDraft,
   query: RuntimeQuery,
-) {
+): RuleSteps<AppPage> {
   const { document, fn, headerTable } = aggregateContext(frame.db, frame.functionId);
   assertAggregateFresh(frame.db, frame);
   const table = document.tables.find((item) => item.id === list.table);
@@ -3844,7 +3914,7 @@ export function aggregateAdditionSource(
         params: physicalLinks.map(({ id, value }) => boundValue(table, id, value)),
       }
     : undefined;
-  const page = listRecords(
+  const page = yield* listRecordSteps(
     frame.db,
     frame.rules,
     document,
@@ -3926,11 +3996,20 @@ export function validateAggregateAdditionDraft(
 }
 
 /** Trusted mapped input feeds the same BC reference/offer path used by previewRow and write. */
-export function stageAggregateAddition(
+export function stageAggregateAddition(...args: Parameters<typeof stageAggregateAdditionSteps>) {
+  return runRuleSteps(args[0].rules, stageAggregateAdditionSteps(...args));
+}
+export function stageAggregateAdditionAsync(
+  ...args: Parameters<typeof stageAggregateAdditionSteps>
+) {
+  if (!args[0].rules.interactive) return Promise.resolve(stageAggregateAddition(...args));
+  return runRuleStepsAsync(args[0].rules, stageAggregateAdditionSteps(...args));
+}
+function* stageAggregateAdditionSteps(
   frame: AggregateFrame,
   draft: AggregateAdditionDraft,
   mapped: RecordValues[],
-): AggregateAddedRow[] {
+): RuleSteps<AggregateAddedRow[]> {
   const { document, fn, table, headerTable, detail } = aggregateContext(frame.db, frame.functionId);
   validateAggregateAdditionDraft(frame, draft);
   if (draft.rows.length + mapped.length > 1000 || frame.rowPreviews.size + mapped.length > 1000)
@@ -3960,7 +4039,8 @@ export function stageAggregateAddition(
       .filter((key): key is string => key !== undefined),
   );
   const headerScope = aggregateAdditionHeaderScope(frame, draft.header);
-  const added = mapped.map((values) => {
+  const added: AggregateAddedRow[] = [];
+  for (const values of mapped) {
     const input: RecordValues = {};
     const referenceSeeds: RecordValues = {};
     for (const [source, value] of Object.entries(values)) {
@@ -3980,7 +4060,7 @@ export function stageAggregateAddition(
         fail('行追加の所属見出しが異なります。');
     }
     Object.assign(input, links);
-    const scope = references(
+    const scope = yield* referenceSteps(
       frame.db,
       frame.rules,
       document,
@@ -3996,7 +4076,7 @@ export function stageAggregateAddition(
       if (seen.has(key)) fail('追加する明細のキーが重複しています。');
       seen.add(key);
     }
-    return {
+    added.push({
       rowId: randomUUID(),
       version: 0,
       values: local,
@@ -4006,8 +4086,8 @@ export function stageAggregateAddition(
         values: scope,
         fieldStates: offeredStates(frame.rules, scope),
       },
-    };
-  });
+    });
+  }
   // All-or-nothing staged publication: malformed/duplicate later rows never add a prefix.
   frame.acceptHeader();
   for (const row of added)

@@ -131,6 +131,115 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
     },
   );
 
+for (const followUp of [false, true])
+  test(`integrated grouped UPDATE: generated records and actual follow-up ${followUp ? 'waits/reload' : 'off'}`, async ({
+    page,
+  }) => {
+    const f = withSimultaneousBatchBindings(
+      batchGroupingFixture(followUp ? 'WaitGroup' : 'QuietGroup'),
+    );
+    f.header.references[0]!.attributes.Optional = 'T';
+    if (!followUp) {
+      f.header.keys[0]!.fields.push('TENANT');
+      const link = f.table.references.find((reference) => reference.target === f.header.id)!;
+      f.table.fields.push({ ...newField('BATCH_TENANT', '生成した年度'), type: 'CHAR', size: 4 });
+      link.fields.push('BATCH_TENANT');
+      link.targetFields.push('TENANT');
+    }
+    f.follow.scripts[0]!.text = `var d=session.getOptionDialog();d.addOption('続行');d.request('生成したバッチ '+instance.parmMap.get('ID'));`;
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Grouped UPDATE' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await (
+          await page.request.post(base + '/execute/' + f.seed.id + '/start', {
+            data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+          })
+        ).json()
+      ).status,
+    ).toBe('completed');
+    await page.setViewportSize({ width: 440, height: 800 });
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    const dialog = page.getByRole('dialog', { name: f.batch.name });
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
+    await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+    await dialog.getByLabel('バッチ バッチ説明', { exact: true }).fill('browser group');
+    if (!followUp)
+      await dialog.getByRole('checkbox', { name: '作成したバッチを確認する' }).uncheck();
+    await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('全行');
+    const listed = () =>
+      page.request.get(base + '/execute/' + f.list.id + '/records?offset=0').then((r) => r.json());
+    // A suspended batch retains its shared transaction, so read storage after EXIT.
+    await dialog.getByRole('button', { name: '閉じて戻る' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(
+      (await listed()).records.every(
+        (r: { values: Record<string, string | null> }) =>
+          r.values[f.table.id + '.BATCH_ID'] === null,
+      ),
+    ).toBe(true);
+    await page.reload();
+    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
+    await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+    await dialog.getByLabel('バッチ バッチ説明', { exact: true }).fill('browser group');
+    if (!followUp)
+      await dialog.getByRole('checkbox', { name: '作成したバッチを確認する' }).uncheck();
+    await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
+    await page.reload();
+    await expect(dialog.getByLabel('バッチ バッチ説明', { exact: true })).toHaveValue(
+      'browser group',
+    );
+    const update = dialog.getByRole('button', { name: '更新', exact: true });
+    await expect(update).toBeEnabled();
+    await update.click();
+    if (followUp)
+      for (const key of ['100', '101']) {
+        const child = page.getByRole('dialog', { name: '生成したバッチ ' + key, exact: true });
+        await expect(child).toBeVisible();
+        await page.reload();
+        await expect(child).toBeVisible();
+        await child.getByRole('button', { name: '続行', exact: true }).click();
+      }
+    await expect(dialog).toHaveCount(0);
+    const rows = (await listed()).records;
+    expect(
+      rows
+        .map((r: { values: Record<string, string | null> }) => r.values[f.table.id + '.BATCH_ID'])
+        .sort(),
+    ).toEqual(['100', '100', '101']);
+    const batches = await (
+      await page.request.get(base + '/execute/' + f.headerForm.id + '/records?offset=0')
+    ).json();
+    expect(batches.total).toBe(2);
+    expect(
+      batches.records.every(
+        (r: { values: Record<string, string | null> }) =>
+          r.values[f.header.id + '.COMMENT'] === 'browser group',
+      ),
+    ).toBe(true);
+  });
+
 test('RV-09/RV-10: BC sees detail fields, shared aliases use main values after PREV/refresh, and re-NEXT retains batch objects', async ({
   page,
 }) => {
