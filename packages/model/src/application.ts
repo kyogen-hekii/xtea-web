@@ -6,7 +6,7 @@ import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
 import { editorSystemSchema } from './editor-system';
 import { menuEntries, safeMenuHelpUrl } from './menu';
-import { recordInput, recordAutoDetailField } from './record-controls';
+import { recordInput } from './record-controls';
 import { filterOperandProblem } from './filter-operands';
 import { batchConfiguration } from './batch-grouping';
 import { rowAdditionProblems } from './detail-row-add';
@@ -932,12 +932,10 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             '登録後に開く機能がありません: ' + fn.attributes.FunctionAfterInsert,
             'warning',
           );
-        else if (!['XF000', 'XF100', 'XF110', 'XF200'].includes(target.type))
+        else if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(target.type))
           issue(fn.id, '登録後の呼出で未対応の機能タイプです: ' + target.type, 'warning');
       }
       if (fn.type === 'XF200') {
-        if (table && recordAutoDetailField(table))
-          issue(fn.id, '明細行番号の採番はCRUD・採番アダプターへの接続待ちです。', 'warning');
         for (const value of duplicate((fn.tabs ?? []).map((tab) => tab.id)))
           issue(fn.id, 'タブIDが重複しています: ' + value);
         for (const field of fn.fields) {

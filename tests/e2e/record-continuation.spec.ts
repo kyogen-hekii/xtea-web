@@ -1,6 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { recordContinuationFixture } from '../fixtures/record-continuation';
 import { recordDetailFixture } from '../fixtures/record-detail-numbering';
+import { recordSuccessorFixture } from '../fixtures/record-successor';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
 
 test('Editor persists composite detail numbering and browser copy/repeat leaves the source intact', async ({
   page,
@@ -75,6 +82,121 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
     ['3', '連続した行'],
   ]);
 });
+
+for (const type of ['XF110', 'XF310'] as const)
+  for (const outcome of ['save', 'cancel', 'error'])
+    test(`${type} configured successor ${outcome}: committed insertion, retained child and parent result`, async ({
+      page,
+    }) => {
+      const f = recordSuccessorFixture('BrowserAfter' + type + outcome, type);
+      f.form.attributes = {};
+      if (outcome === 'error')
+        f.child.scripts.push(
+          f.script('read-failure', 'AR', 'AR()', `throw Error('browser successor failed');`),
+        );
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: type + ' successor' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      await page.goto('/#/projects/' + project.id + '/editor');
+      await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
+      await page.getByLabel('登録後に続けて入力する', { exact: true }).check();
+      await page.getByLabel('登録後に開く機能', { exact: true }).selectOption(f.child.id);
+      await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+      await expect
+        .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
+        .toBe(2);
+      await page.reload();
+      await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
+      await expect(page.getByLabel('登録後に開く機能', { exact: true })).toHaveValue(f.child.id);
+      await expect(page.getByLabel('登録後に続けて入力する', { exact: true })).toBeChecked();
+      await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+      await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+      await expect(page.getByRole('button', { name: new RegExp(f.form.id) })).toBeVisible();
+      await page.goto('/#/projects/' + project.id + '/run');
+      await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
+      await page.getByRole('button', { name: '新規登録', exact: true }).click();
+      const form = page.getByRole('dialog', { name: f.form.name + 'を登録', exact: true });
+      await form.getByLabel('年度', { exact: true }).fill('2026');
+      await form.getByLabel('コード', { exact: true }).fill('NEW');
+      await form.getByLabel('プロジェクト名', { exact: true }).fill('inserted header');
+      await form.getByRole('button', { name: '保存する', exact: true }).click();
+      // Common child waits deny competing HTTP runtime requests. Inspect durable rows
+      // from a separate, read-only connection, not the running execution's connection.
+      const read = () => {
+        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        try {
+          return db
+            .prepare('SELECT TITLE FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+            .get()!.TITLE;
+        } finally {
+          db.close();
+        }
+      };
+      await expect(page.getByRole('dialog', { name: '続けて登録', exact: true })).toHaveCount(0);
+      let dialog = page.getByRole('dialog', {
+        name: outcome === 'error' ? '登録後の処理' : f.child.name,
+        exact: true,
+      });
+      await expect(dialog).toBeVisible();
+      expect(read()).toBe('inserted header');
+      let finalButton;
+      if (outcome === 'error') {
+        await expect(dialog).toContainText('登録は完了');
+        await expect(dialog).toContainText('browser successor failed');
+        finalButton = dialog.getByRole('button', { name: '閉じる', exact: true }).last();
+      } else if (outcome === 'cancel') {
+        finalButton = dialog.getByRole('button', { name: '閉じる', exact: true }).first();
+      } else {
+        if (type === 'XF110') {
+          await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
+          await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+          await dialog
+            .getByRole('textbox', { name: '1行 プロジェクト名', exact: true })
+            .fill('child update');
+          await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+          finalButton = dialog.getByRole('button', { name: '更新', exact: true });
+        } else {
+          await expect(dialog.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+            'inserted header',
+          );
+          await expect(dialog.getByLabel('作業名', { exact: true })).toHaveValue('inserted detail');
+          await dialog.getByLabel('プロジェクト名', { exact: true }).fill('child update');
+          await dialog.getByLabel('作業名', { exact: true }).fill('child detail');
+          await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+          finalButton = dialog.getByRole('button', { name: 'まとめて保存', exact: true });
+        }
+        expect(read()).toBe('inserted header');
+        await page.reload();
+        dialog = page.getByRole('dialog', { name: f.child.name, exact: true });
+        await expect(dialog).toBeVisible();
+        await page.screenshot({
+          path: '.scratch/record-successor-' + type + '.png',
+          fullPage: true,
+        });
+      }
+      const response = page.waitForResponse(
+        (response) =>
+          response.url().includes('/runs/') &&
+          response.url().endsWith('/reply') &&
+          response.request().method() === 'POST',
+      );
+      await finalButton.click();
+      const result = await (await response).json();
+      expect(result.status, result.error).toBe('completed');
+      expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+      expect(result.result).not.toHaveProperty('CHILD_ONLY');
+      expect(result.commits).toBe(outcome === 'save' ? 2 : 1);
+      expect(read()).toBe(outcome === 'save' ? 'child update' : 'inserted header');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
 
 for (const afterInsert of [false, true]) {
   test(

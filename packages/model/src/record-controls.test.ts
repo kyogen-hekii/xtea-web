@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  newDocument,
   newField,
   newFunction,
   newTable,
@@ -16,6 +17,27 @@ import {
   recordFieldVisible,
   recordFieldRows,
 } from './record-controls';
+
+test('record diagnostics advertise implemented numbering and common successor owners, but retain report-owner warnings', () => {
+  const document = newDocument('runtime', 'Successors', 'Successors');
+  const table = newTable('Lines', 'Lines');
+  table.fields = [newField('GROUP', 'Group'), { ...newField('LINE', 'Line'), type: 'INTEGER' }];
+  table.keys = [{ type: 'PK', fields: ['GROUP', 'LINE'] }];
+  table.attributes.DetailRowNumberAuto = 'T';
+  const form = newFunction('Insert', table, 'XF200');
+  const child = newFunction('After', table, 'XF000');
+  document.tables = [table];
+  document.functions = [form, child];
+  form.attributes.FunctionAfterInsert = child.id;
+  for (const type of ['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310', 'XF290', 'XF390']) {
+    child.type = type;
+    const issues = validateApplication({ formatVersion: 2, documents: [document], mappings: [] });
+    expect(issues.some((issue) => issue.message.includes('採番アダプター'))).toBe(false);
+    expect(issues.some((issue) => issue.message.includes('登録後の呼出で未対応'))).toBe(
+      type === 'XF290' || type === 'XF390',
+    );
+  }
+});
 
 const item: ScreenField = { source: 'Any.VALUE', caption: '', visible: true, options: '' };
 test('native special-input dispatch and layout options are generic, with unknown/blocked options visible', () => {

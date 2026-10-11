@@ -2445,9 +2445,20 @@ export class ScriptExecution {
     try {
       const result = await this.invoke(functionId, parameters, depth);
       this.guard();
-      if (this.failedChild || result.returnMap.RETURN_CODE === '99' || (!atomic && this.dirty))
+      // Common owners may close normally with 99 (e.g. XF110 read/script failure).
+      // Only the failure diagnostic crosses back: never merge the child's maps into XF200.
+      if (
+        this.failedChild !== failedBefore ||
+        String(result.returnMap.RETURN_CODE) === '99' ||
+        result.childError ||
+        (!atomic && this.dirty)
+      )
         throw new Error(
-          String(result.returnMap.RETURN_MESSAGE ?? '後続機能が正常に終了しませんでした。'),
+          String(
+            result.childError ??
+              result.returnMap.RETURN_MESSAGE ??
+              '後続機能が正常に終了しませんでした。',
+          ),
         );
       if (boundary) this.endBoundary(boundary);
     } catch (error) {
