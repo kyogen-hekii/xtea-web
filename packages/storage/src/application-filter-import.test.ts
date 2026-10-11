@@ -14,15 +14,20 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
 // Different names/IDs and both authoring origins use the same canonical options and runtime.
-test.each(['IMPORTED_ALPHA', 'IMPORTED_BETA'])(
-  'imported %s options edit, validate, save and reload without application-specific dispatch',
-  (prefix) => {
+test.each([
+  ['IMPORTED_ALPHA', 'XF100'],
+  ['IMPORTED_BETA', 'XF100'],
+  ['IMPORTED_BATCH_ALPHA', 'XF110'],
+  ['IMPORTED_BATCH_BETA', 'XF110'],
+])(
+  'imported %s %s options edit, validate, save and reload without application-specific dispatch',
+  (prefix, type) => {
     const xml = `<System Name="${prefix}"><Table ID="${prefix}" Name="Rows">
     <Field ID="ID" Name="ID" Type="INTEGER" Size="6" Nullable="F"/>
     <Field ID="AMOUNT" Name="Amount" Type="DECIMAL" Size="12" Decimal="2"/>
     <Field ID="INPUT" Name="Input" Type="VARCHAR" Size="100" TypeOptions="VIRTUAL"/>
     <Key Type="PK" Fields="ID"/></Table>
-    <Function ID="${prefix}_LIST" Name="List" Type="XF100" PrimaryTable="${prefix}">
+    <Function ID="${prefix}_LIST" Name="List" Type="${type}" PrimaryTable="${prefix}">
     <Column DataSource="${prefix}.ID"/><Column DataSource="${prefix}.INPUT"/>
     <Filter DataSource="${prefix}.AMOUNT" FieldOptions="IGNORE_IF_ZERO,LE,GE,VALUE(0),CAPTION(Amount)"/>
     <Filter DataSource="${prefix}.INPUT" FieldOptions="SCAN,REFLECT,VALUE(seed),CAPTION(Input)"/>
@@ -37,6 +42,7 @@ test.each(['IMPORTED_ALPHA', 'IMPORTED_BETA'])(
     );
     const document = definition.documents[0]!;
     const fn = document.functions[0]!;
+    expect(fn.type).toBe(type);
     expect(fn.filters[0]!.options).toBe('IGNORE_IF_ZERO,LE,GE,VALUE(0),CAPTION(Amount)');
     expect(filterOperand(fn.filters[0]!.options)).toBe('LE');
     expect(filterOperand(fn.filters[1]!.options)).toBe('REFLECT');

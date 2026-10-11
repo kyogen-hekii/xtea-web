@@ -548,6 +548,8 @@ export function applicationList(
 }
 
 /** XF110_SubList:1247–1299 re-reads only checked rows, then initializes BU read phases.
+ * REFLECT belongs to the main-list selection (XF110:1378–1400,3334–3374), not
+ * this edit reread: never seed values from offers or reapply selection filters.
  * No write/check lifecycle is performed here; see applicationValidateBatchRows. */
 export async function applicationBatchRows(
   db: DatabaseSync,
@@ -1003,6 +1005,7 @@ function* listRecordSteps(
     ordering,
     filterDefaults,
     reflections,
+    selectionAt,
     filterPromptLists,
     evaluated,
   } = compileQuery(db, document, table, fn, query, condition);
@@ -1042,6 +1045,7 @@ function* listRecordSteps(
       : (query.offset ?? 0),
   );
   let readCount = 0;
+  let lastReadRecord: AppRecord | undefined;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
   for (const row of sourceRows) {
     readCount++;
@@ -1079,6 +1083,23 @@ function* listRecordSteps(
         ];
     for (const field of table.fields.filter((field) => field.virtual))
       item.values[field.id] = prepared[field.id] ?? null;
+    const selectRow = (scope: RecordValues, aliases?: string[], lateVirtuals: string[] = []) => {
+      let selected = true;
+      // Native filters run in definition order, including setters even after a
+      // group rejects the row. Never reevaluate a comparison against a later overlay.
+      for (const step of selectionAt(aliases, lateVirtuals)) {
+        if ('reflection' in step) {
+          if (preview) Object.assign(scope, step.reflection);
+          else rules.applyFilterReflection(scope, step.reflection);
+        } else if (
+          selectEvaluated([{ ...item, values: { ...item.values, ...scope } }], step, 0, 1).total ===
+          0
+        ) {
+          selected = false;
+        }
+      }
+      return selected;
+    };
     let values: RecordValues;
     try {
       values = preview
@@ -1095,10 +1116,9 @@ function* listRecordSteps(
             readEvents,
             evaluated?.where || Object.keys(reflections).length
               ? (scope, alias) => {
-                  // Native selection applies REFLECT after primary BR(), after each
-                  // reference AR(alias), and again after terminal AR(). No DB write.
-                  Object.assign(scope, reflections);
-                  if (!evaluated) return true;
+                  // XF100/XF300/XF110 main-list selection applies REFLECT after AR BR(),
+                  // after each reference AR(alias), and again after terminal AR().
+                  // Selection-scope only: XF110 edit rereads do not call this hook.
                   const available = [
                     table.id,
                     ...table.references
@@ -1118,16 +1138,7 @@ function* listRecordSteps(
                   const lateVirtuals = lateVirtualCandidates.filter(
                     (source) => !assigned.includes(source.replace('.', '_')),
                   );
-                  const stage = evaluated.matchesAt(available, lateVirtuals);
-                  return (
-                    !stage.where ||
-                    selectEvaluated(
-                      [{ ...item, values: { ...item.values, ...scope } }],
-                      stage,
-                      0,
-                      1,
-                    ).total > 0
-                  );
+                  return selectRow(scope, available, lateVirtuals);
                 }
               : undefined,
           );
@@ -1136,8 +1147,9 @@ function* listRecordSteps(
       throw error;
     }
 
-    Object.assign(values, reflections);
-    records.push({
+    // Final selection follows terminal AR(), and synchronizes guest setters too.
+    const selected = selectRow(values);
+    const readRecord: AppRecord = {
       ...item,
       values,
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
@@ -1154,17 +1166,23 @@ function* listRecordSteps(
             ),
           }
         : {}),
-    });
+    };
+    lastReadRecord = readRecord;
+    if (selected) records.push(readRecord);
   }
-  // XF310 header AS keeps the cursor's final row, not the evaluated display
-  // tail. Retain that row before selectEvaluated changes the presentation order.
-  readCompleted?.(records.at(-1));
+  // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
+  readCompleted?.(lastReadRecord);
   const choices = screenChoices(db, document, table, fn);
   const continuation = ['XF100', 'XF110'].includes(fn.type)
     ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
     : {};
+  // Predicates already ran in source order before each REFLECT. Only ordering
+  // remains here: filtering again would compare against the final reflected values.
+  const evaluatedOrder = evaluated ? { ...evaluated, where: '', params: [] } : undefined;
   if (['XF100', 'XF110'].includes(fn.type) && !block) {
-    const selected = evaluated ? selectEvaluated(records, evaluated, 0, -1) : { records, total };
+    const selected = evaluatedOrder
+      ? selectEvaluated(records, evaluatedOrder, 0, -1)
+      : { records, total };
     const offset = fullList ? 0 : (query.offset ?? 0);
     return {
       ...selected,
@@ -1177,11 +1195,11 @@ function* listRecordSteps(
       ...continuation,
     };
   }
-  if (evaluated)
+  if (evaluatedOrder)
     return {
       ...selectEvaluated(
         records,
-        evaluated,
+        evaluatedOrder,
         ['XF100', 'XF110'].includes(fn.type) ? 0 : (query.offset ?? 0),
         limit,
       ),

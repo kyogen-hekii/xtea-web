@@ -603,6 +603,33 @@ export class RuleExecution {
     });
   }
 
+  /** REFLECT uses the native setter's transfer value, not the unconverted input.
+   * It changes value origin but never evaluation readiness (XF110:5067–5069).
+   * Preserve rule assignment/state without rebinding or resetting row controls. */
+  applyFilterReflection(scope: RecordValues, values: RecordValues) {
+    if (!this.vm || !Object.keys(values).length) {
+      Object.assign(scope, values);
+      return;
+    }
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .eval(`JSON.stringify(Object.fromEntries(Object.entries(${JSON.stringify(values)}).map(([source,value]) => {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if (!cell) return [source,value];
+      const assigned=cell.ruleAssigned;
+      cell.setValue(value);
+      cell.ruleAssigned=assigned;
+      // Keep exact numeric text; script getters alone can round Long/Double values.
+      const transfer=cell.kind==='column' ? cell.columnReplyValue() : cell.raw;
+      return [source,transfer==null ? null : String(transfer)];
+    })))`);
+    try {
+      Object.assign(scope, JSON.parse(this.vm.getString(result)) as RecordValues);
+    } finally {
+      result.dispose();
+    }
+  }
+
   columnReplyValues(scope: RecordValues): RecordValues {
     const fields = this.states(scope);
     return Object.fromEntries(
@@ -632,7 +659,7 @@ export class RuleExecution {
     if (!this.vm) return [];
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.eval(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
-      .filter(([,cell]) => cell.columnOrigin === 'set').map(([key]) => key))`);
+      .filter(([,cell]) => cell.ruleAssigned).map(([key]) => key))`);
     try {
       return JSON.parse(this.vm.getString(result)) as string[];
     } finally {

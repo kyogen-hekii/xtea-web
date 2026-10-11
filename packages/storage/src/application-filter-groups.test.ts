@@ -1,9 +1,13 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
+import type { BatchDialog, ExecutionState, ExecutionReply } from '@xtea/model';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { filterGroupsFixture } from '../../../tests/fixtures/filter-groups';
+import {
+  batchFilterGroupsFixture,
+  filterGroupsFixture,
+} from '../../../tests/fixtures/filter-groups';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -187,108 +191,120 @@ test('SQL and evaluated OR sequences stay independent when specified filters int
   }
 }, 30000);
 
-test('IGNORE_IF_ZERO follows pinned source: zero is specified, blank/null are omitted, negative/nonzero are compared', () => {
-  const f = setup('ZERO', (f) => {
-    f.list.filters[3]!.options = 'EQ,IGNORE_IF_ZERO';
-  });
-  try {
-    expect(f.seqs({ 3: '0' })).toEqual(['2', '2']);
-    expect(f.seqs({ 3: '-0.00' })).toEqual(['2', '2']);
-    expect(f.seqs({ 3: '' })).toHaveLength(8);
-    expect(f.seqs({ 3: null })).toHaveLength(8);
-    expect(f.seqs({ 3: '-1' })).toEqual(['1', '1']);
-    expect(f.seqs({ 3: '1' })).toEqual(['3', '4', '3', '4']);
-  } finally {
-    f.db.close();
-  }
-});
+describe.each(['XF100', 'XF110'] as const)('%s typed filter contract', (type) => {
+  const configureType = (f: ReturnType<typeof filterGroupsFixture>) => {
+    f.list.type = type;
+  };
 
-test.each(['EQ', 'NE', 'GE', 'GT', 'LE', 'LT'] as const)(
-  'typed numeric comparison %s is shared by physical and evaluated columns',
-  (operand) => {
-    const f = setup('NUM' + operand, (f) => {
-      f.table.fields.push({
-        ...f.table.fields.find((field) => field.id === 'COST')!,
-        id: 'CALC',
-        virtual: true,
-      });
-      f.table.scripts.push({
-        id: 'calc',
-        name: '',
-        event: 'AR',
-        phase: 'BR()',
-        attributes: {},
-        text: `${f.table.id}_CALC.value = ${f.table.id}_COST.value;`,
-      });
-      f.list.filters = [
-        f.filter('COST', 'physical', operand),
-        f.filter('CALC', 'virtual', operand),
-      ];
+  test('IGNORE_IF_ZERO follows pinned source: zero is specified, blank/null are omitted, negative/nonzero are compared', () => {
+    const f = setup('ZERO', (f) => {
+      configureType(f);
+      f.list.filters[3]!.options = 'EQ,IGNORE_IF_ZERO';
     });
     try {
-      const expected = {
-        EQ: ['2', '2'],
-        NE: ['1', '3', '4', '1', '3', '4'],
-        GE: ['2', '3', '4', '2', '3', '4'],
-        GT: ['3', '4', '3', '4'],
-        LE: ['1', '2', '1', '2'],
-        LT: ['1', '1'],
-      }[operand];
-      expect(f.seqs({ 0: '0' })).toEqual(expected);
-      expect(f.seqs({ 1: '0' })).toEqual(expected);
-      expect(() => f.query({ 0: 'not a number' })).toThrow();
+      expect(f.seqs({ 3: '0' })).toEqual(['2', '2']);
+      expect(f.seqs({ 3: '-0.00' })).toEqual(['2', '2']);
+      expect(f.seqs({ 3: '' })).toHaveLength(8);
+      expect(f.seqs({ 3: null })).toHaveLength(8);
+      expect(f.seqs({ 3: '-1' })).toEqual(['1', '1']);
+      expect(f.seqs({ 3: '1' })).toEqual(['3', '4', '3', '4']);
     } finally {
       f.db.close();
     }
-  },
-);
-
-test('temporal normalized operands and prefix, string prefix/contains and null/quoted-empty distinction', () => {
-  const f = setup('TYPES', (f) => {
-    f.list.filters = [
-      f.filter('DAY', 'date', 'GE'),
-      f.filter('STAMP', 'datetime', 'GENERIC'),
-      f.filter('LABEL', 'prefix', 'GENERIC'),
-      f.filter('LABEL', 'contains', 'SCAN'),
-      f.filter('LABEL', 'not empty', 'NE'),
-    ];
   });
-  try {
-    expect(f.seqs({ 0: '2028/03/01' })).toEqual(['2', '4', '2', '4']);
-    expect(f.seqs({ 1: '2028/02/29 12' })).toHaveLength(8);
-    expect(f.seqs({ 1: '2028-03' })).toEqual([]);
-    expect(f.seqs({ 2: 'al' })).toEqual(['1', '1']);
-    expect(f.seqs({ 3: 'ET' })).toEqual(['2', '2']);
-    // Native physical SQL uses LIKE patterns; evaluated columns use literal String.contains.
-    expect(f.seqs({ 3: '%' })).toHaveLength(6);
-    expect(f.seqs({ 2: "''" })).toHaveLength(6);
-    expect(f.seqs({ 4: "''" })).toEqual(['1', '2', '1', '2']);
-    expect(f.seqs({ 4: null })).toHaveLength(8);
-    expect(() => f.query({ 0: 'not a date' })).toThrow('日時');
-    expect(() => f.query({ 0: '2028-02-30' })).toThrow('日時');
-    expect(() => f.query({ 1: '2028-99' })).toThrow('日時');
-  } finally {
-    f.db.close();
-  }
-});
 
-test('REFLECT ordering is after primary BR(), after reference AR, before terminal AR(), then reapplied; no persistence', () => {
-  const f = setup('REFLECTION');
-  try {
-    const count = f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n;
-    const page = f.query({ 4: 'filter input', 5: 'refer input' });
-    expect(page.total).toBe(8);
-    expect(page.records[0]!.values).toMatchObject({
-      'REFLECTION_TASK.INPUT': 'filter input',
-      'project.ECHO': 'refer input',
-      'REFLECTION_TASK.TRACE': 'primary:blank|refer:filter input|terminal:filter input:refer input',
+  test.each(['EQ', 'NE', 'GE', 'GT', 'LE', 'LT'] as const)(
+    'typed numeric comparison %s is shared by physical and evaluated columns',
+    (operand) => {
+      const f = setup('NUM' + operand, (f) => {
+        configureType(f);
+        f.table.fields.push({
+          ...f.table.fields.find((field) => field.id === 'COST')!,
+          id: 'CALC',
+          virtual: true,
+        });
+        f.table.scripts.push({
+          id: 'calc',
+          name: '',
+          event: 'AR',
+          phase: 'BR()',
+          attributes: {},
+          text: `${f.table.id}_CALC.value = ${f.table.id}_COST.value;`,
+        });
+        f.list.filters = [
+          f.filter('COST', 'physical', operand),
+          f.filter('CALC', 'virtual', operand),
+        ];
+      });
+      try {
+        const expected = {
+          EQ: ['2', '2'],
+          NE: ['1', '3', '4', '1', '3', '4'],
+          GE: ['2', '3', '4', '2', '3', '4'],
+          GT: ['3', '4', '3', '4'],
+          LE: ['1', '2', '1', '2'],
+          LT: ['1', '1'],
+        }[operand];
+        expect(f.seqs({ 0: '0' })).toEqual(expected);
+        expect(f.seqs({ 1: '0' })).toEqual(expected);
+        expect(() => f.query({ 0: 'not a number' })).toThrow();
+      } finally {
+        f.db.close();
+      }
+    },
+  );
+
+  test('temporal normalized operands and prefix, string prefix/contains and null/quoted-empty distinction', () => {
+    const f = setup('TYPES', (f) => {
+      configureType(f);
+      f.list.filters = [
+        f.filter('DAY', 'date', 'GE'),
+        f.filter('STAMP', 'datetime', 'GENERIC'),
+        f.filter('LABEL', 'prefix', 'GENERIC'),
+        f.filter('LABEL', 'contains', 'SCAN'),
+        f.filter('LABEL', 'not empty', 'NE'),
+      ];
     });
-    expect(f.query({}).records[0]!.values['REFLECTION_TASK.INPUT']).toBe('terminal rule');
-    expect(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(count);
-    expect(f.db.prepare('SELECT LABEL FROM ' + f.rows + ' WHERE SEQ=1').get()!.LABEL).toBe('Alpha');
-  } finally {
-    f.db.close();
-  }
+    try {
+      expect(f.seqs({ 0: '2028/03/01' })).toEqual(['2', '4', '2', '4']);
+      expect(f.seqs({ 1: '2028/02/29 12' })).toHaveLength(8);
+      expect(f.seqs({ 1: '2028-03' })).toEqual([]);
+      expect(f.seqs({ 2: 'al' })).toEqual(['1', '1']);
+      expect(f.seqs({ 3: 'ET' })).toEqual(['2', '2']);
+      // Native physical SQL uses LIKE patterns; evaluated columns use literal String.contains.
+      expect(f.seqs({ 3: '%' })).toHaveLength(6);
+      expect(f.seqs({ 2: "''" })).toHaveLength(6);
+      expect(f.seqs({ 4: "''" })).toEqual(['1', '2', '1', '2']);
+      expect(f.seqs({ 4: null })).toHaveLength(8);
+      expect(() => f.query({ 0: 'not a date' })).toThrow('日時');
+      expect(() => f.query({ 0: '2028-02-30' })).toThrow('日時');
+      expect(() => f.query({ 1: '2028-99' })).toThrow('日時');
+    } finally {
+      f.db.close();
+    }
+  });
+
+  test('REFLECT ordering is after primary BR(), after reference AR, before terminal AR(), then reapplied; no persistence', () => {
+    const f = setup('REFLECTION', configureType);
+    try {
+      const count = f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n;
+      const page = f.query({ 4: 'filter input', 5: 'refer input' });
+      expect(page.total).toBe(8);
+      expect(page.records[0]!.values).toMatchObject({
+        'REFLECTION_TASK.INPUT': 'filter input',
+        'project.ECHO': 'refer input',
+        'REFLECTION_TASK.TRACE':
+          'primary:blank|refer:filter input|terminal:filter input:refer input',
+      });
+      expect(f.query({}).records[0]!.values['REFLECTION_TASK.INPUT']).toBe('terminal rule');
+      expect(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(count);
+      expect(f.db.prepare('SELECT LABEL FROM ' + f.rows + ' WHERE SEQ=1').get()!.LABEL).toBe(
+        'Alpha',
+      );
+    } finally {
+      f.db.close();
+    }
+  });
 });
 
 test('ordinary XF300 tabs, retained XF100 and retained XF300 tabs share evaluation and reflection', async () => {
@@ -366,103 +382,313 @@ test('ordinary XF300 tabs, retained XF100 and retained XF300 tabs share evaluati
   }
 });
 
-test('REFLECT can target a physical column without changing data; existing XF310 aggregate filters use the same read pipeline', () => {
-  const f = setup('OTHEROWNERS', (f) => {
-    f.list.filters = [f.filter('LABEL', 'reflect physical', 'REFLECT')];
-    const aggregate = f.document.functions.find((fn) => fn.type === 'XF310')!;
-    aggregate.details[0]!.filters = [
-      f.filter('COST', 'zero', 'EQ,IGNORE_IF_ZERO,VALUE(0)'),
-      f.filter('INPUT', 'reflect', 'REFLECT,VALUE(aggregate input)'),
+test.each(['XF100', 'XF110'] as const)(
+  '%s REFLECT can target a physical column without changing data; existing XF310 aggregate filters use the same read pipeline',
+  (type) => {
+    const f = setup('OTHEROWNERS', (f) => {
+      f.list.type = type;
+      f.list.filters = [f.filter('LABEL', 'reflect physical', 'REFLECT')];
+      const aggregate = f.document.functions.find((fn) => fn.type === 'XF310')!;
+      aggregate.details[0]!.filters = [
+        f.filter('COST', 'zero', 'EQ,IGNORE_IF_ZERO,VALUE(0)'),
+        f.filter('INPUT', 'reflect', 'REFLECT,VALUE(aggregate input)'),
+      ];
+    });
+    try {
+      const page = f.query({ 0: 'display only' });
+      expect(page.total).toBe(8);
+      expect(
+        page.records.every((row) => row.values['OTHEROWNERS_TASK.LABEL'] === 'display only'),
+      ).toBe(true);
+      expect(f.db.prepare('SELECT LABEL FROM ' + f.rows + ' WHERE SEQ=1').get()!.LABEL).toBe(
+        'Alpha',
+      );
+      const aggregate = f.store.applicationAggregate(f.id, 'OTHEROWNERS_BATCH', {
+        TENANT: '2026',
+        CODE: 'A',
+      });
+      expect(aggregate.rows.map((row) => row.key.SEQ)).toEqual(['2']);
+      expect(aggregate.rows[0]!.values['OTHEROWNERS_TASK.INPUT']).toBe('aggregate input');
+    } finally {
+      f.db.close();
+    }
+  },
+);
+
+describe.each(['XF100', 'XF110'] as const)('%s additional filter contract', (type) => {
+  test('evaluated text equality folds case and treats initialized NULL as quoted empty', () => {
+    const f = setup('TEXTS', (f) => {
+      f.list.type = type;
+      f.table.fields.push({
+        ...f.table.fields.find((field) => field.id === 'INPUT')!,
+        id: 'EMPTY',
+      });
+      f.list.filters = [
+        f.filter('EMPTY', 'empty', 'EQ'),
+        f.filter('project.TITLE', 'title', 'EQ'),
+        f.filter('project.TITLE', 'contains', 'SCAN'),
+      ];
+    });
+    try {
+      expect(f.seqs({ 0: "''", 1: 'alpha plan' })).toEqual(['1', '2', '3', '4']);
+      expect(f.seqs({ 0: 'not empty' })).toEqual([]);
+      expect(f.seqs({ 2: '%' })).toEqual([]);
+      expect(f.seqs({ 0: null })).toHaveLength(8);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  test('native source-row blocks keep progress with predicates and display-only reflection', () => {
+    const f = setup('BLOCKS', (f) => {
+      f.list.type = type;
+      f.list.attributes.InitialReadCount = '1';
+    });
+    try {
+      const first = f.query({ 0: 'Beta', 4: 'input' });
+      // Physical filters narrow the source SQL; reflection never does.
+      expect(first.readCount).toBe(1);
+      expect(first.hasMore).toBe(true);
+      expect(first.records[0]!.values['BLOCKS_TASK.INPUT']).toBe('input');
+      const next = f.query({ 0: 'Beta', 4: 'input' }, { offset: 1, more: true });
+      expect(next.readCount).toBe(1);
+      expect(next.hasMore).toBe(false);
+      expect(next.records[0]!.key.OWNER).toBe('B');
+    } finally {
+      f.db.close();
+    }
+  });
+
+  test('timestamp comparison segment boundaries and full second equality normalize stored fractional zero', () => {
+    const f = setup('STAMPS', (f) => {
+      f.list.type = type;
+      f.list.filters = ['EQ', 'NE', 'GE', 'GT', 'LE', 'LT'].map((operand) =>
+        f.filter('STAMP', operand, operand),
+      );
+    });
+    try {
+      expect(f.seqs({ 0: '2028-02-29 12:30:00.0' })).toHaveLength(8);
+      expect(f.seqs({ 1: '2028-02-29 12:30:00' })).toHaveLength(0);
+      expect(f.seqs({ 2: '2028-02' })).toHaveLength(8);
+      expect(f.seqs({ 3: '2028-02' })).toHaveLength(0);
+      expect(f.seqs({ 4: '2028-02' })).toHaveLength(8);
+      expect(f.seqs({ 5: '2028-02' })).toHaveLength(0);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  test('server rejects malformed filter indices, forged locked conditions and operand/type incompatibilities', () => {
+    const f = setup('INVALID', (f) => {
+      f.list.type = type;
+      f.list.filters[3]!.options = 'GE,VALUE(0),NON_EDITABLE,IGNORE_IF_ZERO';
+    });
+    try {
+      expect(() => f.query({ 99: 'x' })).toThrow('定義にない');
+      expect(() => f.query({ 3: '-1' })).toThrow('変更不可');
+      const definition = f.store.application(f.id).definition;
+      definition.documents[0]!.functions.find((fn) => fn.id === f.list.id)!.filters[3]!.options =
+        'SCAN';
+      const saved = f.store.saveApplication(f.id, 1, definition);
+      expect(saved.issues.some((issue) => issue.message.includes('検索演算子'))).toBe(true);
+      f.store.applyApplication(f.id, 2, 'INVALID');
+      expect(() => f.query({})).toThrow('検索演算子');
+    } finally {
+      f.db.close();
+    }
+  });
+});
+
+test.each(['BatchGroups', 'RenamedBatchGroups'])(
+  'XF110 %s ordinary/retained groups, pagination, REFLECT lifetime and edit reread',
+  async (prefix) => {
+    const f = setup(
+      prefix,
+      (f) => {
+        const batch = batchFilterGroupsFixture(prefix);
+        f.list.type = batch.list.type;
+        f.list.buttons = batch.list.buttons;
+        f.list.columns = batch.list.columns;
+        f.table.fields = batch.table.fields;
+        f.table.scripts = batch.table.scripts;
+        f.list.filters[1] = f.filter('project.TITLE', 'interleaved refer', 'SCAN');
+        f.list.filters[0]!.options = 'SCAN';
+        f.list.filters[2]!.options = 'SCAN';
+      },
+      65,
+    );
+    const start = () =>
+      f.store.startExecution(
+        f.id,
+        f.root.id,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        },
+        'owner',
+      );
+    const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+      f.store.replyExecution(
+        f.id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          ...input,
+        },
+        'owner',
+      );
+    const dialog = (state: ExecutionState) => {
+      expect(state.status, state.error).toBe('waiting');
+      expect(state.pending?.dialog.kind).toBe('batch');
+      return state.pending!.dialog as BatchDialog;
+    };
+    try {
+      const history = f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n;
+      const values = { 0: "''", 2: 'Beta', 1: 'alpha', 4: 'selection input', 5: 'selection refer' };
+      // Same SQL OR despite the specified refer filter; fixed SEQ and refer AND survive.
+      const ordinary = f.query(values);
+      const tail = f.query(values, { offset: 50 });
+      expect([ordinary.total, tail.total, ordinary.records.length, tail.records.length]).toEqual([
+        64, 64, 50, 14,
+      ]);
+      expect(
+        [...ordinary.records, ...tail.records].every(
+          (row) => row.key.OWNER === 'A' && row.key.SEQ !== '0',
+        ),
+      ).toBe(true);
+      let state = await start();
+      const refresh = randomUUID();
+      state = await reply(state, {
+        action: 'batchQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          filters: JSON.stringify(values),
+          offset: 0,
+          refresh,
+        },
+      });
+      expect(dialog(state).page!.records.map((row) => row.key)).toEqual(
+        ordinary.records.map((row) => row.key),
+      );
+      expect(dialog(state).page!.total).toBe(64);
+      const selected = dialog(state).page!.records[0]!;
+      expect(selected.values[prefix + '_TASK.TRACE']).toBe(
+        'primary:blank|refer:selection input|terminal:selection input:selection refer',
+      );
+      state = await reply(state, {
+        action: 'batchQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          filters: JSON.stringify(values),
+          offset: 50,
+          refresh,
+        },
+      });
+      expect(dialog(state).page!.records.map((row) => row.key)).toEqual(
+        tail.records.map((row) => row.key),
+      );
+      state = await reply(state, {
+        action: 'batchQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          filters: JSON.stringify({
+            0: 'Alpha',
+            2: 'Beta',
+            3: '0',
+            4: 'new input',
+            5: 'new refer',
+          }),
+          offset: 0,
+          refresh: randomUUID(),
+        },
+      });
+      expect(dialog(state).page!.records.map((row) => row.key.SEQ)).toEqual(['2', '2']);
+      expect(dialog(state).page!.records[0]!.values[prefix + '_TASK.INPUT']).toBe('new input');
+      state = await reply(state, {
+        action: 'batchQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          filters: JSON.stringify({ 0: 'Alpha', 4: '', 5: null }),
+          offset: 0,
+          refresh: randomUUID(),
+        },
+      });
+      expect(dialog(state).page!.records[0]!.values[prefix + '_TASK.INPUT']).toBe('terminal rule');
+      // Reflection is selection-only. Checked rows are fetched from DB, not copied from offers.
+      state = await reply(state, {
+        action: 'batchQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          filters: JSON.stringify({ 4: 'held input', 5: 'held refer' }),
+          offset: 0,
+          refresh: randomUUID(),
+        },
+      });
+      const offer = dialog(state).page!.records[0]!;
+      const next = dialog(state).buttons.find((button) => button.action === 'NEXT')!;
+      state = await reply(state, {
+        action: 'batchButton',
+        source: next.id,
+        selections: [{ key: offer.key, revision: offer.revision }],
+      });
+      expect(dialog(state).stage).toBe('edit');
+      const edit = dialog(state).rows[0]!;
+      expect(edit.values[prefix + '_TASK.ENTRY']).toBe('edit:blank:Alpha');
+      expect(edit.values[prefix + '_TASK.TRACE']).toBe('primary:blank|refer:|terminal::rule');
+      expect(edit.values[prefix + '_TASK.INPUT']).toBe('terminal rule');
+      expect(edit.values['project.ECHO']).toBe('rule');
+      expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+      const prev = dialog(state).buttons.find((button) => button.action === 'PREV')!;
+      state = await reply(state, { action: 'batchButton', source: prev.id });
+      expect(dialog(state).page!.records[0]!.values[prefix + '_TASK.INPUT']).toBe('held input');
+      await f.store.cancelExecution(f.id, state.id, 'owner');
+      expect(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(history);
+      expect(f.db.prepare('SELECT LABEL FROM ' + f.rows + ' WHERE SEQ=1').get()!.LABEL).toBe(
+        'Alpha',
+      );
+    } finally {
+      f.db.close();
+    }
+  },
+  30000,
+);
+
+test('XF110 typed REFLECT validates values before rules and never contributes a predicate', () => {
+  const f = setup('ReflectTypes', (f) => {
+    f.list.type = 'XF110';
+    f.list.filters = [
+      f.filter('COST', 'amount reflection', 'REFLECT,IGNORE_IF_ZERO'),
+      f.filter('DAY', 'date reflection', 'REFLECT'),
+      f.filter('STAMP', 'timestamp reflection', 'REFLECT'),
     ];
   });
   try {
-    const page = f.query({ 0: 'display only' });
+    const history = f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n;
+    const page = f.query({ 0: '0', 1: '2028-03-01', 2: '2028-03-01 09:00:00' });
     expect(page.total).toBe(8);
     expect(
-      page.records.every((row) => row.values['OTHEROWNERS_TASK.LABEL'] === 'display only'),
+      page.records.every(
+        (row) =>
+          row.values['ReflectTypes_TASK.COST'] === '0.00' &&
+          row.values['ReflectTypes_TASK.DAY'] === '2028-03-01',
+      ),
     ).toBe(true);
-    expect(f.db.prepare('SELECT LABEL FROM ' + f.rows + ' WHERE SEQ=1').get()!.LABEL).toBe('Alpha');
-    const aggregate = f.store.applicationAggregate(f.id, 'OTHEROWNERS_BATCH', {
-      TENANT: '2026',
-      CODE: 'A',
-    });
-    expect(aggregate.rows.map((row) => row.key.SEQ)).toEqual(['2']);
-    expect(aggregate.rows[0]!.values['OTHEROWNERS_TASK.INPUT']).toBe('aggregate input');
-  } finally {
-    f.db.close();
-  }
-});
-
-test('evaluated text equality folds case and treats initialized NULL as quoted empty', () => {
-  const f = setup('TEXTS', (f) => {
-    f.table.fields.push({ ...f.table.fields.find((field) => field.id === 'INPUT')!, id: 'EMPTY' });
-    f.list.filters = [
-      f.filter('EMPTY', 'empty', 'EQ'),
-      f.filter('project.TITLE', 'title', 'EQ'),
-      f.filter('project.TITLE', 'contains', 'SCAN'),
-    ];
-  });
-  try {
-    expect(f.seqs({ 0: "''", 1: 'alpha plan' })).toEqual(['1', '2', '3', '4']);
-    expect(f.seqs({ 0: 'not empty' })).toEqual([]);
-    expect(f.seqs({ 2: '%' })).toEqual([]);
-    expect(f.seqs({ 0: null })).toHaveLength(8);
-  } finally {
-    f.db.close();
-  }
-});
-
-test('native source-row blocks keep progress with predicates and display-only reflection', () => {
-  const f = setup('BLOCKS', (f) => {
-    f.list.attributes.InitialReadCount = '1';
-  });
-  try {
-    const first = f.query({ 0: 'Beta', 4: 'input' });
-    // Physical filters narrow the source SQL; reflection never does.
-    expect(first.readCount).toBe(1);
-    expect(first.hasMore).toBe(true);
-    expect(first.records[0]!.values['BLOCKS_TASK.INPUT']).toBe('input');
-    const next = f.query({ 0: 'Beta', 4: 'input' }, { offset: 1, more: true });
-    expect(next.readCount).toBe(1);
-    expect(next.hasMore).toBe(false);
-    expect(next.records[0]!.key.OWNER).toBe('B');
-  } finally {
-    f.db.close();
-  }
-});
-
-test('timestamp comparison segment boundaries and full second equality normalize stored fractional zero', () => {
-  const f = setup('STAMPS', (f) => {
-    f.list.filters = ['EQ', 'NE', 'GE', 'GT', 'LE', 'LT'].map((operand) =>
-      f.filter('STAMP', operand, operand),
+    expect(() => f.query({ 0: 'NaN' })).toThrow();
+    expect(() => f.query({ 1: '2028-02-30' })).toThrow();
+    expect(() => f.query({ 2: '2028-03-01 99:00:00' })).toThrow();
+    expect(f.query({ 0: null, 1: '', 2: null }).records[0]!.values['ReflectTypes_TASK.COST']).toBe(
+      '-1.00',
     );
-  });
-  try {
-    expect(f.seqs({ 0: '2028-02-29 12:30:00.0' })).toHaveLength(8);
-    expect(f.seqs({ 1: '2028-02-29 12:30:00' })).toHaveLength(0);
-    expect(f.seqs({ 2: '2028-02' })).toHaveLength(8);
-    expect(f.seqs({ 3: '2028-02' })).toHaveLength(0);
-    expect(f.seqs({ 4: '2028-02' })).toHaveLength(8);
-    expect(f.seqs({ 5: '2028-02' })).toHaveLength(0);
-  } finally {
-    f.db.close();
-  }
-});
-
-test('server rejects malformed filter indices, forged locked conditions and operand/type incompatibilities', () => {
-  const f = setup('INVALID', (f) => {
-    f.list.filters[3]!.options = 'GE,VALUE(0),NON_EDITABLE,IGNORE_IF_ZERO';
-  });
-  try {
-    expect(() => f.query({ 99: 'x' })).toThrow('定義にない');
-    expect(() => f.query({ 3: '-1' })).toThrow('変更不可');
-    const definition = f.store.application(f.id).definition;
-    definition.documents[0]!.functions.find((fn) => fn.id === f.list.id)!.filters[3]!.options =
-      'SCAN';
-    const saved = f.store.saveApplication(f.id, 1, definition);
-    expect(saved.issues.some((issue) => issue.message.includes('検索演算子'))).toBe(true);
-    f.store.applyApplication(f.id, 2, 'INVALID');
-    expect(() => f.query({})).toThrow('検索演算子');
+    expect(f.db.prepare('SELECT COST FROM ' + f.rows + ' WHERE SEQ=1').get()!.COST).toBe('-1.00');
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(history);
   } finally {
     f.db.close();
   }

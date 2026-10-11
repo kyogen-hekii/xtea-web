@@ -89,3 +89,22 @@ export function filterGroupsFixture(prefix = 'FILTER') {
   document.functions.push(root);
   return { definition, document, header, table, list, inquiry, detail, root, filter };
 }
+
+/** Same canonical filters with the newly available XF110 owning runtime. */
+export function batchFilterGroupsFixture(prefix = 'BATCHFILTER') {
+  const f = filterGroupsFixture(prefix);
+  f.list.type = 'XF110';
+  f.list.buttons = newFunction(f.list.id, f.table, 'XF110').buttons;
+  f.list.name = '一括条件グループ';
+  f.table.fields.push({ ...newField('ENTRY', '編集開始値'), virtual: true });
+  f.list.columns.push(f.filter('ENTRY', '編集開始値'));
+  f.table.scripts.push({
+    id: 'edit-entry',
+    name: '',
+    event: 'BU',
+    phase: 'BR()',
+    attributes: {},
+    text: `${f.table.id}_ENTRY.value = 'edit:' + (${f.table.id}_INPUT.value || 'blank') + ':' + (${f.table.id}_LABEL.value || 'blank');`,
+  });
+  return f;
+}

@@ -53,12 +53,10 @@ export type EvaluatedQuery = {
   where: string;
   params: SQLInputValue[];
   ordering: string;
-  /** Predicates whose every operand is ready at the given read stage. */
-  matchesAt: (
-    aliases: readonly string[],
-    lateVirtuals: readonly string[],
-  ) => Pick<EvaluatedQuery, 'columns' | 'where' | 'params' | 'ordering'>;
 };
+export type FilterSelectionStep =
+  | { reflection: RecordValues }
+  | Pick<EvaluatedQuery, 'columns' | 'where' | 'params' | 'ordering'>;
 function fail(message: string): never {
   throw new StorageError(message, 422);
 }
@@ -71,7 +69,7 @@ type Clause = {
   source: string;
   virtual: boolean;
 };
-type FilterGroup = { id: string; clauses: Clause[] };
+type FilterGroup = { id: string; clauses: Clause[]; reflection?: RecordValues };
 
 /** Physical predicates narrow candidates; computed predicates run on complete read-event results. */
 export function compileQuery(
@@ -119,6 +117,7 @@ export function compileQuery(
     }
     return {
       field,
+      canonical,
       alias: ref ? ref.alias || ref.target : table.id,
       before: base + '.' + quote(field.id),
       after: quote(column.name),
@@ -145,7 +144,8 @@ export function compileQuery(
     if (Object.keys(supplied).some((key) => Number(key) >= fn.filters.length))
       fail('定義にない検索条件です。');
   }
-  // XF100:1550–1573/5750–5771 and XF300:3941–3962/8405–8424
+  // XF100:1550–1573/5750–5771, XF300:3941–3962/8405–8424,
+  // and XF110:1378–1400/5341–5370
   // scan native SQL and evaluated filters independently. A specified filter on
   // the other path must not split this path's consecutive same-ID OR group.
   const groups: { sql: FilterGroup[]; evaluated: FilterGroup[] } = { sql: [], evaluated: [] };
@@ -242,9 +242,11 @@ export function compileQuery(
     const problem = filterOperandProblem(source.field, filter.options);
     if (problem) fail(problem);
     // IGNORE_IF_ZERO is intentionally inert, matching the commented checks in
-    // pinned XF100:4418/4491 and XF300:6293/6363. See docs/filter-groups-runtime.md.
+    // pinned XF100:4418/4491, XF300:6293/6363 and XF110:3936/4128.
+    // See docs/filter-groups-runtime.md.
     if (!value && !explicitEmptyBoolean) return;
-    const id = filter.source + ':' + operand;
+    // Native group identity uses resolved alias/field, not its XML spelling.
+    const id = source.canonical + ':' + operand;
     const pathGroups = source.afterRead || operand === 'REFLECT' ? groups.evaluated : groups.sql;
     let group = pathGroups.at(-1);
     if (!group || group.id !== id) {
@@ -252,8 +254,9 @@ export function compileQuery(
       pathGroups.push(group);
     }
     if (operand === 'REFLECT') {
-      reflections[filter.source.includes('.') ? filter.source : table.id + '.' + filter.source] =
-        normalizeFieldValue(source.field, value);
+      const normalized = normalizeFieldValue(source.field, value);
+      reflections[source.canonical] = normalized;
+      (group.reflection ??= {})[source.canonical] = normalized;
       return;
     }
     let predicate: (sql: string, afterRead?: boolean) => string;
@@ -319,7 +322,7 @@ export function compileQuery(
       params,
       afterRead: source.afterRead,
       alias: source.alias,
-      source: filter.source.includes('.') ? filter.source : table.id + '.' + filter.source,
+      source: source.canonical,
       virtual: source.field.virtual,
     });
   });
@@ -330,7 +333,9 @@ export function compileQuery(
     ...(unavailableRequired ? ['0=1'] : []),
   ];
   const after: string[] = [];
-  const deferredGroups: Clause[][] = [];
+  // Preserve evaluated definition order: comparisons see the value at their own
+  // position, not the value produced by a later REFLECT (XF110:1378–1400).
+  const deferredSteps: (Clause[] | { reflection: RecordValues })[] = [];
   const params: SQLInputValue[] = [...(parent?.params ?? []), ...fixed.params];
   const afterParams: SQLInputValue[] = [];
   const addGroup = (clauses: Clause[]) => {
@@ -339,11 +344,14 @@ export function compileQuery(
     (deferred ? after : before).push(
       '(' + clauses.map((clause) => (deferred ? clause.after : clause.before)).join(' OR ') + ')',
     );
-    if (deferred) deferredGroups.push(clauses);
+    if (deferred) deferredSteps.push(clauses);
     (deferred ? afterParams : params).push(...clauses.flatMap((clause) => clause.params));
   };
   for (const pathGroups of Object.values(groups))
-    pathGroups.forEach((group) => addGroup(group.clauses));
+    pathGroups.forEach((group) => {
+      if (group.reflection) deferredSteps.push({ reflection: group.reflection });
+      else addGroup(group.clauses);
+    });
   if (query.search) {
     const sources = fn.filters.length
       ? fn.filters
@@ -361,7 +369,7 @@ export function compileQuery(
           params: [query.search!],
           afterRead: source.afterRead,
           alias: source.alias,
-          source: name.includes('.') ? name : table.id + '.' + name,
+          source: source.canonical,
           virtual: source.field.virtual,
         };
       }),
@@ -397,6 +405,31 @@ export function compileQuery(
     ordering: (needsEvaluation ? keyOrder : ordering).map((item) => item.before).join(', '),
     filterDefaults,
     reflections,
+    selectionAt: (
+      aliases?: readonly string[],
+      lateVirtuals: readonly string[] = [],
+    ): FilterSelectionStep[] => {
+      return deferredSteps.flatMap((step): FilterSelectionStep[] => {
+        if (!Array.isArray(step)) return [step];
+        if (
+          aliases &&
+          !step.every(
+            (clause) =>
+              aliases.includes(clause.alias) &&
+              (!clause.virtual || !lateVirtuals.includes(clause.source)),
+          )
+        )
+          return [];
+        return [
+          {
+            columns: [...columns.values()],
+            where: where(['(' + step.map((clause) => clause.after).join(' OR ') + ')']),
+            params: step.flatMap((clause) => clause.params),
+            ordering: ordering.map((item) => item.after).join(', '),
+          },
+        ];
+      });
+    },
     filterPromptLists: filterLists,
     retainedOrder: {
       columns: [...columns.values()],
@@ -410,23 +443,6 @@ export function compileQuery(
           where: where(after),
           params: afterParams,
           ordering: ordering.map((item) => item.after).join(', '),
-          matchesAt: (aliases: readonly string[], lateVirtuals: readonly string[]) => {
-            const ready = deferredGroups.filter((group) =>
-              group.every(
-                (clause) =>
-                  aliases.includes(clause.alias) &&
-                  (!clause.virtual || !lateVirtuals.includes(clause.source)),
-              ),
-            );
-            return {
-              columns: [...columns.values()],
-              where: where(
-                ready.map((group) => '(' + group.map((clause) => clause.after).join(' OR ') + ')'),
-              ),
-              params: ready.flatMap((group) => group.flatMap((clause) => clause.params)),
-              ordering: ordering.map((item) => item.after).join(', '),
-            };
-          },
         } satisfies EvaluatedQuery)
       : undefined,
   };
