@@ -57,6 +57,7 @@ export function AggregateEditor({
     preview: (
       input: AggregateWrite,
       row: { rowId: string; version: number; values: RecordValues },
+      staleDraft: () => AggregateWrite | undefined,
     ) => Promise<AggregateDialog | undefined>;
   };
 }) {
@@ -70,6 +71,7 @@ export function AggregateEditor({
   const rowPreviews = useRef(new Map<string, number>());
   // A row version alone cannot protect a replaced draft or newer header input.
   const previewGeneration = useRef(0);
+  const latestInput = useRef<() => AggregateWrite>(() => input());
   const retainedPreview = useRef(false);
   const [suppressedMessage, setSuppressedMessage] = useState('');
   const [error, setError] = useState('');
@@ -230,6 +232,7 @@ export function AggregateEditor({
       })),
     };
   }
+  latestInput.current = () => input();
   function receiveOffer(offered: AppAggregate) {
     const merge = (
       target: ModelTable,
@@ -323,12 +326,16 @@ export function AggregateEditor({
             header: headerInput,
           },
           { rowId, version, values },
+          () => (current() ? undefined : latestInput.current()),
         );
         if (dialog) {
           if (current()) {
             receiveOffer(dialog.snapshot);
             setSuppressedMessage('');
           } else {
+            // The common owner has discarded the exact stale preview's complete
+            // field checkpoint before returning this offer. Do not use its old
+            // calculations, constraints or diagnostics with the newer local draft.
             setSnapshot(dialog.snapshot);
             setSuppressedMessage(dialog.message);
           }

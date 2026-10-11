@@ -364,13 +364,11 @@ function* referenceSteps(
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
     yield* run('BR(' + (reference.alias || reference.target) + ')');
-    // Generated/group links are assigned only after the owning batch insert.
-    if (
-      reference.fields.some((id) =>
-        deferredSources.includes(id.includes('.') ? id : table.id + '.' + id),
-      )
-    )
-      continue;
+    // SubList:1105–1157 reads existing BU references before assigning generated
+    // links. Defer only missing-target validation, never a successful read/AR.
+    const deferMissing = reference.fields.some((id) =>
+      deferredSources.includes(id.includes('.') ? id : table.id + '.' + id),
+    );
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
     if (fn?.type === 'XF200')
@@ -431,6 +429,7 @@ function* referenceSteps(
       ['XF200', 'XF110'].includes(fn?.type ?? '') &&
       checkErrors &&
       /^B[CDU]$/.test(event) &&
+      !deferMissing &&
       reference.attributes.Optional !== 'T'
     ) {
       const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
@@ -783,13 +782,20 @@ export async function applicationPersistBatchRow(
   document: ModelDocument,
   prepared: PreparedWrite,
   row?: AppRecord,
+  projectedRows: RecordValues[] = [],
 ): Promise<AppRecord | null> {
   if (row) {
     prepared.scope = row.values;
     prepared.values = normalized(prepared.table, localValues(prepared.table, row.values));
     assertWriteKeys(prepared);
     validateFieldChoices(db, document, prepared.table, prepared.values);
-    validateReferences(db, document, prepared.table, { ...prepared.scope, ...prepared.values });
+    validateReferences(
+      db,
+      document,
+      prepared.table,
+      { ...prepared.scope, ...prepared.values },
+      projectedRows,
+    );
     validateUniqueKeys(db, document, prepared.table, prepared.values, prepared.before?.values);
   }
   return runRuleStepsAsync(rules, persistWriteSteps(db, rules, document, prepared));
@@ -3331,6 +3337,11 @@ export class AggregateFrame {
   readonly offer: AppAggregate;
   readonly accepted: AppAggregate;
   readonly membership: string;
+  private pendingRowPreview?: {
+    rowId: string;
+    version: number;
+    finish: (restore: boolean) => void;
+  };
   readonly rowPreviews = new Map<
     string,
     { scope: RecordValues; offer: AppRecord; accepted: AppRecord; version: number }
@@ -3356,6 +3367,58 @@ export class AggregateFrame {
       if (!retained) this.close();
       throw error;
     }
+  }
+  /** A common preview remains speculative until its next dialog reply. A client
+   * may discard only that exact in-flight preview, not earlier accepted constraints. */
+  holdRowPreview(rowId: string, version: number) {
+    this.finishRowPreview();
+    const fields = this.rules.fieldCheckpoint();
+    const offer = structuredClone(this.offer);
+    const accepted = structuredClone(this.accepted);
+    const session = runtimeSession(this.db);
+    const checkpoint = structuredClone(session);
+    const previews = new Map(
+      [...this.rowPreviews].map(([id, row]) => [
+        id,
+        { ...row, offer: structuredClone(row.offer), accepted: structuredClone(row.accepted) },
+      ]),
+    );
+    const scopes = new Map(
+      [
+        this.snapshot.header.values,
+        ...this.snapshot.rows.map((row) => row.values),
+        ...[...previews.values()].map((row) => row.scope),
+      ].map((scope) => [scope, { ...scope }]),
+    );
+    this.pendingRowPreview = {
+      rowId,
+      version,
+      finish: (restore) => {
+        fields(restore);
+        if (!restore) return;
+        for (const [scope, values] of scopes) {
+          for (const key of Object.keys(scope)) delete scope[key];
+          Object.assign(scope, values);
+        }
+        Object.assign(this.offer, offer);
+        Object.assign(this.accepted, accepted);
+        Object.assign(session, checkpoint);
+        this.rowPreviews.clear();
+        for (const [id, row] of previews) this.rowPreviews.set(id, row);
+      },
+    };
+  }
+  finishRowPreview() {
+    this.pendingRowPreview?.finish(false);
+    this.pendingRowPreview = undefined;
+  }
+  discardRowPreview(rowId: string, version: number) {
+    const pending = this.pendingRowPreview;
+    if (!pending || pending.rowId !== rowId || pending.version !== version)
+      throw new StorageError('破棄する行の確認が最新の応答と一致しません。', 409);
+    pending.finish(true);
+    this.pendingRowPreview = undefined;
+    this.refreshOffer();
   }
   refreshOffer() {
     const { document, table, headerTable } = aggregateContext(this.db, this.functionId);
@@ -3746,6 +3809,7 @@ export class AggregateFrame {
     return structuredClone(offer);
   }
   close() {
+    this.finishRowPreview();
     this.rules.close();
     this.db.close();
   }

@@ -60,6 +60,7 @@ export class RuleExecution {
   private operations = 0;
   private ids = new WeakMap<RecordValues, number>();
   private nextId = 0;
+  private nextCheckpoint = 0;
   private sharedLoaded = false;
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
@@ -487,10 +488,13 @@ export class RuleExecution {
     }
   }
 
-  /** Restore guest field objects in place on rejected staged previews, preserving retained identities. */
-  private fieldCheckpoint() {
+  /** Restore all guest field properties in place, preserving retained identities.
+   * Checkpoints can nest and survive a common dialog turn (delayed preview acknowledgement). */
+  fieldCheckpoint() {
+    const key = this.nextCheckpoint++;
+    const slot = `globalThis.__fieldCheckpoints[${key}]`;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`globalThis.__fieldCheckpoint={
+    this.eval(`globalThis.__fieldCheckpoints??={}; ${slot}={
       scopes:Object.fromEntries(Object.entries(__scopes).map(([id,cells])=>[id,{...cells}])),
       headers:{...__headerCells}, current:{...__cells},
       cells:new Map(Object.values(__scopes).flatMap(cells=>Object.values(cells)).map(cell=>[cell,{...cell,valueList:cell.valueList?.slice()??null}]))
@@ -499,7 +503,7 @@ export class RuleExecution {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       if (restore)
         this.eval(`{
-        const saved=__fieldCheckpoint;
+        const saved=${slot};
         for(const [cell,properties] of saved.cells) {
           for(const key of Object.keys(cell)) if(!Object.hasOwn(properties,key)) delete cell[key];
           Object.assign(cell,properties);
@@ -512,7 +516,7 @@ export class RuleExecution {
         __cells=saved.current;
         for(const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
       }`).dispose();
-      this.eval('delete globalThis.__fieldCheckpoint').dispose();
+      this.eval(`delete ${slot}`).dispose();
     };
   }
   withFieldCheckpoint<T>(operation: () => T): T {

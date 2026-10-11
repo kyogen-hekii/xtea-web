@@ -429,12 +429,12 @@ export function ScriptLauncher({
                         values: {},
                       });
                   },
-                  preview: async (aggregate, row) => {
+                  preview: async (aggregate, row, staleDraft) => {
                     if (busy) return;
                     setBusy(true);
                     setError('');
                     try {
-                      const next = await request('/runs/' + state!.id + '/reply', 'POST', {
+                      let next = await request('/runs/' + state!.id + '/reply', 'POST', {
                         stepId: pending.stepId,
                         action: 'aggregateRow',
                         aggregate,
@@ -445,6 +445,20 @@ export function ScriptLauncher({
                         },
                         values: {},
                       });
+                      // A delayed reply may have changed the retained VM, even
+                      // when its values are rejected locally. Reconcile the full
+                      // checkpoint on the new common step before enabling actions.
+                      if (next.pending?.dialog.kind === 'aggregate') {
+                        const latest = staleDraft();
+                        if (latest)
+                          next = await request('/runs/' + state!.id + '/reply', 'POST', {
+                            stepId: next.pending.stepId,
+                            action: 'aggregateRowDiscard',
+                            aggregate: latest,
+                            row,
+                            values: {},
+                          });
+                      }
                       receive(next);
                       return next.pending?.dialog.kind === 'aggregate'
                         ? next.pending.dialog

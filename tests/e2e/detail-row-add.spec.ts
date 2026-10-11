@@ -363,6 +363,82 @@ for (const scenario of ['deleted row', 'deleted row error', 'newer header previe
     }
   });
 
+for (const remove of [false, true])
+  test(`INT-RV01 delayed BC constraints/diagnostics are discarded with ${remove ? 'row deletion' : 'newer row input'} through final SAVE`, async ({
+    page,
+  }) => {
+    const { model, base } = await setup(page, false, false, undefined, ({ header, detail }) => {
+      detail.scripts.push({
+        id: 'stale-constraints',
+        name: '',
+        event: 'BC',
+        phase: 'BR()',
+        attributes: {},
+        text: `if(${header.id}_TITLE.oldValue!=='元の見出し')throw Error('old header lost');if(${detail.id}_LABEL.value==='stale') {${header.id}_TITLE.value='stale calculation';${header.id}_TITLE.setEditable(false);${header.id}_TITLE.setEnabled(false);${header.id}_TITLE.setError('stale diagnostic');${header.id}_TITLE.setWarning('stale warning');${header.id}_TITLE.setColor('red');${header.id}_TITLE.setValueList(['stale calculation']);${detail.id}_LABEL.setEditable(false);${detail.id}_LABEL.setError('stale row diagnostic');}`,
+      });
+    });
+    await select(page);
+    const row = page.getByRole('region', { name: '明細行 1', exact: true });
+    const title = page.getByLabel('見出し名', { exact: true });
+    const delayed = await delayNextRowPreview(page);
+    try {
+      await row.getByLabel('内容', { exact: true }).fill('stale');
+      await row.getByRole('button', { name: '行の初期値・候補を確認' }).click();
+      const original = await delayed.response;
+      const stale = (await original.json()).pending.dialog;
+      const source = model.header.id + '.TITLE';
+      expect(stale.snapshot.header.fieldStates[source]).toMatchObject({
+        editable: false,
+        enabled: false,
+        invalid: true,
+        error: 'stale diagnostic',
+        warning: 'stale warning',
+        color: 'red',
+        valueList: ['stale calculation'],
+      });
+      if (remove) await row.getByRole('button', { name: '行を削除', exact: true }).click();
+      else await row.getByLabel('内容', { exact: true }).fill('newer row');
+      await title.fill('newer header');
+      const reconciled = page.waitForResponse((response) =>
+        isReply(response, 'aggregateRowDiscard'),
+      );
+      delayed.release();
+      const dialog = (await (await reconciled).json()).pending.dialog;
+      expect(dialog.snapshot.header.fieldStates[source]).toMatchObject({
+        editable: true,
+        enabled: true,
+        invalid: false,
+        error: '',
+        warning: '',
+        color: 'black',
+        valueList: null,
+      });
+      expect(dialog.input.header.TITLE).toBe('newer header');
+      expect(dialog.input.rows).toHaveLength(remove ? 0 : 1);
+      await expect(title).toBeEnabled();
+      await expect(title).not.toHaveAttribute('readonly');
+      await expect(title).toHaveValue('newer header');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'まとめて保存', exact: true })).toBeEnabled();
+      const checked = page.waitForResponse((response) => isReply(response, 'check'));
+      await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+      expect((await (await checked).json()).pending.dialog.message).toContain(
+        'まだ保存していません',
+      );
+      await expect(title).toHaveValue('newer header');
+      await expect(title).toBeEnabled();
+      await save(page);
+      expect(
+        (await records(page, base, model.header.id + '_CRUD')).records[0]!.values[source],
+      ).toBe('newer header');
+      const saved = await records(page, base, model.detail.id + '_CRUD');
+      expect(saved.total).toBe(remove ? 0 : 1);
+      if (!remove) expect(saved.records[0]!.values[model.detail.id + '.LABEL']).toBe('newer row');
+    } finally {
+      delayed.release();
+    }
+  });
+
 test('external child failure and malformed mapped replies show useful errors without replacing edits', async ({
   page,
 }) => {

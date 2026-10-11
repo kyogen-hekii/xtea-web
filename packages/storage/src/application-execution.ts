@@ -823,12 +823,15 @@ export class ScriptExecution {
             'save',
             'check',
             'aggregateRow',
+            'aggregateRowDiscard',
             'aggregateReload',
             'aggregateAddition',
             'prompt',
           ].includes(input.action ?? 'save')
         )
           throw new StorageError('この一括編集では実行できない操作です。', 422);
+        if (input.action === 'aggregateRowDiscard' && (!input.row || !input.aggregate))
+          throw new StorageError('破棄する行の確認と最新の入力が必要です。', 422);
         if (
           input.action !== 'aggregateReload' &&
           (input.action === 'aggregateAddition'
@@ -1471,9 +1474,16 @@ export class ScriptExecution {
               await frame.grouping.update(
                 rules,
                 frame.rows,
-                async (row) => {
+                async (row, _links, projectedRows) => {
                   const entry = prepared.get(batchRowKey(row.key))!;
-                  await applicationPersistBatchRow(this.db, rules, this.document, entry, row);
+                  await applicationPersistBatchRow(
+                    this.db,
+                    rules,
+                    this.document,
+                    entry,
+                    row,
+                    projectedRows,
+                  );
                   this.dirty = true;
                   if (frame.close || this.failedChild !== failedBefore)
                     throw new Error('更新中の子処理が終了または失敗しました。');
@@ -1707,6 +1717,7 @@ export class ScriptExecution {
         });
         this.aggregateParked = false;
         this.guard();
+        if (reply.action !== 'aggregateRowDiscard') frame.finishRowPreview();
         if (reply.cancel) {
           this.endBoundary(boundary, true);
           return {
@@ -1730,6 +1741,7 @@ export class ScriptExecution {
         const check =
           reply.action === 'check' ||
           reply.action === 'aggregateRow' ||
+          reply.action === 'aggregateRowDiscard' ||
           (reply.action === 'aggregateAddition' && reply.aggregateAddition?.action !== 'call');
         const failedBefore = this.failedChild;
         const endPreview = check ? beginNumberingPreview(this.db) : undefined;
@@ -1927,9 +1939,20 @@ export class ScriptExecution {
             message = '';
             continue;
           }
+          if (reply.action === 'aggregateRowDiscard') {
+            if (!reply.row || !reply.aggregate)
+              throw new StorageError('破棄する行の確認と最新の入力が必要です。', 422);
+            frame.discardRowPreview(reply.row.rowId, reply.row.version);
+            const previous = frame.rowPreviews.get(reply.row.rowId);
+            if (previous) addition.observePreview(reply.row.rowId, previous.offer);
+            this.endBoundary(attempt, true);
+            message = '';
+            continue;
+          }
           if (reply.action === 'aggregateRow') {
             const row = reply.row!;
             const previousVersion = frame.rowPreviews.get(row.rowId)?.version ?? -1;
+            frame.holdRowPreview(row.rowId, row.version);
             const preview = await frame.previewRowAsync(
               row.rowId,
               row.version,
@@ -1985,6 +2008,7 @@ export class ScriptExecution {
       try {
         this.endBoundary(boundary, true);
       } finally {
+        frame?.finishRowPreview();
         this.graphOwner = parentGraph;
         try {
           capture(rules.mapGraph());
@@ -2069,6 +2093,7 @@ export class ScriptExecution {
           action === 'batchFieldPrompt' ||
           action === 'batchFieldList' ||
           action === 'aggregateRow' ||
+          action === 'aggregateRowDiscard' ||
           action === 'aggregateReload' ||
           action === 'aggregateAddition'
         )

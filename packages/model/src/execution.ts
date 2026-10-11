@@ -277,6 +277,7 @@ export const executionReplySchema = z
         'batchFieldPrompt',
         'batchFieldList',
         'aggregateRow',
+        'aggregateRowDiscard',
         'aggregateReload',
         'aggregateAddition',
       ])

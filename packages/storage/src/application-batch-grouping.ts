@@ -394,18 +394,33 @@ export class BatchGrouping {
   async update(
     rules: RuleExecution,
     rows: AppRecord[],
-    updateDetail: (row: AppRecord, links: RecordValues) => Promise<void>,
+    updateDetail: (
+      row: AppRecord,
+      links: RecordValues,
+      projectedRows: RecordValues[],
+    ) => Promise<void>,
     invoke: BatchFollowUp,
   ) {
     const config = this.configuration;
+    // Keep every BU-final row in the projected graph, including rows not yet
+    // persisted. Group links enrich this graph before the group's first write.
+    const projected = rows.map((row) => {
+      const copy = { ...row, values: { ...row.values } };
+      rules.transferScope(row.values, copy.values);
+      return copy;
+    });
+    // AU may mutate shared cells; those after-write calculations are not the
+    // prepared values being persisted and must not rewrite the checked graph.
+    const projectedRows = projected.map((row) => ({ ...row.values }));
+    const graphByRow = new Map(projected.map((row, index) => [row, projectedRows[index]!]));
     if (!config) {
-      for (const row of rows) await updateDetail(row, {});
+      for (const row of projected) await updateDetail(row, {}, projectedRows);
       return;
     }
     if (['T', 'true'].includes(config.table.attributes.NoUpdate ?? ''))
       throw new StorageError('バッチテーブルは更新禁止です。', 422);
     this.generated = [];
-    for (const group of batchGroups(rows, config.sources)) {
+    for (const group of batchGroups(projected, config.sources)) {
       const scope = { ...this.values };
       config.keys.forEach((id, index) => {
         scope[config.table.id + '.' + id] = group[0]!.values[config.sources[index]!] ?? null;
@@ -430,18 +445,20 @@ export class BatchGrouping {
       // Generated/group-mapped values are the current shared BatchField state during AU.
       Object.assign(this.values, scope);
       rules.initialize(config.table, this.local(), this.values);
-      for (const original of group) {
-        const row = { ...original, values: { ...original.values } };
-        rules.transferScope(original.values, row.values);
-        const links: RecordValues = {};
-        for (const link of config.links) {
+      const links = Object.fromEntries(
+        config.links.map((link) => {
           const field = sourceField(this.document, config.detail, link.source)!.field;
-          const value = normalizeFieldValue(field, scope[config.table.id + '.' + link.key] ?? null);
-          links[link.source] = value;
-          row.values[link.source] = value;
-        }
-        await updateDetail(row, links);
+          return [
+            link.source,
+            normalizeFieldValue(field, scope[config.table.id + '.' + link.key] ?? null),
+          ];
+        }),
+      );
+      for (const row of group) {
+        Object.assign(row.values, links);
+        Object.assign(graphByRow.get(row)!, links);
       }
+      for (const row of group) await updateDetail(row, links, projectedRows);
     }
     // Native AC runs only after every detail AU, once per generated key.
     for (const generated of this.generated) {
