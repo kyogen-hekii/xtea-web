@@ -60,6 +60,8 @@ export class RuleExecution {
   private operations = 0;
   private ids = new WeakMap<RecordValues, number>();
   private nextId = 0;
+  private retainedReadScopes?: Map<string, number>;
+  private batchReadScopes = new Map<string, number>();
   private sharedLoaded = false;
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
@@ -183,9 +185,11 @@ export class RuleExecution {
         for (const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
       }
       function __setBatchEditing(sublist) {
+        __dynamicBatchEditing=sublist;
         __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
       }
       function __activate(id,entries,sublist,batchScope) {
+        __dynamicBatchEditing=sublist;
         if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
         const cells=__scopes[id] ??= Object.create(null);
         for (const spec of Object.values(entries)) {
@@ -250,6 +254,57 @@ export class RuleExecution {
     this.eval(`__dynamicTab=${JSON.stringify(tab)}`).dispose();
   }
 
+  /** During an explicit reread, match existing DB rows without serializing guest objects.
+   * New/deleted rows and ordinary creation keep independent identities. */
+  retainReadScopes(entries: { table: ModelTable; scope: RecordValues }[]) {
+    const previous = this.retainedReadScopes;
+    this.retainedReadScopes = new Map(
+      entries.flatMap(({ table, scope }) => {
+        const key = this.readScopeKey(
+          table,
+          Object.fromEntries(
+            table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
+          ),
+        );
+        return key === undefined ? [] : [[key, this.id(scope)] as const];
+      }),
+    );
+    return () => {
+      this.retainedReadScopes = previous;
+    };
+  }
+
+  /** Identify a reread before BR exposes initialized (not fetched) field values. */
+  retainReadScope(table: ModelTable, values: RecordValues, scope: RecordValues) {
+    if (!this.retainedReadScopes || this.ids.has(scope)) return;
+    const key = this.readScopeKey(table, values);
+    const retained = key === undefined ? undefined : this.retainedReadScopes.get(key);
+    if (retained !== undefined) this.ids.set(scope, retained);
+  }
+
+  private readScopeKey(table: ModelTable, values: RecordValues) {
+    const keys = primaryKey(table);
+    if (!keys.length || keys.some((key) => values[key] == null)) return;
+    return JSON.stringify([table.id, keys.map((key) => values[key])]);
+  }
+
+  /** SubList requests reread selected rows, but reuse each row's editing fields for
+   * this function's lifetime, independently of the main-list binding namespace. */
+  initializeBatchRead(table: ModelTable, values: RecordValues, scope: RecordValues) {
+    const key = this.readScopeKey(table, values);
+    if (key !== undefined) {
+      const retained = this.batchReadScopes.get(key);
+      if (retained !== undefined) this.ids.set(scope, retained);
+      else this.batchReadScopes.set(key, this.id(scope));
+    }
+    this.initialize(table, values, scope, values);
+    // XF110_SubList:1251–1258,6608–6614 resets choices/editability before BU,
+    // then snapshots physical values. Keep object references and custom properties.
+    this.eval(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
+      cell.setEditable(true); cell.setValueList(null);
+    }`).dispose();
+  }
+
   /** Retain a row's bindings when host code replaces its values object. */
   transferScope(before: RecordValues, after: RecordValues) {
     this.ids.set(after, this.id(before));
@@ -288,6 +343,7 @@ export class RuleExecution {
     previous?: RecordValues,
     fromRead?: boolean,
   ) {
+    this.retainReadScope(table, values, scope);
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
     const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
     const entries = Object.fromEntries(

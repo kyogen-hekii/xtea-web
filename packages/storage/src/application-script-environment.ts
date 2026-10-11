@@ -48,16 +48,18 @@ export function scriptHostEnvironment(
     const __functionType = ${JSON.stringify(functionType)};
     const __compiledDynamic = new Map();
     let __dynamicTab = null;
+    let __dynamicBatchEditing = false;
     let __dynamicCancel = false;
     let __dynamicDepth = 0;
-    // XF100 caches its first successfully evaluated Internal Script; XF300 caches one
+    // XF100/XF110 main cache their first successful Internal Script. XF110 SubList
+    // evaluates fresh text (XF110_SubList:2732–2745); XF300 caches one
     // per detail tab, but not for the header. All evaluations use the current VM/bindings.
     const __runDynamicScript = (text) => {
       if (__dynamicDepth===0) __dynamicCancel=false;
       __dynamicDepth++;
       try {
         if (String(text)==='') return;
-        const cache = __functionType==='XF100' ? 'list' : __functionType==='XF300' && __dynamicTab!==null ? 'detail:'+__dynamicTab : null;
+        const cache = __functionType==='XF100' || (__functionType==='XF110' && !__dynamicBatchEditing) ? 'list' : __functionType==='XF300' && __dynamicTab!==null ? 'detail:'+__dynamicTab : null;
         const source = cache!==null && __compiledDynamic.has(cache) ? __compiledDynamic.get(cache) : String(text);
         try {
           const value = (0,eval)(source);
@@ -117,7 +119,7 @@ export function scriptHostEnvironment(
       setVariant: (key,value) => { __variants.put(key,value); },
       getVariant: (key) => __variants.containsKey(key) ? __variants.get(key) : '',
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
-      executeScript: (text) => __runDynamicScript(text),
+      executeScript: (text) => { __runDynamicScript(text); },
       callFunction(id) {
         const child=__xteaControl('call',String(id),this.parmMap.toJSON(),__exportGraph(this.parmMap,this.returnMap));
         __restoreGraph(child.graph);

@@ -293,6 +293,20 @@ function rawRecord(
   return rows[0];
 }
 const SKIP_READ_ROW = Symbol('read row excluded before reference stages');
+/** Include hidden and virtual reference fields in the initialized binding set. */
+function initializeReferenceFields(
+  document: ModelDocument,
+  table: ModelTable,
+  scope: RecordValues,
+) {
+  for (const reference of table.references) {
+    const target = document.tables.find((item) => item.id === reference.target);
+    for (const field of target?.fields ?? []) {
+      const source = (reference.alias || reference.target) + '.' + field.id;
+      if (!Object.hasOwn(scope, source)) scope[source] = null;
+    }
+  }
+}
 function references(...args: Parameters<typeof referenceSteps>): RecordValues {
   return runRuleSteps(args[1], referenceSteps(...args));
 }
@@ -333,12 +347,7 @@ function* referenceSteps(
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
     onValidationStage?.(result);
   };
-  for (const reference of table.references) {
-    const target = document.tables.find((item) => item.id === reference.target);
-    for (const field of target?.fields ?? [])
-      if (!Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id))
-        result[(reference.alias || reference.target) + '.' + field.id] = null;
-  }
+  initializeReferenceFields(document, table, result);
   if (fn && !retained) {
     rules.initialize(table, values, result, previous, previousScope);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
@@ -561,7 +570,7 @@ export async function applicationBatchRows(
     const entry = function* (): RuleSteps<RecordValues> {
       // SubList:1276–1280: BU BR(), the entire AR reference fetch, then BU AR().
       // Initialize once: AR must preserve assignments and field state made by BU BR().
-      rules.initialize(table, item.values, scope, item.values);
+      rules.initializeBatchRead(table, item.values, scope);
       const prepared = yield [
         table,
         fn,
@@ -1039,6 +1048,7 @@ function* listRecordSteps(
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
     const readScope: RecordValues = { ...ambient };
+    rules.retainReadScope(table, item.values, readScope);
     for (const reference of table.references) {
       const target = document.tables.find((candidate) => candidate.id === reference.target);
       for (const field of target?.fields ?? [])
@@ -3391,9 +3401,28 @@ function* loadAggregateSteps(
   rules: RuleExecution,
   functionId: string,
   key: RecordValues,
+  retainedHeader?: RecordValues,
 ): RuleSteps<AppAggregate> {
   const { document, revision, fn, table, headerTable, detail } = aggregateContext(db, functionId);
-  const header = yield* loadHeaderSteps(db, rules, document, headerTable, fn, key, 'AR,BU');
+  // The function owns its header fields regardless of whether HeaderKeyFields is
+  // the PK. Transfer identity before BR, without exposing prior/fetched values.
+  const headerScope: RecordValues = {};
+  if (retainedHeader) rules.transferScope(retainedHeader, headerScope);
+  // XF310:784–803,1167–1185 initializes every non-key header field before BR,
+  // not just the primary table. Reset values through the shared read adapter so
+  // retained reference objects keep their identity/state and typed NULL sentinels.
+  initializeReferenceFields(document, headerTable, headerScope);
+  rules.initialize(headerTable, key, headerScope);
+  const header = yield* loadHeaderSteps(
+    db,
+    rules,
+    document,
+    headerTable,
+    fn,
+    key,
+    'AR,BU',
+    headerScope,
+  );
 
   const scoped = detailFunction(fn, detail);
   const prequeryBr = detailPrequeryBr(table, scoped, detail);

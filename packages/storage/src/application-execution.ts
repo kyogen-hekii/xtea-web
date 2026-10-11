@@ -1820,7 +1820,24 @@ export class ScriptExecution {
         };
         try {
           if (reply.action === 'aggregateReload') {
-            const refreshed = await loadAggregateAsync(this.db, rules, functionId, key);
+            const detailTable = this.document.tables.find(
+              (item) => item.id === fn.details[0]!.table,
+            )!;
+            const endRetention = rules.retainReadScopes(
+              frame.snapshot.rows.map((row) => ({ table: detailTable, scope: row.values })),
+            );
+            let refreshed;
+            try {
+              refreshed = await loadAggregateAsync(
+                this.db,
+                rules,
+                functionId,
+                key,
+                frame.snapshot.header.values,
+              );
+            } finally {
+              endRetention();
+            }
             frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot: refreshed });
             draft = undefined;
             finishAttempt();
