@@ -61,17 +61,22 @@ function fields(node: XmlNode | undefined, kind: string): ScreenField[] {
       ? recordOrdered(child(node, kind))
       : ordered(child(node, kind))
   ).map((item) => ({
+    ...(['AddRowListColumn', 'AddRowListFilter'].includes(kind) ? { sourceNodeId: item.id } : {}),
     source: item.attributes.DataSource ?? '',
     caption: /CAPTION\(([^)]*)\)/.exec(item.attributes.FieldOptions ?? '')?.[1] ?? '',
     options: item.attributes.FieldOptions ?? '',
     visible: !list(item.attributes.FieldOptions).includes('HIDDEN'),
-    ...(['Field', 'TabField'].includes(kind) || node?.attributes.Type === 'XF110'
+    ...(['Field', 'TabField', 'AddRowListColumn', 'AddRowListFilter'].includes(kind) ||
+    node?.attributes.Type === 'XF110'
       ? { attributes: { ...item.attributes } }
       : {}),
   }));
 }
-function buttons(node: XmlNode | undefined) {
-  return ordered(child(node, 'Button')).map((button) => ({
+function buttons(node: XmlNode | undefined, kind = 'Button') {
+  return ordered(child(node, kind)).map((button) => ({
+    ...(kind === 'AddRowListButton' || node?.attributes.Type === 'XF310'
+      ? { sourceNodeId: button.id }
+      : {}),
     caption: button.attributes.Caption ?? '',
     action: button.attributes.Action ?? '',
     ...(button.attributes.Number === undefined ? {} : { number: button.attributes.Number }),
@@ -381,6 +386,34 @@ export function applicationFromLegacy(
             table:
               node?.attributes.PrimaryTable || node?.attributes.HeaderTable || fn.tableIds[0] || '',
             headerKeys: list(node?.attributes.HeaderKeyFields),
+            ...(fn.type === 'XF310' && node.attributes.AddRowListTable
+              ? {
+                  addRowList: {
+                    table: node.attributes.AddRowListTable,
+                    columns: fields(node, 'AddRowListColumn'),
+                    filters: fields(node, 'AddRowListFilter'),
+                    buttons: buttons(node, 'AddRowListButton'),
+                    // Explicit Web exchange extension; native mappings need newer source evidence.
+                    mapping: list(node.attributes.WebAddRowListFromFields).map((from, index) => ({
+                      from,
+                      to: list(node.attributes.WebAddRowListToFields)[index] ?? '',
+                    })),
+                    headerMapping: list(node.attributes.WebAddRowListHeaderFields).map(
+                      (from, index) => ({
+                        from,
+                        to: list(node.attributes.WebAddRowListWithFields)[index] ?? '',
+                      }),
+                    ),
+                    fixedWhere: node.attributes.WebAddRowListFixedWhere ?? '',
+                    orderBy: node.attributes.WebAddRowListOrderBy ?? '',
+                    attributes: Object.fromEntries(
+                      Object.entries(node.attributes).filter(
+                        ([key]) => key.startsWith('AddRowList') || key.startsWith('WebAddRowList'),
+                      ),
+                    ),
+                  },
+                }
+              : {}),
             details:
               fn.type === 'XF300'
                 ? ordered(child(node, 'Detail')).map((detail) => ({

@@ -878,6 +878,15 @@ export function DefinitionEditor({
                 </select>
               </label>
             )}
+            {fn.type === 'XF310' && (
+              <>
+                <AddRowListEditor document={document} fn={fn} onChange={replace} />
+                <p className="muted">
+                  外部追加: CALL_TO_ADD(機能ID) PUT_FROM(見出し.項目;...) PUT_TO(引数;...)
+                  GET_FROM(返信項目;...) GET_TO(明細.項目;...)。対応リストは同じ長さにしてください。
+                </p>
+              </>
+            )}
             <ButtonEditor
               title="操作と呼び出し"
               functionType={fn.type}
@@ -1267,6 +1276,148 @@ function DetailEditor({
         ))}
       </select>
     </div>
+  );
+}
+function AddRowListEditor({
+  document,
+  fn,
+  onChange,
+}: {
+  document: ModelDocument;
+  fn: ModelFunction;
+  onChange: (fn: ModelFunction) => void;
+}) {
+  const definition = fn.addRowList;
+  const change = (value: NonNullable<ModelFunction['addRowList']>) =>
+    onChange({ ...fn, addRowList: value });
+  const mapping = (key: 'mapping' | 'headerMapping', label: string) =>
+    definition && (
+      <section aria-label={label}>
+        <h4>{label}</h4>
+        {definition[key].map((pair, index) => (
+          <div className="two-inputs" key={index}>
+            {(['from', 'to'] as const).map((side) => (
+              <label key={side}>
+                {side === 'from' ? '対応元' : '対応先'} {index + 1}
+                <input
+                  aria-label={`${label} ${side} ${index + 1}`}
+                  value={pair[side]}
+                  onChange={(event) =>
+                    change({
+                      ...definition,
+                      [key]: definition[key].map((item, i) =>
+                        i === index ? { ...item, [side]: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              className="text-button danger"
+              aria-label={`${label} ${index + 1}を削除`}
+              onClick={() =>
+                change({ ...definition, [key]: definition[key].filter((_, i) => i !== index) })
+              }
+            >
+              対応を削除
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="button secondary small"
+          onClick={() =>
+            change({ ...definition, [key]: [...definition[key], { from: '', to: '' }] })
+          }
+        >
+          {label}の対応を追加
+        </button>
+      </section>
+    );
+  return (
+    <section className="detail-editor-panel" aria-label="行追加候補の定義">
+      <h3>行追加候補</h3>
+      <label>
+        候補テーブル
+        <select
+          aria-label="行追加候補テーブル"
+          value={definition?.table ?? ''}
+          onChange={(event) => {
+            if (!event.target.value) {
+              const { addRowList: _list, ...rest } = fn;
+              onChange(rest);
+              return;
+            }
+            change({
+              columns: [],
+              filters: [],
+              buttons: [{ caption: '選択した行を追加', action: 'ADD_SELECTED' }],
+              mapping: [],
+              headerMapping: [],
+              fixedWhere: '',
+              orderBy: '',
+              attributes: {},
+              ...definition,
+              table: event.target.value,
+            });
+          }}
+        >
+          <option value="">指定なし</option>
+          {document.tables.map((table) => (
+            <option key={table.id} value={table.id}>
+              {table.name} ({table.id})
+            </option>
+          ))}
+        </select>
+      </label>
+      {definition && (
+        <>
+          <p className="runtime-scope-note">
+            原典の候補キー交換属性は未照合です。Web実行用の対応を明示して使用します。元の設定は保持されます。
+          </p>
+          {mapping('mapping', '候補から明細')}
+          {mapping('headerMapping', '見出しから候補条件')}
+          <label>
+            候補の固定条件
+            <textarea
+              aria-label="候補の固定条件"
+              value={definition.fixedWhere}
+              onChange={(event) => change({ ...definition, fixedWhere: event.target.value })}
+            />
+          </label>
+          <label>
+            候補の並び順
+            <input
+              aria-label="候補の並び順"
+              value={definition.orderBy}
+              onChange={(event) => change({ ...definition, orderBy: event.target.value })}
+            />
+          </label>
+          <FieldList
+            title="候補の表示項目"
+            document={document}
+            fn={{ ...fn, table: definition.table }}
+            fields={definition.columns}
+            onChange={(columns) => change({ ...definition, columns })}
+          />
+          <FieldList
+            title="候補の検索条件"
+            document={document}
+            fn={{ ...fn, table: definition.table }}
+            fields={definition.filters}
+            search
+            onChange={(filters) => change({ ...definition, filters })}
+          />
+          <ButtonEditor
+            title="候補の操作"
+            buttons={definition.buttons}
+            onChange={(buttons) => change({ ...definition, buttons })}
+          />
+        </>
+      )}
+    </section>
   );
 }
 function FieldList({

@@ -20,6 +20,7 @@ import {
   recordWriteSchema,
   detailQuerySchema,
   aggregateWriteSchema,
+  aggregateAdditionSchema,
   startExecutionSchema,
   executionQuerySchema,
   executionReplySchema,
@@ -318,6 +319,19 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       (c) =>
         c.json(
           store.previewAggregateRow(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .post(
+      '/api/projects/:id/execute/:functionId/aggregate/add',
+      jsonBody(aggregateAdditionSchema),
+      async (c) =>
+        c.json(
+          await store.aggregateAddition(
             c.req.param('id'),
             c.req.param('functionId'),
             c.req.valid('json'),

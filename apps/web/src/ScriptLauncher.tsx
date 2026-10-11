@@ -23,6 +23,7 @@ import { ExecutionBatch } from './ExecutionBatch';
 import { AggregateEditor } from './AggregateEditor';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
+import { recoverTerminalAggregateChild } from './aggregate-child-recovery';
 
 export function ScriptLauncher({
   id,
@@ -69,7 +70,13 @@ export function ScriptLauncher({
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? '処理を実行できませんでした。');
+    if (!response.ok) {
+      if (response.status === 409) {
+        const recovered = await recoverTerminalAggregateChild(base, path, current.current);
+        if (recovered) return recovered;
+      }
+      throw new Error(data.error ?? '処理を実行できませんでした。');
+    }
     return data;
   }
   function receive(next: ExecutionState) {

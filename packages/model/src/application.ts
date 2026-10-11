@@ -9,6 +9,7 @@ import { menuEntries, safeMenuHelpUrl } from './menu';
 import { recordInput, recordAutoDetailField } from './record-controls';
 import { filterOperandProblem } from './filter-operands';
 import { batchConfiguration } from './batch-grouping';
+import { rowAdditionProblems } from './detail-row-add';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -151,6 +152,7 @@ export const modelTableSchema = z
   .strict();
 export const screenFieldSchema = z
   .object({
+    sourceNodeId: z.string().max(256).optional(),
     source: id,
     caption: z.string().max(240),
     options: z.string().max(8000),
@@ -163,6 +165,7 @@ export const screenFieldSchema = z
   .strict();
 export const modelButtonSchema = z
   .object({
+    sourceNodeId: z.string().max(256).optional(),
     caption: z.string().max(240),
     action: z.string().max(2000),
     number: z.string().max(80).optional(),
@@ -181,6 +184,21 @@ export const modelFunctionSchema = z
     group: z.string().max(128),
     table: z.string().max(128),
     headerKeys: z.array(id).default([]),
+    /** XF310 candidate source; optional so older definitions remain unchanged. */
+    addRowList: z
+      .object({
+        table: id,
+        columns: z.array(screenFieldSchema),
+        filters: z.array(screenFieldSchema),
+        buttons: z.array(modelButtonSchema),
+        mapping: z.array(z.object({ from: id, to: id }).strict()),
+        headerMapping: z.array(z.object({ from: id, to: id }).strict()),
+        fixedWhere: z.string().max(16000),
+        orderBy: z.string().max(8000),
+        attributes,
+      })
+      .strict()
+      .optional(),
     details: z
       .array(
         z
@@ -480,6 +498,7 @@ export type AppAggregate = {
   offerRevision?: string;
   /** Retained BC/AS offers for staged rows (not part of the DB collection snapshot). */
   previews?: Record<string, AppRecord>;
+  rowAddition?: import('./detail-row-add').AggregateAdditionState;
   header: AppRecord;
   detailId: string;
   rows: AppRecord[];
@@ -878,6 +897,21 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         } catch (error) {
           issue(fn.id, (error as Error).message);
         }
+      }
+      for (const problem of rowAdditionProblems(document, fn)) {
+        const unresolvedNativeList =
+          !!fn.sourceNodeId &&
+          !!fn.addRowList &&
+          !fn.addRowList.mapping.length &&
+          !Object.hasOwn(fn.addRowList.attributes, 'WebAddRowListFromFields');
+        issue(
+          fn.id,
+          problem,
+          (unresolvedNativeList && problem === '行追加の対応先が空または重複しています。') ||
+            (!!fn.sourceNodeId && problem.startsWith('ADD_SELECTEDには'))
+            ? 'warning'
+            : 'error',
+        );
       }
       checkTargets(fn.scripts, fn.id, table);
       for (const detail of fn.details)

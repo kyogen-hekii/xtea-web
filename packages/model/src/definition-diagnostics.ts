@@ -274,7 +274,11 @@ export function definitionInspection(document: ModelDocument): {
       if (checkHeader && button.action === 'HEADER' && !headerTarget)
         issue('malformed', location, at, 'HEADER には見出し機能が必要です');
       if (!/\b(?:CALL|CALL_TO_ADD)\(/.test(button.action)) return;
-      const match = /^(CALL|CALL_TO_ADD)\(([^()]*)\)$/.exec(button.action);
+      const match =
+        /^(CALL|CALL_TO_ADD)\(([^()]*)\)$/.exec(button.action) ??
+        /^(CALL_TO_ADD)\(([^()]*)\)(?:[\s,;]*(?:PUT_FROM|PUT_TO|GET_FROM|GET_TO)\([^()]*\))*$/.exec(
+          button.action,
+        );
       if (!match || !match[2]?.split(',')[0]?.trim()) {
         issue('malformed', location, at, `CALL の形式を確認してください: ${button.action}`);
         return;

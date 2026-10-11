@@ -93,6 +93,8 @@ export class ScriptExecution {
   private dirty = false;
   private operations = 0;
   private failedChild = false;
+  /** XF000.callFunction's normal 99 marks that caller's close code, not an exception/commit poison. */
+  private normalCallErrors = new Set<number>();
   private checkpoint: RuntimeSession;
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
@@ -560,11 +562,16 @@ export class ScriptExecution {
     private session: RuntimeSession,
     functionId: string,
     private parameters: ScriptParameters,
-    private publishSession: (session: RuntimeSession) => void,
+    private publishSession: (
+      session: RuntimeSession,
+      reason: 'commit' | 'close' | 'rollback',
+    ) => void,
     private finish: () => void,
     private checkList = new CheckList(),
     private readPublishedSession?: () => RuntimeSession | undefined,
     private adoptPublishedSession?: (session: RuntimeSession) => void,
+    /** Borrowed XF310 owner keeps its connection/retained VM after a child closes. */
+    private keepDatabaseOpen = false,
   ) {
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
     this.checkpoint = structuredClone(session);
@@ -1086,7 +1093,7 @@ export class ScriptExecution {
     this.dirty = false;
     this.state.commits++;
     this.checkpoint = structuredClone(this.session);
-    this.publishSession(structuredClone(this.session));
+    this.publishSession(structuredClone(this.session), 'commit');
     this.db.exec('BEGIN IMMEDIATE');
     this.rebaseBoundaries();
   }
@@ -1450,7 +1457,7 @@ export class ScriptExecution {
         RETURN_MESSAGE: message,
       };
       this.selectionRules?.replaceReturnMap(returned);
-      return { parameters, returnMap: returned, normalErrorReturn: true };
+      return { parameters, returnMap: returned, normalErrorReturn: true, childError: message };
     } finally {
       try {
         if (this.selectionRules) capture(this.selectionRules.mapGraph());
@@ -2273,7 +2280,7 @@ export class ScriptExecution {
         );
       endTransaction(this.db, false);
       if (result.returnMap.RETURN_CODE === '99') this.resetSession();
-      this.publishSession(structuredClone(this.session));
+      this.publishSession(structuredClone(this.session), 'close');
       this.state = {
         ...this.state,
         status: 'completed',
@@ -2288,7 +2295,7 @@ export class ScriptExecution {
         failure = recoveryError;
       }
       this.resetSession();
-      this.publishSession(structuredClone(this.session));
+      this.publishSession(structuredClone(this.session), 'rollback');
       this.state = {
         ...this.state,
         status: this.stopped ? 'cancelled' : 'failed',
@@ -2298,7 +2305,7 @@ export class ScriptExecution {
     } finally {
       clearTimeout(this.timer);
       this.selectionRules?.close();
-      this.db.close();
+      if (!this.keepDatabaseOpen) this.db.close();
       this.finish();
       this.emit();
     }
@@ -2423,6 +2430,14 @@ export class ScriptExecution {
             depth + 1,
             input.args[2] as MapTransfer | undefined,
           );
+          // A screen can error-close with a Map instead of throwing. Preserve actual rule-error
+          // provenance for XF000 callers, without treating deliberately returned 99 as exceptions.
+          const childError = (result as { childError?: string }).childError;
+          if (
+            childError &&
+            this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000'
+          )
+            throw new Error(childError);
         } catch (error) {
           this.failedChild = true;
           throw error;
@@ -2438,10 +2453,11 @@ export class ScriptExecution {
         // Only XF000.callFunction marks errorHasOccured for a normal child 99.
         // Screen callers keep the returned Map/code and may still close or continue.
         if (
+          input.action === 'call' &&
           this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000' &&
           returned.RETURN_CODE === '99'
         )
-          this.failedChild = true;
+          this.normalCallErrors.add(depth);
         break;
       }
       case 'commit':
@@ -2496,6 +2512,7 @@ export class ScriptExecution {
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
     normalErrorReturn?: boolean;
+    childError?: string;
   }> {
     const selection = depth ? this.selectionState() : undefined;
     if (selection) this.resetSelection();
@@ -2526,6 +2543,7 @@ export class ScriptExecution {
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
     normalErrorReturn?: boolean;
+    childError?: string;
   }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
@@ -3002,14 +3020,20 @@ export class ScriptExecution {
           this.state.logs.push(String(raw.returnMap.RETURN_MESSAGE));
           if (this.state.logs.length > 200) this.state.logs.shift();
         }
+        if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+        // XF000.runScript/closeFunction: normal 99 rolls back shared pending work and returns a Map.
+        // A thrown child exception instead follows the failedChild/catch path, even when guest JS catches it.
+        if (raw.returnMap.RETURN_CODE === '99') this.rollback();
         return {
           parameters: scriptParametersSchema.parse(raw.parameters),
           returnMap: scriptParametersSchema.parse(raw.returnMap),
+          normalErrorReturn: raw.returnMap.RETURN_CODE === '99',
         };
       } finally {
         output.dispose();
       }
     } finally {
+      this.normalCallErrors.delete(depth);
       evaluators.close();
       vm.dispose();
     }

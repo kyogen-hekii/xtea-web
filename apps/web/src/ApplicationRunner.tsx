@@ -15,6 +15,7 @@ import {
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
 import { OrdinaryAggregateLauncher } from './OrdinaryAggregateLauncher';
+import { AggregateEditor } from './AggregateEditor';
 import { OrdinaryHeaderLauncher } from './OrdinaryHeaderLauncher';
 import { MetadataFilters } from './MetadataFilters';
 import { ScriptLauncher } from './ScriptLauncher';
@@ -72,7 +73,12 @@ export function ApplicationRunner({
       .then((result) => {
         if (live) {
           setActive(result);
-          setFunctionId(result.execution?.functionId ?? result.document.functions[0]?.id ?? '');
+          setFunctionId(
+            result.execution?.aggregateOwner?.functionId ??
+              result.execution?.functionId ??
+              result.document.functions[0]?.id ??
+              '',
+          );
           setChosenFunction(false);
         }
       })
@@ -229,10 +235,17 @@ export function ApplicationRunner({
                   ← 前の画面に戻る
                 </button>
               )}
-              {fn.type === 'XF000' ||
-              fn.type === 'XF100' ||
-              fn.type === 'XF110' ||
-              active.execution?.functionId === fn.id ? (
+              {active.execution?.aggregateOwner?.functionId === fn.id ? (
+                <AggregateEditor
+                  id={id}
+                  document={active.document}
+                  fn={fn}
+                  headerKey={active.execution.aggregateOwner.key}
+                />
+              ) : fn.type === 'XF000' ||
+                fn.type === 'XF100' ||
+                fn.type === 'XF110' ||
+                active.execution?.functionId === fn.id ? (
                 <ScriptLauncher
                   key={fn.id}
                   id={id}

@@ -66,6 +66,9 @@ import {
   type RecordDialog,
   type HeaderDialog,
   type ExecuteQuery,
+  type AddRowList,
+  type AggregateAdditionDraft,
+  type AggregateAddedRow,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication, runtimeSession } from './application-session';
@@ -3462,27 +3465,11 @@ export class AggregateFrame {
     header?: RecordValues,
     offerRevision?: string,
   ) {
-    const session = runtimeSession(this.db);
-    const checkpoint = structuredClone(session);
-    const endPreview = beginNumberingPreview(this.db);
-    const run = () => {
-      this.db.exec('SAVEPOINT aggregate_row_preview');
-      try {
-        return runRuleSteps(
-          this.rules,
-          this.previewRowSteps(rowId, version, values, header, offerRevision),
-        );
-      } finally {
-        this.db.exec('ROLLBACK TO aggregate_row_preview; RELEASE aggregate_row_preview');
-      }
-    };
-    try {
-      return this.db.isTransaction ? run() : transaction(this.db, run);
-    } finally {
-      Object.assign(session, checkpoint);
-      this.refreshOffer();
-      endPreview();
-    }
+    const result = this.preview(() =>
+      runRuleSteps(this.rules, this.previewRowSteps(rowId, version, values, header, offerRevision)),
+    );
+    this.refreshOffer();
+    return result;
   }
   async previewRowAsync(
     rowId: string,
@@ -3509,6 +3496,70 @@ export class AggregateFrame {
   ): RuleSteps<AppRecord> {
     this.assertDefinition();
     const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
+    return yield* this.previewRowBody(rowId, version, values, header, offerRevision, {
+      document,
+      fn,
+      table,
+      headerTable,
+      detail,
+    });
+  }
+  /** SQL is always speculative; accepted guest/session input is retained, rejected fields restored in place. */
+  preview<T>(operation: () => T): T {
+    const session = runtimeSession(this.db);
+    const checkpoint = structuredClone(session);
+    const header = structuredClone(this.offer.header);
+    const accepted = structuredClone(this.accepted);
+    const previews = new Map(
+      [...this.rowPreviews].map(([id, row]) => [
+        id,
+        { ...row, accepted: structuredClone(row.accepted) },
+      ]),
+    );
+    const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
+    const endPreview = beginNumberingPreview(this.db);
+    this.db.exec('SAVEPOINT ' + name);
+    try {
+      return this.rules.withFieldCheckpoint(operation);
+    } catch (error) {
+      Object.assign(session, checkpoint);
+      this.offer.header = header;
+      this.accepted = accepted;
+      for (const [id, row] of previews) this.rowPreviews.set(id, row);
+      throw error;
+    } finally {
+      this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+      endPreview();
+    }
+  }
+  /** Detail BC shares the parent's field objects, including changed values and constraints. */
+  acceptHeader() {
+    const states = this.rules.states(this.snapshot.header.values);
+    for (const source of Object.keys(this.offer.header.values)) {
+      const field = states[source.replace('.', '_')];
+      if (field)
+        this.offer.header.values[source] = field.value == null ? null : String(field.value);
+    }
+    this.offer.header.fieldStates = offeredStates(this.rules, this.snapshot.header.values);
+    return structuredClone(this.offer.header);
+  }
+  private *previewRowBody(
+    rowId: string,
+    version: number,
+    values: RecordValues,
+    header: RecordValues | undefined,
+    offerRevision: string | undefined,
+    {
+      document,
+      fn,
+      table,
+      headerTable,
+      detail,
+    }: Pick<
+      ReturnType<typeof aggregateContext>,
+      'document' | 'fn' | 'table' | 'headerTable' | 'detail'
+    >,
+  ): RuleSteps<AppRecord> {
     const links = Object.fromEntries(
       detailKeyMapping(headerTable, table, detail).map((pair) => [
         pair.detail,
@@ -3555,6 +3606,7 @@ export class AggregateFrame {
     const edits = previous
       ? aggregateInputEdits(table, previous.offer, previous.accepted, values, currentOffer)
       : values;
+
     // Accept only changes permitted by the last server-owned offer for this row.
     assertNewRowInput(
       table,
@@ -3616,12 +3668,14 @@ export class AggregateFrame {
       values: { ...result },
       fieldStates: offeredStates(this.rules, result),
     };
+    this.acceptHeader();
     this.rowPreviews.set(rowId, {
       scope: result,
       offer,
       accepted: this.rowPreviews.get(rowId)!.accepted,
       version,
     });
+
     return structuredClone(offer);
   }
   close() {
@@ -3724,6 +3778,246 @@ function aggregateMembership(db: DatabaseSync, functionId: string, header: Recor
       JSON.stringify(rows, (_, value) => (typeof value === 'bigint' ? value.toString() : value)),
     )
     .digest('hex');
+}
+
+/** Activate checked header input on retained header guest objects before detail/query BC/AR. */
+export function aggregateAdditionHeaderScope(frame: AggregateFrame, input: RecordValues) {
+  const { headerTable } = aggregateContext(frame.db, frame.functionId);
+  const scope = {
+    ...frame.snapshot.header.values,
+    ...frame.offer.header.values,
+    ...Object.fromEntries(
+      Object.entries(input).map(([id, value]) => [headerTable.id + '.' + id, value]),
+    ),
+  };
+  frame.rules.transferScope(frame.snapshot.header.values, scope);
+  frame.rules.initialize(
+    headerTable,
+    localValues(headerTable, scope),
+    scope,
+    localValues(headerTable, frame.snapshot.header.values),
+    frame.snapshot.header.values,
+  );
+  return scope;
+}
+
+/** Additive row-source adapter: same typed query/reference/filter machinery as normal lists. */
+export function aggregateAdditionSource(
+  frame: AggregateFrame,
+  list: AddRowList,
+  draft: AggregateAdditionDraft,
+  query: RuntimeQuery,
+) {
+  const { document, fn, headerTable } = aggregateContext(frame.db, frame.functionId);
+  assertAggregateFresh(frame.db, frame);
+  const table = document.tables.find((item) => item.id === list.table);
+  if (!table) fail('行追加候補テーブルがありません。');
+  if (table.attributes.ActiveWhere || table.attributes.RangeKey)
+    fail('候補テーブルのActiveWhere・範囲キーはまだ実行できません。');
+  const header = aggregateAdditionHeaderScope(frame, draft.header);
+  const scoped: ModelFunction = {
+    ...fn,
+    type: 'XF300',
+    table: table.id,
+    fields: [],
+    columns: list.columns,
+    filters: list.filters,
+    scripts: [],
+    details: [],
+    attributes: { FixedWhere: list.fixedWhere, OrderBy: list.orderBy },
+  };
+  const physicalLinks = list.headerMapping.flatMap(({ from, to }) => {
+    const source = sourceField(document, headerTable, from);
+    const target = sourceField(document, table, to);
+    if (!source || !target) fail('行追加候補のキー対応を確認してください。');
+    const qualified =
+      (source.reference ? source.reference.alias || source.reference.target : source.table.id) +
+      '.' +
+      source.field.id;
+    const value = header[qualified];
+    if (value == null) fail('行追加候補の見出し項目が空です: ' + from);
+    return target.reference || target.field.virtual ? [] : [{ id: target.field.id, value }];
+  });
+  const condition = physicalLinks.length
+    ? {
+        sql: physicalLinks.map(({ id }) => quote(id) + ' = ?').join(' AND '),
+        params: physicalLinks.map(({ id, value }) => boundValue(table, id, value)),
+      }
+    : undefined;
+  const page = listRecords(
+    frame.db,
+    frame.rules,
+    document,
+    table,
+    scoped,
+    { ...query, offset: 0 },
+    condition,
+    header,
+    false,
+    1000,
+  );
+  page.records = page.records.filter((row) =>
+    list.headerMapping.every(({ from, to }) => {
+      const field = sourceField(document, table, to)?.field;
+      const headerField = sourceField(document, headerTable, from);
+      const sourceFieldDefinition = sourceField(document, table, to);
+      const qualify = (resolved: NonNullable<typeof headerField>) =>
+        (resolved.reference
+          ? resolved.reference.alias || resolved.reference.target
+          : resolved.table.id) +
+        '.' +
+        resolved.field.id;
+      const value = header[headerField ? qualify(headerField) : from];
+      if (!field || value == null || !sourceFieldDefinition) return false;
+      return (
+        normalizeFieldValue(field, value) ===
+        normalizeFieldValue(field, row.values[qualify(sourceFieldDefinition)] ?? null)
+      );
+    }),
+  );
+  page.total = page.records.length;
+  return page;
+}
+
+/** Validate retained input without running save events or creating another persistence path. */
+export function validateAggregateAdditionDraft(
+  frame: AggregateFrame,
+  draft: AggregateAdditionDraft,
+) {
+  const { fn, table, headerTable, detail } = aggregateContext(frame.db, frame.functionId);
+  assertAggregateFresh(frame.db, frame);
+  assertOfferedFields(headerTable, fn.fields, frame.offer.header, draft.header);
+  const links = Object.fromEntries(
+    detailKeyMapping(headerTable, table, detail).map((p) => [
+      p.detail,
+      frame.snapshot.header.values[headerTable.id + '.' + p.header] ?? null,
+    ]),
+  );
+  const seen = new Set<string>();
+  const existing = new Set<string>();
+  const fingerprint = (key: RecordValues) =>
+    JSON.stringify(primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))));
+  for (const row of draft.rows) {
+    if (row.operation === 'create') {
+      const previous = row.rowId ? frame.rowPreviews.get(row.rowId) : undefined;
+      if (row.rowId && (!previous || seen.has(row.rowId)))
+        fail('新しい明細の入力状態を読み直してください。');
+      if (row.rowId) seen.add(row.rowId);
+      assertNewRowInput(
+        table,
+        detail.columns,
+        row.values,
+        links,
+        previous?.offer.fieldStates,
+        previous?.offer.values,
+      );
+    } else {
+      const key = fingerprint(row.key ?? {});
+      const previous = frame.offer.rows.find((item) => fingerprint(item.key) === key);
+      if (!previous || previous.revision !== row.revision)
+        fail('表示された明細を読み直してください。');
+      if (existing.has(key)) fail('同じ明細が重複しています。');
+      existing.add(key);
+      assertOfferedFields(table, detail.columns, previous, row.values);
+    }
+  }
+  if (existing.size !== frame.offer.rows.length)
+    fail('読み込んだ明細が不足しています。削除する行は削除として指定してください。');
+}
+
+/** Trusted mapped input feeds the same BC reference/offer path used by previewRow and write. */
+export function stageAggregateAddition(
+  frame: AggregateFrame,
+  draft: AggregateAdditionDraft,
+  mapped: RecordValues[],
+): AggregateAddedRow[] {
+  const { document, fn, table, headerTable, detail } = aggregateContext(frame.db, frame.functionId);
+  validateAggregateAdditionDraft(frame, draft);
+  if (draft.rows.length + mapped.length > 1000 || frame.rowPreviews.size + mapped.length > 1000)
+    fail('明細は1000行までです。');
+  const links = Object.fromEntries(
+    detailKeyMapping(headerTable, table, detail).map((p) => [
+      p.detail,
+      frame.snapshot.header.values[headerTable.id + '.' + p.header] ?? null,
+    ]),
+  );
+  const identity = (values: RecordValues) => {
+    let generated = false;
+    const keys = primaryKey(table).map((key) => {
+      const field = table.fields.find((f) => f.id === key)!;
+      if (values[key] == null && (autoNumberId(field) || recordAutoDetailField(table) === key)) {
+        generated = true;
+        return null; // Numbering belongs to the existing save adapter, not row addition.
+      }
+      return normalizeFieldValue(field, values[key] ?? null, true);
+    });
+    return generated ? undefined : JSON.stringify(keys);
+  };
+  const seen = new Set(
+    draft.rows
+      .filter((row) => row.operation !== 'delete')
+      .map((row) => identity({ ...row.key, ...row.values }))
+      .filter((key): key is string => key !== undefined),
+  );
+  const headerScope = aggregateAdditionHeaderScope(frame, draft.header);
+  const added = mapped.map((values) => {
+    const input: RecordValues = {};
+    const referenceSeeds: RecordValues = {};
+    for (const [source, value] of Object.entries(values)) {
+      const resolved = sourceField(document, table, source);
+      if (!resolved) fail('行追加の対応先が不正です: ' + source);
+      const key = resolved.field.id;
+      if (resolved.reference) {
+        referenceSeeds[(resolved.reference.alias || resolved.reference.target) + '.' + key] =
+          normalizeFieldValue(resolved.field, value);
+        continue;
+      }
+      input[key] = normalizeFieldValue(resolved.field, value);
+      if (
+        Object.hasOwn(links, key) &&
+        normalizeFieldValue(resolved.field, links[key]!) !== input[key]
+      )
+        fail('行追加の所属見出しが異なります。');
+    }
+    Object.assign(input, links);
+    const scope = references(
+      frame.db,
+      frame.rules,
+      document,
+      table,
+      input,
+      detailFunction(fn, detail),
+      { ...headerScope, ...referenceSeeds },
+      'BC',
+    );
+    const local = localValues(table, scope);
+    const key = identity(local);
+    if (key !== undefined) {
+      if (seen.has(key)) fail('追加する明細のキーが重複しています。');
+      seen.add(key);
+    }
+    return {
+      rowId: randomUUID(),
+      version: 0,
+      values: local,
+      offer: {
+        key: {},
+        revision: '',
+        values: scope,
+        fieldStates: offeredStates(frame.rules, scope),
+      },
+    };
+  });
+  // All-or-nothing staged publication: malformed/duplicate later rows never add a prefix.
+  frame.acceptHeader();
+  for (const row of added)
+    frame.rowPreviews.set(row.rowId, {
+      scope: row.offer.values,
+      offer: row.offer,
+      accepted: structuredClone(row.offer),
+      version: 0,
+    });
+  return structuredClone(added);
 }
 
 /** Verify the offered raw revisions without replaying the frame's read/BU scripts. */
@@ -3942,7 +4236,7 @@ function* aggregateWriteSteps(
       entry.values = { ...entry.values, ...normalized(entry.table, entry.values, auto) };
       validateFieldChoices(db, document, entry.table, entry.values, auto);
       assertRuleChoices(entry.table, rules, entry.scope, entry.values);
-      validateReferences(db, document, entry.table, entry.values);
+      validateReferences(db, document, entry.table, { ...entry.scope, ...entry.values });
     } catch (error) {
       if (!(error instanceof StorageError) || error.status !== 422) throw error;
       diagnostics.push(error);

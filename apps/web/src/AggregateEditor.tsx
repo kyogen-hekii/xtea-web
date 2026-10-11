@@ -24,6 +24,7 @@ import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeKeyDown, RuntimeHelp } from './runtime-controls';
+import { AggregateRowAdditions } from './AggregateRowAdditions';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
@@ -60,12 +61,15 @@ export function AggregateEditor({
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [previewing, setPreviewing] = useState(0);
   const rowPreviews = useRef(new Map<string, number>());
+  // A row version alone cannot protect a replaced draft or newer header input.
+  const previewGeneration = useRef(0);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const requestedChoices = useFieldChoices(id, fn.id, refresh, !retained);
+  const requestedChoices = useFieldChoices(id, fn.id, refresh, !retained && !adding);
   const choices = retained ? { value: retained.dialog.choices, error: '' } : requestedChoices;
   const root = useRef<HTMLDivElement>(null);
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
@@ -105,6 +109,8 @@ export function AggregateEditor({
       return;
     }
     let live = true;
+    previewGeneration.current++;
+    rowPreviews.current.clear();
     setError('');
     setSnapshot(undefined);
     void route
@@ -115,6 +121,9 @@ export function AggregateEditor({
       .then(readResponse)
       .then((value) => {
         if (!live) return;
+        rowPreviews.current.clear();
+        for (const row of value.rowAddition?.added ?? [])
+          rowPreviews.current.set(row.rowId, row.version);
         setSnapshot(value);
         setHeader(localValues(headerTable, value.header));
         setRows(
@@ -127,13 +136,28 @@ export function AggregateEditor({
             original: row,
           })),
         );
-        setDirty(false);
+        if (value.rowAddition?.draft) {
+          setHeader(value.rowAddition.draft.header);
+          setRows(
+            value.rowAddition.draft.rows.map((row) => ({
+              ...row,
+              id: row.rowId ?? crypto.randomUUID(),
+              original:
+                row.operation === 'create'
+                  ? value.rowAddition?.added?.find((item) => item.rowId === row.rowId)?.offer
+                  : value.rows.find((item) => JSON.stringify(item.key) === JSON.stringify(row.key)),
+            })),
+          );
+          setDirty(true);
+        } else setDirty(false);
       })
       .catch((error) => {
         if (live) setError(errorMessage(error));
       });
     return () => {
       live = false;
+      previewGeneration.current++;
+      rowPreviews.current.clear();
     };
   }, [id, fn.id, headerKey, refresh, retained?.dialog]);
   useEffect(() => {
@@ -147,6 +171,7 @@ export function AggregateEditor({
       if (
         target &&
         !target.closest('dialog')?.querySelector('[data-runtime-prompt]') &&
+        !target.closest('[data-aggregate-row-add]') &&
         !root.current?.contains(target) &&
         !window.confirm('保存していない一括編集があります。破棄して移動しますか？')
       ) {
@@ -262,18 +287,33 @@ export function AggregateEditor({
       setBusy(false);
     }
   }
-  async function previewRow(rowId: string, values: RecordValues, drafts = rows) {
+  async function previewRow(
+    rowId: string,
+    values: RecordValues,
+    drafts = rows,
+    headerInput = header,
+  ) {
     if (!snapshot || !operations.add) return;
     const version = (rowPreviews.current.get(rowId) ?? 0) + 1;
     rowPreviews.current.set(rowId, version);
+    const generation = previewGeneration.current;
+    const current = () =>
+      rowPreviews.current.get(rowId) === version && previewGeneration.current === generation;
     if (retained) {
-      retained.preview(input(drafts.map((row) => (row.id === rowId ? { ...row, values } : row))), {
-        rowId,
-        version,
-        values,
-      });
+      retained.preview(
+        {
+          ...input(drafts.map((row) => (row.id === rowId ? { ...row, values } : row))),
+          header: headerInput,
+        },
+        {
+          rowId,
+          version,
+          values,
+        },
+      );
       return;
     }
+
     setPreviewing((count) => count + 1);
     try {
       const offer = await readResponse(
@@ -285,12 +325,23 @@ export function AggregateEditor({
             rowId,
             version,
             values,
-            header,
+            header: headerInput,
             offerRevision: snapshot.offerRevision,
           },
         }),
       );
-      if (rowPreviews.current.get(rowId) !== version) return;
+      if (!current()) return;
+      if (offer.headerOffer) {
+        setHeader(localValues(headerTable, offer.headerOffer));
+        setSnapshot((previous) =>
+          previous
+            ? {
+                ...previous,
+                header: offer.headerOffer,
+              }
+            : previous,
+        );
+      }
       setRows((current) =>
         current.map((row) =>
           row.id === rowId
@@ -299,7 +350,7 @@ export function AggregateEditor({
         ),
       );
     } catch (error) {
-      if (rowPreviews.current.get(rowId) === version) setError(errorMessage(error));
+      if (current()) setError(errorMessage(error));
     } finally {
       setPreviewing((count) => count - 1);
     }
@@ -337,7 +388,9 @@ export function AggregateEditor({
           {buttonDefinitions(document, fn)
             .filter(
               (button) =>
-                !['UPDATE', 'CHECK', 'ADD_ROW', 'REMOVE_ROW', 'EXIT'].includes(button.action),
+                !['UPDATE', 'CHECK', 'ADD_ROW', 'REMOVE_ROW', 'EXIT'].includes(button.action) &&
+                !button.action.startsWith('CALL_TO_ADD') &&
+                !(button.action === 'ADD_SELECTED' && fn.addRowList),
             )
             .map((button, index) => (
               <button
@@ -359,8 +412,61 @@ export function AggregateEditor({
         </div>
       )}
       {retained?.dialog.message && <Notice>{retained.dialog.message}</Notice>}
+      <AggregateRowAdditions
+        id={id}
+        document={document}
+        fn={fn}
+        snapshot={snapshot}
+        headerKey={headerKey}
+        draft={{
+          header,
+          rows: rows.map(({ id: rowId, operation, values, key, revision }) => ({
+            operation,
+            values,
+            ...(key ? { key } : {}),
+            ...(revision ? { revision } : {}),
+            ...(operation === 'create' ? { rowId } : {}),
+          })),
+        }}
+        disabled={busy || !!previewing || !snapshot}
+        onPending={setAdding}
+        onApply={(state) => {
+          if (!state.draft) return;
+          previewGeneration.current++;
+          for (const row of state.added ?? [])
+            rowPreviews.current.set(
+              row.rowId,
+              Math.max(rowPreviews.current.get(row.rowId) ?? 0, row.version),
+            );
+          if (state.headerOffer)
+            setSnapshot((previous) =>
+              previous
+                ? {
+                    ...previous,
+                    header: state.headerOffer!,
+                  }
+                : previous,
+            );
+          setHeader(state.draft.header);
+          setRows(
+            state.draft.rows.map((row) => ({
+              ...row,
+              id: row.rowId ?? crypto.randomUUID(),
+              original:
+                row.operation === 'create'
+                  ? (state.added?.find((item) => item.rowId === row.rowId)?.offer ??
+                    rows.find((item) => item.id === row.rowId)?.original)
+                  : snapshot?.rows.find(
+                      (item) => JSON.stringify(item.key) === JSON.stringify(row.key),
+                    ),
+            })),
+          );
+          setDirty(true);
+          setMessage('保存前の明細に追加しました。');
+        }}
+      />
       {error && <Notice>{error}</Notice>}
-      {choices.error && <Notice>{choices.error}</Notice>}
+      {choices.error && !adding && <Notice>{choices.error}</Notice>}
       {message && (
         <p className="success-notice" role="status">
           {message}
@@ -375,7 +481,7 @@ export function AggregateEditor({
           }}
         >
           <fieldset
-            disabled={busy || retained?.busy || !choices.value}
+            disabled={busy || retained?.busy || adding || !choices.value}
             className="aggregate-fieldset"
           >
             <div className="aggregate-heading">
@@ -394,7 +500,10 @@ export function AggregateEditor({
                 original={snapshot.header}
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
                 onChange={(values) => {
+                  previewGeneration.current++;
                   setHeader(values);
+                  for (const row of rows.filter((row) => row.operation === 'create'))
+                    void previewRow(row.id, row.values, rows, values);
                   setDirty(true);
                   setMessage('');
                 }}
@@ -424,7 +533,7 @@ export function AggregateEditor({
                 この定義の行番号自動設定は未実装のため、行追加はできません。
               </p>
             )}
-            {fn.attributes.AddRowListTable && (
+            {fn.attributes.AddRowListTable && !fn.addRowList && (
               <p className="runtime-scope-note">
                 別テーブルからの候補一覧による行追加は未実装です。
               </p>
@@ -452,10 +561,12 @@ export function AggregateEditor({
                       className="text-button danger"
                       disabled={!operations.remove}
                       onClick={() => {
-                        setRows(
+                        // Retire the row before any delayed success/error can update the header.
+                        rowPreviews.current.delete(row.id);
+                        setRows((current) =>
                           row.operation === 'create'
-                            ? rows.filter((item) => item.id !== row.id)
-                            : rows.map((item) =>
+                            ? current.filter((item) => item.id !== row.id)
+                            : current.map((item) =>
                                 item.id === row.id
                                   ? {
                                       ...row,
@@ -553,7 +664,9 @@ export function AggregateEditor({
             {fn.buttons
               .filter(
                 (button) =>
-                  !['UPDATE', 'CHECK', 'ADD_ROW', 'REMOVE_ROW', 'EXIT'].includes(button.action),
+                  !['UPDATE', 'CHECK', 'ADD_ROW', 'ADD_SELECTED', 'REMOVE_ROW', 'EXIT'].includes(
+                    button.action,
+                  ) && !button.action.startsWith('CALL_TO_ADD'),
               )
               .map((button, index) => (
                 <button

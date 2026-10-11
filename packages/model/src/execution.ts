@@ -346,6 +346,8 @@ export type ExecutionReply = Omit<z.infer<typeof executionReplySchema>, 'values'
   values: ScriptParameters;
 };
 export type ExecutionState = {
+  /** Borrowed XF310 child: restore the retained parent rather than presenting a standalone run. */
+  aggregateOwner?: { functionId: string; key: RecordValues };
   id: string;
   functionId: string;
   status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';

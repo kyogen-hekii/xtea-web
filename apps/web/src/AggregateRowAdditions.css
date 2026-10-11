@@ -1,0 +1,26 @@
+.aggregate-candidates {
+  max-height: 55vh;
+  overflow: auto;
+  display: grid;
+  gap: 0.6rem;
+}
+.aggregate-candidate {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+.aggregate-candidate > input {
+  flex: 0 0 auto;
+  width: 1.2rem;
+  height: 1.2rem;
+}
+.aggregate-candidate > span {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  overflow-wrap: anywhere;
+}

@@ -28,6 +28,7 @@ import {
   type RecordValues,
   type RecordWrite,
   type AggregateWrite,
+  type AggregateAdditionInput,
   type ScriptParameters,
   type ExecutionReply,
   type ExecutionState,
@@ -70,6 +71,7 @@ import {
 import { evaluateLoginScript } from './application-rules';
 import { ScriptExecution } from './application-execution';
 import { CheckList } from './application-check-list';
+import { aggregateRowAddition } from './application-row-addition';
 
 export { backupDatabase } from './sqlite';
 
@@ -117,7 +119,7 @@ export class ProjectStore {
   private closeAggregateFrames(id: string, client?: string) {
     for (const [key, entry] of this.aggregateFrames)
       if (entry.project === id && (!client || entry.client === client)) {
-        entry.frame.close();
+        aggregateRowAddition(entry.frame).close();
         this.aggregateFrames.delete(key);
       }
   }
@@ -739,12 +741,24 @@ export class ProjectStore {
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
     for (const [cached, entry] of this.aggregateFrames)
       if (entry.expires < Date.now()) {
-        entry.frame.close();
+        aggregateRowAddition(entry.frame).close();
         this.aggregateFrames.delete(cached);
       }
     const previous = this.aggregateFrames.get(frameKey);
-    if (restore && previous) return previous.frame.restore();
+    if (previous && previous.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    if (restore && previous) {
+      const rowAddition = aggregateRowAddition(previous.frame).state();
+      return {
+        ...previous.frame.restore(),
+        ...(Object.keys(rowAddition).length ? { rowAddition } : {}),
+      };
+    }
+    if (this.runningProjects.has(id))
+      throw new StorageError('行追加の子処理を終了してください。', 409);
     if (previous) {
+      if (aggregateRowAddition(previous.frame).busy())
+        throw new StorageError('行追加の子処理を終了してください。', 409);
       previous.frame.close();
       this.aggregateFrames.delete(frameKey);
     }
@@ -789,13 +803,104 @@ export class ProjectStore {
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
-    return entry.frame.previewRow(
+    if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    if (this.runningProjects.has(id) || aggregateRowAddition(entry.frame).pendingReply())
+      throw new StorageError('行追加の子処理・返信・共通処理が待機しています。', 409);
+    const previousVersion = entry.frame.rowPreviews.get(input.rowId)?.version ?? -1;
+    const offer = entry.frame.previewRow(
       input.rowId,
       input.version,
       input.values,
       input.header,
       input.offerRevision,
     );
+    if (input.version > previousVersion)
+      aggregateRowAddition(entry.frame).observePreview(input.rowId, offer);
+    return { ...offer, headerOffer: structuredClone(entry.frame.offer.header) };
+  }
+  async aggregateAddition(
+    id: string,
+    functionId: string,
+    input: AggregateAdditionInput,
+    client?: string,
+  ) {
+    const owner = client ?? this.localClient;
+    const key = this.aggregateFrameKey(id, owner, functionId, input.key);
+    const entry = this.aggregateFrames.get(key);
+    if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
+      throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+    if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    const active = this.activeApplication(id, owner);
+    if (active.revision !== entry.frame.snapshot.definitionRevision)
+      throw new StorageError('実行中の定義が変更されています。', 409);
+    const addition = aggregateRowAddition(entry.frame);
+    if (this.runningProjects.has(id) && !addition.busy())
+      throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
+    if (input.action === 'list') return addition.list(input);
+    if (input.action === 'select') return addition.select(input);
+    if (input.action === 'cancel') return addition.cancel(input.offerId);
+    if (input.action === 'finish') return addition.finish(input.executionId);
+    if (this.runningProjects.has(id))
+      throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
+    for (const [runId, run] of this.executions)
+      if (run.finishedAt && Date.now() - run.finishedAt > 600000) this.executions.delete(runId);
+    if (
+      [...this.executions.values()].filter((run) => run.project === id && run.client === owner)
+        .length >= 100
+    )
+      throw new StorageError('処理履歴の上限です。しばらく待ってから実行してください。', 409);
+    if ([...this.executions.values()].filter((run) => !run.finishedAt).length >= 100)
+      throw new StorageError('同時に実行できる処理の上限です。', 409);
+    const design = this.application(id);
+    const call = addition.prepareCall(input.button, input.draft);
+    const sessionKey = owner + ':' + id;
+    if (this.checkLists.get(sessionKey)?.sessionId !== call.session.id)
+      this.checkLists.set(sessionKey, { sessionId: call.session.id, dialog: new CheckList() });
+    const execution = new ScriptExecution(
+      entry.frame.db,
+      active.document,
+      call.session,
+      call.functionId,
+      call.parameters,
+      (session, reason) => {
+        // Explicit common-child commits publish the shared checkpoint, even if the parent is discarded.
+        // Ordinary close/rollback leaves uncommitted attributes isolated until aggregate save.
+        if (reason === 'commit') {
+          this.sessions.set(sessionKey, structuredClone(session));
+          entry.sessionBaseline = structuredClone(session);
+        }
+      },
+      () => {
+        this.runningProjects.delete(id);
+        const run = this.executions.get(execution.state.id);
+        if (run) run.finishedAt = Date.now();
+        this.invalidateListingCache(id);
+      },
+      this.checkLists.get(sessionKey)!.dialog,
+      undefined,
+      undefined,
+      true,
+    );
+    execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
+    addition.attach(call.action, execution);
+    this.runningProjects.add(id);
+    entry.expires = Date.now() + 600000;
+    const first = execution.start();
+    this.executions.set(execution.state.id, {
+      project: id,
+      client: owner,
+      userId: call.session.user?.ID,
+      requestId: execution.state.id,
+      execution,
+      first,
+      fingerprint: call.action,
+      active,
+      design,
+    });
+    await first;
+    return addition.state();
   }
   writeApplicationAggregate(
     id: string,
@@ -827,9 +932,13 @@ export class ProjectStore {
     }
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+    if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
     // Reject a stale frame rather than replacing session changes committed by a
     // different invocation while this editor was open. The frame remains available
     // for the user to copy input into a freshly loaded editor.
+    if (aggregateRowAddition(entry.frame).pendingReply())
+      throw new StorageError('行追加の返信を完了してから保存してください。', 409);
     const currentSession = this.sessions.get(owner + ':' + id);
     if (
       this.runningProjects.has(id) ||

@@ -1,0 +1,19 @@
+import type { ExecutionState } from '@xtea/model';
+
+/** A timed-out/externally cancelled borrowed child must not strand its parent behind a stale modal. */
+export async function recoverTerminalAggregateChild(
+  base: string,
+  path: string,
+  state?: ExecutionState,
+): Promise<ExecutionState | undefined> {
+  if (!state?.aggregateOwner || path !== '/runs/' + state.id + '/reply') return;
+  try {
+    const response = await fetch(base + '/runs/' + state.id);
+    if (!response.ok) return;
+    const current = (await response.json()) as ExecutionState;
+    if (current.id === state.id && ['completed', 'cancelled', 'failed'].includes(current.status))
+      return current;
+  } catch {
+    /* Keep the original reply error; recovery is optional. */
+  }
+}

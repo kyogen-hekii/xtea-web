@@ -11,7 +11,11 @@ import {
 import { decodeXml, parseXml, LegacyImportError } from './xml';
 export { LegacyImportError } from './xml';
 export { applicationFromLegacy } from './application';
-export { exportNativeDefinitionTree, exportNativeDefinitionsXml } from './native-export';
+export {
+  exportNativeDefinitionTree,
+  exportNativeDefinitionsXml,
+  exportRuntimeRowAdditionXml,
+} from './native-export';
 
 export type ImportedSource = { document: LegacyDocument; bytes: Buffer; tree: XmlNode };
 const children = (node: XmlNode, name: string) =>
@@ -209,7 +213,7 @@ function projectDocument(
       }
       if (node.name === 'Button' || node.name === 'AddRowListButton') {
         const action = node.attributes.Action ?? '';
-        for (const match of action.matchAll(/CALL\(([^),;]+)/g)) {
+        for (const match of action.matchAll(/(?:CALL|CALL_TO_ADD)\(([^),;]+)/g)) {
           read(node, 'Action');
           calledFunctionIds.add(match[1]!.trim());
         }

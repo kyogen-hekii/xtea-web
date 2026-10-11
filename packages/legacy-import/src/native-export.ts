@@ -1,5 +1,6 @@
 import {
   modelDocumentSchema,
+  optionTokens,
   hydrateSubsystemDocument,
   hydrateMenuDocument,
   nativeDefinitionsOf,
@@ -829,6 +830,99 @@ function serialize(node: XmlNode): string {
         .join('')
     : escapeText(node.text) + node.children.map(serialize).join('');
   return `<${node.name}${attributes}>${body}</${node.name}>`;
+}
+
+/** Feature-scoped runtime overlay; unrelated native definitions and extension nodes stay immutable. */
+export function exportRuntimeRowAdditionXml(input: ModelDocument): string {
+  const document = modelDocumentSchema.parse(input);
+  if (document.kind !== 'runtime' || !document.sourceTree)
+    throw new Error('Runtime row-add export requires imported native provenance');
+  const root = JSON.parse(document.sourceTree) as XmlNode;
+  for (const fn of document.functions.filter((item) => item.type === 'XF310')) {
+    const node = root.children.find(
+      (child) => child.name === 'Function' && child.id === fn.sourceNodeId,
+    );
+    if (!node) throw new Error('Missing runtime Function provenance');
+    const list = fn.addRowList;
+    if (list)
+      Object.assign(node.attributes, list.attributes, {
+        AddRowListTable: list.table,
+        WebAddRowListFromFields: list.mapping.map((pair) => pair.from).join(';'),
+        WebAddRowListToFields: list.mapping.map((pair) => pair.to).join(';'),
+        WebAddRowListHeaderFields: list.headerMapping.map((pair) => pair.from).join(';'),
+        WebAddRowListWithFields: list.headerMapping.map((pair) => pair.to).join(';'),
+        WebAddRowListFixedWhere: list.fixedWhere,
+        WebAddRowListOrderBy: list.orderBy,
+      });
+    else delete node.attributes.AddRowListTable;
+    const overlay = (
+      kind: string,
+      items: { sourceNodeId?: string; attributes?: Record<string, string> }[],
+      project: (
+        item: { attributes?: Record<string, string> },
+        index: number,
+      ) => Record<string, string>,
+    ) => {
+      const original = node.children.filter((child) => child.name === kind);
+      const used = new Set<string>();
+      const desired = items.map((item, index) => {
+        const candidates = item.sourceNodeId
+          ? original.filter((child) => child.id === item.sourceNodeId)
+          : item.attributes && Object.keys(item.attributes).length
+            ? original.filter((child) =>
+                Object.entries(item.attributes!).every(
+                  ([key, value]) => child.attributes[key] === value,
+                ),
+              )
+            : [];
+        if (candidates.length > 1 || (item.sourceNodeId && candidates.length !== 1))
+          throw new Error('Missing or ambiguous runtime row-add child provenance');
+        const source = candidates[0];
+        if (source && used.has(source.id))
+          throw new Error('Duplicate runtime row-add child provenance');
+        if (source) used.add(source.id);
+        return {
+          ...(source ?? {
+            id: `${node.id}:${kind}:web:${index}`,
+            name: kind,
+            path: '',
+            text: '',
+            children: [],
+          }),
+          attributes: { ...source?.attributes, ...item.attributes, ...project(item, index) },
+        };
+      });
+      reconcile(node, new Set(original.map((child) => child.id)), desired);
+    };
+    for (const [kind, fields] of [
+      ['AddRowListColumn', list?.columns ?? []],
+      ['AddRowListFilter', list?.filters ?? []],
+    ] as const) {
+      overlay(kind, fields, (_item, index) => {
+        const field = fields[index]!;
+        const options = optionTokens(field.options).filter(
+          (option) => option !== 'HIDDEN' && !option.startsWith('CAPTION('),
+        );
+        if (!field.visible) options.push('HIDDEN');
+        if (field.caption) options.push('CAPTION(' + field.caption + ')');
+        return { DataSource: field.source, Order: String(index), FieldOptions: options.join(',') };
+      });
+    }
+    for (const [kind, buttons] of [
+      ['Button', fn.buttons],
+      ['AddRowListButton', list?.buttons ?? []],
+    ] as const)
+      overlay(kind, buttons, (_item, index) => ({
+        Caption: buttons[index]!.caption,
+        Action: buttons[index]!.action,
+        Order: String(index),
+        ...(buttons[index]!.number === undefined ? {} : { Number: buttons[index]!.number! }),
+        ...(buttons[index]!.position === undefined
+          ? {}
+          : { Position: String(buttons[index]!.position) }),
+      }));
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(root);
 }
 
 export function exportNativeDefinitionsXml(document: ModelDocument): string {

@@ -487,6 +487,38 @@ export class RuleExecution {
     }
   }
 
+  /** Restore guest field objects in place on rejected staged previews, preserving retained identities. */
+  withFieldCheckpoint<T>(operation: () => T): T {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.eval(`globalThis.__fieldCheckpoint={
+      scopes:Object.fromEntries(Object.entries(__scopes).map(([id,cells])=>[id,{...cells}])),
+      headers:{...__headerCells}, current:{...__cells},
+      cells:new Map(Object.values(__scopes).flatMap(cells=>Object.values(cells)).map(cell=>[cell,{...cell,valueList:cell.valueList?.slice()??null}]))
+    };`).dispose();
+    try {
+      return operation();
+    } catch (error) {
+      this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+      this.eval(`{
+        const saved=__fieldCheckpoint;
+        for(const [cell,properties] of saved.cells) {
+          for(const key of Object.keys(cell)) if(!Object.hasOwn(properties,key)) delete cell[key];
+          Object.assign(cell,properties);
+        }
+        for(const [key,cell] of Object.entries(__cells)) if(globalThis[key]===cell) delete globalThis[key];
+        for(const id of Object.keys(__scopes)) delete __scopes[id];
+        Object.assign(__scopes,saved.scopes);
+        for(const key of Object.keys(__headerCells)) delete __headerCells[key];
+        Object.assign(__headerCells,saved.headers);
+        __cells=saved.current;
+        for(const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
+      }`).dispose();
+      throw error;
+    } finally {
+      this.eval('delete globalThis.__fieldCheckpoint').dispose();
+    }
+  }
+
   resetEditable(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
