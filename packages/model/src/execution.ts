@@ -189,6 +189,8 @@ export type AggregateDialog = {
   operations?: import('./aggregate-operations').AggregateOperations;
   input?: AggregateWrite;
   previews: Record<string, AppRecord>;
+  /** Script-free row intent; only this turn may be discarded, never executed BC. */
+  previewIntent?: { rowId: string; version: number };
   choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };
 };
 export type ScriptDialog =
@@ -277,6 +279,7 @@ export const executionReplySchema = z
         'batchFieldPrompt',
         'batchFieldList',
         'aggregateRow',
+        'aggregateRowPrepare',
         'aggregateRowDiscard',
         'aggregateReload',
         'aggregateAddition',

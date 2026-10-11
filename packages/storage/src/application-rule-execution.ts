@@ -60,7 +60,6 @@ export class RuleExecution {
   private operations = 0;
   private ids = new WeakMap<RecordValues, number>();
   private nextId = 0;
-  private nextCheckpoint = 0;
   private sharedLoaded = false;
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
@@ -485,53 +484,6 @@ export class RuleExecution {
       return JSON.parse(this.vm.getString(result));
     } finally {
       result.dispose();
-    }
-  }
-
-  /** Restore guest fields in place; an explicitly discarded common reply also
-   * rewinds its computation graph. Acknowledged preview errors keep the existing
-   * variant retry lifetime, and CHECK/save calculations remain in this VM. */
-  fieldCheckpoint(discardComputation = false) {
-    const key = this.nextCheckpoint++;
-    const slot = `globalThis.__fieldCheckpoints[${key}]`;
-    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`globalThis.__fieldCheckpoints??={}; ${slot}={
-      current:__cells,
-      restore:__checkpointObjects([__scopes,__headerCells,__batchCells,__stageCells,__cells${discardComputation ? ',__variants,instance' : ''}])
-    };`).dispose();
-    return (restore: boolean) => {
-      this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-      if (restore)
-        this.eval(`{
-        const saved=${slot};
-        for(const [key,cell] of Object.entries(__cells)) if(globalThis[key]===cell) delete globalThis[key];
-        saved.restore();
-        __cells=saved.current;
-        for(const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
-      }`).dispose();
-      this.eval(`delete ${slot}`).dispose();
-    };
-  }
-  withFieldCheckpoint<T>(operation: () => T): T {
-    const end = this.fieldCheckpoint();
-    try {
-      const result = operation();
-      end(false);
-      return result;
-    } catch (error) {
-      end(true);
-      throw error;
-    }
-  }
-  async withFieldCheckpointAsync<T>(operation: () => Promise<T>): Promise<T> {
-    const end = this.fieldCheckpoint();
-    try {
-      const result = await operation();
-      end(false);
-      return result;
-    } catch (error) {
-      end(true);
-      throw error;
     }
   }
 

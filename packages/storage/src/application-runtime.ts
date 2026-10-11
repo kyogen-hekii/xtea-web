@@ -10,6 +10,7 @@ import {
   guardDelete,
 } from './application-record-values';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
@@ -69,6 +70,7 @@ import {
   type AddRowList,
   type AggregateAdditionDraft,
   type AggregateAddedRow,
+  type ExecutionReply,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication, runtimeSession } from './application-session';
@@ -3338,13 +3340,20 @@ export class AggregateFrame {
   readonly accepted: AppAggregate;
   readonly membership: string;
   private pendingRowPreview?: {
-    rowId: string;
-    version: number;
-    finish: (restore: boolean) => void;
+    row: NonNullable<ExecutionReply['row']>;
+    initial: boolean;
+    currentOffer: boolean;
+    stagedRevision: string;
   };
   readonly rowPreviews = new Map<
     string,
-    { scope: RecordValues; offer: AppRecord; accepted: AppRecord; version: number }
+    {
+      scope: RecordValues;
+      offer: AppRecord;
+      accepted: AppRecord;
+      version: number;
+      initialized?: boolean;
+    }
   >();
   constructor(
     readonly db: DatabaseSync,
@@ -3368,16 +3377,14 @@ export class AggregateFrame {
       throw error;
     }
   }
-  /** A common preview remains speculative until its next dialog reply. A client
-   * may discard only that exact in-flight preview, not earlier accepted constraints. */
-  holdRowPreview(rowId: string, version: number, values: RecordValues) {
-    this.finishRowPreview();
+  /** Prepare a static identity, without evaluating user code. Globals, closures,
+   * lexical bindings and opaque guest state cannot be selectively rolled back. */
+  private stageRowPreview(rowId: string, version: number, values: RecordValues) {
     this.assertDefinition();
     const initial = !this.rowPreviews.has(rowId);
     if (initial) {
-      // Establish only the static, authorized input baseline BEFORE speculative BC.
-      // Discarding a first offer must not retire the retained draft's row identity.
-      // No rules/SQL run here and no calculated constraints become accepted.
+      // A cancelled intent keeps the authorized, correctable row identity.
+      // No user rules/script SQL run here; no calculated constraints become accepted.
       const { document, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
       if (this.rowPreviews.size >= 1000) fail('新しい明細は1000行までです。');
       const links = Object.fromEntries(
@@ -3399,14 +3406,9 @@ export class AggregateFrame {
         for (const field of target?.fields ?? [])
           scope[(reference.alias || reference.target) + '.' + field.id] ??= null;
       }
-      this.rules.initialize(table, input, scope);
-      this.rules.initializeOldForCreate(scope, table);
-      const offer: AppRecord = {
-        key: {},
-        revision: '',
-        values: { ...scope },
-        fieldStates: offeredStates(this.rules, scope),
-      };
+      // Do not even enter the guest VM here: script-defined getters/prototypes
+      // and overwritten globals could run during binding or state serialization.
+      const offer: AppRecord = { key: {}, revision: '', values: { ...scope } };
       const accepted = {
         ...offer,
         values: {
@@ -3417,55 +3419,60 @@ export class AggregateFrame {
       stageAcceptedInput(table, accepted, input);
       this.rowPreviews.set(rowId, { scope, offer, accepted, version: version - 1 });
     }
-    const fields = this.rules.fieldCheckpoint(true);
-    const offer = structuredClone(this.offer);
-    const accepted = structuredClone(this.accepted);
-    const session = runtimeSession(this.db);
-    const checkpoint = structuredClone(session);
-    const previews = new Map(
-      [...this.rowPreviews].map(([id, row]) => [
-        id,
-        { ...row, offer: structuredClone(row.offer), accepted: structuredClone(row.accepted) },
-      ]),
-    );
-    const scopes = new Map(
-      [
-        this.snapshot.header.values,
-        ...this.snapshot.rows.map((row) => row.values),
-        ...[...previews.values()].map((row) => row.scope),
-      ].map((scope) => [scope, { ...scope }]),
-    );
+    return initial;
+  }
+  /** Initialize only inside an acknowledged row/CHECK/save turn, never intent
+   * preparation. Retain the same scope identity and new-row old-value sentinels. */
+  initializeRowPreview(rowId: string, scope?: RecordValues) {
+    const preview = this.rowPreviews.get(rowId);
+    if (!preview || preview.initialized) return;
+    preview.initialized = true;
+    const { table } = aggregateContext(this.db, this.functionId);
+    const current = scope ?? preview.scope;
+    this.rules.initialize(table, localValues(table, current), current);
+    this.rules.initializeOldForCreate(current, table);
+  }
+  prepareRowPreview(row: NonNullable<ExecutionReply['row']>) {
+    this.finishRowPreview();
+    const currentOffer = row.offerRevision === this.offerRevision;
+    const initial = this.stageRowPreview(row.rowId, row.version, row.values);
     this.pendingRowPreview = {
-      rowId,
-      version,
-      finish: (restore) => {
-        fields(restore);
-        if (!restore) return;
-        for (const [scope, values] of scopes) {
-          for (const key of Object.keys(scope)) delete scope[key];
-          Object.assign(scope, values);
-        }
-        Object.assign(this.offer, offer);
-        Object.assign(this.accepted, accepted);
-        Object.assign(session, checkpoint);
-        this.rowPreviews.clear();
-        for (const [id, row] of previews) this.rowPreviews.set(id, row);
-        // The discarded response consumed this version, but not its BC effects.
-        if (initial) this.rowPreviews.get(rowId)!.version = version;
-      },
+      row: structuredClone(row),
+      initial,
+      currentOffer,
+      stagedRevision: this.offerRevision,
     };
   }
+  /** This is an acknowledged execution turn, not a discardable script transaction.
+   * The common client holds edits through this turn, as native synchronous BC does. */
+  acceptRowPreview(row: NonNullable<ExecutionReply['row']>) {
+    let currentOffer = row.offerRevision === this.offerRevision;
+    if (this.pendingRowPreview) {
+      const pending = this.pendingRowPreview;
+      if (!isDeepStrictEqual(pending.row, row))
+        throw new StorageError('実行する行の確認が最新の準備と一致しません。', 409);
+      currentOffer = pending.currentOffer && pending.stagedRevision === this.offerRevision;
+      this.pendingRowPreview = undefined;
+    } else this.stageRowPreview(row.rowId, row.version, row.values);
+    // Static staging adds a row to the offer hash but does not revoke input
+    // authorized against the unchanged header/constraints immediately before it.
+    return currentOffer ? this.offerRevision : row.offerRevision;
+  }
+  get rowPreviewIntent() {
+    const row = this.pendingRowPreview?.row;
+    return row ? { rowId: row.rowId, version: row.version } : undefined;
+  }
   finishRowPreview() {
-    this.pendingRowPreview?.finish(false);
     this.pendingRowPreview = undefined;
   }
   discardRowPreview(rowId: string, version: number) {
     const pending = this.pendingRowPreview;
-    if (!pending || pending.rowId !== rowId || pending.version !== version)
+    if (!pending || pending.row.rowId !== rowId || pending.row.version !== version)
       throw new StorageError('破棄する行の確認が最新の応答と一致しません。', 409);
-    pending.finish(true);
+    // No user code has run: every script-owned state (including inaccessible
+    // closure/lexical state) is still coherent with the unchanged calculations.
+    if (pending.initial) this.rowPreviews.get(rowId)!.version = version;
     this.pendingRowPreview = undefined;
-    this.refreshOffer();
   }
   refreshOffer() {
     const { document, table, headerTable } = aggregateContext(this.db, this.functionId);
@@ -3503,7 +3510,7 @@ export class AggregateFrame {
         this.snapshot.rows[index]!.values,
       );
     for (const preview of this.rowPreviews.values())
-      refresh(table, preview.offer, preview.accepted, preview.scope);
+      if (preview.initialized) refresh(table, preview.offer, preview.accepted, preview.scope);
   }
   private retainAccepted(accepted: AppAggregate) {
     this.accepted.header.values = accepted.header.values;
@@ -3616,11 +3623,9 @@ export class AggregateFrame {
     header?: RecordValues,
     offerRevision?: string,
   ) {
-    const result = this.preview(() =>
+    return this.preview(() =>
       runRuleSteps(this.rules, this.previewRowSteps(rowId, version, values, header, offerRevision)),
     );
-    this.refreshOffer();
-    return result;
   }
   async previewRowAsync(
     rowId: string,
@@ -3629,16 +3634,12 @@ export class AggregateFrame {
     header?: RecordValues,
     offerRevision?: string,
   ) {
-    try {
-      return await this.previewAsync(() =>
-        runRuleStepsAsync(
-          this.rules,
-          this.previewRowSteps(rowId, version, values, header, offerRevision),
-        ),
-      );
-    } finally {
-      this.refreshOffer();
-    }
+    return await this.previewAsync(() =>
+      runRuleStepsAsync(
+        this.rules,
+        this.previewRowSteps(rowId, version, values, header, offerRevision),
+      ),
+    );
   }
   private *previewRowSteps(
     rowId: string,
@@ -3657,7 +3658,10 @@ export class AggregateFrame {
       detail,
     });
   }
-  /** SQL is always speculative; accepted guest/session input is retained, rejected fields restored in place. */
+  /** SQL/session effects and accepted input are speculative; script execution
+   * is acknowledged. Never rewind fields independently of opaque globals,
+   * closures, prototypes or lexical state, including rejected candidate groups.
+   * Business rows/new-row publication remain atomic; script state stays coherent. */
   preview<T>(operation: () => T): T {
     const session = runtimeSession(this.db);
     const checkpoint = structuredClone(session);
@@ -3673,16 +3677,24 @@ export class AggregateFrame {
     const endPreview = beginNumberingPreview(this.db);
     this.db.exec('SAVEPOINT ' + name);
     try {
-      return this.rules.withFieldCheckpoint(operation);
+      return operation();
     } catch (error) {
       Object.assign(session, checkpoint);
       this.offer.header = header;
       Object.assign(this.accepted, accepted);
-      for (const [id, row] of previews) this.rowPreviews.set(id, row);
+      for (const [id, row] of previews)
+        this.rowPreviews.set(id, {
+          ...row,
+          initialized: this.rowPreviews.get(id)?.initialized || row.initialized,
+        });
       throw error;
     } finally {
-      this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
-      endPreview();
+      try {
+        this.refreshOffer();
+      } finally {
+        this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+        endPreview();
+      }
     }
   }
   async previewAsync<T>(operation: () => Promise<T>): Promise<T> {
@@ -3700,16 +3712,26 @@ export class AggregateFrame {
     const endPreview = beginNumberingPreview(this.db);
     this.db.exec('SAVEPOINT ' + name);
     try {
-      return await this.rules.withFieldCheckpointAsync(operation);
+      return await operation();
     } catch (error) {
       Object.assign(session, checkpoint);
       this.offer.header = header;
       Object.assign(this.accepted, accepted);
-      for (const [id, row] of previews) this.rowPreviews.set(id, row);
+      // Once guest fields exist, retaining their VM also retains initialization:
+      // reloading a static baseline later would erase a consumed calculation.
+      for (const [id, row] of previews)
+        this.rowPreviews.set(id, {
+          ...row,
+          initialized: this.rowPreviews.get(id)?.initialized || row.initialized,
+        });
       throw error;
     } finally {
-      this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
-      endPreview();
+      try {
+        this.refreshOffer();
+      } finally {
+        this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+        endPreview();
+      }
     }
   }
   /** Detail BC shares the parent's field objects, including changed values and constraints. */
@@ -3819,9 +3841,11 @@ export class AggregateFrame {
         },
       };
       stageAcceptedInput(table, accepted, input);
-      this.rowPreviews.set(rowId, { scope, offer, accepted, version });
+      // referenceSteps will initialize this scope before evaluating any rule.
+      this.rowPreviews.set(rowId, { scope, offer, accepted, version, initialized: true });
     }
     if (previous) {
+      this.initializeRowPreview(rowId, scope);
       const except = headerTable.fields.map((field) => headerTable.id + '.' + field.id);
       this.rules.clearErrors(scope, except);
       this.rules.resetEditable(scope, except);
@@ -3854,6 +3878,7 @@ export class AggregateFrame {
       offer,
       accepted: this.rowPreviews.get(rowId)!.accepted,
       version,
+      initialized: true,
     });
 
     return structuredClone(offer);
@@ -4210,6 +4235,7 @@ function* stageAggregateAdditionSteps(
       offer: row.offer,
       accepted: structuredClone(row.offer),
       version: 0,
+      initialized: true,
     });
   return structuredClone(added);
 }
@@ -4522,7 +4548,10 @@ function* aggregateWriteSteps(
         ? { ...preview.scope, ...preview.offer.values }
         : { ...header.scope };
     if (retainedRow) rules.transferScope(retainedRow.values, scope);
-    if (preview) rules.transferScope(preview.scope, scope);
+    if (preview) {
+      rules.transferScope(preview.scope, scope);
+      frame.initializeRowPreview(row.rowId!, scope);
+    }
     if (!retainedRow)
       Object.assign(
         scope,

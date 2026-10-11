@@ -370,7 +370,7 @@ for (const external of [false, true])
     }
   });
 
-test('RV-R21-03 rejected later mapped row restores shared header values/constraints and adds no prefix', async () => {
+test('RV-R21-03/INT-RV01 rejected later mapped row retains acknowledged header computation but adds no prefix', async () => {
   const { model, store, id, draft, add } = setup(false, ({ header, detail }) => {
     detail.scripts.push({
       id: 'midway',
@@ -390,10 +390,94 @@ test('RV-R21-03 rejected later mapped row restores shared header values/constrai
     }),
   ).rejects.toThrow('later row');
   const restored = store.applicationAggregate(id, model.edit.id, model.key, 'owner', true);
-  expect(restored.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
-  expect(restored.header.fieldStates![model.header.id + '.TITLE']!.editable).toBe(true);
+  // Script execution cannot be half-rewound while opaque global/closure state
+  // survives. Rejection is atomic for additions/SQL, not a fictional VM rewind.
+  expect(restored.header.values[model.header.id + '.TITLE']).toBe('不採用');
+  expect(restored.header.fieldStates![model.header.id + '.TITLE']!.editable).toBe(false);
   expect(restored.rowAddition!.draft).toEqual(draft);
   expect(restored.rowAddition!.added).toBeUndefined();
+});
+
+test('INT-RV01 rejected candidate group retains opaque closure and invalid calculation together through retry/CHECK/save', async () => {
+  const { model, store, root, id, draft, add } = setup(false, ({ header, detail }) => {
+    header.scripts.push({
+      id: 'private-state',
+      name: '',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `var identity=${header.id}_TITLE;var privateOnce=(function(){let used=0;return {get:()=>used,put:()=>used++};})();`,
+    });
+    header.scripts.push({
+      id: 'retained-identity',
+      name: '',
+      event: 'BU',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(typeof identity!=='undefined' && (identity!==${header.id}_TITLE || identity.oldValue!=='元の見出し' || privateOnce.get()!==1))throw Error('candidate state incoherent');`,
+    });
+    detail.scripts.push({
+      id: 'invalid-then-reject',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(!privateOnce.get()){identity.value='';identity.setEnabled(false);privateOnce.put();}if(${detail.id}_SKU.value==='P1')throw Error('later row');`,
+    });
+  });
+  const db = openDatabase(join(root, id, 'data.sqlite3'));
+  const table = (name: string) => quoteIdentifier(physicalTable(db, model.document.id, name));
+  const raw = () => ({
+    header: db.prepare('SELECT * FROM ' + table(model.header.id)).all(),
+    detail: db.prepare('SELECT * FROM ' + table(model.detail.id)).all(),
+    versions: db
+      .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
+      .all(),
+    history: db.prepare('SELECT * FROM xtea_app_history ORDER BY 1').all(),
+  });
+  try {
+    const original = raw();
+    const list = await add({ action: 'list', draft });
+    await expect(
+      add({
+        action: 'select',
+        offerId: list.offerId,
+        selections: list.candidates!.slice(0, 2).map(({ key, revision }) => ({ key, revision })),
+      }),
+    ).rejects.toThrow('later row');
+    const failed = store.applicationAggregate(id, model.edit.id, model.key, 'owner', true);
+    expect(failed.header.values[model.header.id + '.TITLE']).toBe('');
+    expect(failed.rowAddition!.added).toBeUndefined();
+    expect(raw()).toEqual(original);
+    // Retry the valid row in the same VM, with the acknowledged current offer.
+    const corrected = { ...draft, header: { ...model.key, TITLE: '' } };
+    const next = await add({ action: 'list', draft: corrected });
+    const accepted = await add({
+      action: 'select',
+      offerId: next.offerId,
+      selections: next.candidates!.slice(0, 1).map(({ key, revision }) => ({ key, revision })),
+    });
+    expect(accepted.added).toHaveLength(1);
+    for (const check of [true, true, false]) {
+      const current = store.applicationAggregate(id, model.edit.id, model.key, 'owner', true);
+      expect(current.header.values[model.header.id + '.TITLE']).toBe('');
+      const input = {
+        ...accepted.draft!,
+        key: model.key,
+        revision: current.revision,
+        offerRevision: current.offerRevision,
+        definitionRevision: 1,
+      };
+      expect(() =>
+        check
+          ? store.writeApplicationAggregate(id, model.edit.id, input, 'owner', true)
+          : store.writeApplicationAggregate(id, model.edit.id, input, 'owner'),
+      ).toThrow('入力');
+      expect(raw()).toEqual(original);
+    }
+  } finally {
+    db.close();
+  }
 });
 
 for (const cancel of [false, true])

@@ -1,4 +1,11 @@
-import { test, expect, type APIResponse, type Page, type Response } from '@playwright/test';
+import {
+  test,
+  expect,
+  type APIResponse,
+  type Page,
+  type Response,
+  type Route,
+} from '@playwright/test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
 
 async function setup(
@@ -92,21 +99,26 @@ async function save(page: Page) {
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
 }
-async function delayNextRowPreview(page: Page) {
+async function delayNextRowPreview(page: Page, action = 'aggregateRowPrepare') {
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => (release = resolve));
   let received!: (response: APIResponse) => void;
   const response = new Promise<APIResponse>((resolve) => (received = resolve));
-  await page.route(
-    '**/runs/*/reply',
-    async (route) => {
-      const reply = await route.fetch();
-      received(reply);
-      await delayed;
-      await route.fulfill({ response: reply });
-    },
-    { times: 1 },
-  );
+  let captured = false;
+  const handler = async (route: Route) => {
+    if (captured || route.request().postDataJSON().action !== action) {
+      await route.continue();
+      return;
+    }
+    captured = true;
+    const reply = await route.fetch();
+    received(reply);
+    await delayed;
+    await route.fulfill({ response: reply });
+    // Keep the inert handler until page disposal: removing it here can race
+    // the immediately following common reply's routing in Playwright.
+  };
+  await page.route('**/runs/*/reply', handler);
   return { response, release };
 }
 
@@ -327,15 +339,17 @@ for (const scenario of ['deleted row', 'deleted row error', 'newer header previe
       const original = await delayed.response;
       expect(original.ok()).toBe(true);
       const offered = (await original.json()).pending.dialog;
-      if (scenario === 'deleted row error') expect(offered.message).toContain('遅延した行エラー');
-      else expect(offered.snapshot.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
+      // Obsolete error scripts, just like obsolete calculations, have not run.
+      expect(offered.message).toBe('');
+      expect(offered.previewIntent).toBeDefined();
+      expect(offered.snapshot.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
       if (scenario !== 'newer header preview') {
         await row.getByRole('button', { name: '行を削除', exact: true }).click();
         await expect(row).toHaveCount(0);
       }
       const newTitle = '遅延返信より新しい入力';
       await page.getByLabel('見出し名', { exact: true }).fill(newTitle);
-      const replied = page.waitForResponse((response) => isReply(response, 'aggregateRow'));
+      const replied = page.waitForResponse((response) => isReply(response, 'aggregateRowDiscard'));
       delayed.release();
       await replied;
       await expect(page.getByRole('button', { name: 'まとめて保存', exact: true })).toBeEnabled();
@@ -387,14 +401,15 @@ for (const remove of [false, true])
       const original = await delayed.response;
       const stale = (await original.json()).pending.dialog;
       const source = model.header.id + '.TITLE';
+      expect(stale.previewIntent).toBeDefined();
       expect(stale.snapshot.header.fieldStates[source]).toMatchObject({
-        editable: false,
-        enabled: false,
-        invalid: true,
-        error: 'stale diagnostic',
-        warning: 'stale warning',
-        color: 'red',
-        valueList: ['stale calculation'],
+        editable: true,
+        enabled: true,
+        invalid: false,
+        error: '',
+        warning: '',
+        color: 'black',
+        valueList: null,
       });
       if (remove) await row.getByRole('button', { name: '行を削除', exact: true }).click();
       else await row.getByLabel('内容', { exact: true }).fill('newer row');
@@ -460,7 +475,8 @@ for (const check of [false, true])
       await page.getByRole('button', { name: '行を追加', exact: true }).click();
       const offered = (await (await delayed.response).json()).pending.dialog;
       const rowId = offered.input.rows[0].rowId;
-      expect(offered.snapshot.header.values[model.header.id + '.TITLE']).toBe('破棄する初回計算');
+      expect(offered.previewIntent).toBeDefined();
+      expect(offered.snapshot.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
       await title.fill('初回返信より新しい見出し');
       await expect(page.getByRole('button', { name: '行を追加', exact: true })).toBeDisabled();
       const reconciled = page.waitForResponse((response) =>
@@ -545,9 +561,8 @@ for (const invalid of [false, true])
       await row.getByLabel('内容', { exact: true }).fill('stale');
       await row.getByRole('button', { name: '行の初期値・候補を確認' }).click();
       const stale = (await (await delayed.response).json()).pending.dialog;
-      expect(stale.snapshot.header.values[model.header.id + '.TITLE']).toBe(
-        invalid ? '' : '一回限りの計算',
-      );
+      expect(stale.previewIntent).toBeDefined();
+      expect(stale.snapshot.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
       await row.getByLabel('数量', { exact: true }).fill('3.50');
       const reconciled = page.waitForResponse((response) =>
         isReply(response, 'aggregateRowDiscard'),
@@ -596,6 +611,140 @@ for (const invalid of [false, true])
       delayed.release();
     }
   });
+
+for (const kind of ['global var', 'closure', 'lexical graph'] as const)
+  test(`INT-RV01 round 3 ${kind}: quantity-only stale intent cannot consume an invalid one-time calculation`, async ({
+    page,
+  }) => {
+    const { model, base } = await setup(page, false, false, undefined, ({ header, detail }) => {
+      const title = header.id + '_TITLE';
+      const init =
+        kind === 'global var'
+          ? `var previewOnce=0;var identity=${title};function consumed(){return previewOnce;}function consume(){previewOnce++;}`
+          : kind === 'closure'
+            ? `var identity=${title};var state=(function(){let once=0;const box={title:identity,items:[]};return {get:()=>once,put:()=>{once++;box.items.push(box);},identity:()=>box.title===identity};})();function consumed(){return state.get();}function consume(){state.put();}`
+            : `let previewOnce=0;const box={title:${title},items:[],map:new Map()};box.self=box;var identity=${title};function consumed(){return previewOnce;}function consume(){previewOnce++;box.items.push(box);box.map.set(box,previewOnce);}`;
+      header.scripts.push({
+        id: 'global-state',
+        name: '',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: init,
+      });
+      detail.scripts.push({
+        id: 'global-calc',
+        name: '',
+        event: 'BC',
+        phase: 'BR()',
+        attributes: {},
+        text: `if(identity!==${title} || ${title}.oldValue!=='元の見出し')throw Error('identity/oldValue lost');if(${detail.id}_LABEL.value==='stale' && !consumed()){${title}.value='';consume();}if(consumed()){${title}.setEnabled(false);if(consumed()!==1)throw Error('global/calculation incoherent');}`,
+      });
+    });
+    await select(page);
+    const row = page.getByRole('region', { name: '明細行 1', exact: true });
+    const title = page.getByLabel('見出し名', { exact: true });
+    const delayed = await delayNextRowPreview(page);
+    try {
+      await row.getByLabel('内容', { exact: true }).fill('stale');
+      await row.getByRole('button', { name: '行の初期値・候補を確認' }).click();
+      const staged = (await (await delayed.response).json()).pending.dialog;
+      expect(staged.previewIntent).toBeDefined();
+      expect(staged.snapshot.header.values[model.header.id + '.TITLE']).toBe('元の見出し');
+      await row.getByLabel('数量', { exact: true }).fill('3.50');
+      const discarded = page.waitForResponse((response) =>
+        isReply(response, 'aggregateRowDiscard'),
+      );
+      delayed.release();
+      await discarded;
+      await expect(title).toHaveValue('元の見出し');
+      await expect(row.getByLabel('内容', { exact: true })).toHaveValue('stale');
+      for (const action of ['check', 'check', 'save']) {
+        const checked = page.waitForResponse((response) => isReply(response, action));
+        await page
+          .getByRole('button', {
+            name: action === 'save' ? 'まとめて保存' : '入力を確認',
+            exact: true,
+          })
+          .click();
+        const result = (await (await checked).json()).pending.dialog;
+        expect(result.message).not.toContain('global/calculation incoherent');
+        expect(result.message).toContain('入力');
+        await expect(title).toHaveValue('');
+        await expect(title).toBeDisabled();
+      }
+      expect(
+        (await records(page, base, model.header.id + '_CRUD')).records[0]!.values[
+          model.header.id + '.TITLE'
+        ],
+      ).toBe('元の見出し');
+      expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(0);
+    } finally {
+      delayed.release();
+    }
+  });
+
+test('INT-RV01 accepted BC holds edits through a delayed executed reply and retains complete lexical state with its calculation', async ({
+  page,
+}) => {
+  const { model, base } = await setup(page, false, false, undefined, ({ header, detail }) => {
+    const title = header.id + '_TITLE';
+    header.scripts.push({
+      id: 'lexical-state',
+      name: '',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `const state={title:${title},count:0};var lexicalIdentity=state.title;var compute=(function(){let once=0;return function(){if(!once){state.title.value='acknowledged calculation';state.count++;once++;}if(state.count!==1 || once!==1)throw Error('lexical state lost');};})();`,
+    });
+    detail.scripts.push({
+      id: 'compute',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(${detail.id}_LABEL.value==='stale'){if(lexicalIdentity!==${title} || ${title}.oldValue!=='元の見出し')throw Error('identity/oldValue lost');compute();${title}.setEnabled(false);}`,
+    });
+  });
+  await select(page);
+  const title = page.getByLabel('見出し名', { exact: true });
+  const row = page.getByRole('region', { name: '明細行 1', exact: true });
+  const delayed = await delayNextRowPreview(page, 'aggregateRow');
+  try {
+    await row.getByLabel('内容', { exact: true }).fill('stale');
+    await row.getByRole('button', { name: '行の初期値・候補を確認' }).click();
+    const executed = (await (await delayed.response).json()).pending.dialog;
+    expect(executed.previewIntent).toBeUndefined();
+    expect(executed.snapshot.header.values[model.header.id + '.TITLE']).toBe(
+      'acknowledged calculation',
+    );
+    await expect(title).toBeDisabled();
+    await expect(row.getByLabel('数量', { exact: true })).toBeDisabled();
+    await expect(row.getByRole('button', { name: '行を削除', exact: true })).toBeDisabled();
+    delayed.release();
+    await expect(title).toHaveValue('acknowledged calculation');
+    await expect(row.getByLabel('数量', { exact: true })).toBeEnabled();
+    await row.getByLabel('数量', { exact: true }).fill('3.50');
+    const checked = page.waitForResponse((response) => isReply(response, 'check'));
+    await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+    expect((await (await checked).json()).pending.dialog.message).toContain('まだ保存していません');
+    await page.reload();
+    await expect(title).toHaveValue('acknowledged calculation');
+    await save(page);
+    expect(
+      (await records(page, base, model.header.id + '_CRUD')).records[0]!.values[
+        model.header.id + '.TITLE'
+      ],
+    ).toBe('acknowledged calculation');
+    expect(
+      (await records(page, base, model.detail.id + '_CRUD')).records[0]!.values[
+        model.detail.id + '.COST'
+      ],
+    ).toBe('3.50');
+  } finally {
+    delayed.release();
+  }
+});
 
 test('external child failure and malformed mapped replies show useful errors without replacing edits', async ({
   page,

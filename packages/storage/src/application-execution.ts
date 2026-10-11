@@ -823,6 +823,7 @@ export class ScriptExecution {
             'save',
             'check',
             'aggregateRow',
+            'aggregateRowPrepare',
             'aggregateRowDiscard',
             'aggregateReload',
             'aggregateAddition',
@@ -836,7 +837,7 @@ export class ScriptExecution {
           input.action !== 'aggregateReload' &&
           (input.action === 'aggregateAddition'
             ? !input.aggregateAddition
-            : input.action === 'aggregateRow'
+            : input.action === 'aggregateRow' || input.action === 'aggregateRowPrepare'
               ? !input.row
               : !input.aggregate)
         )
@@ -1714,10 +1715,12 @@ export class ScriptExecution {
           choices,
           input: draft,
           previews: Object.fromEntries([...frame.rowPreviews].map(([id, row]) => [id, row.offer])),
+          previewIntent: frame.rowPreviewIntent,
         });
         this.aggregateParked = false;
         this.guard();
-        if (reply.action !== 'aggregateRowDiscard') frame.finishRowPreview();
+        if (!['aggregateRowDiscard', 'aggregateRow'].includes(reply.action ?? ''))
+          frame.finishRowPreview();
         if (reply.cancel) {
           this.endBoundary(boundary, true);
           return {
@@ -1741,6 +1744,7 @@ export class ScriptExecution {
         const check =
           reply.action === 'check' ||
           reply.action === 'aggregateRow' ||
+          reply.action === 'aggregateRowPrepare' ||
           reply.action === 'aggregateRowDiscard' ||
           (reply.action === 'aggregateAddition' && reply.aggregateAddition?.action !== 'call');
         const failedBefore = this.failedChild;
@@ -1939,6 +1943,17 @@ export class ScriptExecution {
             message = '';
             continue;
           }
+          if (reply.action === 'aggregateRowPrepare') {
+            const row = reply.row!;
+            frame.prepareRowPreview({
+              ...row,
+              header: row.header ?? draft?.header,
+              offerRevision: row.offerRevision ?? reply.aggregate?.offerRevision,
+            });
+            this.endBoundary(attempt, true);
+            message = '';
+            continue;
+          }
           if (reply.action === 'aggregateRowDiscard') {
             if (!reply.row || !reply.aggregate)
               throw new StorageError('破棄する行の確認と最新の入力が必要です。', 422);
@@ -1952,13 +1967,17 @@ export class ScriptExecution {
           if (reply.action === 'aggregateRow') {
             const row = reply.row!;
             const previousVersion = frame.rowPreviews.get(row.rowId)?.version ?? -1;
-            frame.holdRowPreview(row.rowId, row.version, row.values);
+            const offerRevision = frame.acceptRowPreview({
+              ...row,
+              header: row.header ?? draft?.header,
+              offerRevision: row.offerRevision ?? reply.aggregate?.offerRevision,
+            });
             const preview = await frame.previewRowAsync(
               row.rowId,
               row.version,
               row.values,
               row.header ?? draft?.header,
-              row.offerRevision ?? reply.aggregate?.offerRevision,
+              offerRevision,
             );
             if (row.version > previousVersion) addition.observePreview(row.rowId, preview);
             this.endBoundary(attempt, true);
@@ -1994,7 +2013,10 @@ export class ScriptExecution {
           if (this.stopped) throw error;
           if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
           this.failedChild = failedBefore;
-          frame.refreshOffer();
+          // Intent validation/discard never enters the guest VM, including error
+          // recovery (custom script getters/prototypes may run during inspection).
+          if (!['aggregateRowPrepare', 'aggregateRowDiscard'].includes(reply.action ?? ''))
+            frame.refreshOffer();
           message = error.message;
         } finally {
           if (draft) draft = frame.restoreDraft(draft);
@@ -2093,6 +2115,7 @@ export class ScriptExecution {
           action === 'batchFieldPrompt' ||
           action === 'batchFieldList' ||
           action === 'aggregateRow' ||
+          action === 'aggregateRowPrepare' ||
           action === 'aggregateRowDiscard' ||
           action === 'aggregateReload' ||
           action === 'aggregateAddition'

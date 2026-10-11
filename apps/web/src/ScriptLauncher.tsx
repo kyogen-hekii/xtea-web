@@ -429,14 +429,14 @@ export function ScriptLauncher({
                         values: {},
                       });
                   },
-                  preview: async (aggregate, row, staleDraft) => {
+                  preview: async (aggregate, row, staleDraft, beginExecution) => {
                     if (busy) return;
                     setBusy(true);
                     setError('');
                     try {
                       let next = await request('/runs/' + state!.id + '/reply', 'POST', {
                         stepId: pending.stepId,
-                        action: 'aggregateRow',
+                        action: 'aggregateRowPrepare',
                         aggregate,
                         row: {
                           ...row,
@@ -445,10 +445,13 @@ export function ScriptLauncher({
                         },
                         values: {},
                       });
-                      // A delayed reply may have changed the retained VM, even
-                      // when its values are rejected locally. Reconcile the full
-                      // checkpoint on the new common step before enabling actions.
-                      if (next.pending?.dialog.kind === 'aggregate') {
+                      // The first turn runs no scripts. Discard stale intent, not
+                      // a subset of an arbitrary VM/closure/lexical computation.
+                      if (
+                        next.pending?.dialog.kind === 'aggregate' &&
+                        next.pending.dialog.previewIntent?.rowId === row.rowId &&
+                        next.pending.dialog.previewIntent.version === row.version
+                      ) {
                         const latest = staleDraft();
                         if (latest)
                           next = await request('/runs/' + state!.id + '/reply', 'POST', {
@@ -458,6 +461,22 @@ export function ScriptLauncher({
                             row,
                             values: {},
                           });
+                        else {
+                          // Match native synchronous BC: hold this acknowledged
+                          // input until its calculation and entire script state return.
+                          beginExecution();
+                          next = await request('/runs/' + state!.id + '/reply', 'POST', {
+                            stepId: next.pending.stepId,
+                            action: 'aggregateRow',
+                            aggregate,
+                            row: {
+                              ...row,
+                              header: aggregate.header,
+                              offerRevision: aggregate.offerRevision,
+                            },
+                            values: {},
+                          });
+                        }
                       }
                       receive(next);
                       return next.pending?.dialog.kind === 'aggregate'

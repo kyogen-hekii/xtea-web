@@ -10,7 +10,7 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 
 for (const remove of [false, true])
-  test(`INT-RV01: discard stale preview reconciles all guest constraints/diagnostics with ${remove ? 'removed row' : 'newer row/header input'} before CHECK/SAVE`, async () => {
+  test(`INT-RV01: discard script-free stale intent preserves all guest constraints/diagnostics with ${remove ? 'removed row' : 'newer row/header input'} before CHECK/SAVE`, async () => {
     const f = rowAdditionFixture('PreviewReconciliation');
     const title = f.header.id + '_TITLE';
     const label = f.detail.id + '_LABEL';
@@ -92,18 +92,11 @@ for (const remove of [false, true])
       const stale = structuredClone(dialog().input!);
       stale.rows[0]!.values.LABEL = 'stale';
       const row = { rowId, version: 1, values: stale.rows[0]!.values };
-      await reply({ action: 'aggregateRow', aggregate: stale, row });
+      await reply({ action: 'aggregateRowPrepare', aggregate: stale, row });
       const source = f.header.id + '.TITLE';
-      expect(dialog().snapshot.header.values[source]).toBe('stale calculation');
-      expect(dialog().snapshot.header.fieldStates?.[source]).toMatchObject({
-        editable: false,
-        enabled: false,
-        invalid: true,
-        error: 'stale diagnostic',
-        warning: 'stale warning',
-        color: 'red',
-        valueList: ['stale calculation'],
-      });
+      expect(dialog().previewIntent).toEqual({ rowId, version: row.version });
+      expect(dialog().snapshot.header.values[source]).toBe('before');
+      expect(dialog().snapshot.header.fieldStates).toEqual(before.header.fieldStates);
       const latest = structuredClone(stale);
       latest.header.TITLE = 'newer input';
       latest.rows = remove
@@ -192,7 +185,11 @@ for (const preExisting of [true, false])
       header: { ...f.key, TITLE: 'before' },
       rows: [{ operation: 'create', rowId: row.rowId, values: row.values }],
     };
-    await reply({ action: 'aggregateRow', aggregate: input, row });
+    await reply({
+      action: preExisting ? 'aggregateRowPrepare' : 'aggregateRow',
+      aggregate: input,
+      row,
+    });
     if (preExisting)
       await reply({
         action: 'aggregateRowDiscard',

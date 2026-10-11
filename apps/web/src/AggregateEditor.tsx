@@ -58,6 +58,7 @@ export function AggregateEditor({
       input: AggregateWrite,
       row: { rowId: string; version: number; values: RecordValues },
       staleDraft: () => AggregateWrite | undefined,
+      beginExecution: () => void,
     ) => Promise<AggregateDialog | undefined>;
   };
 }) {
@@ -68,6 +69,8 @@ export function AggregateEditor({
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [previewing, setPreviewing] = useState(0);
+  const [previewExecuting, setPreviewExecuting] = useState(false);
+  const previewExecution = useRef(false);
   const rowPreviews = useRef(new Map<string, number>());
   // A row version alone cannot protect a replaced draft or newer header input.
   const previewGeneration = useRef(0);
@@ -316,7 +319,7 @@ export function AggregateEditor({
     drafts = rows,
     headerInput = header,
   ) {
-    if (!snapshot || !operations.add) return;
+    if (!snapshot || !operations.add || previewExecution.current) return;
     const version = (rowPreviews.current.get(rowId) ?? 0) + 1;
     rowPreviews.current.set(rowId, version);
     const generation = previewGeneration.current;
@@ -333,15 +336,19 @@ export function AggregateEditor({
           },
           { rowId, version, values },
           () => (current() ? undefined : latestInput.current()),
+          () => {
+            previewExecution.current = true;
+            setPreviewExecuting(true);
+          },
         );
         if (dialog) {
           if (current()) {
             receiveOffer(dialog.snapshot);
             setSuppressedMessage('');
           } else {
-            // The common owner has discarded the exact stale preview's complete
-            // field checkpoint before returning this offer. Do not use its old
-            // calculations, constraints or diagnostics with the newer local draft.
+            // The exact stale intent was cancelled before any scripts ran.
+            // Its static baseline offer may recover a first row's identity, but
+            // there are no obsolete calculations or hidden VM state to rewind.
             setSnapshot(dialog.snapshot);
             // Reattach recovered row offers (including a first-preview baseline)
             // without replacing input typed while either HTTP reply was pending.
@@ -358,11 +365,17 @@ export function AggregateEditor({
           }
         } else retainedPreview.current = false;
       } finally {
+        previewExecution.current = false;
+        setPreviewExecuting(false);
         setPreviewing((count) => count - 1);
       }
       return;
     }
 
+    // Compatibility editors execute immediately rather than owning common
+    // intent/reply steps. Hold their draft for the entire acknowledged turn too.
+    previewExecution.current = true;
+    setPreviewExecuting(true);
     setPreviewing((count) => count + 1);
     try {
       const offer = await readResponse(
@@ -401,11 +414,13 @@ export function AggregateEditor({
     } catch (error) {
       if (current()) setError(errorMessage(error));
     } finally {
+      previewExecution.current = false;
+      setPreviewExecuting(false);
       setPreviewing((count) => count - 1);
     }
   }
   function add() {
-    if (!snapshot || !operations.add) return;
+    if (!snapshot || !operations.add || previewExecution.current) return;
     const values = Object.fromEntries(
       mapping.map((pair) => [
         pair.detail,
@@ -533,7 +548,13 @@ export function AggregateEditor({
           }}
         >
           <fieldset
-            disabled={busy || (!!retained?.busy && !previewing) || adding || !choices.value}
+            disabled={
+              busy ||
+              previewExecuting ||
+              (!!retained?.busy && !previewing) ||
+              adding ||
+              !choices.value
+            }
             className="aggregate-fieldset"
           >
             <div className="aggregate-heading">
@@ -554,12 +575,11 @@ export function AggregateEditor({
                 onPrompt={retained ? (source) => retained.prompt(input(), source) : undefined}
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
                 onChange={(values) => {
+                  if (previewExecution.current) return;
                   previewGeneration.current++;
                   setHeader(values);
-                  // Retained runtime refresh is explicit; typing never suspends the editor.
-                  if (!retained)
-                    for (const row of rows.filter((row) => row.operation === 'create'))
-                      void previewRow(row.id, row.values, rows, values);
+                  // BC refresh is explicit on both common and compatibility editors;
+                  // typing alone never suspends or speculatively executes the VM.
                   setDirty(true);
                   setMessage('');
                 }}
@@ -623,6 +643,7 @@ export function AggregateEditor({
                       className="text-button danger"
                       disabled={!operations.remove}
                       onClick={() => {
+                        if (previewExecution.current) return;
                         // Any membership change invalidates the whole in-flight offer.
                         previewGeneration.current++;
                         rowPreviews.current.delete(row.id);
@@ -679,6 +700,7 @@ export function AggregateEditor({
                           row.operation === 'create' ? linked : [...linked, ...primaryKey(table!)]
                         }
                         onChange={(values) => {
+                          if (previewExecution.current) return;
                           setRows((current) =>
                             current.map((item) =>
                               item.id === row.id ? { ...item, values } : item,

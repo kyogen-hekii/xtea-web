@@ -45,31 +45,6 @@ export function scriptHostEnvironment(
 
     ${mapEnvironment}
     const __variants = new ScriptMap();
-    // Speculative rule offers must rewind mutable variants and their field references
-    // together. Snapshot the reachable guest graph without JSON or new identities;
-    // aliases, cycles, map views and retained field objects remain attached.
-    const __checkpointObjects = roots => {
-      const saved = new Map();
-      const visit = object => {
-        if (object===null || typeof object!=='object' || saved.has(object)) return;
-        const properties=Object.getOwnPropertyDescriptors(object);
-        const entries=object instanceof Map ? [...object.entries()] : object instanceof Set ? [...object.values()] : null;
-        saved.set(object,{properties,entries,date:object instanceof Date ? object.getTime() : null});
-        for(const property of Reflect.ownKeys(properties)) visit(properties[property].value);
-        if(object instanceof Map) for(const [key,value] of entries) { visit(key); visit(value); }
-        if(object instanceof Set) for(const value of entries) visit(value);
-      };
-      roots.forEach(visit);
-      return () => {
-        for(const [object,{properties,entries,date}] of saved) {
-          for(const key of Reflect.ownKeys(object)) if(!Object.hasOwn(properties,key)) delete object[key];
-          Object.defineProperties(object,properties);
-          if(object instanceof Map) { object.clear(); for(const [key,value] of entries) object.set(key,value); }
-          if(object instanceof Set) { object.clear(); for(const value of entries) object.add(value); }
-          if(object instanceof Date) object.setTime(date);
-        }
-      };
-    };
     const __functionType = ${JSON.stringify(functionType)};
     const __compiledDynamic = new Map();
     let __dynamicTab = null;
