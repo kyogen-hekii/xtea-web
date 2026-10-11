@@ -163,7 +163,7 @@ for (const operation of ['commit', 'rollback'] as const)
             cancel: false,
             values: {},
             action: 'batchQuery',
-            query: { offset: 0, refresh: randomUUID() },
+            query: { search: '', direction: 'asc', offset: 0, refresh: randomUUID() },
           },
           'owner',
         );
@@ -216,7 +216,7 @@ for (const operation of ['commit', 'rollback'] as const)
             cancel: false,
             values: {},
             action: 'batchQuery',
-            query: { offset: 0, refresh: randomUUID() },
+            query: { search: '', direction: 'asc', offset: 0, refresh: randomUUID() },
           },
           'owner',
         );
