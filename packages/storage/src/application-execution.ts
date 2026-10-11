@@ -1593,6 +1593,25 @@ export class ScriptExecution {
     let closing = false;
     let closeMessage = '';
     let message = '';
+    let closingGraph: MapTransfer | undefined;
+    const closedResult = (code: string, extra: ScriptParameters = {}) => {
+      const endPreview = beginNumberingPreview(this.db);
+      this.previewDepth++;
+      try {
+        const result = {
+          parameters: rules.parameterMap(),
+          returnMap: { ...rules.returnMap(), RETURN_CODE: code, ...extra },
+        };
+        const graph = rules.mapGraph();
+        frame?.refreshOffer();
+        if (draft) draft = frame!.restoreDraft(draft);
+        closingGraph = graph;
+        return result;
+      } finally {
+        this.previewDepth--;
+        endPreview();
+      }
+    };
     try {
       await rules.enableAsync(
         (input) => {
@@ -1654,11 +1673,9 @@ export class ScriptExecution {
           });
           this.guard();
           if (supplied.cancel) {
+            const result = closedResult('01');
             this.endBoundary(boundary, true);
-            return {
-              parameters: rules.parameterMap(),
-              returnMap: { ...rules.returnMap(), RETURN_CODE: '01' },
-            };
+            return result;
           }
           for (const id of keys) key[id] = String(supplied.values[id] ?? '');
           rules.replaceParameters({ ...rules.parameterMap(), ...key });
@@ -1670,11 +1687,9 @@ export class ScriptExecution {
           break;
         } catch (error) {
           if (error instanceof StorageError && error.status === 404 && !keyInputRequired) {
+            const result = closedResult('01');
             this.endBoundary(boundary, true);
-            return {
-              parameters: rules.parameterMap(),
-              returnMap: { ...rules.returnMap(), RETURN_CODE: '01' },
-            };
+            return result;
           }
           if (
             keyInputRequired &&
@@ -1689,11 +1704,9 @@ export class ScriptExecution {
         }
       }
       if (closing) {
+        const result = closedResult('21', { RETURN_MESSAGE: closeMessage });
         this.endBoundary(boundary, true);
-        return {
-          parameters: rules.parameterMap(),
-          returnMap: { ...rules.returnMap(), RETURN_CODE: '21', RETURN_MESSAGE: closeMessage },
-        };
+        return result;
       }
       frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot });
       if (!depth && this.state.functionId === functionId)
@@ -1706,19 +1719,22 @@ export class ScriptExecution {
             operations: ReturnType<typeof aggregateOperations>;
           }
         | undefined;
-      let refreshControls = true;
-      for (;;) {
-        if (refreshControls || !cachedControls) {
+      const reconcileControls = () => {
+        try {
           const parameters = rules.parameterMap();
           cachedControls = {
             parameters,
             operations: aggregateOperations(this.document, fn, parameters),
           };
-          // A getter may change fields too. Capture those effects BEFORE cloning
-          // the offer, and reconcile its input, not just the numbered controls.
-          frame.refreshOffer();
-          if (draft) draft = frame.restoreDraft(draft);
+        } finally {
+          // Serialization is guest execution too. Even a throwing getter keeps
+          // its calculations with its consumed flags, inside the same boundary.
+          frame!.refreshOffer();
+          if (draft) draft = frame!.restoreDraft(draft);
         }
+      };
+      reconcileControls();
+      for (;;) {
         const choices = applicationFieldOptions(this.db, functionId);
         const addition = aggregateRowAddition(frame);
         const offered = { ...frame.restore(), rowAddition: addition.state() };
@@ -1731,7 +1747,7 @@ export class ScriptExecution {
           options: [],
           fields: [],
           snapshot: offered,
-          operations: { ...cachedControls.operations },
+          operations: { ...cachedControls!.operations },
           choices,
           input: draft,
           previews: Object.fromEntries([...frame.rowPreviews].map(([id, row]) => [id, row.offer])),
@@ -1742,17 +1758,12 @@ export class ScriptExecution {
         const scriptFreeIntent =
           !reply.cancel &&
           ['aggregateRowPrepare', 'aggregateRowDiscard'].includes(reply.action ?? '');
-        // Includes rejected intents and session-mismatch redisplay. Real row,
-        // CHECK, reload, addition and prompt turns refresh even after exceptions.
-        refreshControls = !scriptFreeIntent;
         if (!['aggregateRowDiscard', 'aggregateRow'].includes(reply.action ?? ''))
           frame.finishRowPreview();
         if (reply.cancel) {
+          const result = closedResult('21');
           this.endBoundary(boundary, true);
-          return {
-            parameters: rules.parameterMap(),
-            returnMap: { ...rules.returnMap(), RETURN_CODE: '21' },
-          };
+          return result;
         }
         if (reply.aggregate) draft = structuredClone(reply.aggregate);
         const published = !depth ? this.readPublishedSession?.() : undefined;
@@ -1776,12 +1787,37 @@ export class ScriptExecution {
         const failedBefore = this.failedChild;
         const endPreview = check ? beginNumberingPreview(this.db) : undefined;
         if (check) this.previewDepth++;
+        let reconciliationAttempted = false;
+        const finishAttempt = (rollback = false, recovery?: () => void) => {
+          // Failed SAVE/prompt and external-addition recovery also need dry
+          // numbering. Only the actual external child may commit/reserve.
+          const endRecoveryPreview =
+            rollback && !check && !scriptFreeIntent ? beginNumberingPreview(this.db) : undefined;
+          if (endRecoveryPreview) this.previewDepth++;
+          try {
+            recovery?.();
+            if (!reconciliationAttempted) {
+              reconciliationAttempted = true;
+              if (!scriptFreeIntent) reconcileControls();
+              else if (draft) draft = frame!.restoreDraft(draft);
+            } else if (recovery) {
+              // A prompt may add its diagnostic after a serialization failure.
+              // Reconcile those fields, but never retry the throwing serializer.
+              frame!.refreshOffer();
+              if (draft) draft = frame!.restoreDraft(draft);
+            }
+            this.endBoundary(attempt, rollback);
+          } finally {
+            if (endRecoveryPreview) this.previewDepth--;
+            endRecoveryPreview?.();
+          }
+        };
         try {
           if (reply.action === 'aggregateReload') {
             const refreshed = await loadAggregateAsync(this.db, rules, functionId, key);
             frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot: refreshed });
             draft = undefined;
-            this.endBoundary(attempt);
+            finishAttempt();
             message = '';
             continue;
           }
@@ -1863,12 +1899,10 @@ export class ScriptExecution {
               const route =
                 child.returnMap.RETURN_TO == null ? '' : String(child.returnMap.RETURN_TO);
               if (route && route !== functionId) {
-                this.endBoundary(attempt, true);
+                const result = closedResult('21', { RETURN_TO: route });
+                finishAttempt(true);
                 this.endBoundary(boundary, true);
-                return {
-                  parameters: rules.parameterMap(),
-                  returnMap: { ...rules.returnMap(), RETURN_CODE: '21', RETURN_TO: route },
-                };
+                return result;
               }
               const mapped = promptResult(call, child.returnMap, this.document, target, '00');
               const linked = detailKeyMapping(
@@ -1898,25 +1932,26 @@ export class ScriptExecution {
               );
               rules.applyInput(targetTable, local, scope);
               frame.refreshOffer();
-              this.endBoundary(attempt);
+              draft = input;
+              finishAttempt();
               message = '';
             } catch (error) {
-              this.endBoundary(attempt, true);
               if (this.stopped) throw error;
               this.failedChild = failedBefore;
-              rules.clearErrors(
-                scope,
-                row ? table.fields.map((field) => table.id + '.' + field.id) : [],
-              );
-              rules.setFieldError(
-                scope,
-                field.source,
-                error instanceof Error ? error.message : String(error),
-              );
-              frame.refreshOffer();
+              draft = input;
+              finishAttempt(true, () => {
+                rules.clearErrors(
+                  scope,
+                  row ? table.fields.map((field) => table.id + '.' + field.id) : [],
+                );
+                rules.setFieldError(
+                  scope,
+                  field.source,
+                  error instanceof Error ? error.message : String(error),
+                );
+              });
               message = '';
             }
-            draft = input;
             continue;
           }
           if (reply.action === 'aggregateAddition') {
@@ -1965,7 +2000,7 @@ export class ScriptExecution {
                 header: state.draft.header,
                 rows: state.draft.rows,
               };
-            this.endBoundary(attempt, true);
+            finishAttempt(true);
             message = '';
             continue;
           }
@@ -1976,7 +2011,7 @@ export class ScriptExecution {
               header: row.header ?? draft?.header,
               offerRevision: row.offerRevision ?? reply.aggregate?.offerRevision,
             });
-            this.endBoundary(attempt, true);
+            finishAttempt(true);
             message = '';
             continue;
           }
@@ -1986,7 +2021,7 @@ export class ScriptExecution {
             frame.discardRowPreview(reply.row.rowId, reply.row.version);
             const previous = frame.rowPreviews.get(reply.row.rowId);
             if (previous) addition.observePreview(reply.row.rowId, previous.offer);
-            this.endBoundary(attempt, true);
+            finishAttempt(true);
             message = '';
             continue;
           }
@@ -2006,26 +2041,27 @@ export class ScriptExecution {
               offerRevision,
             );
             if (row.version > previousVersion) addition.observePreview(row.rowId, preview);
-            this.endBoundary(attempt, true);
+            finishAttempt(true);
             message = '';
             continue;
           }
           await frame.writeAsync(reply.aggregate!, check);
           if (closing) {
-            this.endBoundary(attempt, true);
+            const result = closedResult('21', { RETURN_MESSAGE: closeMessage });
+            finishAttempt(true);
             this.endBoundary(boundary, true);
-            return {
-              parameters: rules.parameterMap(),
-              returnMap: { ...rules.returnMap(), RETURN_CODE: '21', RETURN_MESSAGE: closeMessage },
-            };
+            return result;
           }
-          this.endBoundary(attempt, check);
           if (check) {
+            finishAttempt(true);
             message = '入力内容を確認しました。まだ保存していません。';
             continue;
           }
-          this.endBoundary(boundary);
           const returned = { ...rules.returnMap(), RETURN_CODE: '20' };
+          const graph = rules.mapGraph();
+          finishAttempt();
+          closingGraph = graph;
+          this.endBoundary(boundary);
           // The outermost aggregate publishes once; nested ordinary saves only release savepoints.
           this.aggregateDepth--;
           try {
@@ -2033,33 +2069,49 @@ export class ScriptExecution {
           } finally {
             this.aggregateDepth++;
           }
-          return { parameters: rules.parameterMap(), returnMap: returned };
+          return { parameters: cachedControls!.parameters, returnMap: returned };
         } catch (error) {
-          this.endBoundary(attempt, true);
           if (this.stopped) throw error;
           if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
           this.failedChild = failedBefore;
-          // Intent validation/discard never enters the guest VM, including error
-          // recovery (custom script getters/prototypes may run during inspection).
-          if (!scriptFreeIntent) frame.refreshOffer();
           message = error.message;
+          try {
+            finishAttempt(true);
+          } catch (recoveryError) {
+            if (
+              this.stopped ||
+              !(recoveryError instanceof StorageError) ||
+              ![422, 409].includes(recoveryError.status)
+            )
+              throw recoveryError;
+            message += '\n' + recoveryError.message;
+          }
         } finally {
-          if (draft) draft = frame.restoreDraft(draft);
-          if (check) this.previewDepth--;
-          endPreview?.();
+          try {
+            this.endBoundary(attempt, true);
+          } finally {
+            if (check) this.previewDepth--;
+            endPreview?.();
+          }
         }
       }
     } finally {
       this.aggregateParked = false;
       this.aggregateDepth--;
+      const endPreview = closingGraph ? undefined : beginNumberingPreview(this.db);
+      if (endPreview) this.previewDepth++;
       try {
-        this.endBoundary(boundary, true);
+        // Export before releasing the invocation boundary, never after SAVE's
+        // commit. Fatal recovery is rollback-owned just like action recovery.
+        capture(closingGraph ?? rules.mapGraph());
       } finally {
-        frame?.finishRowPreview();
-        this.graphOwner = parentGraph;
         try {
-          capture(rules.mapGraph());
+          this.endBoundary(boundary, true);
         } finally {
+          if (endPreview) this.previewDepth--;
+          endPreview?.();
+          frame?.finishRowPreview();
+          this.graphOwner = parentGraph;
           rules.close();
         }
       }

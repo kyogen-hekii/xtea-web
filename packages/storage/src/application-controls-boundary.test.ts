@@ -1,0 +1,289 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { expect, test, vi } from 'vitest';
+import { newFunction, type AggregateDialog, type AggregateWrite } from '@xtea/model';
+import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier } from './application-store';
+import { RuleExecution } from './application-rule-execution';
+import { AggregateFrame } from './application-runtime';
+import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
+
+for (const nested of [false, true])
+  for (const action of ['check', 'aggregateRow', 'save'] as const)
+    for (const failure of ['none', 'rule', 'accessor'] as const) {
+      if (action === 'save' && failure !== 'rule') continue;
+      test(`INT-RV04: ${nested ? 'nested' : 'ordinary'} ${action}/${failure} serializes controls inside SQL/session/numbering boundary`, async () => {
+        const f = rowAdditionFixture('ControlsBoundary');
+        const { numbers } = numberingFixture('AccessorNumbers');
+        f.document.tables.push(numbers);
+        f.document.attributes.NumberingTable = numbers.id;
+        f.document.functions.push(newFunction(numbers.id + '_CRUD', numbers, 'XF200'));
+        const title = f.header.id + '_TITLE';
+        f.header.scripts.push({
+          id: 'accessor',
+          name: '',
+          event: 'AR',
+          phase: 'AR()',
+          attributes: {},
+          text: `var retainedTitle=${title};var reads=0;var used=0;var probe={};Object.defineProperty(probe,'read',{enumerable:true,get:function(){if(++reads===3){used++;session.getNextNumber('PLAIN');session.setAttribute('AccessorLeak','uncommitted');var op=instance.createTableOperator('Insert','${f.dictionary.id}');op.addValue('STATE','G');op.addValue('DESCRIPTION','getter SQL');op.execute();retainedTitle.setWarning('accessor SQL ran once');${failure === 'accessor' ? "throw Error('accessor rejected');" : ''}}return reads;}});instance.parmMap.put('Probe',probe);`,
+        });
+        f.detail.scripts.push({
+          id: 'acknowledged-rule',
+          name: '',
+          event: 'BC',
+          phase: 'BR()',
+          attributes: {},
+          text: `if(retainedTitle!==${title} || retainedTitle.oldValue!=='before' || probe!==instance.parmMap.get('Probe'))throw Error('identity/oldValue lost');${failure === 'rule' ? "if(!instance.getVariant('rejected')){instance.setVariant('rejected',true);throw Error('rule rejected');}" : ''}`,
+        });
+        f.header.scripts.push({
+          id: 'state-coherence',
+          name: '',
+          event: 'BU',
+          phase: 'BR()',
+          attributes: {},
+          text: `if(typeof reads!=='undefined' && reads>=3 && (used!==1 || retainedTitle!==${title} || retainedTitle.oldValue!=='before'))throw Error('guest state rewound');`,
+        });
+        const parent = newFunction('Parent', f.header, 'XF000');
+        parent.scripts = [
+          {
+            id: 'call',
+            name: '',
+            event: 'execute',
+            phase: '',
+            attributes: {},
+            text: `instance.callFunction('${f.edit.id}');`,
+          },
+        ];
+        f.document.functions.push(parent);
+        const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-controls-boundary-')));
+        const id = store.create({ name: 'Controls boundary' }).id;
+        store.saveApplication(id, 0, f.definition);
+        store.applyApplication(id, 1, f.document.id);
+        store.writeApplicationRecord(id, f.header.id + '_CRUD', 'create', {
+          definitionRevision: 1,
+          values: { ...f.key, TITLE: 'before' },
+        });
+        store.writeApplicationRecord(id, numbers.id + '_CRUD', 'create', {
+          definitionRevision: 1,
+          values: {
+            IDNUMBER: 'PLAIN',
+            NRCURRENT: '8',
+            NRNUMDIGIT: '0',
+            TXPREFIX: 'P',
+            FGWITHCD: '0',
+          },
+        });
+        // Inspect the owning transaction directly, not just another connection's
+        // committed snapshot (which would hide the original uncommitted leak).
+        let live: DatabaseSync | undefined;
+        const parameterMap = RuleExecution.prototype.parameterMap;
+        const serialization = vi
+          .spyOn(RuleExecution.prototype, 'parameterMap')
+          .mockImplementation(function (this: RuleExecution) {
+            live = (this as unknown as { db: DatabaseSync }).db;
+            return parameterMap.call(this);
+          });
+        const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+        const table = (name: string) => quoteIdentifier(physicalTable(db, f.document.id, name));
+        const raw = (connection = db) => ({
+          header: connection.prepare('SELECT * FROM ' + table(f.header.id)).all(),
+          detail: connection.prepare('SELECT * FROM ' + table(f.detail.id)).all(),
+          unrelated: connection.prepare('SELECT * FROM ' + table(f.dictionary.id)).all(),
+          numbers: connection.prepare('SELECT * FROM ' + table(numbers.id)).all(),
+          history: connection.prepare('SELECT * FROM xtea_app_history ORDER BY 1').all(),
+          versions: connection
+            .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
+            .all(),
+        });
+        const journal = openDatabase(join(store.root, id, 'data.sqlite3.numbers'));
+        try {
+          let state = await store.startExecution(
+            id,
+            nested ? parent.id : f.edit.id,
+            {
+              requestId: randomUUID(),
+              definitionRevision: 1,
+              parameters: f.key,
+            },
+            'owner',
+          );
+          const dialog = (): AggregateDialog => {
+            if (state.pending?.dialog.kind !== 'aggregate') throw Error(JSON.stringify(state));
+            return state.pending.dialog;
+          };
+          const reply = async (input: object) =>
+            (state = await store.replyExecution(
+              id,
+              state.id,
+              {
+                stepId: state.pending!.stepId,
+                cancel: false,
+                values: {},
+                ...input,
+              },
+              'owner',
+            ));
+          const original = raw();
+          const originalEvents = journal.prepare('SELECT * FROM events ORDER BY sequence').all();
+          const rowId = randomUUID();
+          const input: AggregateWrite = {
+            definitionRevision: 1,
+            key: f.key,
+            revision: dialog().snapshot.revision,
+            offerRevision: dialog().snapshot.offerRevision,
+            header: { ...f.key, TITLE: 'before' },
+            rows: [
+              {
+                operation: 'create',
+                rowId,
+                values: {
+                  ...f.key,
+                  [f.code]: 'A',
+                  [f.version]: '1',
+                  LABEL: 'initial',
+                  COST: '2.50',
+                },
+              },
+            ],
+          };
+          const row = { rowId, version: 1, values: input.rows[0]!.values };
+          const entries = serialization.mock.calls.length;
+          await reply({ action: 'aggregateRowPrepare', aggregate: input, row });
+          await reply({ action: 'aggregateRowDiscard', aggregate: input, row });
+          expect(serialization.mock.calls).toHaveLength(entries);
+          await reply({
+            action,
+            aggregate: dialog().input,
+            ...(action === 'aggregateRow' ? { row: { ...row, version: 2 } } : {}),
+          });
+          if (action === 'aggregateRow' && failure === 'none') expect(dialog().message).toBe('');
+          else
+            expect(dialog().message).toContain(
+              failure === 'rule'
+                ? 'rule rejected'
+                : failure === 'accessor'
+                  ? 'accessor rejected'
+                  : 'まだ保存していません',
+            );
+          expect(dialog().snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning).toContain(
+            'accessor SQL ran once',
+          );
+          expect(dialog().input!.rows[0]!.rowId).toBe(rowId);
+          expect(raw(live!)).toEqual(original);
+          expect(raw()).toEqual(original);
+          expect(journal.prepare('SELECT * FROM events ORDER BY sequence').all()).toEqual(
+            originalEvents,
+          );
+          // No rule rejects/cleans the marker SQL: SAVE must really succeed
+          // without committing any artifact from the preceding acknowledged turn.
+          const saved = await reply({ action: 'save', aggregate: dialog().input });
+          expect(saved.status, JSON.stringify(saved)).toBe('completed');
+          expect(saved.result?.RETURN_CODE).toBe('20');
+          expect(raw().unrelated).toEqual(original.unrelated);
+          expect(raw().numbers).toEqual(original.numbers);
+          expect(journal.prepare('SELECT * FROM events ORDER BY sequence').all()).toEqual(
+            originalEvents,
+          );
+          expect(raw().detail).toHaveLength(1);
+          expect(raw().detail[0]!.COST).toBe('2.50');
+          expect(raw().history).toHaveLength(original.history.length + 2);
+          expect(raw().versions).toHaveLength(original.versions.length + 1);
+          expect(
+            store.activeApplication(id, 'owner').session.attributes.AccessorLeak,
+          ).toBeUndefined();
+        } finally {
+          serialization.mockRestore();
+          journal.close();
+          db.close();
+        }
+      });
+    }
+
+for (const action of ['check', 'row', 'save'] as const)
+  for (const failure of [false, true]) {
+    if (action === 'save' && !failure) continue;
+    test(`INT-RV04 compatibility: ${action}/${failure ? 'failure' : 'success'} keeps field serialization SQL/session inside preview/recovery`, () => {
+      const f = rowAdditionFixture('FieldBoundary');
+      f.header.scripts.push({
+        id: 'field-accessor',
+        name: '',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: `var active=false;var warning='';var retainedTitle=${f.header.id}_TITLE;Object.defineProperty(retainedTitle,'warning',{get:function(){if(active){session.setAttribute('FieldLeak','uncommitted');var op=instance.createTableOperator('Delete','${f.dictionary.id}');op.addKeyValue('STATE','G');op.execute();op=instance.createTableOperator('Insert','${f.dictionary.id}');op.addValue('STATE','G');op.addValue('DESCRIPTION','field serialization');op.execute();}return warning;},set:function(value){warning=value;}});`,
+      });
+      f.detail.scripts.push({
+        id: 'activate',
+        name: '',
+        event: 'BC',
+        phase: 'BR()',
+        attributes: {},
+        text: `active=true;${failure ? "throw Error('acknowledged rejection');" : ''}`,
+      });
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-field-boundary-')));
+      const id = store.create({ name: 'Field boundary' }).id;
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      store.writeApplicationRecord(id, f.header.id + '_CRUD', 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, TITLE: 'before' },
+      });
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+      const frame = new AggregateFrame(db, f.edit.id, f.key);
+      const raw = () => ({
+        rows: db
+          .prepare(
+            'SELECT * FROM ' + quoteIdentifier(physicalTable(db, f.document.id, f.dictionary.id)),
+          )
+          .all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY 1').all(),
+        versions: db
+          .prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key')
+          .all(),
+      });
+      try {
+        const original = raw();
+        const session = structuredClone(runtimeSession(db));
+        const snapshot = frame.restore();
+        const rowId = randomUUID();
+        const values = {
+          ...f.key,
+          [f.code]: 'A',
+          [f.version]: '1',
+          LABEL: 'initial',
+          COST: '2.50',
+        };
+        const input: AggregateWrite = {
+          definitionRevision: 1,
+          key: f.key,
+          revision: snapshot.revision,
+          offerRevision: snapshot.offerRevision,
+          header: { ...f.key, TITLE: 'before' },
+          rows: [{ operation: 'create', rowId, values }],
+        };
+        if (action !== 'row') {
+          frame.prepareRowPreview({ rowId, version: 1, values });
+          frame.finishRowPreview();
+          input.offerRevision = frame.offerRevision;
+        }
+        const execute = () =>
+          action === 'row'
+            ? frame.previewRow(rowId, 1, values)
+            : frame.write(input, action === 'check');
+        if (failure) expect(execute).toThrow('acknowledged rejection');
+        else execute();
+        expect(raw()).toEqual(original);
+        expect(runtimeSession(db)).toEqual(session);
+        expect(frame.offer.header.values[f.header.id + '.TITLE']).toBe('before');
+      } finally {
+        frame.close();
+      }
+    });
+  }

@@ -3679,7 +3679,6 @@ export class AggregateFrame {
     try {
       return operation();
     } catch (error) {
-      Object.assign(session, checkpoint);
       this.offer.header = header;
       Object.assign(this.accepted, accepted);
       for (const [id, row] of previews)
@@ -3692,8 +3691,14 @@ export class AggregateFrame {
       try {
         this.refreshOffer();
       } finally {
-        this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
-        endPreview();
+        try {
+          this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+        } finally {
+          // Field serialization can invoke guest accessors too. Restore host
+          // session effects after it, without rewinding script-owned state.
+          Object.assign(session, checkpoint);
+          endPreview();
+        }
       }
     }
   }
@@ -3714,7 +3719,6 @@ export class AggregateFrame {
     try {
       return await operation();
     } catch (error) {
-      Object.assign(session, checkpoint);
       this.offer.header = header;
       Object.assign(this.accepted, accepted);
       // Once guest fields exist, retaining their VM also retains initialization:
@@ -3729,8 +3733,12 @@ export class AggregateFrame {
       try {
         this.refreshOffer();
       } finally {
-        this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
-        endPreview();
+        try {
+          this.db.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+        } finally {
+          Object.assign(session, checkpoint);
+          endPreview();
+        }
       }
     }
   }
@@ -3914,18 +3922,34 @@ export class AggregateFrame {
     try {
       return transaction(this.db, () => {
         if (checkOnly) this.db.exec('SAVEPOINT aggregate_check');
-        const result = runRuleSteps(
-          this.rules,
-          aggregateWriteSteps(this.db, this.functionId, input, this, accepted, checkOnly),
-        );
-        if (checkOnly) this.db.exec('ROLLBACK TO aggregate_check; RELEASE aggregate_check');
-        return result;
+        let completed = false;
+        try {
+          const result = runRuleSteps(
+            this.rules,
+            aggregateWriteSteps(this.db, this.functionId, input, this, accepted, checkOnly),
+          );
+          completed = true;
+          return result;
+        } finally {
+          const endRecoveryPreview =
+            !completed && !checkOnly ? beginNumberingPreview(this.db) : undefined;
+          try {
+            // Reconcile before CHECK or the transaction helper rolls SQL back,
+            // including accessors encountered while publishing failed rules.
+            if (checkOnly || !completed) this.retainAccepted(accepted);
+          } finally {
+            try {
+              if (checkOnly) this.db.exec('ROLLBACK TO aggregate_check; RELEASE aggregate_check');
+            } finally {
+              endRecoveryPreview?.();
+            }
+          }
+        }
       });
     } catch (error) {
       failed = true;
       throw error;
     } finally {
-      if (checkOnly || failed) this.retainAccepted(accepted);
       if (checkOnly || failed) Object.assign(session, checkpoint);
       endPreview?.();
     }
