@@ -2,12 +2,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { newFunction, type AggregateDialog, type AggregateWrite } from '@xtea/model';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
+import { RuleExecution } from './application-rule-execution';
 
 async function harness(
   configure: (f: ReturnType<typeof rowAdditionFixture>) => void = () => {},
@@ -92,7 +93,7 @@ async function harness(
       .all(),
     history: db.prepare('SELECT * FROM xtea_app_history ORDER BY 1').all(),
   });
-  return { f, store, id, reply, dialog, initial, rowId, db, raw };
+  return { f, store, id, executionId: state.id, reply, dialog, initial, rowId, db, raw };
 }
 
 for (const nested of [false, true])
@@ -423,6 +424,158 @@ test('INT-RV01 script-free intent does not invoke script-defined global field ac
     db.close();
   }
 });
+
+for (const nested of [false, true])
+  test(`INT-RV01 round 4: ${nested ? 'nested' : 'ordinary'} parmMap getter cannot consume an invalid calculation during quantity-only intent discard`, async () => {
+    const h = await harness(({ header, detail }) => {
+      const title = header.id + '_TITLE';
+      header.scripts.push({
+        id: 'parm-getter',
+        name: '',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: `var retainedTitle=${title};var previewOnce=0;var parmReads=0;var probe={};Object.defineProperty(probe,'read',{enumerable:true,get:function(){if(++parmReads===3){retainedTitle.value='';retainedTitle.setEnabled(false);previewOnce=1;}return parmReads;}});instance.parmMap.put('Probe',probe);`,
+      });
+      detail.scripts.push({
+        id: 'once',
+        name: '',
+        event: 'BC',
+        phase: 'BR()',
+        attributes: {},
+        text: `if(retainedTitle!==${title} || ${title}.oldValue!=='before')throw Error('identity/oldValue lost');if(${detail.id}_LABEL.value==='stale' && !previewOnce){${title}.value='';${title}.setEnabled(false);previewOnce=1;}`,
+      });
+    }, nested);
+    const { f, initial, rowId, reply, dialog, raw, db } = h;
+    try {
+      const original = raw();
+      initial.rows[0]!.values.LABEL = 'stale';
+      const row = { rowId, version: 1, values: initial.rows[0]!.values };
+      await reply({ action: 'aggregateRowPrepare', aggregate: initial, row });
+      expect(dialog().snapshot.header.values[f.header.id + '.TITLE']).toBe('before');
+      const latest = structuredClone(initial);
+      latest.rows[0]!.values.COST = '3.50';
+      await reply({ action: 'aggregateRowDiscard', aggregate: latest, row });
+      expect(dialog().snapshot.header.values[f.header.id + '.TITLE']).toBe('before');
+      for (const action of ['check', 'check', 'save']) {
+        await reply({ action, aggregate: dialog().input });
+        expect(dialog().message).toContain('入力');
+        expect(dialog().message).not.toContain('identity/oldValue lost');
+        expect(dialog().message).not.toContain('まだ保存していません');
+        expect(dialog().snapshot.header.values[f.header.id + '.TITLE']).toBe('');
+        expect(dialog().snapshot.header.fieldStates![f.header.id + '.TITLE']!.enabled).toBe(false);
+        expect(raw()).toEqual(original);
+      }
+      await reply({ cancel: true });
+    } finally {
+      db.close();
+    }
+  });
+
+for (const nested of [false, true])
+  test(`INT-RV01 round 4: ${nested ? 'nested' : 'ordinary'} intent success/errors/redraw never enter guest VM; real actions refresh parameter controls`, async () => {
+    const h = await harness(({ edit, header, detail }) => {
+      edit.buttons = [
+        { caption: 'Save', action: 'UPDATE', number: '1', position: 0 },
+        { caption: 'Check', action: 'CHECK', number: '2', position: 1 },
+        { caption: 'Add', action: 'ADD_ROW', number: '3', position: 2 },
+        { caption: 'Remove', action: 'REMOVE_ROW', number: '4', position: 3 },
+      ];
+      header.scripts.push({
+        id: 'controls',
+        name: '',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: `var retainedTitle=${header.id}_TITLE;var parmReads=0;var probe={};Object.defineProperty(probe,'read',{enumerable:true,get:function(){retainedTitle.setWarning('parameter reads '+(++parmReads));return parmReads;}});instance.parmMap.put('Probe',probe);instance.parmMap.put('DISABLED_BUTTON_LIST','4');`,
+      });
+      detail.scripts.push({
+        id: 'change-controls',
+        name: '',
+        event: 'BC',
+        phase: 'BR()',
+        attributes: {},
+        text: `if(retainedTitle!==${header.id}_TITLE || retainedTitle.oldValue!=='before' || probe!==instance.parmMap.get('Probe'))throw Error('identity/oldValue lost');if(${detail.id}_LABEL.value==='disable'){instance.parmMap.put('DISABLED_BUTTON_LIST','1,4');throw Error('acknowledged controls change');}if(${detail.id}_LABEL.value==='enable')instance.parmMap.put('DISABLED_BUTTON_LIST','');`,
+      });
+    }, nested);
+    const { f, store, id, executionId, initial, rowId, reply, dialog, raw, db } = h;
+    // All synchronous VM entries (including map/field serialization) pass through
+    // context(); async rule execution binds through it before evaluating user code.
+    const guest = vi.spyOn(RuleExecution.prototype as unknown as { context(): unknown }, 'context');
+    try {
+      const original = raw();
+      const controls = { save: true, check: true, add: true, remove: false };
+      const warning = () => dialog().snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning;
+      expect(dialog().operations).toEqual(controls);
+      const initialWarning = 'parameter reads 1 parameter reads 2';
+      expect(warning()).toBe(initialWarning);
+      const row = { rowId, version: 1, values: initial.rows[0]!.values };
+      await reply({ action: 'aggregateRowPrepare', aggregate: initial, row });
+      const prepared = structuredClone(dialog());
+      const latest = structuredClone(initial);
+      latest.rows[0]!.values.COST = '3.50';
+      await reply({
+        action: 'aggregateRowDiscard',
+        aggregate: latest,
+        row: { ...row, version: 2 },
+      });
+      expect(dialog().message).toContain('最新の応答と一致しません');
+      expect(dialog().previewIntent).toEqual({ rowId, version: 1 });
+      await reply({ action: 'aggregateRowDiscard', aggregate: latest, row });
+      expect(dialog().message).toBe('');
+      await reply({
+        action: 'aggregateRowPrepare',
+        aggregate: latest,
+        row: {
+          rowId: randomUUID(),
+          version: 1,
+          values: { ...row.values, [f.header.keys[0]!.fields[0]!]: '999' },
+        },
+      });
+      expect(dialog().message).toContain('別の見出し');
+      expect(dialog().operations).toEqual(controls);
+      expect(warning()).toBe(initialWarning);
+      const state = store.executionState(id, executionId, 'owner');
+      expect(state.pending!.dialog).toEqual(dialog());
+      expect(guest).not.toHaveBeenCalled();
+      expect(prepared.snapshot.header).toEqual(dialog().snapshot.header);
+      expect(raw()).toEqual(original);
+      const disabled = structuredClone(dialog().input!);
+      disabled.rows[0]!.values.LABEL = 'disable';
+      await reply({
+        action: 'aggregateRow',
+        aggregate: disabled,
+        row: { rowId, version: 2, values: disabled.rows[0]!.values },
+      });
+      expect(dialog().message).toContain('acknowledged controls change');
+      expect(dialog().operations).toEqual({ ...controls, save: false });
+      const acknowledgedWarning = initialWarning + ' parameter reads 3 parameter reads 4';
+      expect(warning()).toBe(acknowledgedWarning);
+      expect(guest).toHaveBeenCalled();
+      guest.mockClear();
+      await expect(reply({ action: 'save', aggregate: dialog().input })).rejects.toThrow('UPDATE');
+      const nextRow = { rowId, version: 3, values: dialog().input!.rows[0]!.values };
+      await reply({ action: 'aggregateRowPrepare', aggregate: dialog().input, row: nextRow });
+      await reply({ action: 'aggregateRowDiscard', aggregate: dialog().input, row: nextRow });
+      expect(dialog().operations).toEqual({ ...controls, save: false });
+      expect(warning()).toBe(acknowledgedWarning);
+      expect(guest).not.toHaveBeenCalled();
+      const enabled = structuredClone(dialog().input!);
+      enabled.rows[0]!.values.LABEL = 'enable';
+      await reply({ action: 'check', aggregate: enabled });
+      expect(dialog().message).toContain('まだ保存していません');
+      expect(dialog().operations).toEqual({ save: true, check: true, add: true, remove: true });
+      expect(warning()).toBe('parameter reads 5 parameter reads 6');
+      expect(raw()).toEqual(original);
+      const saved = await reply({ action: 'save', aggregate: dialog().input });
+      expect(saved.result?.RETURN_CODE, JSON.stringify(saved)).toBe('20');
+      expect(raw().detail[0]!.LABEL).toBe('enable');
+      expect(raw().detail[0]!.COST).toBe('3.50');
+    } finally {
+      guest.mockRestore();
+      db.close();
+    }
+  });
 
 for (const kind of ['global var', 'closure', 'lexical graph'] as const)
   test(`INT-RV01 round 3: ${kind} one-time invalid calculation cannot become success after quantity-only stale preview discard`, async () => {

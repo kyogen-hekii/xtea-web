@@ -1698,7 +1698,27 @@ export class ScriptExecution {
       frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot });
       if (!depth && this.state.functionId === functionId)
         this.state.aggregateKey = structuredClone(key);
+      // Parameter serialization can execute arbitrary guest getters. Capture it
+      // only on acknowledged turns, never to publish a prepare/discard response.
+      let cachedControls:
+        | {
+            parameters: ScriptParameters;
+            operations: ReturnType<typeof aggregateOperations>;
+          }
+        | undefined;
+      let refreshControls = true;
       for (;;) {
+        if (refreshControls || !cachedControls) {
+          const parameters = rules.parameterMap();
+          cachedControls = {
+            parameters,
+            operations: aggregateOperations(this.document, fn, parameters),
+          };
+          // A getter may change fields too. Capture those effects BEFORE cloning
+          // the offer, and reconcile its input, not just the numbered controls.
+          frame.refreshOffer();
+          if (draft) draft = frame.restoreDraft(draft);
+        }
         const choices = applicationFieldOptions(this.db, functionId);
         const addition = aggregateRowAddition(frame);
         const offered = { ...frame.restore(), rowAddition: addition.state() };
@@ -1711,7 +1731,7 @@ export class ScriptExecution {
           options: [],
           fields: [],
           snapshot: offered,
-          operations: aggregateOperations(this.document, fn, rules.parameterMap()),
+          operations: { ...cachedControls.operations },
           choices,
           input: draft,
           previews: Object.fromEntries([...frame.rowPreviews].map(([id, row]) => [id, row.offer])),
@@ -1719,6 +1739,12 @@ export class ScriptExecution {
         });
         this.aggregateParked = false;
         this.guard();
+        const scriptFreeIntent =
+          !reply.cancel &&
+          ['aggregateRowPrepare', 'aggregateRowDiscard'].includes(reply.action ?? '');
+        // Includes rejected intents and session-mismatch redisplay. Real row,
+        // CHECK, reload, addition and prompt turns refresh even after exceptions.
+        refreshControls = !scriptFreeIntent;
         if (!['aggregateRowDiscard', 'aggregateRow'].includes(reply.action ?? ''))
           frame.finishRowPreview();
         if (reply.cancel) {
@@ -2015,8 +2041,7 @@ export class ScriptExecution {
           this.failedChild = failedBefore;
           // Intent validation/discard never enters the guest VM, including error
           // recovery (custom script getters/prototypes may run during inspection).
-          if (!['aggregateRowPrepare', 'aggregateRowDiscard'].includes(reply.action ?? ''))
-            frame.refreshOffer();
+          if (!scriptFreeIntent) frame.refreshOffer();
           message = error.message;
         } finally {
           if (draft) draft = frame.restoreDraft(draft);
