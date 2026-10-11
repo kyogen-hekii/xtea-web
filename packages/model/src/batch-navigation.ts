@@ -84,6 +84,13 @@ export function batchColumnEditable(
   const id = resolved.field.id;
   return (
     !functionKeyFields(fn, table).includes(id) &&
+    !table.references.some(
+      (reference) =>
+        reference.target === fn.attributes.BatchTable &&
+        reference.fields.some(
+          (source) => (source.includes('.') ? source : table.id + '.' + source) === column.source,
+        ),
+    ) &&
     !(fn.attributes.BatchWithKeyFields ?? '')
       .split(';')
       .some((source) => source === id || source === table.id + '.' + id) &&

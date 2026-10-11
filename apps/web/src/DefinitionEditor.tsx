@@ -3,6 +3,7 @@ import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useState } from 'react';
 import {
   newFunction,
+  batchFields,
   menuEntries,
   editableMenuEntries,
   withMenuEntries,
@@ -709,6 +710,72 @@ export function DefinitionEditor({
               fields={fn.fields}
               onChange={(fields) => replace({ ...fn, fields })}
             />
+            {fn.type === 'XF110' && (
+              <section aria-label="バッチ定義" className="detail-editor-panel">
+                <h3>バッチレコード</h3>
+                <label>
+                  バッチテーブル
+                  <select
+                    aria-label="バッチテーブル"
+                    value={fn.attributes.BatchTable ?? ''}
+                    onChange={(event) =>
+                      replace({
+                        ...fn,
+                        attributes: { ...fn.attributes, BatchTable: event.target.value },
+                      })
+                    }
+                  >
+                    <option value="">指定なし</option>
+                    {document.tables.map((table) => (
+                      <option key={table.id} value={table.id}>
+                        {table.name} ({table.id})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(
+                  [
+                    'BatchKeyFields',
+                    'BatchWithKeyFields',
+                    'BatchRecordFunction',
+                    'BatchRecordFunctionMsg',
+                  ] as const
+                ).map((key) => (
+                  <label key={key}>
+                    {
+                      {
+                        BatchKeyFields: 'バッチのグループ項目',
+                        BatchWithKeyFields: '対応する明細グループ項目',
+                        BatchRecordFunction: 'バッチレコードの呼出先',
+                        BatchRecordFunctionMsg: 'バッチレコードの確認メッセージ',
+                      }[key]
+                    }
+                    <input
+                      aria-label={key}
+                      value={fn.attributes[key] ?? ''}
+                      onChange={(event) =>
+                        replace({
+                          ...fn,
+                          attributes: { ...fn.attributes, [key]: event.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+                <small>
+                  グループ項目はセミコロン区切りで同じ順に対応します。生成キーは明細テーブルの参照定義から設定します。
+                </small>
+                {fn.attributes.BatchTable && (
+                  <FieldList
+                    title="バッチ項目"
+                    document={document}
+                    fn={{ ...fn, table: fn.attributes.BatchTable }}
+                    fields={batchFields(document, fn)}
+                    onChange={(batchFields) => replace({ ...fn, batchFields })}
+                  />
+                )}
+              </section>
+            )}
             <FieldList
               title="検索項目"
               document={document}

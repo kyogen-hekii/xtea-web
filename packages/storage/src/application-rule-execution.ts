@@ -10,6 +10,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
   batchColumnEditable,
+  batchFields,
+  batchFieldEditable,
   primaryKey,
   autoNumberId,
   type ModelDocument,
@@ -63,10 +65,24 @@ export class RuleExecution {
   private control?: RuleControl;
   private onWrite?: () => void;
   private batchEditing = false;
+  private batchFieldScopes = new WeakSet<RecordValues>();
+  private batchScope?: RecordValues;
 
-  /** XF110 main columns and editable sublist cells share a VM, not guest objects. */
+  /** Distinguish batch fields from detail columns even in self-referential definitions. */
+  setBatchFieldScope(scope: RecordValues) {
+    this.batchFieldScopes.add(scope);
+    this.batchScope = scope;
+    this.setBatchEditing(true);
+  }
+
+  /** XF110 main/sublist bindings are separate; retain their objects in the shared VM. */
   setBatchEditing(editing: boolean) {
+    if (this.batchEditing === editing) return;
     this.batchEditing = editing;
+    if (this.vm) {
+      this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+      this.eval(`__setBatchEditing(${editing})`).dispose();
+    }
   }
 
   constructor(
@@ -153,32 +169,47 @@ export class RuleExecution {
       });
     this.eval(`
       let __cells=Object.create(null);
+      const __stageCells={main:__cells,sublist:Object.create(null)};
       const __scopes=Object.create(null);
       const __headerCells=Object.create(null);
+      const __batchCells=Object.create(null);
       ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer)}
       ${scriptDialogEnvironment}
-      function __activate(id,entries) {
-        if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
+      function __expose(cells,sublist) {
+        // Remove the bindings actually exposed, including batch-only overlay names.
         for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
-        __cells=__scopes[id] ??= Object.create(null);
+        __cells=Object.assign(Object.create(null),cells,sublist ? __batchCells : {});
+        for (const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
+      }
+      function __setBatchEditing(sublist) {
+        __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
+      }
+      function __activate(id,entries,sublist,batchScope) {
+        if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
+        const cells=__scopes[id] ??= Object.create(null);
         for (const spec of Object.values(entries)) {
           const key=spec.alias+'_'+spec.definition.id;
-          let cell=__cells[key];
+          let cell=cells[key];
           const fresh=!cell;
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
-            cell=__cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent);
+            cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent);
             if (!inherited) cell.oldValue=spec.kind==='detail310' && spec.previous==null && spec.value==null ? cell.getNullValue() : spec.previous;
           }
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
               (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value)))
             cell.load(spec.value,spec.read ?? fresh);
+          if (spec.kind==='batch') __batchCells[key]=cell;
           if (spec.headerOwner || (spec.header && !__headerCells[key])) {
             __headerCells[key]=cell;
           }
         }
-        for (const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
+        // Batch phases must not replace the active detail row. SubList:531–543
+        // exposes both binding sets for BC/reference/BU/AU/AC, with batch priority.
+        if (!batchScope) __stageCells[sublist ? 'sublist' : 'main']=cells;
+        // XF110:714–719 uses only its main columns, even when aliases coincide.
+        __expose(__stageCells[sublist ? 'sublist' : 'main'],sublist);
       }
     `).dispose();
     return vm;
@@ -255,6 +286,7 @@ export class RuleExecution {
     fromRead?: boolean,
   ) {
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
+    const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
     const entries = Object.fromEntries(
       Object.entries({
         ...scope,
@@ -277,8 +309,9 @@ export class RuleExecution {
               definition,
               table: target.id,
               alias,
-              kind:
-                owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
+              kind: isBatchScope
+                ? 'batch'
+                : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
                   ? 'column'
                   : owner?.type === 'XF300'
                     ? table.id === owner.table || alias === owner.table
@@ -296,6 +329,12 @@ export class RuleExecution {
               read: fromRead,
               locked: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
+                if (isBatchScope && fn) {
+                  const field = batchFields(this.document, fn).find(
+                    (field) => field.source === source,
+                  );
+                  return !field || !batchFieldEditable(this.document, fn, field);
+                }
                 if (fn?.type === 'XF110' && this.batchEditing) {
                   const column = fn.columns.find((column) => column.source === source);
                   return !column || !batchColumnEditable(this.document, table, fn, column);
@@ -317,6 +356,12 @@ export class RuleExecution {
               })(),
               permanent: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
+                if (isBatchScope && fn) {
+                  const field = batchFields(this.document, fn).find(
+                    (field) => field.source === source,
+                  );
+                  return !field || !batchFieldEditable(this.document, fn, field);
+                }
                 if (fn?.type === 'XF110' && this.batchEditing) {
                   const column = fn.columns.find((column) => column.source === source);
                   return !column || !batchColumnEditable(this.document, table, fn, column);
@@ -341,7 +386,9 @@ export class RuleExecution {
         ];
       }),
     );
-    this.eval(`__activate(${this.id(scope)},${JSON.stringify(entries)})`).dispose();
+    this.eval(
+      `__activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope})`,
+    ).dispose();
   }
 
   /** New rows start with the type's null sentinel, not a snapshot of input supplied for creation. */
@@ -607,6 +654,13 @@ export class RuleExecution {
     for (const field of table.fields) {
       const cell = final[table.id + '_' + field.id];
       if (cell) changed[field.id] = cell.value === null ? null : String(cell.value);
+    }
+    if (this.batchScope && this.batchScope !== scope) {
+      const batch = this.states(this.batchScope);
+      for (const source of Object.keys(this.batchScope)) {
+        const cell = batch[source.replace('.', '_')];
+        if (cell) this.batchScope[source] = cell.value === null ? null : String(cell.value);
+      }
     }
     if (checkErrors) this.assertValid(scope, table);
     return changed;

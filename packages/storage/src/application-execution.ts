@@ -612,6 +612,8 @@ export class ScriptExecution {
       Object.assign(values, input.values);
     } else if (
       input.action?.startsWith('batch') ||
+      input.batchValues !== undefined ||
+      input.batchFollowUp !== undefined ||
       input.edits ||
       input.selectionDelta ||
       input.editOffset !== undefined
@@ -1123,6 +1125,7 @@ export class ScriptExecution {
           choices: this.selectionPage?.fieldChoices ?? metadata.fieldChoices ?? {},
           metadata,
           buttons: batchButtons(this.document, fn, frame.stage),
+          batch: frame.stage === 'edit' ? frame.grouping.input(this.selectionRules) : undefined,
           dependencies: [
             ...(fn.attributes.BatchTable
               ? ['R11: バッチ項目・バッチ参照・バッチレコード作成は未実装です。']
@@ -1209,6 +1212,48 @@ export class ScriptExecution {
             )
               frame.filters[String(index)] = mapped[filter.source]!;
           message = String(child.returnMap.RETURN_MESSAGE ?? '');
+        } else if (reply.action === 'batchFieldList') {
+          await frame.grouping.applyList(
+            reply.source!,
+            dialog.batch!.lists![reply.source!]![reply.choice!]!,
+          );
+        } else if (reply.action === 'batchFieldPrompt') {
+          const attempt = this.boundary();
+          const failedBefore = this.failedChild;
+          const before = { ...frame.grouping.values };
+          try {
+            const target = frame.grouping.promptTarget(reply.source!);
+            const child = await this.invoke(
+              target.functionId,
+              { ...target.parameters, RETURN_TO: functionId },
+              depth + 1,
+            );
+            if (this.failedChild !== failedBefore)
+              throw new Error(
+                String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+              );
+            const route = child.returnMap.RETURN_TO;
+            if (route != null && route !== functionId) {
+              this.endBoundary(attempt);
+              return {
+                parameters,
+                returnMap: {
+                  ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
+                  RETURN_TO: route,
+                },
+              };
+            }
+            await frame.grouping.applyPrompt(reply.source!, child.returnMap);
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+            this.endBoundary(attempt);
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            Object.keys(frame.grouping.values).forEach((key) => delete frame.grouping.values[key]);
+            Object.assign(frame.grouping.values, before);
+            if (this.stopped) throw error;
+            this.failedChild = failedBefore;
+            message = error instanceof Error ? error.message : String(error);
+          }
         } else if (reply.action === 'batchList') {
           const index = frame.rows.findIndex(
             (row) => batchRowKey(row.key) === batchRowKey(reply.selection!.key),
@@ -1276,11 +1321,9 @@ export class ScriptExecution {
           const rules = this.selectionRules!;
           rules.setBatchEditing(true);
           frame.stage = 'edit';
-          try {
-            frame.enter(await applicationBatchRows(this.db, functionId, offers, rules));
-          } finally {
-            rules.setBatchEditing(false);
-          }
+          frame.grouping.prepare(rules);
+          frame.enter(await applicationBatchRows(this.db, functionId, offers, rules));
+          await frame.grouping.initialize(frame.rows, rules);
         } else if (reply.action === 'batchCheck' || button?.action === 'UPDATE') {
           const checking = reply.action === 'batchCheck';
           const endPreview = checking ? beginNumberingPreview(this.db) : undefined;
@@ -1336,10 +1379,11 @@ export class ScriptExecution {
           } finally {
             if (checking) this.previewDepth--;
             endPreview?.();
-            rules.setBatchEditing(false);
           }
-        } else if (button?.action === 'PREV') frame.stage = 'main';
-        else if (reply.action === 'batchEdit')
+        } else if (button?.action === 'PREV') {
+          frame.stage = 'main';
+          this.selectionRules?.setBatchEditing(false);
+        } else if (reply.action === 'batchEdit')
           message = '編集値を実行中の画面に保持しました。業務データは未保存です。';
       }
     } catch (error) {
@@ -1462,7 +1506,9 @@ export class ScriptExecution {
           action === 'batchPrompt' ||
           action === 'batchSort' ||
           action === 'batchCellPrompt' ||
-          action === 'batchList'
+          action === 'batchList' ||
+          action === 'batchFieldPrompt' ||
+          action === 'batchFieldList'
         )
           throw new Error('単票では行返信を実行できません。');
         if (action === 'recordTab') {

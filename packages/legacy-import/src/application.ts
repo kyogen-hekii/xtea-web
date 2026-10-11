@@ -419,6 +419,7 @@ export function applicationFromLegacy(
             description:
               document.kind === 'design' ? decodeLegacyEol(fn.description) : fn.description,
             columns: fields(node, 'Column'),
+            ...(fn.type === 'XF110' ? { batchFields: fields(node, 'BatchField') } : {}),
             fields: [
               ...fields(node, 'Field'),
               ...(fn.type === 'XF200'

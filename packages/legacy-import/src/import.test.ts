@@ -88,7 +88,7 @@ test('imports native menu numeric Index, captions and HelpURL without changing t
   expect(JSON.parse(doc.sourceTree)).toEqual(sources[0]!.tree);
 });
 
-test('E15 reads native unprojected BatchField and XF390 Detail with canonical precedence', () => {
+test('E15 reads projected BatchField and native XF390 Detail with canonical precedence', () => {
   const { bundle, sources } = importLegacyFiles({
     name: 'Native categories',
     files: [
@@ -121,7 +121,7 @@ test('E15 reads native unprojected BatchField and XF390 Detail with canonical pr
   expect(diagnostics.some((d) => d.kind === 'malformed' && d.location.id === 'UPDATE')).toBe(false);
   expect(diagnostics.some((d) => d.kind === 'advisory' && d.location.id === 'TARGET')).toBe(false);
   expect(usages.filter((u) => u.id === 'TARGET').map((u) => u.path)).toEqual([
-    expect.stringContaining('sourceTree.BatchField'),
+    expect.stringContaining('batchFields'),
     'function.buttons[2]',
     expect.stringContaining('sourceTree.Detail'),
   ]);
@@ -161,7 +161,7 @@ test('E15 reads native unprojected BatchField and XF390 Detail with canonical pr
   edited.functions.find((fn) => fn.id === 'BATCH')!.id = 'RENAMED';
   const projected = definitionInspection(edited);
   expect(
-    projected.usages.some((u) => u.location.id === 'RENAMED' && u.path.includes('BatchField')),
+    projected.usages.some((u) => u.location.id === 'RENAMED' && u.path.includes('batchFields')),
   ).toBe(true);
   expect(
     projected.usages.some((u) => u.location.id === 'PRINT' && u.path.includes('sourceTree.Detail')),

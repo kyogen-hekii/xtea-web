@@ -16,6 +16,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { StorageError } from './errors';
+import { BatchGrouping } from './application-batch-grouping';
 import { compileQuery } from './application-query';
 import { recordListCandidates } from './application-record-controls';
 import { normalizeFieldValue } from './application-record-values';
@@ -33,6 +34,7 @@ export class BatchNavigation {
   close?: { code: '01' | '21'; message: string };
   rows: AppRecord[] = [];
   editOffset = 0;
+  readonly grouping: BatchGrouping;
   private drafts = new Map<string, AppRecord>();
   constructor(
     private db: DatabaseSync,
@@ -40,7 +42,9 @@ export class BatchNavigation {
     readonly fn: ModelFunction,
     private offered: () => Map<string, AppRecord>,
     private currentRevision: (key: RecordValues) => string | undefined,
-  ) {}
+  ) {
+    this.grouping = new BatchGrouping(db, document, fn);
+  }
 
   editable(row: AppRecord) {
     const table = this.document.tables.find((table) => table.id === this.fn.table)!;
@@ -99,6 +103,7 @@ export class BatchNavigation {
     );
   }
   validate(input: ExecutionReply, dialog: BatchDialog) {
+    this.grouping.validateInput(input, dialog.batch, this.stage);
     if (input.cancel) {
       if (
         input.action ||
@@ -114,7 +119,15 @@ export class BatchNavigation {
     const allowed =
       this.stage === 'main'
         ? ['batchQuery', 'batchSelect', 'batchButton', 'batchPrompt', 'batchSort']
-        : ['batchButton', 'batchEdit', 'batchCheck', 'batchCellPrompt', 'batchList'];
+        : [
+            'batchButton',
+            'batchEdit',
+            'batchCheck',
+            'batchCellPrompt',
+            'batchList',
+            'batchFieldPrompt',
+            'batchFieldList',
+          ];
     if (!allowed.includes(input.action ?? ''))
       throw new StorageError('この一括画面では実行できない操作です。', 422);
     if (
@@ -304,6 +317,7 @@ export class BatchNavigation {
     }
   }
   accept(input: ExecutionReply) {
+    this.grouping.accept(input);
     if (input.selections) this.selected = structuredClone(input.selections);
     if (input.selectionDelta) {
       const selected = new Map(this.selected.map((row) => [batchRowKey(row.key), row]));

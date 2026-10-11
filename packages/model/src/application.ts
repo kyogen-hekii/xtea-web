@@ -8,6 +8,7 @@ import { editorSystemSchema } from './editor-system';
 import { menuEntries, safeMenuHelpUrl } from './menu';
 import { recordInput, recordAutoDetailField } from './record-controls';
 import { filterOperandProblem } from './filter-operands';
+import { batchConfiguration } from './batch-grouping';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -202,6 +203,8 @@ export const modelFunctionSchema = z
     description: z.string().max(20000),
     columns: z.array(screenFieldSchema),
     fields: z.array(screenFieldSchema),
+    /** XF110 BatchField projections; optional for pre-R11 documents. */
+    batchFields: z.array(screenFieldSchema).max(2000).optional(),
     tabs: z
       .array(z.object({ id, caption: z.string().max(240), attributes }).strict())
       .max(100)
@@ -864,6 +867,13 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             issue(target, '一覧では更新イベントを実行できません: ' + script.event, 'warning');
         }
       };
+      if (fn.type === 'XF110') {
+        try {
+          batchConfiguration(document, fn);
+        } catch (error) {
+          issue(fn.id, (error as Error).message);
+        }
+      }
       checkTargets(fn.scripts, fn.id, table);
       for (const detail of fn.details)
         checkTargets(

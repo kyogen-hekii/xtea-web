@@ -172,6 +172,7 @@ export type BatchDialog = {
   };
   buttons: HeaderDialog['buttons'];
   dependencies: string[];
+  batch?: import('./batch-grouping').BatchInput & { choices: FieldChoiceMap };
 };
 export type ScriptDialog =
   | BatchDialog
@@ -255,9 +256,13 @@ export const executionReplySchema = z
         'batchPrompt',
         'batchCellPrompt',
         'batchList',
+        'batchFieldPrompt',
+        'batchFieldList',
       ])
       .optional(),
     source: z.string().max(256).optional(),
+    batchValues: recordValuesSchema.optional(),
+    batchFollowUp: z.boolean().optional(),
     query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(999).optional(),
     checked: z.array(z.string().max(128)).optional(),

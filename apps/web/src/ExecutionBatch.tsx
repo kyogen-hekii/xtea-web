@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   executeQuerySchema,
   batchButtonKeys,
+  batchFields,
   fieldChoiceLabel,
   optionTokens,
   recordDisplayValue,
@@ -26,7 +27,7 @@ export function ExecutionBatch({
   dialog,
   busy,
   error,
-  onReply,
+  onReply: rawReply,
 }: {
   id: string;
   document: ModelDocument;
@@ -44,6 +45,24 @@ export function ExecutionBatch({
   });
   const [selected, setSelected] = useState(dialog.selected);
   const [drafts, setDrafts] = useState(dialog.rows.map((row) => ({ ...row.values })));
+  const [batchValues, setBatchValues] = useState<RecordValues>({ ...dialog.batch?.values });
+  const [followUp, setFollowUp] = useState(dialog.batch?.followUp?.selected ?? true);
+  const batchTable = document.tables.find((table) => table.id === fn.attributes.BatchTable);
+  const onReply = (reply: Omit<ExecutionReply, 'stepId'>) =>
+    rawReply({
+      ...reply,
+      ...(dialog.stage === 'edit' && dialog.batch && !reply.cancel
+        ? {
+            batchValues: Object.fromEntries(
+              Object.entries(batchValues).filter(
+                ([source, value]) =>
+                  dialog.batch!.editable[source] && value !== dialog.batch!.values[source],
+              ),
+            ),
+            ...(dialog.batch.followUp ? { batchFollowUp: followUp } : {}),
+          }
+        : {}),
+    });
   const columns = fn.columns.filter(
     (column) => column.visible && !optionTokens(column.options).includes('HIDDEN'),
   );
@@ -170,6 +189,103 @@ export function ExecutionBatch({
               {selected.length}件を選択 / 対象 {dialog.page?.total ?? 0}件
             </p>
           </>
+        )}
+        {edit && batchTable && dialog.batch && (
+          <section aria-label="バッチ入力" className="metadata-filters">
+            {batchFields(document, fn)
+              .filter((item) => item.visible && !optionTokens(item.options).includes('HIDDEN'))
+              .map((item) => {
+                const field = sourceField(document, batchTable, item.source)!.field;
+                return (
+                  <label key={item.source}>
+                    {dialog.batch!.captions[item.source]}
+                    {dialog.batch!.lists?.[item.source] ? (
+                      <select
+                        aria-label={'バッチ ' + dialog.batch!.captions[item.source]}
+                        disabled={busy || !dialog.batch!.editable[item.source]}
+                        value={dialog.batch!.lists![item.source]!.findIndex(
+                          (choice) => choice.label === dialog.batch!.values[item.source],
+                        )}
+                        onChange={(event) =>
+                          onReply({
+                            action: 'batchFieldList',
+                            source: item.source,
+                            choice: Number(event.target.value),
+                            edits: edits(),
+                            values: {},
+                            cancel: false,
+                          })
+                        }
+                      >
+                        {dialog.batch!.lists![item.source]!.map((choice, index) => (
+                          <option key={index} value={index}>
+                            {choice.label || '未選択'}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <RecordInput
+                        field={field}
+                        item={item}
+                        value={batchValues[item.source] ?? null}
+                        choices={dialog.batch!.choices[item.source]}
+                        props={{
+                          'aria-label': 'バッチ ' + dialog.batch!.captions[item.source],
+                          'aria-invalid': !!dialog.batch!.fieldStates?.[item.source]?.error,
+                          style: {
+                            color: fieldColor(
+                              dialog.batch!.fieldStates?.[item.source]?.color ?? 'black',
+                            ),
+                          },
+                          disabled: busy || !dialog.batch!.editable[item.source],
+                          required: !field.nullable,
+                        }}
+                        onChange={(value) =>
+                          setBatchValues((values) => ({ ...values, [item.source]: value }))
+                        }
+                      />
+                    )}
+                    {optionTokens(item.options).some((option) =>
+                      option.startsWith('PROMPT_CALL('),
+                    ) && (
+                      <button
+                        className="button secondary small"
+                        disabled={busy || !dialog.batch!.editable[item.source]}
+                        onClick={() =>
+                          onReply({
+                            action: 'batchFieldPrompt',
+                            source: item.source,
+                            edits: edits(),
+                            values: {},
+                            cancel: false,
+                          })
+                        }
+                      >
+                        検索して選択
+                      </button>
+                    )}
+                    {dialog.batch!.fieldStates?.[item.source]?.error && (
+                      <small role="alert">{dialog.batch!.fieldStates![item.source]!.error}</small>
+                    )}
+                    {dialog.batch!.fieldStates?.[item.source]?.warning && (
+                      <small>{dialog.batch!.fieldStates![item.source]!.warning}</small>
+                    )}
+                  </label>
+                );
+              })}
+            {dialog.batch.followUp && (
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  aria-label={dialog.batch.followUp.caption}
+                  checked={followUp}
+                  disabled={busy}
+                  onChange={(event) => setFollowUp(event.target.checked)}
+                />
+                {dialog.batch.followUp.caption}
+              </label>
+            )}
+          </section>
         )}
         <div className="table-scroll batch-table">
           <table>

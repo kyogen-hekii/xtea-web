@@ -84,6 +84,7 @@ export * from './input-prompt';
 export * from './input-field';
 export * from './list-actions';
 export * from './batch-navigation';
+export * from './batch-grouping';
 export * from './function-keys';
 export * from './execution';
 export * from './record-buttons';

@@ -98,8 +98,8 @@ export const fieldEnvironment = `
       while(end>start && value.charCodeAt(end-1)<=32)end--;
       return value.slice(start,end);
     }
-    get oldValue() { return this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.kind==='detail310' ? this.previous===null ? this.getNullValue() : this.detailValue(this.previous) : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
-    set oldValue(value) { if (!['column','static-header'].includes(this.kind)) this.previous=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; }
+    get oldValue() { return this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.kind==='detail310' ? this.previous===null ? this.getNullValue() : this.detailValue(this.previous) : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
+    set oldValue(value) { if (!['column','static-header','batch'].includes(this.kind)) this.previous=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; }
     // JS Number is the script-facing Long approximation. Compare valid Long *identities*
     // before rounding, so adjacent DB integers above 2^53 do not collapse together.
     integerIdentity(raw, exposed) {
@@ -111,7 +111,7 @@ export const fieldEnvironment = `
       return BigInt(exposed);
     }
     get valueChanged() {
-      if(this.kind==='column') return false;
+      if(['column','batch'].includes(this.kind)) return false;
       const current=this.value, old=this.oldValue;
       if(['screen','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
         return this.integerIdentity(this.raw,current)!==this.integerIdentity(this.previous,old);
@@ -177,7 +177,7 @@ export const fieldEnvironment = `
     setEditable(value) { if (!['column','static-header'].includes(this.kind)) this.editable=!!value && !this.permanent; }
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
     isVisible() { return this.visible; }
-    setVisible(value) { if(this.kind!=='screen') throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
+    setVisible(value) { if(!['screen','batch'].includes(this.kind)) throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
     isEnabled() { return this.kind==='evaluator' ? true : this.enabled; }
     setEnabled(value) { if (this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
@@ -209,7 +209,7 @@ export const fieldEnvironment = `
       this.raw=value===undefined ? null : value;
     }
     toJSON() {
-      return {value:this.raw,oldValue:['column','static-header'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
+      return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
         ...(this.kind==='column'?{replyValue:this.columnValue(),columnOrigin:this.columnOrigin}:{}),
         ...(this.kind==='screen'?{visible:this.isVisible()}:{}),
         warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,

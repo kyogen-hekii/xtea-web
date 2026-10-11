@@ -93,6 +93,15 @@ function lex(text: string): { type: string; value: string; offset: number }[] {
   return out;
 }
 
+/** Shared static field-dependency analysis: ignore literal text and comments. */
+export function scriptIdentifiers(text: string): Set<string> {
+  return new Set(
+    lex(text)
+      .filter((token) => token.type === 'word')
+      .map((token) => token.value),
+  );
+}
+
 export function definitionInspection(document: ModelDocument): {
   diagnostics: DefinitionDiagnostic[];
   usages: DefinitionUsage[];
@@ -451,7 +460,15 @@ export function definitionInspection(document: ModelDocument): {
         ?.keys.find((key) => key.type === 'PK')
         ?.fields.forEach((id, i) => field(fn.table, id, loc, `KeyFields(PK)[${i + 1}]`));
     fieldList(fn.attributes.OrderBy ?? '', fn.table, loc, 'OrderBy');
-    for (const item of nativeChildren(fn, 'BatchField'))
+    fields(fn.batchFields ?? [], loc, 'batchFields', fn.attributes.BatchTable ?? fn.table);
+    fieldList(
+      fn.attributes.BatchKeyFields ?? '',
+      fn.attributes.BatchTable ?? '',
+      loc,
+      'BatchKeyFields',
+    );
+    fieldList(fn.attributes.BatchWithKeyFields ?? '', fn.table, loc, 'BatchWithKeyFields');
+    for (const item of fn.batchFields === undefined ? nativeChildren(fn, 'BatchField') : [])
       fields(
         [
           {
@@ -463,7 +480,7 @@ export function definitionInspection(document: ModelDocument): {
         ],
         loc,
         `sourceTree.BatchField[${item.id}]`,
-        fn.table,
+        fn.attributes.BatchTable || fn.table,
       );
     buttons(
       fn.buttons,

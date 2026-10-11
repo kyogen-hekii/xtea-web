@@ -13,6 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  scriptIdentifiers,
   autoNumberId,
   sourceField,
   promptCall,
@@ -2922,6 +2923,140 @@ function* persistWriteSteps(
   if (!deferAfter) yield [table, fn, values, 'A' + event, '', before?.values, scope];
   return after;
 }
+// SubList:716+: only references whose fields are on the batch panel or used by
+// batch scripts are read. Preparation and BC share the same hidden-field plan.
+function batchReferenceTable(document: ModelDocument, table: ModelTable, fn: ModelFunction) {
+  const required = new Set((fn.batchFields ?? []).map((field) => field.source));
+  const identifiers = new Set(
+    table.scripts
+      .filter(
+        (script) =>
+          script.attributes.Hold !== 'T' &&
+          (hasRuleEvent(script, 'BC') || hasRuleEvent(script, 'AC')),
+      )
+      .flatMap((script) => [...scriptIdentifiers(script.text)]),
+  );
+  for (const reference of table.references) {
+    const alias = reference.alias || reference.target;
+    for (const field of document.tables.find((item) => item.id === reference.target)?.fields ??
+      []) {
+      const binding = alias + '_' + field.id;
+      if (identifiers.has(binding)) required.add(alias + '.' + field.id);
+    }
+  }
+  const orderedReferences = [...table.references].sort(
+    (a, b) => Number(a.attributes.Order ?? 0) - Number(b.attributes.Order ?? 0),
+  );
+  const active = new Set<string>();
+  for (const reference of [...orderedReferences].reverse()) {
+    if (
+      [...required].some((source) => source.startsWith((reference.alias || reference.target) + '.'))
+    ) {
+      active.add(reference.id);
+      reference.fields.forEach((field) =>
+        required.add(field.includes('.') ? field : table.id + '.' + field),
+      );
+    }
+  }
+  return {
+    ...table,
+    references: orderedReferences.filter((reference) => active.has(reference.id)),
+  };
+}
+
+/** SubList:531–543 constructs batch objects before any detail BU; no BC/read/write here. */
+export function applicationPrepareBatchFields(
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  scope: RecordValues,
+) {
+  const sources = [
+    ...table.fields.map((field) => table.id + '.' + field.id),
+    ...batchReferenceTable(document, table, fn).references.flatMap((reference) =>
+      document.tables
+        .find((item) => item.id === reference.target)!
+        .fields.map((field) => (reference.alias || reference.target) + '.' + field.id),
+    ),
+  ];
+  for (const source of sources) if (!Object.hasOwn(scope, source)) scope[source] = null;
+  rules.setBatchFieldScope(scope);
+  rules.initialize(table, localValues(table, scope), scope);
+}
+
+/** R11 adapters reuse the common reference stages, typed persistence, versions and audit.
+ * Callers own the shared transaction; insertion deliberately defers AC until all details update. */
+export async function applicationBatchReferences(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  scope: RecordValues,
+  check: boolean,
+) {
+  rules.setBatchFieldScope(scope);
+  const screen = {
+    ...fn,
+    type: 'XF200',
+    table: table.id,
+    fields: fn.batchFields ?? [],
+    scripts: [],
+  };
+  return runRuleStepsAsync(
+    rules,
+    referenceSteps(
+      db,
+      rules,
+      document,
+      batchReferenceTable(document, table, fn),
+      localValues(table, scope),
+      screen,
+      scope,
+      'BC',
+      undefined,
+      undefined,
+      scope,
+      undefined,
+      false,
+      check,
+      undefined,
+      [],
+      false,
+    ),
+  );
+}
+export async function applicationBatchInsert(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  scope: RecordValues,
+) {
+  const values = localValues(table, scope);
+  return runRuleStepsAsync(
+    rules,
+    persistWriteSteps(
+      db,
+      rules,
+      document,
+      {
+        table,
+        fn,
+        operation: 'create',
+        values,
+        before: null,
+        event: 'C',
+        scope,
+        scopeWrites: {},
+      },
+      true,
+    ),
+  );
+}
+
 function aggregateContext(db: DatabaseSync, functionId: string) {
   const ctx = context(db, functionId);
   if (ctx.fn.type !== 'XF310' || ctx.fn.details.length !== 1)
