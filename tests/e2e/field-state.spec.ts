@@ -374,7 +374,7 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   await expect(label).toHaveValue('accepted');
   await row.getByLabel('費用', { exact: true }).fill('2.50');
   await page.getByRole('button', { name: 'まとめて保存' }).click();
-  await expect(page.locator('.aggregate-editor')).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
   const saved = await (
     await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
       data: { TENANT: '2026', CODE: 'A' },

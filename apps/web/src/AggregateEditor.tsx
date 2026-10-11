@@ -53,6 +53,7 @@ export function AggregateEditor({
     submit: (input: AggregateWrite, check: boolean) => void;
     reload: () => void;
     addition: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
+    prompt: (input: AggregateWrite, source: string, row?: number) => void;
     preview: (
       input: AggregateWrite,
       row: { rowId: string; version: number; values: RecordValues },
@@ -525,6 +526,7 @@ export function AggregateEditor({
                 fields={fn.fields}
                 values={header}
                 original={snapshot.header}
+                onPrompt={retained ? (source) => retained.prompt(input(), source) : undefined}
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
                 onChange={(values) => {
                   previewGeneration.current++;
@@ -632,6 +634,9 @@ export function AggregateEditor({
                         values={row.values}
                         original={row.original}
                         newRow={row.operation === 'create'}
+                        onPrompt={
+                          retained ? (source) => retained.prompt(input(), source, index) : undefined
+                        }
                         pending={
                           row.operation === 'create' &&
                           !row.original &&
@@ -729,6 +734,7 @@ function Fields({
   locked,
   onChange,
   choices,
+  onPrompt,
 }: {
   callerFunctionId: string;
   id: string;
@@ -742,6 +748,7 @@ function Fields({
   locked: string[];
   onChange: (values: RecordValues) => void;
   choices?: FieldChoiceMap;
+  onPrompt?: (source: string) => void;
 }) {
   return fields
     .filter((item) => item.visible)
@@ -819,6 +826,7 @@ function Fields({
             id={id}
             callerFunctionId={callerFunctionId}
             document={document}
+            onInvoke={onPrompt ? () => onPrompt(item.source) : undefined}
             options={item.options}
             caption={caption}
             disabled={

@@ -32,6 +32,10 @@ import {
   batchButtons,
   batchListsOnOpen,
   aggregateOperations,
+  applyFormPrompt,
+  detailKeyMapping,
+  primaryKey,
+  sourceField,
   type BatchDialog,
   type AppRecord,
   type ExecutionState,
@@ -62,6 +66,7 @@ import {
   AggregateFrame,
   loadAggregateAsync,
   applicationFieldOptions,
+  validateAggregateAdditionDraft,
 } from './application-runtime';
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
@@ -637,6 +642,11 @@ export class ScriptExecution {
       if (input.cancel && input.choice !== undefined)
         throw new StorageError('取消には選択番号を送信できません。', 422);
     }
+    if (
+      input.aggregatePromptRow !== undefined &&
+      (dialog.kind !== 'aggregate' || input.action !== 'prompt')
+    )
+      throw new StorageError('この画面では明細プロンプトを返信できません。', 422);
     if (input.aggregateAddition && dialog.kind !== 'aggregate')
       throw new StorageError('この画面では明細行を追加できません。', 422);
     if (input.inputItems && dialog.kind !== 'input')
@@ -809,9 +819,14 @@ export class ScriptExecution {
       }
       if (dialog.kind === 'aggregate') {
         if (
-          !['save', 'check', 'aggregateRow', 'aggregateReload', 'aggregateAddition'].includes(
-            input.action ?? 'save',
-          )
+          ![
+            'save',
+            'check',
+            'aggregateRow',
+            'aggregateReload',
+            'aggregateAddition',
+            'prompt',
+          ].includes(input.action ?? 'save')
         )
           throw new StorageError('この一括編集では実行できない操作です。', 422);
         if (
@@ -823,6 +838,23 @@ export class ScriptExecution {
               : !input.aggregate)
         )
           throw new StorageError('一括編集の入力がありません。', 422);
+        if (input.action === 'prompt') {
+          const fn = this.document.functions.find((fn) => fn.id === dialog.functionId)!;
+          const row =
+            input.aggregatePromptRow === undefined
+              ? undefined
+              : input.aggregate?.rows[input.aggregatePromptRow];
+          const fields =
+            input.aggregatePromptRow === undefined ? fn.fields : fn.details[0]!.columns;
+          const field = fields.find((field) => field.source === input.source && field.visible);
+          if (
+            !field ||
+            !promptCall(field.options) ||
+            /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(field.options) ||
+            (input.aggregatePromptRow !== undefined && (!row || row.operation === 'delete'))
+          )
+            throw new StorageError('表示されたプロンプト項目を選んでください。', 422);
+        }
         if (input.aggregateAddition && input.action !== 'aggregateAddition')
           throw new StorageError('行追加操作ではありません。', 422);
         if (
@@ -1709,6 +1741,140 @@ export class ScriptExecution {
             draft = undefined;
             this.endBoundary(attempt);
             message = '';
+            continue;
+          }
+          if (reply.action === 'prompt') {
+            const input = reply.aggregate!;
+            validateAggregateAdditionDraft(frame, input);
+            const detail = fn.details[0]!;
+            const targetTable =
+              reply.aggregatePromptRow === undefined
+                ? table
+                : this.document.tables.find((table) => table.id === detail.table)!;
+            const field = (
+              reply.aggregatePromptRow === undefined ? fn.fields : detail.columns
+            ).find((field) => field.source === reply.source)!;
+            const row =
+              reply.aggregatePromptRow === undefined
+                ? undefined
+                : input.rows[reply.aggregatePromptRow]!;
+            const original = row
+              ? row.operation === 'create'
+                ? frame.rowPreviews.get(row.rowId!)?.offer
+                : frame.offer.rows.find((item) => this.rowKey(item.key) === this.rowKey(row.key!))
+              : frame.offer.header;
+            const scope = row
+              ? row.operation === 'create'
+                ? frame.rowPreviews.get(row.rowId!)?.scope
+                : frame.snapshot.rows.find(
+                    (item) => this.rowKey(item.key) === this.rowKey(row.key!),
+                  )?.values
+              : frame.snapshot.header.values;
+            if (!scope || !original)
+              throw new StorageError('表示されたプロンプト対象を読み直してください。', 409);
+            const state = original.fieldStates?.[field.source];
+            if (state?.enabled === false || state?.editable === false)
+              throw new StorageError('このプロンプト項目は無効です。', 422);
+            const headerInput = {
+              ...Object.fromEntries(
+                table.fields.map((field) => [
+                  field.id,
+                  frame!.offer.header.values[table.id + '.' + field.id] ?? null,
+                ]),
+              ),
+              ...input.header,
+            };
+            const values = {
+              ...Object.fromEntries(
+                targetTable.fields.map((field) => [
+                  field.id,
+                  original.values[targetTable.id + '.' + field.id] ?? null,
+                ]),
+              ),
+              ...(row?.values ?? input.header),
+            };
+            if (row) rules.applyInput(table, headerInput, frame.snapshot.header.values);
+            rules.applyInput(targetTable, values, scope);
+            const call = promptCall(field.options)!;
+            const target = recordPromptFunction(this.document, call);
+            try {
+              const parameters = {
+                ...promptParameters(call, (source) => {
+                  const resolved = sourceField(this.document, targetTable, source);
+                  if (resolved)
+                    return resolved.reference ? original.values[source] : values[resolved.field.id];
+                  const headerField = row ? sourceField(this.document, table, source) : undefined;
+                  return headerField
+                    ? headerField.reference
+                      ? frame!.offer.header.values[source]
+                      : headerInput[headerField.field.id]
+                    : undefined;
+                }),
+                RETURN_TO: functionId,
+              };
+              const child = await this.invoke(target.id, parameters, depth + 1);
+              this.guard();
+              if (this.failedChild !== failedBefore)
+                throw new Error(
+                  String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+                );
+              const route =
+                child.returnMap.RETURN_TO == null ? '' : String(child.returnMap.RETURN_TO);
+              if (route && route !== functionId) {
+                this.endBoundary(attempt, true);
+                this.endBoundary(boundary, true);
+                return {
+                  parameters: rules.parameterMap(),
+                  returnMap: { ...rules.returnMap(), RETURN_CODE: '21', RETURN_TO: route },
+                };
+              }
+              const mapped = promptResult(call, child.returnMap, this.document, target, '00');
+              const linked = detailKeyMapping(
+                table,
+                this.document.tables.find((table) => table.id === detail.table)!,
+                detail,
+              );
+              const locked = row
+                ? row.operation === 'create'
+                  ? linked.map((pair) => pair.detail)
+                  : [...primaryKey(targetTable), ...linked.map((pair) => pair.detail)]
+                : [...primaryKey(table), ...linked.map((pair) => pair.header)];
+              const changed = applyFormPrompt(this.document, targetTable, values, mapped, locked);
+              for (const [source, value] of Object.entries(changed))
+                if (sourceField(this.document, targetTable, source)?.reference)
+                  scope[source] = value;
+              const local = Object.fromEntries(
+                Object.entries(changed).filter(([id]) =>
+                  targetTable.fields.some((field) => field.id === id),
+                ),
+              );
+              if (row) row.values = local;
+              else input.header = local;
+              rules.clearErrors(
+                scope,
+                row ? table.fields.map((field) => table.id + '.' + field.id) : [],
+              );
+              rules.applyInput(targetTable, local, scope);
+              frame.refreshOffer();
+              this.endBoundary(attempt);
+              message = '';
+            } catch (error) {
+              this.endBoundary(attempt, true);
+              if (this.stopped) throw error;
+              this.failedChild = failedBefore;
+              rules.clearErrors(
+                scope,
+                row ? table.fields.map((field) => table.id + '.' + field.id) : [],
+              );
+              rules.setFieldError(
+                scope,
+                field.source,
+                error instanceof Error ? error.message : String(error),
+              );
+              frame.refreshOffer();
+              message = '';
+            }
+            draft = input;
             continue;
           }
           if (reply.action === 'aggregateAddition') {

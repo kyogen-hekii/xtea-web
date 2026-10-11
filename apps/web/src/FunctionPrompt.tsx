@@ -45,6 +45,7 @@ export function PromptButton({
   exchangeMode = '00',
   read,
   onApply,
+  onInvoke,
 }: {
   id: string;
   document: ModelDocument;
@@ -55,6 +56,8 @@ export function PromptButton({
   exchangeMode?: '00' | 'non99';
   read: (source: string) => string | null | undefined;
   onApply: (values: RecordValues) => void;
+  /** A retained owning runtime invokes through its existing common stack. */
+  onInvoke?: () => void;
 }) {
   const depth = useContext(PromptDepth);
   const [opened, setOpened] = useState<{
@@ -87,6 +90,10 @@ export function PromptButton({
         onClick={() => {
           setError('');
           try {
+            if (onInvoke) {
+              onInvoke();
+              return;
+            }
             const target = promptTarget(document, call!);
             const parameters = {
               ...promptParameters(call!, read),

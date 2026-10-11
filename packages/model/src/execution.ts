@@ -283,6 +283,7 @@ export const executionReplySchema = z
       .optional(),
     aggregate: aggregateWriteSchema.optional(),
     aggregateAddition: aggregateAdditionSchema.optional(),
+    aggregatePromptRow: z.number().int().min(0).max(999).optional(),
     row: z
       .object({
         rowId: z.uuid(),

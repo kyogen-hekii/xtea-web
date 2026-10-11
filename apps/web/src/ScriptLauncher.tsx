@@ -380,6 +380,17 @@ export function ScriptLauncher({
                 retained={{
                   dialog,
                   busy,
+                  prompt: (aggregate, source, aggregatePromptRow) => {
+                    if (!busy)
+                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: 'prompt',
+                        aggregate,
+                        source,
+                        aggregatePromptRow,
+                        values: {},
+                      });
+                  },
                   addition: async (aggregateAddition) => {
                     if (busy) return;
                     setBusy(true);

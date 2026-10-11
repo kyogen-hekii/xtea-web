@@ -209,13 +209,29 @@ for (const child of [false, true]) {
       await expect(first.getByLabel('作業名', { exact: true })).toHaveValue('computed row');
       await expect(label).toHaveValue('continuously typed text');
       await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-      // Browser restoration uses the shared execution launcher, including for ordinary XF310.
-      await expect(editor).toHaveCount(0);
-      const saved = await (
-        await page.request.post(base + '/execute/UX_BATCH/aggregate', {
-          data: { TENANT: '2026', CODE: 'A' },
+      // Restored ordinary XF310 resumes its ordinary save/reopen owner; nested calls close.
+      if (child) await expect(editor).toHaveCount(0);
+      else
+        await expect(
+          page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
+        ).toBeVisible();
+      // SAVE/reopen can briefly be running before its next clean aggregate wait.
+      let saved:
+        | {
+            header: { values: Record<string, unknown> };
+            rows: { values: Record<string, unknown> }[];
+          }
+        | undefined;
+      await expect
+        .poll(async () => {
+          const response = await page.request.post(base + '/execute/UX_BATCH/aggregate', {
+            data: { TENANT: '2026', CODE: 'A' },
+          });
+          saved = await response.json();
+          return response.status();
         })
-      ).json();
+        .toBe(200);
+      if (!saved) throw Error('Missing saved aggregate');
       expect(saved.header.values['UX_PROJECT.TITLE']).toBe('computed header');
       expect(
         saved.rows.map((row: { values: Record<string, unknown> }) => row.values['UX_TASK.LABEL']),
@@ -263,7 +279,11 @@ for (const child of [false, true]) {
     ).toBeVisible();
     await expect(editor.getByText('cannot remove row one', { exact: true })).toHaveCount(0);
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-    await expect(editor).toHaveCount(0);
+    if (child) await expect(editor).toHaveCount(0);
+    else
+      await expect(
+        page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
+      ).toBeVisible();
     const saved = raw(projectId);
     expect(saved.header[0]!.TITLE).toBe('corrected header');
     expect(saved.rows).toHaveLength(1);

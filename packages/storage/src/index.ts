@@ -754,7 +754,10 @@ export class ProjectStore {
         ...(Object.keys(rowAddition).length ? { rowAddition } : {}),
       };
     }
-    if (this.runningProjects.has(id))
+    const idle = [...this.executions.values()].some(
+      (entry) => entry.project === id && !entry.finishedAt && entry.execution.runtimeIdleAggregate,
+    );
+    if (this.runningProjects.has(id) && !idle)
       throw new StorageError('行追加の子処理を終了してください。', 409);
     if (previous) {
       if (aggregateRowAddition(previous.frame).busy())
