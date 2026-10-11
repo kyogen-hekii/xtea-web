@@ -293,6 +293,12 @@ function rawRecord(
   return rows[0];
 }
 const SKIP_READ_ROW = Symbol('read row excluded before reference stages');
+/** Ambient headers cannot replace a row's primary/reference fields with the same source ID. */
+function nonlocalValues(document: ModelDocument, table: ModelTable, values: RecordValues) {
+  return Object.fromEntries(
+    Object.entries(values).filter(([source]) => !sourceField(document, table, source)),
+  );
+}
 /** Include hidden and virtual reference fields in the initialized binding set. */
 function initializeReferenceFields(
   document: ModelDocument,
@@ -332,8 +338,11 @@ function* referenceSteps(
   deferredSources: string[] = [],
   validateReferenceStages = false,
 ): RuleSteps<RecordValues> {
+  const detailOwner =
+    fn?.type === 'XF310' &&
+    table.id !== document.functions.find((item) => item.id === fn.id)?.table;
   const result: RecordValues = Object.assign(reuse ?? {}, {
-    ...ambient,
+    ...(detailOwner ? nonlocalValues(document, table, ambient) : ambient),
     ...Object.fromEntries(
       Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
     ),
@@ -2878,10 +2887,7 @@ function* prepareWriteSteps(
     );
     // Header references are shared header fields too; row validation must not
     // clear their diagnostics or reset their editability (XF310:6806–6810).
-    const except =
-      header && header.id !== table.id
-        ? Object.keys(scope).filter((source) => !!sourceField(document, header, source))
-        : [];
+    const except = header && header.id !== table.id ? rules.sharedHeaderSources(scope) : [];
     rules.clearErrors(scope, except);
     if (except.length) rules.resetEditable(scope, except);
   }
@@ -3998,12 +4004,12 @@ export class AggregateFrame {
       ...links,
     };
     const scope = previous?.scope ?? {
-      ...this.offer.header.values,
+      ...nonlocalValues(document, table, this.offer.header.values),
       ...Object.fromEntries(
         table.fields.map((field) => [table.id + '.' + field.id, input[field.id] ?? null]),
       ),
     };
-    Object.assign(scope, this.offer.header.values);
+    Object.assign(scope, nonlocalValues(document, table, this.offer.header.values));
     if (!previous) {
       const offer: AppRecord = { key: {}, revision: '', values: { ...scope } };
       const accepted = {
@@ -4019,9 +4025,7 @@ export class AggregateFrame {
     }
     if (previous) {
       this.initializeRowPreview(rowId, scope);
-      const except = Object.keys(scope).filter(
-        (source) => !!sourceField(document, headerTable, source),
-      );
+      const except = this.rules.sharedHeaderSources(scope);
       this.rules.clearErrors(scope, except);
       this.rules.resetEditable(scope, except);
     }
@@ -4755,22 +4759,15 @@ function* aggregateWriteSteps(
       rules.transferScope(preview.scope, scope);
       frame.initializeRowPreview(row.rowId!, scope);
     }
-    if (!retainedRow)
-      Object.assign(
-        scope,
-        header.scope,
-        Object.fromEntries(
+    Object.assign(
+      scope,
+      nonlocalValues(document, table, {
+        ...header.scope,
+        ...Object.fromEntries(
           Object.entries(header.values).map(([id, value]) => [headerTable.id + '.' + id, value]),
         ),
-      );
-    if (retainedRow)
-      Object.assign(
-        scope,
-        header.scope,
-        Object.fromEntries(
-          Object.entries(header.values).map(([id, value]) => [headerTable.id + '.' + id, value]),
-        ),
-      );
+      }),
+    );
     const entry = yield* prepareWriteSteps(
       db,
       rules,
@@ -4818,8 +4815,12 @@ function* aggregateWriteSteps(
     const beforeScope = context.scope;
     context.scope = {
       ...context.scope,
-      ...Object.fromEntries(
-        Object.entries(header.values).map(([key, value]) => [headerTable.id + '.' + key, value]),
+      ...nonlocalValues(
+        document,
+        context.table,
+        Object.fromEntries(
+          Object.entries(header.values).map(([key, value]) => [headerTable.id + '.' + key, value]),
+        ),
       ),
     };
     rules.transferScope(beforeScope, context.scope);

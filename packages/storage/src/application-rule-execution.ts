@@ -60,6 +60,9 @@ export class RuleExecution {
   private operations = 0;
   private ids = new WeakMap<RecordValues, number>();
   private nextId = 0;
+  /** Physical row ownership survives header AS execution in a detail scope. */
+  private scopeTables = new Map<number, ModelTable>();
+  private headerScope?: RecordValues;
   private retainedReadScopes?: Map<string, number>;
   private batchReadScopes = new Map<string, number>();
   private sharedLoaded = false;
@@ -181,7 +184,10 @@ export class RuleExecution {
       function __expose(cells,sublist) {
         // Remove the bindings actually exposed, including batch-only overlay names.
         for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
-        __cells=Object.assign(Object.create(null),cells,sublist ? __batchCells : {});
+        // XF310 public bindings prefer headers, but physical detail cells stay
+        // independent in __scopes even when alias_field names collide.
+        __cells=Object.assign(Object.create(null),cells,
+          ${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF310' ? __headerCells : {},sublist ? __batchCells : {});
         for (const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
       }
       function __setBatchEditing(sublist) {
@@ -307,7 +313,9 @@ export class RuleExecution {
 
   /** Retain a row's bindings when host code replaces its values object. */
   transferScope(before: RecordValues, after: RecordValues) {
-    this.ids.set(after, this.id(before));
+    const id = this.id(before);
+    this.ids.set(after, id);
+    if (this.headerScope && this.id(this.headerScope) === id) this.headerScope = after;
   }
 
   initialize(
@@ -349,23 +357,41 @@ export class RuleExecution {
       owner?.type === 'XF310'
         ? this.document.tables.find((item) => item.id === owner.table)
         : undefined;
+    const scopeId = this.id(scope);
+    const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
+    if (owner?.type === 'XF310') {
+      this.scopeTables.set(scopeId, scopeTable);
+      if (scopeTable.id === owner.table) this.headerScope = scope;
+    }
     const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
     const entries = Object.fromEntries(
       Object.entries({
         ...scope,
         ...Object.fromEntries(
-          table.fields.map((field) => [table.id + '.' + field.id, values[field.id] ?? null]),
+          table.fields.map((field) => {
+            const source = table.id + '.' + field.id;
+            // Header AS must not replace a colliding physical detail column.
+            return [
+              source,
+              scopeTable.id !== table.id && sourceField(this.document, scopeTable, source)
+                ? (scope[source] ?? null)
+                : (values[field.id] ?? null),
+            ];
+          }),
         ),
       }).flatMap(([source, value]) => {
         const separator = source.indexOf('.');
         if (separator < 0) return [];
         const alias = source.slice(0, separator),
           fieldId = source.slice(separator + 1);
-        // XF310:1028–1035 binds all header fields (including reference aliases)
-        // once, ahead of detail bindings. Target table identity alone is not ownership.
+        // Physical owner resolution is separate from XF310's header-priority
+        // public binding overlay (:1028–1035 vs :1369–1376,1517–1560).
         const headerField = headerTable && sourceField(this.document, headerTable, source);
-        const isHeader = !!headerField || (owner?.type === 'XF300' && alias === owner.table);
-        const resolved = headerField || sourceField(this.document, table, source);
+        const localField = sourceField(this.document, scopeTable, source);
+        const isHeader =
+          (!!headerField && (!localField || scopeTable.id === owner?.table)) ||
+          (owner?.type === 'XF300' && alias === owner.table);
+        const resolved = localField || headerField;
         const target = resolved?.table ?? this.document.tables.find((item) => item.id === alias);
         const definition = resolved?.field ?? target?.fields.find((field) => field.id === fieldId);
         if (!definition || !target) return [];
@@ -394,7 +420,7 @@ export class RuleExecution {
                   ? 'detail110'
                   : undefined,
               header: isHeader,
-              headerOwner: isHeader && table.id === owner?.table,
+              headerOwner: isHeader && scopeTable.id === owner?.table,
               value,
               read: fromRead,
               locked: (() => {
@@ -413,14 +439,16 @@ export class RuleExecution {
                 if (isHeader) return definition.attributes.NoUpdate === 'T';
                 const options =
                   fn.details
-                    .find((detail) => detail.table === table.id)
+                    .find((detail) => detail.table === scopeTable.id)
                     ?.columns.find((item) => item.source === source)?.options ?? '';
                 const prompt = /(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(options);
                 return (
-                  (target.id === table.id &&
-                    alias === table.id &&
-                    (primaryKey(table).includes(fieldId) || !!autoNumberId(definition))) ||
-                  ((target.id !== table.id || alias !== table.id || !!resolved?.reference) &&
+                  (target.id === scopeTable.id &&
+                    alias === scopeTable.id &&
+                    (primaryKey(scopeTable).includes(fieldId) || !!autoNumberId(definition))) ||
+                  ((target.id !== scopeTable.id ||
+                    alias !== scopeTable.id ||
+                    !!resolved?.reference) &&
                     !prompt)
                 );
               })(),
@@ -440,17 +468,22 @@ export class RuleExecution {
                 if (isHeader) return definition.attributes.NoUpdate === 'T';
                 const options =
                   fn.details
-                    .find((detail) => detail.table === table.id)
+                    .find((detail) => detail.table === scopeTable.id)
                     ?.columns.find((item) => item.source === source)?.options ?? '';
                 return (
-                  (target.id === table.id &&
-                    alias === table.id &&
-                    (primaryKey(table).includes(fieldId) || !!autoNumberId(definition))) ||
-                  ((target.id !== table.id || alias !== table.id || !!resolved?.reference) &&
+                  (target.id === scopeTable.id &&
+                    alias === scopeTable.id &&
+                    (primaryKey(scopeTable).includes(fieldId) || !!autoNumberId(definition))) ||
+                  ((target.id !== scopeTable.id ||
+                    alias !== scopeTable.id ||
+                    !!resolved?.reference) &&
                     !/(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(options))
                 );
               })(),
-              previous: alias === table.id && previous ? (previous[fieldId] ?? null) : value,
+              previous:
+                alias === scopeTable.id && scopeTable.id === table.id && previous
+                  ? (previous[fieldId] ?? null)
+                  : value,
             },
           ],
         ];
@@ -474,11 +507,11 @@ export class RuleExecution {
   /** Capture DB values before AR scripts, never the latest phase's computed value. */
   captureOld(scope: RecordValues, sources: string[]) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    // XF110 references are physical reads, even when SQL NULL equals the last
+    // Detail references are physical reads, even when SQL NULL equals the last
     // explicit assignment. Keep identity/control state but reset the value origin.
     this.eval(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.kind==='detail110') cell.load(value,true);
+      if(cell?.isDetail()) cell.load(value,true);
     }`).dispose();
     this.setOld(
       scope,
@@ -570,6 +603,20 @@ export class RuleExecution {
     );
     try {
       return JSON.parse(this.vm.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** Only genuinely shared header cells, not shadowed physical detail columns. */
+  sharedHeaderSources(scope: RecordValues): string[] {
+    if (!this.vm) return [];
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.eval(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
+      .filter(([key,cell]) => __headerCells[key]===cell).map(([key]) => key))`);
+    try {
+      const bindings = new Set<string>(JSON.parse(this.vm.getString(result)));
+      return Object.keys(scope).filter((source) => bindings.has(source.replace('.', '_')));
     } finally {
       result.dispose();
     }
@@ -746,16 +793,36 @@ export class RuleExecution {
     checkErrors: boolean,
   ) {
     const final = this.states(scope);
+    const headerFinal =
+      this.headerScope && this.headerScope !== scope ? this.states(this.headerScope) : undefined;
+    const sharedHeaders = headerFinal ? new Set(this.sharedHeaderSources(scope)) : undefined;
     const changed = { ...values };
     for (const [source] of Object.entries(scope)) {
       const cell = final[source.replace('.', '_')];
       if (!cell) continue;
       const value = cell.value === null ? null : String(cell.value);
-      if (scopeWrites && value !== scope[source]) scopeWrites[source] = value;
+      // A shadowed physical detail change is not a header write.
+      if (
+        scopeWrites &&
+        value !== scope[source] &&
+        !(headerFinal?.[source.replace('.', '_')] && !sharedHeaders?.has(source))
+      )
+        scopeWrites[source] = value;
       scope[source] = value;
     }
+    if (headerFinal && this.headerScope) {
+      for (const source of Object.keys(this.headerScope)) {
+        const cell = headerFinal[source.replace('.', '_')];
+        if (!cell) continue;
+        const value = cell.value === null ? null : String(cell.value);
+        if (scopeWrites && value !== this.headerScope[source]) scopeWrites[source] = value;
+        this.headerScope[source] = value;
+      }
+    }
+    const tableFinal =
+      headerFinal && table.id !== this.scopeTables.get(this.id(scope))?.id ? headerFinal : final;
     for (const field of table.fields) {
-      const cell = final[table.id + '_' + field.id];
+      const cell = tableFinal[table.id + '_' + field.id];
       if (cell) changed[field.id] = cell.value === null ? null : String(cell.value);
     }
     if (this.batchScope && this.batchScope !== scope) {
