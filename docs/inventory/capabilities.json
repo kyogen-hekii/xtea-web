@@ -1930,7 +1930,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "COPY・連続作成・作成後機能を引数付きで実行する",
-      "remaining": "キー付きADD・複写・明細内連番・連続追加と対応4型の後続処理は統合済み。残る実装条件: XF110/XF290/XF310/XF390後続呼出はR20/R21/R22の共通呼出ランタイム待ち。原版GUI・配布版差・Mac比較は未検証。",
+      "remaining": "残る実装条件: XF290 R15/R16・XF390 R23/R24 report owner不在による後続呼出待ち。COPY・連続追加・XF110/XF310を含む6型の後続キー交換/確定/取消/例外/親10保持は統合済み。原版GUI・配布版差・Mac比較は未検証。",
       "sources": [
         "driver/help/Function200.HTML"
       ],
@@ -1939,6 +1939,9 @@
         "packages/storage/src/application-record-detail-numbering.test.ts",
         "docs/tasks/R13.md",
         "docs/review/reports/R13-1dc7c336.md",
+        "docs/review/reports/R13-28d46f07.md",
+        "packages/storage/src/application-record-successor.test.ts",
+        "packages/storage/src/application-frame-transactions.test.ts",
         "packages/storage/src/application-runtime.ts",
         "docs/record-execution-runtime.md",
         "packages/storage/src/application-execution.ts",
@@ -2270,7 +2273,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "比較・前方一致・部分一致・連続OR・グループANDを評価する",
-      "remaining": "既存XF100/XF300/XF310読取の比較・グループ・REFLECT・公開ソースのIGNORE_IF_ZERO契約は統合済み。残る実装条件: XF110/XF390フィルタはR20/R21の所有ランタイム待ち。配布版1.3.36/ヘルプ本文・Mac比較は未検証。",
+      "remaining": "残る実装条件: XF390 R23/R24 filter owner不在。XF100/XF110/XF300/XF310の比較・正規化OR/AND・順序付きREFLECT・setter変換/仮想readiness・同期guest確定禁止と公開ソースのIGNORE_IF_ZERO契約は統合済み。配布版1.3.36/ヘルプ本文・原版Windows/Mac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML"
@@ -2282,6 +2285,9 @@
         "tests/e2e/filter-groups.spec.ts",
         "docs/filter-groups-runtime.md",
         "docs/review/reports/R25-51c4c198.md",
+        "docs/review/reports/R25-00be0404.md",
+        "packages/storage/src/application-filter-review.test.ts",
+        "packages/storage/src/application-rule-execution.ts",
         "packages/storage/src/application-query.ts",
         "docs/query-runtime.md"
       ],
@@ -2903,7 +2909,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "参照・イベント・入力検査込みで表を操作する",
-      "remaining": "RangeKey適用点・期限・参照順序は原典調査U04待ち。サブDBの接続・共有取引・障害回復設計待ち。未実装機能型の対話起動はR20–R22等の依存（実装済みXF310集約経路とは別）。原版全失敗系とWindows/Mac比較は未検証。delete(checkOnly)の原版不具合修正は意図的な差。",
+      "remaining": "残る実装条件: U04 RangeKey適用点・期限・参照順序、I04/I05サブDB接続・共有取引・障害回復設計、XF290 R15/R16・XF390 R23/R24所有runtime待ち。XF110/XF310のEvaluator対話・原子所有権・中断cleanupは統合済み。原版全失敗系とWindows/Mac比較は未検証。delete(checkOnly)修正は意図的な差。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
@@ -2912,6 +2918,9 @@
         "packages/storage/src/application-evaluator-environment.ts",
         "packages/storage/src/application-evaluator-diagnostic.ts",
         "docs/review/reports/S08-851d4c08.md",
+        "docs/review/reports/S08-51710200.md",
+        "packages/storage/src/application-evaluator-callers.test.ts",
+        "packages/storage/src/application-evaluator-cleanup.test.ts",
         "packages/storage/src/application-record-values.ts",
         "docs/table-evaluator-runtime.md",
         "packages/storage/src/numbering-journal.ts",
@@ -2929,7 +2938,7 @@
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/table-evaluator.spec.ts"
         ],
-        "note": "ローカル条件の独立レビューはdocs/review/reports/S08-851d4c08.md。統合full gate .scratch/gate/9aea4f3ea7be.json。U04/サブDB/未実装起動経路を残しpartial。"
+        "note": "独立レビュー docs/review/reports/S08-51710200.md、統合レビュー docs/review/reports/batch3-1b684d6e.md。full gate .scratch/gate/1b684d6e9291.json。親dirty/後続処理とAPI上限/中断の保存点・VM退役を修正。U04/サブDB/未実装report ownerを残しpartial。"
       },
       "compatibility": "unverified"
     },
@@ -2940,7 +2949,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
-      "remaining": "XF110呼出の取引境界はR20、XF310共通対話呼出の取引境界はR22の所有runtime未実装に依存。外部sub-DB原子性は接続/共有取引/復旧設計待ち（S08/S07と同依存）。既存共通呼出/aggregate保存/所有者境界は統合済み。",
+      "remaining": "残る実装条件: I04/I05外部sub-DB接続・共有取引・復旧設計、XF290 R15/R16・XF390 R23/R24 report frame、XF310親削除R22所有runtime待ち。XF110/XF310共通対話の共有checkpoint・取消・再試行・session公開・同期guest確定禁止は統合済み。原版GUI/配布版/Mac/再起動復旧の比較は未検証。",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -2971,7 +2980,10 @@
         "docs/inventory/driver-header-execution-reference.md",
         "packages/storage/src/index.ts",
         "docs/nested-transactions-runtime.md",
-        "docs/review/reports/S09-770cabc0.md"
+        "docs/review/reports/S09-770cabc0.md",
+        "docs/review/reports/S09-eb430b95.md",
+        "packages/storage/src/application-transaction-preview.ts",
+        "packages/storage/src/application-frame-transactions.test.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3001,7 +3013,7 @@
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/nested-transactions.spec.ts"
         ],
-        "note": "既存経路の全条件、所有runtime/sub-DB依存、独立レビューはdocs/review/reports/S09-770cabc0.md。統合full gate .scratch/gate/66c7ba710532.json PASS。別接続DB/履歴/revision/session、確定後取消、aggregate失敗/同frame retry/旧session拒否、所有者/project/再送quotaと採番snapshot復旧を試験。原版GUI/全型/未確定終了差/Mac比較は未完了。"
+        "note": "独立レビュー docs/review/reports/S09-eb430b95.md、統合レビュー docs/review/reports/batch3-1b684d6e.md。full gate .scratch/gate/1b684d6e9291.json。別接続DB/履歴/revision/session、XF310子確定後取消、回復getterと同期guest確定禁止、訂正再試行を検査。既知外部依存と原版比較を残す。"
       },
       "compatibility": "unverified"
     },
