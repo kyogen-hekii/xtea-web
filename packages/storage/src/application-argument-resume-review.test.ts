@@ -145,14 +145,9 @@ for (const adoption of [false, true])
     });
 
 for (const path of cancellationPaths) {
-  // R29 owns closure guards when aggregate write recovery catches RETURN_CODE
-  // validation errors or a child's shared rollback invalidates the offered rows.
-  // Cover those Map tails on the read/main/SubList paths here, not by changing
-  // the aggregate catch/recovery lifetime to make this bounded timing fix pass.
-  const tails =
-    path === 'aggregateWrite'
-      ? cancellationTails.filter((tail) => !['missing', 'null', 'child-99'].includes(tail))
-      : cancellationTails;
+  // Combined R29 closure guards and R30 live-Map timing cover every tail,
+  // including malformed codes and child rollback during aggregate writes.
+  const tails = cancellationTails;
   for (const tail of tails)
     test(`RV-07 ${path} cancellation mutates the live Map at API time and preserves ${tail} tail across waits/replay/conditional commit`, async () => {
       let contract!: ReturnType<typeof cancellationMapTiming>;
