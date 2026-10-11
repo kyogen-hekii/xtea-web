@@ -345,6 +345,10 @@ export class RuleExecution {
   ) {
     this.retainReadScope(table, values, scope);
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
+    const headerTable =
+      owner?.type === 'XF310'
+        ? this.document.tables.find((item) => item.id === owner.table)
+        : undefined;
     const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
     const entries = Object.fromEntries(
       Object.entries({
@@ -357,7 +361,11 @@ export class RuleExecution {
         if (separator < 0) return [];
         const alias = source.slice(0, separator),
           fieldId = source.slice(separator + 1);
-        const resolved = sourceField(this.document, table, source);
+        // XF310:1028–1035 binds all header fields (including reference aliases)
+        // once, ahead of detail bindings. Target table identity alone is not ownership.
+        const headerField = headerTable && sourceField(this.document, headerTable, source);
+        const isHeader = !!headerField || (owner?.type === 'XF300' && alias === owner.table);
+        const resolved = headerField || sourceField(this.document, table, source);
         const target = resolved?.table ?? this.document.tables.find((item) => item.id === alias);
         const definition = resolved?.field ?? target?.fields.find((field) => field.id === fieldId);
         if (!definition || !target) return [];
@@ -378,18 +386,15 @@ export class RuleExecution {
                       ? table.id === owner.table || alias === owner.table
                         ? 'static-header'
                         : 'column'
-                      : owner?.type === 'XF310' && alias !== owner.table
+                      : owner?.type === 'XF310' && !isHeader
                         ? 'detail310'
                         : 'screen',
               controls:
                 owner?.type === 'XF110' && this.batchEditing && !isBatchScope
                   ? 'detail110'
                   : undefined,
-              header: (owner?.type === 'XF300' || owner?.type === 'XF310') && alias === owner.table,
-              headerOwner:
-                (owner?.type === 'XF300' || owner?.type === 'XF310') &&
-                table.id === owner.table &&
-                alias === owner.table,
+              header: isHeader,
+              headerOwner: isHeader && table.id === owner?.table,
               value,
               read: fromRead,
               locked: (() => {
@@ -405,7 +410,7 @@ export class RuleExecution {
                   return !column || !batchColumnEditable(this.document, table, fn, column);
                 }
                 if (fn?.type !== 'XF310') return false;
-                if (table.id === fn.table) return definition.attributes.NoUpdate === 'T';
+                if (isHeader) return definition.attributes.NoUpdate === 'T';
                 const options =
                   fn.details
                     .find((detail) => detail.table === table.id)
@@ -432,7 +437,7 @@ export class RuleExecution {
                   return !column || !batchColumnEditable(this.document, table, fn, column);
                 }
                 if (fn?.type !== 'XF310') return false;
-                if (table.id === fn.table) return definition.attributes.NoUpdate === 'T';
+                if (isHeader) return definition.attributes.NoUpdate === 'T';
                 const options =
                   fn.details
                     .find((detail) => detail.table === table.id)

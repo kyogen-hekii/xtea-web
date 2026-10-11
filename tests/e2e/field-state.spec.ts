@@ -92,6 +92,8 @@ test('XF110 list, detail and batch controls render native state and survive reje
   await expect(editable).toBeEnabled();
   await expect(editable).toHaveCSS('color', 'rgb(0, 178, 0)');
   await expect(comment).toHaveCSS('color', 'rgb(0, 0, 255)');
+  // Empty batch getWarning() has a script prefix, never a rendered warning.
+  await expect(dialog.locator('.field-warning')).toHaveCount(0);
   const held = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
   const row = held.pending.dialog.rows[1];
   const forged = await page.request.post(base + '/execute/runs/' + run.id + '/reply', {

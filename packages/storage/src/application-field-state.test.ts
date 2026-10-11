@@ -148,6 +148,7 @@ for (const prefix of ['ControlA', 'RenamedControl']) {
         if(${field}.getError()!=='first') throw Error('batch keeps first');
         ${field}.setError(false);${field}.setWarning('first');${field}.setWarning('second');
         if(!${field}.isError() || ${field}.getWarning()!=='(警告)first') throw Error('batch warning');
+        if(${field}.toJSON().warning!=='first' || !${field}.toJSON().invalid) throw Error('batch display warning');
         ${field}.setValueList(['before','after']);${field}.setValueList(null);${field}.setError(false);
         if(${field}.getWarning()!=='(警告)' || ${field}.isError()) throw Error('batch clear');
       `,
@@ -468,7 +469,7 @@ for (const type of ['XF100', 'XF110'] as const)
           event: 'AR',
           phase: 'AR(category)',
           attributes: {},
-          text: `if(${f.table.id}_ID.value==='2') { category_NAME.setColor('blue');category_VIRTUAL.setColor('blue'); }`,
+          text: `if(typeof ${f.table.id}_ID.value!=='number') throw Error('typed column getter');if(${f.table.id}_ID.value===2) { category_NAME.setColor('blue');category_VIRTUAL.setColor('blue'); }`,
         },
         {
           id: 'getter',
@@ -569,7 +570,7 @@ for (const type of ['XF100', 'XF110'] as const)
           event: 'AR',
           phase: 'AR(category)',
           attributes: {},
-          text: `if(${f.table.id}_ID.value==='2') { category_NAME.setColor('blue');category_VIRTUAL.setColor('blue'); }`,
+          text: `if(typeof ${f.table.id}_ID.value!=='number') throw Error('typed column getter');if(${f.table.id}_ID.value===2) { category_NAME.setColor('blue');category_VIRTUAL.setColor('blue'); }`,
         },
         {
           id: 'getter',
@@ -693,7 +694,7 @@ for (const type of ['XF100', 'XF110'] as const)
             event: 'AR',
             phase: 'AR(category)',
             attributes: {},
-            text: `if(${f.table.id}_ID.value==='2') [category_NAME,category_NULL_TEXT,category_VIEW,category_MAPPED,category_KEY_MAPPED,category_ABSENT].forEach(function(field) { field.setColor('blue'); });`,
+            text: `if(typeof ${f.table.id}_ID.value!=='number') throw Error('typed column getter');if(${f.table.id}_ID.value===2) [category_NAME,category_NULL_TEXT,category_VIEW,category_MAPPED,category_KEY_MAPPED,category_ABSENT].forEach(function(field) { field.setColor('blue'); });`,
           },
           {
             id: 'getter',

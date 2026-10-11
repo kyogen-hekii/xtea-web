@@ -2876,9 +2876,11 @@ function* prepareWriteSteps(
     const header = document.tables.find(
       (item) => item.id === document.functions.find((item) => item.id === fn.id)?.table,
     );
+    // Header references are shared header fields too; row validation must not
+    // clear their diagnostics or reset their editability (XF310:6806–6810).
     const except =
       header && header.id !== table.id
-        ? header.fields.map((field) => header.id + '.' + field.id)
+        ? Object.keys(scope).filter((source) => !!sourceField(document, header, source))
         : [];
     rules.clearErrors(scope, except);
     if (except.length) rules.resetEditable(scope, except);
@@ -4017,7 +4019,9 @@ export class AggregateFrame {
     }
     if (previous) {
       this.initializeRowPreview(rowId, scope);
-      const except = headerTable.fields.map((field) => headerTable.id + '.' + field.id);
+      const except = Object.keys(scope).filter(
+        (source) => !!sourceField(document, headerTable, source),
+      );
       this.rules.clearErrors(scope, except);
       this.rules.resetEditable(scope, except);
     }

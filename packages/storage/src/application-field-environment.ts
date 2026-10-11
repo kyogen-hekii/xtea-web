@@ -286,7 +286,8 @@ export const fieldEnvironment = `
       return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
         ...(this.kind==='column'?{replyValue:this.columnReplyValue(),columnOrigin:this.columnOrigin}:{}),
         ...(['screen','detail110'].includes(this.kind)?{visible:this.isVisible()}:{}),
-        warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
+        // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
+        warning:['column','static-header'].includes(this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         valueList:this.getValueList()};
     }
   }
