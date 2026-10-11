@@ -260,13 +260,12 @@ test('mapping validation retains raw metadata and diagnoses mismatched exchange 
   );
 });
 
-test.each(['XF290', 'XF310', 'XF390'] as const)(
+test.each(['XF290', 'XF390'] as const)(
   'InputDialog %s target is an explicit owning-runtime dependency, not executable client-side',
   async (type) => {
     const f = setup();
     const child = f.definition.documents[0]!.functions.find((fn) => fn.id === 'Typed_CHILD')!;
     child.type = type;
-    if (type !== 'XF290' && type !== 'XF390') child.table = 'Typed_CHOICE';
     f.store.saveApplication(f.id, 1, f.definition);
     f.store.applyApplication(f.id, 2, f.doc.id);
     const state = await f.store.startExecution(

@@ -1,3 +1,4 @@
+import { promptFixture } from './prompt';
 import {
   newDocument,
   newField,
@@ -108,4 +109,72 @@ export function numericPromptFixture(editable: boolean, prefix = 'Numeric'): App
     instance.returnMap.put('VALUE',1.234);
   `;
   return definition;
+}
+
+/** Newly retained owners: compound header/detail keys and a distinct XF110 filter caller. */
+export function retainedPromptFixture(prefix = 'Retained') {
+  const definition = promptFixture(prefix);
+  const doc = definition.documents[0]!;
+  const header = doc.tables[0]!;
+  const detail = doc.tables[1]!;
+  header.fields.find((field) => field.id === 'TITLE')!.nullable = true;
+  detail.fields.find((field) => field.id === 'LABEL')!.nullable = true;
+  const aggregate = doc.functions.find((fn) => fn.type === 'XF310')!;
+  aggregate.name = 'Retained aggregate';
+  const picker = newFunction(prefix + '_PICKER', header, 'XF000');
+  picker.table = '';
+  picker.scripts = [
+    {
+      id: 'exchange',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `
+      var value=instance.parmMap.get('INPUT');
+      if(value==='explode')throw Error('recoverable retained prompt');
+      var dialog=session.getInputDialog();dialog.setMessage('Header '+instance.parmMap.get('HEADER'));
+      var chosen=dialog.addField('Chosen','ALPHA',0,'chosen');chosen.setSize(80);chosen.setValue(value);
+      var year=dialog.addField('Year','ALPHA',-1,'year');year.setValue('2026');
+      chosen.setPrompter('${prefix}_SELECT','year','${header.id}.TENANT','${header.id}.TITLE','chosen');
+      var request=dialog.request('Retained child');
+      instance.returnMap.put('RETURN_CODE',request===-1?'99':value==='code10'?'10':'00');
+      instance.returnMap.put('VALUE',chosen.getValue());instance.returnMap.put('ZERO',0);
+      instance.returnMap.put('EMPTY','');instance.returnMap.put('NULL',null);
+      instance.returnMap.put('KEY',value==='protected'?'B':'A');
+    `,
+    },
+  ];
+  const options = (source: string, get: string, to: string) =>
+    `PROMPT_CALL(${picker.id}),PROMPT_CALL_TO_PUT(${source}),PROMPT_CALL_TO_PUT_TO(INPUT),PROMPT_CALL_TO_GET(${get}),PROMPT_CALL_TO_GET_TO(${to})`;
+  aggregate.fields.find((field) => field.source === header.id + '.TITLE')!.options = options(
+    header.id + '.TITLE',
+    'VALUE;NULL',
+    header.id + '.TITLE;' + header.id + '.CODE',
+  );
+  aggregate.details[0]!.columns.find((field) => field.source === detail.id + '.LABEL')!.options =
+    `PROMPT_CALL(${picker.id}),PROMPT_CALL_TO_PUT(${detail.id}.LABEL;${header.id}.TITLE),PROMPT_CALL_TO_PUT_TO(INPUT;HEADER),PROMPT_CALL_TO_GET(VALUE;ZERO;KEY;NULL),PROMPT_CALL_TO_GET_TO(${detail.id}.LABEL;${detail.id}.COST;${detail.id}.OWNER;${detail.id}.YEAR)`;
+  const batch = newFunction(prefix + '_FILTER_BATCH', header, 'XF110');
+  batch.name = 'Retained filter batch';
+  batch.attributes.InitialListing = 'T';
+  batch.filters = [
+    {
+      source: header.id + '.TENANT',
+      caption: 'Locked year',
+      options: 'NON_EDITABLE,VALUE(2026)',
+      visible: true,
+    },
+    {
+      source: header.id + '.TITLE',
+      caption: 'Prompt filter',
+      options: options(
+        header.id + '.TITLE',
+        'VALUE;ZERO;NULL',
+        `${header.id}.TITLE;${header.id}.TENANT;${header.id}.CODE`,
+      ),
+      visible: true,
+    },
+  ];
+  doc.functions.push(picker, batch);
+  return { definition, doc, header, detail, aggregate, batch, picker };
 }

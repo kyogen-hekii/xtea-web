@@ -30,7 +30,8 @@ export function xf100SelectionMode(
 }
 
 /** XF100.returnTo (821–831) operates on the caller's map, not the child's map.
- * A filter prompt does not putAll(child); processRow does, before calling this helper. */
+ * XF110_SubList:919–929 and XF310:1057–1066 share this prompt routing contract.
+ * A field/filter prompt does not putAll(child); XF100.processRow does, before this helper. */
 export function xf100ReturnTo(functionId: string, returnMap: ScriptParameters, target: unknown) {
   const route = target == null ? '' : String(target);
   const returned = { ...returnMap };
@@ -102,7 +103,7 @@ export function recordPromptFunction(document: ModelDocument, call: PromptCall):
   if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
   if (fn.type === 'XF100' && !document.tables.some((table) => table.id === fn.table))
     throw new Error('プロンプトの使用テーブルがありません。');
-  if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300'].includes(fn.type))
+  if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type))
     throw new Error('このプロンプトの機能タイプは共通実行への接続待ちです: ' + fn.type);
   return fn;
 }

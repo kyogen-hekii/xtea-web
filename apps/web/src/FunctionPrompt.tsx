@@ -4,6 +4,7 @@ import {
   fieldChoiceLabel,
   promptCall,
   promptTarget,
+  recordPromptFunction,
   promptParameters,
   promptResult,
   selectionReturn,
@@ -72,7 +73,10 @@ export function PromptButton({
   let unavailable = '';
   try {
     call = promptCall(options);
-    if (call) promptTarget(document, call);
+    if (call) {
+      if (onInvoke) recordPromptFunction(document, call);
+      else promptTarget(document, call);
+    }
     if (call && depth >= 8) unavailable = 'プロンプトを同時に開ける上限（8画面）です。';
   } catch (error) {
     unavailable = errorMessage(error);

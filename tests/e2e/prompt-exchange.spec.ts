@@ -1,7 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { newFunction } from '@xtea/model';
-import { inputPromptFixture, numericPromptFixture } from '../fixtures/prompt-exchange';
+import {
+  inputPromptFixture,
+  numericPromptFixture,
+  retainedPromptFixture,
+} from '../fixtures/prompt-exchange';
 import { promptFixture } from '../fixtures/prompt';
+import { batchFixture } from '../fixtures/batch-list';
+import { ownerCollisionFixture } from '../fixtures/owner-collision';
 
 async function prepare(
   page: import('@playwright/test').Page,
@@ -23,6 +29,216 @@ async function prepare(
   ).toBe(true);
   return { base, id: project.id };
 }
+
+for (const caller of ['filter', 'header', 'detail'] as const) {
+  test(`retained ${caller} prompt: error/cancel/nested selection/reload preserves drafts and successful exchange`, async ({
+    page,
+  }) => {
+    const fixture = retainedPromptFixture('Owner');
+    const { doc, header, aggregate, batch } = fixture;
+    const root = newFunction('Owner_ROOT', header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'start',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${caller === 'filter' ? batch.id : aggregate.id}');`,
+      },
+    ];
+    doc.functions.unshift(root);
+    const f = await prepare(page, fixture.definition);
+    for (const code of ['A', 'B'])
+      expect(
+        (
+          await page.request.post(f.base + '/execute/Owner_PROJECT_EDIT/records', {
+            data: {
+              definitionRevision: 1,
+              values: { TENANT: '2026', CODE: code, TITLE: code + ' title' },
+            },
+          })
+        ).ok(),
+      ).toBe(true);
+    expect(
+      (
+        await page.request.post(f.base + '/execute/Owner_TASK_EDIT/records', {
+          data: {
+            definitionRevision: 1,
+            values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before', COST: '1.25' },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + f.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const parent = page.getByRole('dialog', {
+      name: caller === 'filter' ? 'Retained filter batch' : 'Retained aggregate',
+      exact: true,
+    });
+    const caption =
+      caller === 'filter' ? 'Prompt filter' : caller === 'header' ? 'プロジェクト名' : '作業名';
+    const value = parent.getByLabel(caller === 'filter' ? '検索条件 ' + caption : caption, {
+      exact: true,
+    });
+    const prompt = parent.getByRole('button', { name: caption + 'を検索して選択' });
+    const child = page.getByRole('dialog', { name: 'Retained child', exact: true });
+    if (caller === 'detail')
+      await parent.getByLabel('プロジェクト名', { exact: true }).fill('unsaved header');
+    await value.fill('explode');
+    await prompt.click();
+    await expect(parent.getByText(/recoverable retained prompt/).first()).toBeVisible();
+    await expect(value).toHaveValue('explode');
+    await value.fill('cancel draft');
+    await prompt.click();
+    await expect(child).toBeVisible();
+    await page.reload();
+    await expect(child.getByLabel('Chosen', { exact: true })).toHaveValue('cancel draft');
+    await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(value).toHaveValue('cancel draft');
+    await value.fill('normal');
+    await prompt.click();
+    await child.getByRole('button', { name: 'Chosenを検索して選択' }).click();
+    const list = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+    await list.getByRole('button', { name: '検索', exact: true }).click();
+    await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
+    await page.reload();
+    await list.getByRole('button', { name: 'この行を選択' }).first().click();
+    await child.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(value).toHaveValue('A title');
+    if (caller === 'detail') {
+      await expect(parent.getByLabel('費用', { exact: true })).toHaveValue('0');
+      await expect(parent.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+        'unsaved header',
+      );
+    }
+    await page.reload();
+    await expect(value).toHaveValue('A title');
+    if (caller !== 'filter') {
+      await parent.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+      await expect(parent).not.toBeVisible();
+    } else {
+      await expect(parent.getByLabel('検索条件 Locked year', { exact: true })).toHaveValue('2026');
+      await parent.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+      await expect(parent).not.toBeVisible();
+    }
+  });
+}
+
+for (const code of ['00', '10']) {
+  test(`RV-R28-02/03 cell code ${code}: empty route continues, reload and UPDATE preserve only accepted GET`, async ({
+    page,
+  }) => {
+    const f = batchFixture('ReviewCell');
+    f.batch.scripts = [];
+    const source = f.table.id + '.NOTE';
+    f.batch.columns.find((field) => field.source === source)!.options =
+      `PROMPT_CALL(${f.root.id}),PROMPT_CALL_TO_PUT(${source}),PROMPT_CALL_TO_PUT_TO(INPUT),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source})`;
+    f.root.scripts[0]!.text = `var d=session.getInputDialog();d.setMessage('Received '+instance.parmMap.get('INPUT'));d.request('Review cell child');instance.returnMap.put('RETURN_CODE','${code}');instance.returnMap.put('RETURN_TO','');instance.returnMap.put('VALUE','selected');`;
+    const project = await prepare(page, f.definition);
+    const seeded = await (
+      await page.request.post(project.base + '/execute/' + f.seed.id + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(seeded.status).toBe('completed');
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    const parent = page.getByRole('dialog', { name: f.batch.name, exact: true });
+    await parent.getByRole('textbox', { name: '検索条件 分類名', exact: true }).fill('Alpha');
+    await parent.getByRole('button', { name: '検索', exact: true }).click();
+    await parent.getByRole('checkbox', { name: '1行を選択', exact: true }).check();
+    await parent.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
+    const input = parent.getByRole('textbox', { name: '1行 説明', exact: true });
+    await input.fill('parent draft');
+    await parent.getByRole('button', { name: '1行 説明を検索して選択', exact: true }).click();
+    const child = page.getByRole('dialog', { name: 'Review cell child', exact: true });
+    await expect(child).toContainText('Received parent draft');
+    await page.reload();
+    await child.getByRole('button', { name: '確定', exact: true }).click();
+    const expected = code === '00' ? 'selected' : 'parent draft';
+    await expect(input).toHaveValue(expected);
+    await page.reload();
+    await expect(input).toHaveValue(expected);
+    await parent.getByRole('button', { name: '更新', exact: true }).click();
+    await expect(parent).not.toBeVisible();
+    const saved = await (
+      await page.request.post(project.base + '/execute/' + f.edit.id + '/record', {
+        data: { TENANT: '2026', ID: '2' },
+      })
+    ).json();
+    expect(saved.values[source]).toBe(expected);
+  });
+}
+
+test('RV-R28-04 detail prompt sends colliding header source without changing the independent row value', async ({
+  page,
+}) => {
+  const f = ownerCollisionFixture('references', 'ReviewCollision');
+  const picker = newFunction('CollisionPrompt', f.header, 'XF000');
+  picker.table = '';
+  picker.scripts = [
+    {
+      id: 'pick',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `var d=session.getInputDialog();d.setMessage('Received '+instance.parmMap.get('NUMBER'));d.request('Collision prompt');instance.returnMap.put('VALUE','selected');`,
+    },
+  ];
+  f.document.functions.push(picker);
+  f.fn.details[0]!.columns.find((field) => field.source === f.detail.id + '.LABEL')!.options =
+    `PROMPT_CALL(${picker.id}),PROMPT_CALL_TO_PUT(lookup.NUMBER),PROMPT_CALL_TO_PUT_TO(NUMBER),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${f.detail.id}.LABEL)`;
+  const root = newFunction('CollisionStart', f.header, 'XF000');
+  root.table = '';
+  root.scripts = [
+    {
+      id: 'start',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.fn.id}');`,
+    },
+  ];
+  f.document.functions.unshift(root);
+  const project = await prepare(page, f.definition);
+  for (const [fn, values] of [
+    [f.prefix + '_LOOKUP_EDIT', { CODE: 'A', NUMBER: '10' }],
+    [f.prefix + '_LOOKUP_EDIT', { CODE: 'B', NUMBER: '20' }],
+    [f.prefix + '_PROJECT_EDIT', { TENANT: '2026', CODE: 'A', TITLE: 'before', REF: 'A' }],
+    [
+      f.prefix + '_TASK_EDIT',
+      { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before row', REF: 'B' },
+    ],
+  ] as const)
+    expect(
+      (
+        await page.request.post(project.base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const parent = page.getByRole('dialog', { name: f.fn.name, exact: true });
+  await expect(parent.getByLabel('Header number', { exact: true })).toHaveValue('10.00');
+  await expect(parent.getByLabel('Row number', { exact: true })).toHaveValue('20.00');
+  await parent.getByLabel('作業名', { exact: true }).fill('row draft');
+  await parent.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
+  const child = page.getByRole('dialog', { name: 'Collision prompt', exact: true });
+  await expect(child).toContainText('Received 10.00');
+  await page.reload();
+  await expect(child).toContainText('Received 10.00');
+  await child.getByRole('button', { name: '確定', exact: true }).click();
+  await expect(parent.getByLabel('作業名', { exact: true })).toHaveValue('selected');
+  await expect(parent.getByLabel('Header number', { exact: true })).toHaveValue('10.00');
+  await expect(parent.getByLabel('Row number', { exact: true })).toHaveValue('20.00');
+  await parent.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(parent).not.toBeVisible();
+});
 
 test('InputDialog nested prompters use one retained run, restore drafts on reload/cancel and exchange zero/empty/false/null', async ({
   page,

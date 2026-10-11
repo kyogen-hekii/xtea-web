@@ -1310,37 +1310,57 @@ export class ScriptExecution {
           frame.sort = { source: reply.query!.sort!, direction: reply.query!.direction };
           this.sortBatch(frame, filters);
         } else if (reply.action === 'batchPrompt') {
-          const field = fn.filters.find((field) => field.source === reply.source)!;
-          const call = promptCall(field.options)!;
-          const target = recordPromptFunction(this.document, call);
-          const current = { ...metadata.filterDefaults, ...frame.filters };
-          const sent = {
-            ...promptParameters(
-              call,
-              (source) =>
-                current[String(fn.filters.findIndex((filter) => filter.source === source))],
-            ),
-            RETURN_TO: functionId,
-          };
-          const child = await this.invoke(target.id, sent, depth + 1);
-          const route = child.returnMap.RETURN_TO;
-          if (route != null && route !== functionId) {
-            const returned = {
-              ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
-              RETURN_TO: route,
+          const attempt = this.boundary();
+          const failedBefore = this.failedChild;
+          try {
+            const field = fn.filters.find((field) => field.source === reply.source)!;
+            const call = promptCall(field.options)!;
+            const target = recordPromptFunction(this.document, call);
+            const current = { ...metadata.filterDefaults, ...frame.filters };
+            const sent = {
+              ...promptParameters(
+                call,
+                (source) =>
+                  current[String(fn.filters.findIndex((filter) => filter.source === source))],
+              ),
+              RETURN_TO: functionId,
             };
-            return { parameters, returnMap: returned };
-          }
-          const mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
-          for (const [index, filter] of fn.filters.entries())
-            if (
-              Object.hasOwn(mapped, filter.source) &&
-              !optionTokens(filter.options).some((token) =>
-                ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+            const child = await this.invoke(target.id, sent, depth + 1);
+            if (this.failedChild !== failedBefore)
+              throw new Error(
+                String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
+              );
+            // XF110.returnTo (756–765) uses the same caller-map routing as XF100.
+            const routed = xf100ReturnTo(
+              functionId,
+              this.selectionRules?.returnMap() ?? this.selectionContract.returned,
+              child.returnMap.RETURN_TO,
+            );
+            this.selectionRules?.replaceReturnMap(routed.returnMap);
+            this.selectionContract.returned = routed.returnMap;
+            if (routed.close) {
+              this.endBoundary(attempt);
+              return { parameters, returnMap: routed.returnMap };
+            }
+            const mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
+            for (const [index, filter] of fn.filters.entries())
+              if (
+                Object.hasOwn(mapped, filter.source) &&
+                !optionTokens(filter.options).some((token) =>
+                  ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+                )
               )
-            )
-              frame.filters[String(index)] = mapped[filter.source]!;
-          message = String(child.returnMap.RETURN_MESSAGE ?? '');
+                frame.filters[String(index)] = mapped[filter.source]!;
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+            this.endBoundary(attempt);
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            if (this.stopped) throw error;
+            this.failedChild = failedBefore;
+            message =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+          }
         } else if (reply.action === 'batchFieldList') {
           await frame.grouping.applyList(
             reply.source!,
@@ -1361,16 +1381,16 @@ export class ScriptExecution {
               throw new Error(
                 String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
               );
-            const route = child.returnMap.RETURN_TO;
-            if (route != null && route !== functionId) {
+            const routed = xf100ReturnTo(
+              functionId,
+              this.selectionRules?.returnMap() ?? this.selectionContract.returned,
+              child.returnMap.RETURN_TO,
+            );
+            this.selectionRules?.replaceReturnMap(routed.returnMap);
+            this.selectionContract.returned = routed.returnMap;
+            if (routed.close) {
               this.endBoundary(attempt);
-              return {
-                parameters,
-                returnMap: {
-                  ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
-                  RETURN_TO: route,
-                },
-              };
+              return { parameters, returnMap: routed.returnMap };
             }
             await frame.grouping.applyPrompt(reply.source!, child.returnMap);
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
@@ -1416,16 +1436,19 @@ export class ScriptExecution {
               throw new Error(
                 String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
               );
-            const route = child.returnMap.RETURN_TO;
-            if (route != null && route !== functionId) {
+            const routed = xf100ReturnTo(
+              functionId,
+              this.selectionRules?.returnMap() ?? this.selectionContract.returned,
+              child.returnMap.RETURN_TO,
+            );
+            this.selectionRules?.replaceReturnMap(routed.returnMap);
+            this.selectionContract.returned = routed.returnMap;
+            if (routed.close) {
               this.endBoundary(attempt);
-              const returned = {
-                ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
-                RETURN_TO: route,
-              };
-              return { parameters, returnMap: returned };
+              return { parameters, returnMap: routed.returnMap };
             }
-            const mapped = promptResult(call, child.returnMap, this.document, target, 'non99');
+            // XF110_SubList:5538–5567: cells, unlike main-list filters, exchange only 00.
+            const mapped = promptResult(call, child.returnMap, this.document, target, '00');
             frame.applyPrompt(row, mapped, dialog);
             this.selectionRules?.markDetailInputs(row.values, Object.keys(mapped));
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
@@ -1910,10 +1933,16 @@ export class ScriptExecution {
             try {
               const parameters = {
                 ...promptParameters(call, (source) => {
+                  // XF310:6518–6524 overlays the header's data sources on the row
+                  // before PUT. Read the overlay without mutating independently owned row cells.
+                  const headerField = row ? sourceField(this.document, table, source) : undefined;
+                  if (headerField && Object.hasOwn(frame!.offer.header.values, source))
+                    return headerField.reference
+                      ? frame!.offer.header.values[source]
+                      : headerInput[headerField.field.id];
                   const resolved = sourceField(this.document, targetTable, source);
                   if (resolved)
                     return resolved.reference ? original.values[source] : values[resolved.field.id];
-                  const headerField = row ? sourceField(this.document, table, source) : undefined;
                   return headerField
                     ? headerField.reference
                       ? frame!.offer.header.values[source]
@@ -1928,10 +1957,15 @@ export class ScriptExecution {
                 throw new Error(
                   String(child.returnMap.RETURN_MESSAGE ?? '候補の呼出に失敗しました。'),
                 );
-              const route =
-                child.returnMap.RETURN_TO == null ? '' : String(child.returnMap.RETURN_TO);
-              if (route && route !== functionId) {
-                const result = closedResult('21', { RETURN_TO: route });
+              // XF310.returnTo:1057–1066 routes using the caller's map, just as XF100.
+              const routed = xf100ReturnTo(
+                functionId,
+                rules.returnMap(),
+                child.returnMap.RETURN_TO,
+              );
+              rules.replaceReturnMap(routed.returnMap);
+              if (routed.close) {
+                const result = closedResult('21');
                 finishAttempt(true);
                 this.endBoundary(boundary, true);
                 return result;
