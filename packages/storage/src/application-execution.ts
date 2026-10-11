@@ -50,6 +50,8 @@ import {
   applicationList,
   applicationListAsync,
   applicationBatchRows,
+  applicationValidateBatchRows,
+  applicationPersistBatchRow,
   applicationFilterMetadata,
   currentApplicationRevision,
   orderApplicationRows,
@@ -60,7 +62,7 @@ import {
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
 import { CheckList } from './application-check-list';
-import { RuleExecution } from './application-rule-execution';
+import { RuleExecution, RuleScriptError } from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
 import type { MapTransfer } from './application-map-transfer';
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
@@ -1123,9 +1125,9 @@ export class ScriptExecution {
           buttons: batchButtons(this.document, fn, frame.stage),
           dependencies: [
             ...(fn.attributes.BatchTable
-              ? ['R10: バッチ項目・バッチ参照・バッチレコード作成は未実装です。']
+              ? ['R11: バッチ項目・バッチ参照・バッチレコード作成は未実装です。']
               : []),
-            'R11: UPDATE／更新検査は未実装です。編集値は実行中だけ保持されます。',
+            'CHECKは業務データを保存しません。更新検査のエラーは修正して再試行できます。',
           ],
         };
         const reply = await this.dialog(dialog, true);
@@ -1279,6 +1281,63 @@ export class ScriptExecution {
           } finally {
             rules.setBatchEditing(false);
           }
+        } else if (reply.action === 'batchCheck' || button?.action === 'UPDATE') {
+          const checking = reply.action === 'batchCheck';
+          const endPreview = checking ? beginNumberingPreview(this.db) : undefined;
+          const attempt = this.boundary();
+          const rules = this.selectionRules!;
+          const failedBefore = this.failedChild;
+          rules.setBatchEditing(true);
+          if (checking) this.previewDepth++;
+          try {
+            const validation = await applicationValidateBatchRows(
+              this.db,
+              functionId,
+              frame.rows,
+              rules,
+            );
+            if (frame.close) {
+              this.endBoundary(attempt, true);
+              continue;
+            }
+            if (validation.errors.length) {
+              this.endBoundary(attempt, true);
+              message = validation.errors.join('\n');
+              const first = frame.rows.findIndex((row) =>
+                Object.values(row.fieldStates ?? {}).some((state) => state.invalid),
+              );
+              if (first >= 0) frame.editOffset = Math.floor(first / 50) * 50;
+            } else if (checking) {
+              this.endBoundary(attempt, true);
+              message = '全行の更新検査が完了しました。業務データは未保存です。';
+            } else {
+              for (const entry of validation.prepared) {
+                await applicationPersistBatchRow(this.db, rules, this.document, entry);
+                this.dirty = true;
+                if (frame.close || this.failedChild !== failedBefore)
+                  throw new Error('更新中の子処理が終了または失敗しました。');
+              }
+              const returned = {
+                ...rules.returnMap(),
+                RETURN_CODE: '20',
+                RETURN_MESSAGE: `${frame.rows.length}件の${table.name}を更新しました。`,
+              };
+              rules.replaceReturnMap(returned);
+              this.endBoundary(attempt);
+              this.commitReturn(returned, functionId);
+              return { parameters: rules.parameterMap(), returnMap: returned };
+            }
+          } catch (error) {
+            this.endBoundary(attempt, true);
+            if (this.stopped) throw error;
+            if (!(error instanceof StorageError) || error instanceof RuleScriptError) throw error;
+            this.failedChild = failedBefore;
+            message = error.message;
+          } finally {
+            if (checking) this.previewDepth--;
+            endPreview?.();
+            rules.setBatchEditing(false);
+          }
         } else if (button?.action === 'PREV') frame.stage = 'main';
         else if (reply.action === 'batchEdit')
           message = '編集値を実行中の画面に保持しました。業務データは未保存です。';
@@ -1399,6 +1458,7 @@ export class ScriptExecution {
           action === 'batchSelect' ||
           action === 'batchButton' ||
           action === 'batchEdit' ||
+          action === 'batchCheck' ||
           action === 'batchPrompt' ||
           action === 'batchSort' ||
           action === 'batchCellPrompt' ||

@@ -2,6 +2,8 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
   fieldOptionDefinition,
+  sourceField,
+  type ModelReference,
   type ModelDocument,
   type ModelField,
   type ModelTable,
@@ -163,30 +165,66 @@ export function validateReferences(
   db: DatabaseSync,
   document: ModelDocument,
   table: ModelTable,
+  /** Final primary values plus fully qualified reference values from the row scope.
+   * Unqualified primary values, when present, take precedence over their scope copy. */
   values: RecordValues,
+  /** Optional final values for an atomic same-table write set (keys remain immutable). */
+  projectedRows: RecordValues[] = [],
+  /** A subset to check; retain the full table metadata for aliased source resolution. */
+  references: ModelReference[] = table.references,
 ) {
-  for (const reference of table.references) {
+  const sourceValue = (row: RecordValues, source: string) => {
+    const local = source.startsWith(table.id + '.') ? source.slice(table.id.length + 1) : null;
+    return (local !== null && Object.hasOwn(row, local) ? row[local] : row[source]) ?? null;
+  };
+  for (const reference of references) {
     const target = document.tables.find((item) => item.id === reference.target)!;
     const targetKeys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
-    const local = reference.fields.map((id) =>
-      id.includes('.') ? id.slice(id.indexOf('.') + 1) : id,
-    );
+    const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
+    const fields = sources.map((source) => {
+      const resolved = sourceField(document, table, source);
+      if (!resolved) fail('参照元の項目がありません: ' + source, source);
+      return resolved.field;
+    });
+    const referenceValues = sources.map((source) => sourceValue(values, source));
     if (
-      local.every((id) => values[id] == null || values[id] === '') ||
-      (local.some((id) => table.fields.find((field) => field.id === id)?.nullable) &&
-        local.some((id) => values[id] == null || values[id] === ''))
+      referenceValues.every((value) => value === null || value === '') ||
+      (fields.some((field) => field.nullable) &&
+        referenceValues.some((value) => value === null || value === ''))
     )
       continue;
-    const params = local.map((id, index) =>
-      boundValue(target, targetKeys[index]!, values[id] ?? null),
-    );
+    const params = referenceValues.map((value, index) => {
+      const field = fields[index]!;
+      const normalized = normalizeFieldValue(field, value);
+      return boundValue(
+        target,
+        targetKeys[index]!,
+        field.type === 'CHAR' ? (normalized?.trimEnd() ?? null) : normalized,
+      );
+    });
+    const local = fields.map((field) => field.id);
     if (reference.attributes.Acyclic === 'true' && target.id === table.id) {
-      const visited = new Set([JSON.stringify(targetKeys.map((id) => values[id] ?? null))]);
-      let next = local.map((id) => values[id] ?? null);
+      const visited = new Set([
+        JSON.stringify(targetKeys.map((id) => sourceValue(values, table.id + '.' + id))),
+      ]);
+      let next = referenceValues;
       while (next.every((value) => value != null && value !== '')) {
         const key = JSON.stringify(next);
-        if (visited.has(key)) fail('参照関係が循環しています。', local[0]);
+        if (visited.has(key)) fail('参照関係が循環しています。', reference.fields[0]);
         visited.add(key);
+        // Batch CHECK must evaluate the final graph, including links changed in
+        // other selected rows, without temporarily writing or replaying scripts.
+        const projected = projectedRows.find((row) =>
+          targetKeys.every(
+            (id, index) =>
+              String(boundValue(table, id, sourceValue(row, table.id + '.' + id))) ===
+              String(boundValue(table, id, next[index]!)),
+          ),
+        );
+        if (projected) {
+          next = sources.map((source) => sourceValue(projected, source));
+          continue;
+        }
         const statement = db.prepare(
           'SELECT ' +
             local.map(quote).join(',') +
@@ -216,7 +254,7 @@ export function validateReferences(
         )
         .get(...params)
     )
-      fail('参照先の' + target.name + 'が見つかりません。', local[0]);
+      fail('参照先の' + target.name + 'が見つかりません。', reference.fields[0]);
   }
 }
 

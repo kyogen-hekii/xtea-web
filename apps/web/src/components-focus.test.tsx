@@ -131,3 +131,68 @@ test('closing a modal returns focus to its connected enabled opener', () => {
   expect(window.document.activeElement).toBe(opener);
   opener.remove();
 });
+
+test('modal Escape has its own whole-dialog route, including heading focus; close click remains distinct', () => {
+  const close = vi.fn(),
+    escape = vi.fn();
+  const view = render(
+    <Modal title="Batch" onClose={close} onEscape={escape}>
+      <input aria-label="Detail" />
+    </Modal>,
+  );
+  const headingClose = view.getByRole('button', { name: /^閉じる$/ });
+  headingClose.focus();
+  fireEvent.keyDown(headingClose, { key: 'Escape' });
+  expect(escape).toHaveBeenCalledTimes(1);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(view.getByLabelText('Detail'), { key: 'Escape' });
+  expect(escape).toHaveBeenCalledTimes(2);
+  fireEvent.click(headingClose);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(escape).toHaveBeenCalledTimes(2);
+  fireEvent(
+    view.getByRole('dialog', { name: 'Batch' }),
+    new Event('cancel', { bubbles: true, cancelable: true }),
+  );
+  expect(escape).toHaveBeenCalledTimes(3);
+});
+
+test('modal Escape route respects busy, modifiers, repeat, composition and the topmost dialog', () => {
+  const close = vi.fn(),
+    escape = vi.fn();
+  const screen = (busy = false, child = false) => (
+    <>
+      <Modal title="Parent" busy={busy} onClose={close} onEscape={escape}>
+        <input aria-label="Parent detail" />
+      </Modal>
+      {child && (
+        <Modal title="Child" onClose={() => {}}>
+          <input aria-label="Child detail" />
+        </Modal>
+      )}
+    </>
+  );
+  const view = render(screen());
+  const input = view.getByLabelText('Parent detail');
+  for (const ignored of [
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { repeat: true },
+    { isComposing: true },
+    { keyCode: 229 },
+  ])
+    fireEvent.keyDown(input, { key: 'Escape', ...ignored });
+  expect(escape).not.toHaveBeenCalled();
+  view.rerender(screen(true));
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(escape).not.toHaveBeenCalled();
+  view.rerender(screen(false, true));
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(escape).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  view.rerender(screen());
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(escape).toHaveBeenCalledTimes(1);
+});

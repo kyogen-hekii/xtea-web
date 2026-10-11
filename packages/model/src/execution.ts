@@ -251,6 +251,7 @@ export const executionReplySchema = z
         'batchSort',
         'batchButton',
         'batchEdit',
+        'batchCheck',
         'batchPrompt',
         'batchCellPrompt',
         'batchList',

@@ -181,7 +181,9 @@ for (const prefix of ['Batch', 'Unrelated'])
         '見つかりません',
       );
       expect(() => f.store.applyApplication(f.id, 1, f.document.id)).toThrow('入力待ち');
-      expect(() => f.button(state, 'UPDATE')).toThrow('R11');
+      expect(f.dialog(state).buttons.find((button) => button.action === 'UPDATE')?.enabled).toBe(
+        true,
+      );
       expect(() => f.reply(state, { action: 'save' })).toThrow('操作');
       expect(() =>
         f.reply(state, {
@@ -798,6 +800,6 @@ test('XF110 source-backed buttons are screen-specific and dependency actions can
   ).toEqual([
     ['EXIT', true],
     ['PREV', true],
-    ['UPDATE', false],
+    ['UPDATE', true],
   ]);
 });

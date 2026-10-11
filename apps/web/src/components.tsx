@@ -50,6 +50,7 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: num
 export function Modal({
   title,
   onClose,
+  onEscape,
   busy = false,
   focusResetKey,
   focusKey,
@@ -59,6 +60,8 @@ export function Modal({
 }: {
   title: string;
   onClose: () => void;
+  /** Optional keyboard/native-cancel route; heading close clicks still use onClose. */
+  onEscape?: () => void;
   busy?: boolean;
   focusResetKey?: string;
   focusKey?: string;
@@ -135,12 +138,12 @@ export function Modal({
           !event.shiftKey
         ) {
           event.stopPropagation();
-          onClose();
+          (onEscape ?? onClose)();
         }
       }}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (!busy) (onEscape ?? onClose)();
       }}
     >
       <div className="modal-heading">

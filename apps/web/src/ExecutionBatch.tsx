@@ -98,36 +98,43 @@ export function ExecutionBatch({
     });
   }
   return (
-    <div
-      onKeyDownCapture={(event) => {
-        if (
-          event.key === 'Escape' &&
-          acceptsRuntimeKey(event) &&
-          !busy &&
-          !event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey &&
-          !event.shiftKey
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          onReply({ cancel: true, source: 'MENU', values: {} });
-        }
-      }}
+    <Modal
+      title={dialog.title}
+      busy={busy}
+      buttonKeys={buttonKeys}
+      focusKey={dialog.functionId + ':' + dialog.stage}
+      onClose={() => onReply({ cancel: true, values: {} })}
+      onEscape={() => onReply({ cancel: true, source: 'MENU', values: {} })}
     >
-      <Modal
-        title={dialog.title}
-        busy={busy}
-        buttonKeys={buttonKeys}
-        focusKey={dialog.functionId + ':' + dialog.stage}
-        onClose={() => onReply({ cancel: true, values: {} })}
+      <div
+        onKeyDownCapture={(event) => {
+          if (
+            edit &&
+            event.key === 'Enter' &&
+            !busy &&
+            acceptsRuntimeKey(event) &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            !['BUTTON', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            send('batchCheck');
+          }
+        }}
       >
         <RuntimeHelp />
         <h3>{edit ? '選択した対象の確認・編集' : '編集する対象を選択'}</h3>
         {(error || dialog.metadata.diagnostic) && (
           <Notice>{error || dialog.metadata.diagnostic}</Notice>
         )}
-        {dialog.message && <p role="status">{dialog.message}</p>}
+        {dialog.message && (
+          <p role="status" style={{ whiteSpace: 'pre-line' }}>
+            {dialog.message}
+          </p>
+        )}
         {!edit && (
           <>
             <MetadataFilters
@@ -457,9 +464,22 @@ export function ExecutionBatch({
         ))}
         <div className="modal-actions">
           {edit && (
-            <button className="button secondary" disabled={busy} onClick={() => send('batchEdit')}>
-              編集値を保持
-            </button>
+            <>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => send('batchEdit')}
+              >
+                編集値を保持
+              </button>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={() => send('batchCheck')}
+              >
+                更新検査（CHECK）
+              </button>
+            </>
           )}
           {dialog.buttons.map((button) => (
             <span key={button.id}>
@@ -482,7 +502,7 @@ export function ExecutionBatch({
             </span>
           ))}
         </div>
-      </Modal>
-    </div>
+      </div>
+    </Modal>
   );
 }

@@ -28,6 +28,9 @@ import { TableEvaluators, type EvaluatorRequest } from './application-table-eval
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import type { MapTransfer } from './application-map-transfer';
 
+/** Distinguishes VM exceptions from actionable data/field validation failures. */
+export class RuleScriptError extends StorageError {}
+
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
 
 const quickJS = await getQuickJS();
@@ -190,7 +193,7 @@ export class RuleExecution {
     if (result.error) {
       const error = this.vm!.dump(result.error) as { message?: string };
       result.error.dispose();
-      throw new StorageError(
+      throw new RuleScriptError(
         'ルールの実行を取り消しました: ' +
           (label ? label + ': ' : '') +
           (error.message ?? '実行エラー'),

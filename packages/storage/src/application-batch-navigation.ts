@@ -114,7 +114,7 @@ export class BatchNavigation {
     const allowed =
       this.stage === 'main'
         ? ['batchQuery', 'batchSelect', 'batchButton', 'batchPrompt', 'batchSort']
-        : ['batchButton', 'batchEdit', 'batchCellPrompt', 'batchList'];
+        : ['batchButton', 'batchEdit', 'batchCheck', 'batchCellPrompt', 'batchList'];
     if (!allowed.includes(input.action ?? ''))
       throw new StorageError('この一括画面では実行できない操作です。', 422);
     if (
@@ -281,6 +281,14 @@ export class BatchNavigation {
           value !== row.values[source]
         )
           throw new StorageError('参照候補から選択してください。', 422, source);
+        // CHECK/UPDATE report every row/field through the shared lifecycle, rather than
+        // rejecting the first malformed cell before the authoritative set is checked.
+        if (
+          input.action === 'batchCheck' ||
+          (input.action === 'batchButton' &&
+            dialog.buttons.find((button) => button.id === input.source)?.action === 'UPDATE')
+        )
+          continue;
         normalizeFieldValue(field, value);
         const dynamic = row.fieldStates?.[source]?.valueList;
         if (dynamic?.length && value !== null && !dynamic.includes(value))

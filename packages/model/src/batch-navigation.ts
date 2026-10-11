@@ -24,8 +24,8 @@ export function batchButtons(
     const position = button.position ?? i;
     if (position > 6) throw new Error('XF110 のボタン配置位置は0〜6です。');
     const reason =
-      button.action === 'UPDATE'
-        ? 'R11: 更新検査・永続化は未実装です。変更はまだ保存されません。'
+      button.action === 'UPDATE' && fn.attributes.BatchTable
+        ? 'R11: バッチレコード作成は未実装です。変更はまだ保存されません。'
         : button.action === 'OUTPUT'
           ? 'R32: Excel出力は未実装です。'
           : '';

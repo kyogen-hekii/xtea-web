@@ -307,6 +307,7 @@ function* referenceSteps(
   selectedAt?: (scope: RecordValues, alias?: string) => boolean,
   assignedSources: string[] = [],
   terminalEmpty = true,
+  onValidationStage?: (scope: RecordValues) => void,
 ): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -321,6 +322,7 @@ function* referenceSteps(
     );
     const output = yield [table, fn, input, event, phase, previous, result, scopeWrites, false];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
+    onValidationStage?.(result);
   };
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
@@ -382,9 +384,26 @@ function* referenceSteps(
       referenceValues.every((value) => value === null || value === '')
     )
       continue;
-    const params = referenceValues.map((value, index) =>
-      value === null ? null : boundValue(target, keys[index]!, value),
-    );
+    let params: ReturnType<typeof boundValue>[];
+    try {
+      params = referenceValues.map((value, index) =>
+        value === null ? null : boundValue(target, keys[index]!, value),
+      );
+    } catch (error) {
+      // An invalid typed reference key is a cell validation error, not a VM
+      // exception. XF110 must still visit later references and every other row.
+      if (
+        fn?.type !== 'XF110' ||
+        event !== 'BU' ||
+        !checkErrors ||
+        !(error instanceof StorageError)
+      )
+        throw error;
+      for (const id of reference.fields)
+        rules.setFieldError(result, id.includes('.') ? id : table.id + '.' + id, error.message);
+      onValidationStage?.(result);
+      continue;
+    }
     const statement = db.prepare(
       'SELECT * FROM ' +
         quote(physicalTable(db, document.id, target.id)) +
@@ -395,7 +414,8 @@ function* referenceSteps(
     const row = statement.get(...params);
     if (
       !row &&
-      fn?.type === 'XF200' &&
+      fn &&
+      ['XF200', 'XF110'].includes(fn?.type ?? '') &&
       checkErrors &&
       /^B[CDU]$/.test(event) &&
       reference.attributes.Optional !== 'T'
@@ -404,11 +424,13 @@ function* referenceSteps(
       const states = rules.states(result);
       const visible = sources.filter(
         (source) =>
-          fn.fields.some((item) => item.source === source && item.visible) &&
-          states[source.replace('.', '_')]?.editable !== false,
+          (fn.type === 'XF110' ? fn.columns : fn.fields).some(
+            (item) => item.source === source && item.visible,
+          ) && states[source.replace('.', '_')]?.editable !== false,
       );
       for (const source of visible.length ? visible : sources.slice(0, 1))
         rules.setFieldError(result, source, '参照先の' + target.name + 'が見つかりません。');
+      onValidationStage?.(result);
     }
     // XF100 only loads reference columns when a row exists. A missing reference
     // keeps initialized values and assignments from BR(alias).
@@ -419,7 +441,11 @@ function* referenceSteps(
           : null;
     // Retained BU bindings keep values/state, not a successfully read reference's
     // old value: XF110_SubList.setValueOfResultSet snapshots the physical DB load.
-    if (fn && event.split(',').includes('AR') && (!retained || row))
+    if (
+      fn &&
+      (event.split(',').includes('AR') || (fn.type === 'XF110' && event === 'BU')) &&
+      (!retained || row)
+    )
       rules.captureOld(
         result,
         target.fields
@@ -447,7 +473,7 @@ function* referenceSteps(
   // Existing Web definitions may attach terminal AR/empty and before-write/empty
   // rules. Dispatch only the exact phase; native reference phases must not replay.
   if (terminalEmpty) yield* run('');
-  if (fn && checkErrors) rules.assertValid(result, table);
+  if (fn && checkErrors && fn.type !== 'XF110') rules.assertValid(result, table);
   // Terminal rules still run for a rejected reference row, but their assignments
   // must never revive it (the following references were intentionally skipped).
   if (rejectedAfterReference) throw SKIP_READ_ROW;
@@ -467,7 +493,7 @@ export function applicationList(
 }
 
 /** XF110_SubList:1247–1299 re-reads only checked rows, then initializes BU read phases.
- * No write/check lifecycle is performed here; UPDATE remains owned by R11. */
+ * No write/check lifecycle is performed here; see applicationValidateBatchRows. */
 export async function applicationBatchRows(
   db: DatabaseSync,
   functionId: string,
@@ -533,6 +559,197 @@ export async function applicationBatchRows(
     rows.push({ ...item, values, fieldStates: offeredStates(rules, scope) });
   }
   return rows;
+}
+
+/** R10/R11 additive interface: validation prepares the entire authoritative detail set;
+ * persistence is a separate per-row hook so R11 can insert groups before each detail
+ * and run its post-group events before the common invocation commits. No transaction
+ * or VM is created here: the caller owns boundaries, CHECK preview and commit policy. */
+export async function applicationValidateBatchRows(
+  db: DatabaseSync,
+  functionId: string,
+  rows: AppRecord[],
+  rules: RuleExecution,
+): Promise<{ prepared: PreparedWrite[]; errors: string[] }> {
+  const ctx = context(db, functionId);
+  const { document, table, fn } = ctx;
+  if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
+  const assertRows = () =>
+    rows.map((row) => {
+      const before = record(db, document, table, rawRecord(db, document, table, row.key, fn));
+      if (before.revision !== row.revision)
+        throw new StorageError(
+          '編集対象が変更されました。検索条件に戻り、再検索してください。',
+          409,
+        );
+      return before;
+    });
+  const before = assertRows(); // Check even untouched targets, before running any BU.
+  const prepared: PreparedWrite[] = [];
+  const errors: string[] = [];
+  for (const [index, row] of rows.entries()) {
+    const scope = row.values; // Stable scope preserves primary old values and field identities.
+    rules.clearErrors(scope);
+    rules.resetEditable(scope);
+    for (const reference of table.references) {
+      const target = document.tables.find((item) => item.id === reference.target)!;
+      for (const field of target.fields)
+        scope[(reference.alias || reference.target) + '.' + field.id] = null;
+    }
+    // SubList:1112–1153 / DetailTable.runScript:7639–7666 accumulates each
+    // stage's errors. A later setError(false) must not approve this attempt.
+    const stageFailures = new Map<string, string>();
+    const retainFailures = (scope: RecordValues) => {
+      for (const [source, state] of Object.entries(offeredStates(rules, scope)))
+        if (state.invalid && !stageFailures.has(source))
+          stageFailures.set(source, state.error || '入力を確認してください。');
+    };
+    const values = localValues(table, scope);
+    await runRuleStepsAsync(
+      rules,
+      referenceSteps(
+        db,
+        rules,
+        document,
+        table,
+        values,
+        fn,
+        {},
+        'BU',
+        before[index]!.values,
+        undefined,
+        scope,
+        undefined,
+        true,
+        true,
+        undefined,
+        [],
+        true,
+        retainFailures,
+      ),
+    );
+    // Restore transient failures for actionable redisplay. The next CHECK/UPDATE
+    // clears them and starts a new accumulator, preserving correction/retry.
+    for (const [source, message] of stageFailures) rules.setFieldError(scope, source, message);
+    const current = localValues(table, scope);
+    const report = (error: unknown, sources: string[]) => {
+      const message = error instanceof Error ? error.message : String(error);
+      for (const source of sources) rules.setFieldError(scope, source, message);
+      errors.push(`${index + 1}行: ${message}`);
+    };
+    for (const field of table.fields.filter((field) => !field.virtual)) {
+      const source = table.id + '.' + field.id;
+      try {
+        current[field.id] = normalizeFieldValue(
+          field,
+          current[field.id] ?? null,
+          primaryKey(table).includes(field.id),
+        );
+        const state = rules.states(scope)[source.replace('.', '_')];
+        if (
+          state?.valueList?.length &&
+          current[field.id] != null &&
+          !state.valueList.some((value) => normalizeFieldValue(field, value) === current[field.id])
+        )
+          fail(field.name + ': 定義された候補から選択してください。', field.id);
+        validateFieldChoices(
+          db,
+          document,
+          table,
+          { [field.id]: current[field.id]! },
+          table.fields.filter((item) => item.id !== field.id).map((item) => item.id),
+        );
+      } catch (error) {
+        report(error, [source]);
+      }
+    }
+    const entry: PreparedWrite = {
+      table,
+      fn,
+      operation: 'update',
+      values: current,
+      before: before[index]!,
+      event: 'U',
+      scope,
+      scopeWrites: {},
+    };
+    try {
+      if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
+        fail('このテーブルは更新禁止です。');
+      assertWriteKeys(entry);
+      if (!Object.values(offeredStates(rules, scope)).some((state) => state.invalid))
+        validateUniqueKeys(db, document, table, current, before[index]!.values);
+    } catch (error) {
+      const field = error instanceof StorageError ? error.field : undefined;
+      report(
+        error,
+        field ? [table.id + '.' + field] : primaryKey(table).map((id) => table.id + '.' + id),
+      );
+    }
+    row.fieldStates = offeredStates(rules, scope);
+    for (const [source, state] of Object.entries(row.fieldStates))
+      if (state.invalid && !errors.includes(`${index + 1}行: ${state.error}`))
+        errors.push(`${index + 1}行: ${source}: ${state.error || '入力を確認してください。'}`);
+    prepared.push(entry);
+  }
+  // BU/AR() may change keys after reference reads. Validate the entire final
+  // reference graph (including other edited rows) through the shared adapter;
+  // do not replay BU or write temporary business rows during CHECK.
+  const projectedRows = prepared.map((entry) => entry.values);
+  for (const [index, entry] of prepared.entries()) {
+    const row = rows[index]!;
+    if (Object.values(row.fieldStates ?? {}).some((state) => state.invalid)) continue;
+    for (const reference of table.references) {
+      try {
+        validateReferences(
+          db,
+          document,
+          table,
+          { ...entry.scope, ...entry.values },
+          projectedRows,
+          [reference],
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        for (const id of reference.fields)
+          rules.setFieldError(row.values, id.includes('.') ? id : table.id + '.' + id, message);
+        errors.push(`${index + 1}行: ${message}`);
+      }
+    }
+    row.fieldStates = offeredStates(rules, row.values);
+  }
+  // Detect collisions between edited targets, not just against their stored values.
+  for (const key of table.keys.filter((key) => key.type === 'SK')) {
+    const seen = new Map<string, number>();
+    for (const [index, entry] of prepared.entries()) {
+      if (key.fields.some((id) => entry.values[id] == null)) continue;
+      const token = JSON.stringify(key.fields.map((id) => entry.values[id]));
+      const previous = seen.get(token);
+      if (previous !== undefined) {
+        for (const i of [previous, index]) {
+          for (const id of key.fields)
+            rules.setFieldError(
+              rows[i]!.values,
+              table.id + '.' + id,
+              '選択した行のキーが重複しています。',
+            );
+          rows[i]!.fieldStates = offeredStates(rules, rows[i]!.values);
+          errors.push(`${i + 1}行: 選択した行のキーが重複しています。`);
+        }
+      } else seen.set(token, index);
+    }
+  }
+  assertRows(); // BU/child operators may have changed any selected row.
+  return { prepared, errors: [...new Set(errors)] };
+}
+
+export async function applicationPersistBatchRow(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  prepared: PreparedWrite,
+): Promise<AppRecord | null> {
+  return runRuleStepsAsync(rules, persistWriteSteps(db, rules, document, prepared));
 }
 
 /** Key/record choice is not a function invocation: do not run its BR/AR scripts here. */
@@ -2428,7 +2645,7 @@ export function writeApplicationRecord(
   });
 }
 type WriteContext = ReturnType<typeof context>;
-type PreparedWrite = {
+export type PreparedWrite = {
   table: ModelTable;
   fn: ModelFunction;
   operation: 'create' | 'update' | 'delete';
@@ -2561,10 +2778,10 @@ function* prepareWriteSteps(
         : [];
     values = { ...values, ...normalized(table, values, auto) };
     validateFieldChoices(db, document, table, values, auto);
-    validateReferences(db, document, table, values);
+    validateReferences(db, document, table, { ...scope, ...values });
     validateUniqueKeys(db, document, table, values, before?.values, auto);
   } else {
-    validateReferences(db, document, table, values);
+    validateReferences(db, document, table, { ...scope, ...values });
     guardDelete(db, document, table, values);
   }
   const prepared = { table, fn, operation, values, before, event, scope, scopeWrites };
@@ -2573,10 +2790,9 @@ function* prepareWriteSteps(
 }
 function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
   const { table, before, values, fn } = prepared;
-  const protectedKeys =
-    fn.type === 'XF200'
-      ? [...new Set([...primaryKey(table), ...functionKeyFields(fn, table)])]
-      : primaryKey(table);
+  const protectedKeys = ['XF200', 'XF110'].includes(fn.type)
+    ? [...new Set([...primaryKey(table), ...functionKeyFields(fn, table)])]
+    : primaryKey(table);
   if (
     before &&
     protectedKeys.some(
@@ -2619,7 +2835,7 @@ function* persistWriteSteps(
     values = { ...values, ...generated };
     values = { ...values, ...normalized(table, values) };
     validateFieldChoices(db, document, table, values);
-    validateReferences(db, document, table, values);
+    validateReferences(db, document, table, { ...scope, ...values });
     validateUniqueKeys(db, document, table, values);
     prepared.values = values;
     for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
@@ -3304,7 +3520,7 @@ export function writeApplicationAggregate(
               : [];
           entry.values = { ...entry.values, ...normalized(entry.table, entry.values, auto) };
           assertRuleChoices(entry.table, rules, entry.scope, entry.values);
-          validateReferences(db, document, entry.table, entry.values);
+          validateReferences(db, document, entry.table, { ...entry.scope, ...entry.values });
         }
       }
       checkHeaderLinks();

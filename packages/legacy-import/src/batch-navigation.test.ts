@@ -38,7 +38,7 @@ test('XF110 imports original selection/edit definition into the validated Web mo
   ]);
   expect(batchButtons(document, fn, 'edit')).toMatchObject([
     { action: 'PREV', enabled: true },
-    { action: 'UPDATE', enabled: false },
+    { action: 'UPDATE', enabled: true },
   ]);
   expect(batchColumnEditable(document, table, fn, fn.columns[0]!)).toBe(true);
   expect(batchColumnEditable(document, table, fn, fn.columns[1]!)).toBe(false);
