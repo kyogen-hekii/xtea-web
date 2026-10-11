@@ -102,7 +102,7 @@ export class RuleExecution {
     this.batchEditing = editing;
     if (this.vm) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-      this.eval(`__setBatchEditing(${editing})`).dispose();
+      this.serialize(`__setBatchEditing(${editing})`).dispose();
     }
   }
 
@@ -195,7 +195,7 @@ export class RuleExecution {
         if (input.action === 'cancel') throw new Error(String(input.args[0]));
         throw new Error('この実行場面で未対応のInstance APIです: ' + input.action);
       });
-    this.eval(`
+    this.serialize(`
       let __cells=Object.create(null);
       const __stageCells={main:__cells,sublist:Object.create(null)};
       const __scopes=Object.create(null);
@@ -253,10 +253,12 @@ export class RuleExecution {
     return this.unwrap(result, label);
   }
 
-  private serialize(text: string) {
+  /** Every synchronous host/guest turn must reject checkpoints before Asyncify
+   * creates a Promise. Even binding/reset methods can be replaced by guest getters. */
+  private serialize(text: string, label = '') {
     const endCheckpoints = beginCheckpointProhibition(this.db);
     try {
-      return this.eval(text);
+      return this.eval(text, label);
     } finally {
       endCheckpoints();
     }
@@ -304,7 +306,7 @@ export class RuleExecution {
   /** Select the XF300 detail-tab compiled-script namespace without replacing its VM. */
   setDynamicTab(tab: string | null) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`__dynamicTab=${JSON.stringify(tab)}`).dispose();
+    this.serialize(`__dynamicTab=${JSON.stringify(tab)}`).dispose();
   }
 
   /** During an explicit reread, match existing DB rows without serializing guest objects.
@@ -353,7 +355,7 @@ export class RuleExecution {
     this.initialize(table, values, scope, values);
     // XF110_SubList:1251–1258,6608–6614 resets choices/editability before BU,
     // then snapshots physical values. Keep object references and custom properties.
-    this.eval(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
+    this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
       cell.setEditable(true); cell.setValueList(null);
     }`).dispose();
   }
@@ -536,7 +538,7 @@ export class RuleExecution {
         ];
       }),
     );
-    this.eval(
+    this.serialize(
       `__activate(${this.id(scope)},${JSON.stringify(entries)},${this.batchEditing},${isBatchScope})`,
     ).dispose();
   }
@@ -556,7 +558,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // Detail references are physical reads, even when SQL NULL equals the last
     // explicit assignment. Keep identity/control state but reset the value origin.
-    this.eval(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
+    this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.isDetail()) cell.load(value,true);
     }`).dispose();
@@ -571,7 +573,7 @@ export class RuleExecution {
   markDetailInputs(scope: RecordValues, sources: string[]) {
     if (!sources.length) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`for (const source of ${JSON.stringify(sources)}) {
+    this.serialize(`for (const source of ${JSON.stringify(sources)}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.isDetail()) cell.columnOrigin='set';
     }`).dispose();
@@ -584,7 +586,7 @@ export class RuleExecution {
     // The caller selects which readers ran: primary/XF110/XF300 readers include
     // virtual colors, but XF100 reference readers require result-set membership.
     // Keep color resets separate from S03's physical-value origin/null semantics.
-    this.eval(`for (const source of ${JSON.stringify(colorSources)}) {
+    this.serialize(`for (const source of ${JSON.stringify(colorSources)}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.kind==='column') cell.setColor('black');
     }
@@ -613,7 +615,7 @@ export class RuleExecution {
     }
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this
-      .eval(`JSON.stringify(Object.fromEntries(Object.entries(${JSON.stringify(values)}).map(([source,value]) => {
+      .serialize(`JSON.stringify(Object.fromEntries(Object.entries(${JSON.stringify(values)}).map(([source,value]) => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if (!cell) return [source,value];
       const assigned=cell.ruleAssigned;
@@ -646,7 +648,7 @@ export class RuleExecution {
     const values = Object.fromEntries(
       Object.entries(snapshot).map(([source, value]) => [source.replace('.', '_'), value]),
     );
-    this.eval(`for (const [key,value] of Object.entries(${JSON.stringify(values)})) {
+    this.serialize(`for (const [key,value] of Object.entries(${JSON.stringify(values)})) {
       const cell=__scopes[${this.id(scope)}]?.[key]; if (cell) {
         if (${create} && cell.kind==='screen') cell.capturePrevious(cell.getNullValue(),true);
         else cell.capturePrevious(value,${fromRead});
@@ -658,7 +660,7 @@ export class RuleExecution {
   assignedSources(scope: RecordValues): string[] {
     if (!this.vm) return [];
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
+    const result = this.serialize(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
       .filter(([,cell]) => cell.ruleAssigned).map(([key]) => key))`);
     try {
       return JSON.parse(this.vm.getString(result)) as string[];
@@ -686,7 +688,7 @@ export class RuleExecution {
   sharedHeaderSources(scope: RecordValues): string[] {
     if (!this.vm) return [];
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
+    const result = this.serialize(`JSON.stringify(Object.entries(__scopes[${this.id(scope)}] ?? {})
       .filter(([key,cell]) => __headerCells[key]===cell).map(([key]) => key))`);
     try {
       const bindings = new Set<string>(JSON.parse(this.vm.getString(result)));
@@ -698,21 +700,21 @@ export class RuleExecution {
 
   resetEditable(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(
+    this.serialize(
       `for (const [binding,field] of Object.entries(__scopes[${this.id(scope)}] ?? {})) if (!${JSON.stringify(except.map((source) => source.replace('.', '_')))}.includes(binding)) field.setEditable(true);`,
     ).dispose();
   }
 
   clearErrors(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(
+    this.serialize(
       `for (const [binding,field] of Object.entries(__scopes[${this.id(scope)}] ?? {})) if (!${JSON.stringify(except.map((source) => source.replace('.', '_')))}.includes(binding)) field.setError(false)`,
     ).dispose();
   }
 
   setFieldError(scope: RecordValues, source: string, message: string) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`{
+    this.serialize(`{
       const cell=__scopes[${this.id(scope)}]?.[${JSON.stringify(source.replace('.', '_'))}];
       if (cell && !cell.invalid) { cell.setError(${JSON.stringify(message)}); cell.setError(true); }
     }`).dispose();
@@ -721,7 +723,7 @@ export class RuleExecution {
   applyGraph(graph?: MapTransfer) {
     if (!graph) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`__restoreGraph(__parse(${JSON.stringify(JSON.stringify(graph))}));`).dispose();
+    this.serialize(`__restoreGraph(__parse(${JSON.stringify(JSON.stringify(graph))}));`).dispose();
   }
 
   mapGraph(): MapTransfer {
@@ -756,7 +758,7 @@ export class RuleExecution {
 
   private replaceMap(name: 'parmMap' | 'returnMap', values: ScriptParameters, graph?: MapTransfer) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`{
+    this.serialize(`{
       const map=instance.${name}, raw=__parse(${JSON.stringify(JSON.stringify(values))});
       const graph=__parse(${JSON.stringify(JSON.stringify(graph ?? null))});
       const current=__exportGraph(instance.parmMap,instance.returnMap);
@@ -916,7 +918,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.context();
     for (const source of this.sources(scripts, label)) {
-      this.eval(source.text, source.label).dispose();
+      this.serialize(source.text, source.label).dispose();
       this.evaluators?.assertActive();
     }
   }

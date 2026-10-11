@@ -75,6 +75,215 @@ function setup(prefix: string, configure: (f: ReturnType<typeof filterGroupsFixt
   return { ...f, store, id, db, rows, ordinary, start, retained };
 }
 
+for (const operation of ['commit', 'rollback'] as const)
+  for (const path of ['reflection', 'readiness'] as const)
+    test(`RV-INT-01 ${path} getter cannot ${operation} shared caller work during synchronous host processing`, async () => {
+      const prefix = 'HostCheckpoint' + path + operation;
+      const f = setup(prefix, (f) => {
+        f.list.type = 'XF110';
+        f.list.buttons = newFunction(f.list.id, f.table, 'XF110').buttons;
+        f.list.attributes.InitialListing = 'F';
+        f.list.filters = [
+          f.filter(
+            'INPUT',
+            'input',
+            path === 'reflection' ? 'REFLECT,VALUE(held)' : 'EQ,VALUE(held)',
+          ),
+        ];
+        // Default toJSON does not read either accessor. Only the host's REFLECT
+        // setter/readiness pass reaches it, after asynchronous AR(BR()) finishes.
+        f.table.scripts = [
+          {
+            id: 'arm',
+            name: '',
+            event: 'AR',
+            phase: 'BR()',
+            attributes: {},
+            text: `var cell=${f.table.id}_INPUT;var setter=cell.setValue;var assigned=cell.ruleAssigned;
+              Object.defineProperty(cell,'${path === 'reflection' ? 'setValue' : 'ruleAssigned'}',{
+                configurable:true,get:function(){instance.${operation}();return ${path === 'reflection' ? 'setter' : 'assigned'};},
+                set:function(value){${path === 'reflection' ? 'setter' : 'assigned'}=value;}});`,
+          },
+          // A terminal virtual predicate makes assignedSources run at the primary stage.
+          {
+            id: 'terminal',
+            name: '',
+            event: 'AR',
+            phase: 'AR()',
+            attributes: {},
+            text: `${f.table.id}_INPUT.setValue('held');`,
+          },
+        ];
+        const insert = (day: number) =>
+          `var op=instance.createTableOperator('Insert','${prefix}_NOTE');op.setValueOf('DAY','2026-10-0${day}');op.setValueOf('REF','A');op.setValueOf('TEXT','note ${day}');op.execute();`;
+        f.root.scripts[0]!.text = `${insert(1)}session.setAttribute('checkpoint','kept');instance.commit();
+          ${insert(2)}session.setAttribute('pending','discard');instance.callFunction('${f.list.id}');`;
+      });
+      const raw = () => {
+        // Always inspect through a separate connection, never the execution's transaction.
+        const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+        try {
+          return {
+            tables: f.document.tables.map((table) =>
+              db
+                .prepare(
+                  'SELECT * FROM ' +
+                    quote(physicalTable(db, f.document.id, table.id)) +
+                    ' ORDER BY 1,2',
+                )
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const session = () => f.store.activeApplication(f.id, 'owner').session.attributes;
+      try {
+        const state = await f.store.startExecution(
+          f.id,
+          f.root.id,
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          'owner',
+        );
+        expect(state.status, state.error).toBe('waiting');
+        expect(state.commits).toBe(1);
+        const checkpoint = raw();
+        const published = structuredClone(session());
+        expect(checkpoint.tables[2]).toMatchObject([{ TEXT: 'note 1' }]);
+        expect(published).toMatchObject({ checkpoint: 'kept' });
+        expect(published.pending).toBeUndefined();
+        const failed = await f.store.replyExecution(
+          f.id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            values: {},
+            action: 'batchQuery',
+            query: { offset: 0, refresh: randomUUID() },
+          },
+          'owner',
+        );
+        expect(failed.status).toBe('failed');
+        expect.soft(failed.error).toContain('取引');
+        expect.soft(failed.commits).toBe(1);
+        expect.soft(raw()).toEqual(checkpoint);
+        expect.soft(session()).toEqual(published);
+
+        // A fresh legitimate execution can still checkpoint, reflect/select and
+        // publish session state after the rejected getter released its scope.
+        const definition = f.store.application(f.id).definition;
+        const document = definition.documents[0]!;
+        document.tables.find((table) => table.id === f.table.id)!.scripts = [
+          {
+            id: 'legitimate',
+            name: '',
+            event: 'AR',
+            phase: 'BR()',
+            attributes: {},
+            text: `${f.table.id}_INPUT.setValue('held');instance.rollback();instance.commit();`,
+          },
+          {
+            id: 'terminal',
+            name: '',
+            event: 'AR',
+            phase: 'AR()',
+            attributes: {},
+            text: `${f.table.id}_INPUT.setValue('held');`,
+          },
+        ];
+        const root = document.functions.find((fn) => fn.id === f.root.id)!;
+        root.scripts[0]!.text = `session.setAttribute('legitimate','kept');instance.commit();instance.callFunction('${f.list.id}');`;
+        f.store.saveApplication(f.id, 1, definition);
+        f.store.applyApplication(f.id, 2, document.id);
+        // Applying a definition starts a new runtime session; capture that baseline.
+        const reappliedSession = structuredClone(session());
+        const good = await f.store.startExecution(
+          f.id,
+          f.root.id,
+          { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+          'owner',
+        );
+        expect(good.status, good.error).toBe('waiting');
+        const listed = await f.store.replyExecution(
+          f.id,
+          good.id,
+          {
+            stepId: good.pending!.stepId,
+            cancel: false,
+            values: {},
+            action: 'batchQuery',
+            query: { offset: 0, refresh: randomUUID() },
+          },
+          'owner',
+        );
+        expect(listed.status, listed.error).toBe('waiting');
+        const page = (listed.pending!.dialog as BatchDialog).page!;
+        expect(page.total).toBe(130);
+        expect(page.records.every((row) => row.values[f.table.id + '.INPUT'] === 'held')).toBe(
+          true,
+        );
+        expect(raw()).toEqual(checkpoint);
+        expect(session()).toEqual({ ...reappliedSession, legitimate: 'kept' });
+        await f.store.cancelExecution(f.id, listed.id, 'owner');
+        expect(raw()).toEqual(checkpoint);
+        expect(session()).toEqual({ ...reappliedSession, legitimate: 'kept' });
+      } finally {
+        f.db.close();
+      }
+    });
+
+for (const operation of ['commit', 'rollback'] as const)
+  for (const method of ['load', 'setEditable'] as const)
+    test(`RV-INT-01 adjacent synchronous ${method} getter rejects ${operation} before host control`, async () => {
+      const f = setup('HostMethod' + method + operation, (f) => {
+        f.table.scripts = [];
+      });
+      bindSession(f.db, newRuntimeSession(f.db, f.document, 1), f.document);
+      const rules = new RuleExecution(f.db, f.document, f.list.id);
+      const controls: string[] = [];
+      await rules.enableAsync(async (input) => {
+        controls.push(input.action);
+        return {};
+      });
+      const source = f.table.id + '.INPUT';
+      const scope = { [source]: null as string | null };
+      try {
+        rules.initialize(f.table, {}, scope);
+        f.list.scripts = [
+          {
+            id: 'arm-method',
+            name: '',
+            event: 'AR',
+            phase: 'AR()',
+            attributes: {},
+            text: `var heldCell=${f.table.id}_INPUT;var savedMethod=heldCell.${method};
+            Object.defineProperty(heldCell,'${method}',{configurable:true,get:function(){instance.${operation}();return savedMethod;}});`,
+          },
+        ];
+        await rules.evaluateAsync(f.table, f.list, {}, 'AR', 'AR()', undefined, scope);
+        expect(() =>
+          method === 'load'
+            ? rules.initialize(f.table, { INPUT: 'changed' }, scope)
+            : rules.resetEditable(scope),
+        ).toThrow('取引');
+        expect(controls).toEqual([]);
+        // The synchronous prohibition must unwind, not block real asynchronous rules.
+        f.list.scripts[0]!.text = `Object.defineProperty(heldCell,'${method}',{configurable:true,value:savedMethod,writable:true});instance.${operation}();`;
+        await rules.evaluateAsync(f.table, f.list, {}, 'AR', 'AR()', undefined, scope);
+        expect(controls).toEqual([operation]);
+        rules.initialize(f.table, { INPUT: 'changed' }, scope);
+        rules.resetEditable(scope);
+        expect(rules.states(scope)[source.replace('.', '_')]!.value).toBe('changed');
+      } finally {
+        rules.close();
+        f.db.close();
+      }
+    });
+
 for (const mode of ['COLUMNS', 'RETURN_ROWS'])
   test.each([
     { label: 'plain', type: 'VARCHAR' as const, input: 'held' },
