@@ -1652,6 +1652,11 @@ export class ScriptExecution {
         endPreview();
       }
     };
+    const cancelledResult = () => {
+      const result = closedResult('21', { RETURN_MESSAGE: closeMessage });
+      this.endBoundary(boundary, true);
+      return result;
+    };
     try {
       await rules.enableAsync(
         (input) => {
@@ -1682,6 +1687,9 @@ export class ScriptExecution {
       let keyMessage = '編集する見出しのキーを指定してください。';
       let snapshot: Awaited<ReturnType<typeof loadAggregateAsync>>;
       for (;;) {
+        // A correctable/not-found read cannot reopen key input after its rule
+        // has cancelled the owner, even when that rule suspended in a child.
+        if (closing) return cancelledResult();
         if (keyInputRequired) {
           const supplied = await this.dialog({
             kind: 'input',
@@ -1741,11 +1749,7 @@ export class ScriptExecution {
           throw error;
         }
       }
-      if (closing) {
-        const result = closedResult('21', { RETURN_MESSAGE: closeMessage });
-        this.endBoundary(boundary, true);
-        return result;
-      }
+      if (closing) return cancelledResult();
       frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot });
       if (!depth && this.state.functionId === functionId)
         this.state.aggregateKey = structuredClone(key);
@@ -1773,6 +1777,10 @@ export class ScriptExecution {
       };
       reconcileControls();
       for (;;) {
+        // Every acknowledged action (including row BC, reload and reconciliation)
+        // reaches this point before another offer. Cancellation is terminal even
+        // when the action succeeded; never publish a wait for a closed owner.
+        if (closing) return cancelledResult();
         const choices = applicationFieldOptions(this.db, functionId);
         const addition = aggregateRowAddition(frame);
         const offered = { ...frame.restore(), rowAddition: addition.state() };
@@ -1826,6 +1834,10 @@ export class ScriptExecution {
         const endPreview = check ? beginTransactionPreview(this.db) : undefined;
         if (check) this.previewDepth++;
         let reconciliationAttempted = false;
+        // CALL_TO_ADD invokes returnTo before mapping, but native execution still
+        // finishes mapped-row BC (which may itself suspend) after closing the screen.
+        let additionRoute: string | undefined;
+        const additionClosed = () => closedResult(String(rules.returnMap().RETURN_CODE ?? '21'));
         const finishAttempt = (rollback = false, recovery?: () => void) => {
           // Failed SAVE/prompt and external-addition recovery also need dry
           // numbering. Only the actual external child may commit/reserve.
@@ -2048,10 +2060,26 @@ export class ScriptExecution {
                 if (this.stopped || error instanceof StorageError) throw error;
                 throw new StorageError(error instanceof Error ? error.message : String(error), 422);
               }
+              const route = String(child.returnMap.RETURN_TO ?? '');
+              if (route) {
+                const returned = rules.returnMap();
+                if (route === functionId) delete returned.RETURN_TO;
+                else {
+                  additionRoute = route;
+                  // XF310.returnTo consumes ancestor targets; only MENU is copied.
+                  if (route === 'MENU') returned.RETURN_TO = 'MENU';
+                }
+                rules.replaceReturnMap(returned);
+              }
               // Only the real child may commit. Mapped-row BC is always speculative.
               this.previewDepth++;
               try {
-                state = await addition.complete(call.action, child.returnMap);
+                // The owner consumed RETURN_TO above, including native empty/no target.
+                // The staging adapter must not re-reject a handled destination.
+                state = await addition.complete(call.action, {
+                  ...child.returnMap,
+                  RETURN_TO: functionId,
+                });
               } finally {
                 this.previewDepth--;
               }
@@ -2064,6 +2092,13 @@ export class ScriptExecution {
                 rows: state.draft.rows,
               };
             finishAttempt(true);
+            if (closing || additionRoute) {
+              const result = closing
+                ? closedResult('21', { RETURN_MESSAGE: closeMessage })
+                : additionClosed();
+              this.endBoundary(boundary, true);
+              return result;
+            }
             message = '';
             continue;
           }
@@ -2123,6 +2158,9 @@ export class ScriptExecution {
           const returned = { ...rules.returnMap(), RETURN_CODE: '20' };
           const graph = rules.mapGraph();
           finishAttempt();
+          // SAVE leaves the loop, so it also needs the post-reconciliation guard
+          // before releasing its cancellation boundary or sharing a checkpoint.
+          if (closing) return cancelledResult();
           closingGraph = graph;
           this.endBoundary(boundary);
           // XF310 update and ordinary child saves use the shared Session checkpoint,
@@ -2144,6 +2182,15 @@ export class ScriptExecution {
             )
               throw recoveryError;
             message += '\n' + recoveryError.message;
+          }
+          if (closing || additionRoute) {
+            // A recoverable BC/mapping error cannot reopen a screen already closed or cancelled.
+            this.state.logs.push(message);
+            const result = closing
+              ? closedResult('21', { RETURN_MESSAGE: closeMessage })
+              : additionClosed();
+            this.endBoundary(boundary, true);
+            return result;
           }
         } finally {
           try {

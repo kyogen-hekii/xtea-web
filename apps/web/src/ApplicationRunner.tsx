@@ -44,13 +44,20 @@ export function ApplicationRunner({
   const [chosenFunction, setChosenFunction] = useState(false);
   const [parameters, setParameters] = useState<RecordValues>();
   const [history, setHistory] = useState<{ id: string; key?: RecordValues }[]>([]);
+  function consumeRecovery() {
+    // The launch-time snapshot belongs to this mounted invocation, not a later
+    // selection of the same function. Existing launcher cleanup owns cancellation.
+    setActive((current) => (current?.execution ? { ...current, execution: undefined } : current));
+  }
   function navigate(next: string, key?: RecordValues) {
+    consumeRecovery();
     setHistory([...history, { id: functionId, key: parameters }]);
     setFunctionId(next);
     setChosenFunction(true);
     setParameters(key);
   }
   function back() {
+    consumeRecovery();
     const previous = history.at(-1);
     if (previous) {
       setFunctionId(previous.id);
@@ -209,6 +216,7 @@ export function ApplicationRunner({
                 className={functionId === entry.functionId ? 'selected' : ''}
                 onClick={() => {
                   if (!item) return;
+                  consumeRecovery();
                   setFunctionId(item.id);
                   setChosenFunction(true);
                   setParameters(undefined);

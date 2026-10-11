@@ -1,5 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { callLifetimeFixture } from '../fixtures/call-lifetime';
+import {
+  configureAggregateCancellation,
+  retainedOwnerLifetimeFixture,
+} from '../fixtures/retained-owner-lifetime';
 
 async function setup(
   page: Page,
@@ -200,3 +204,507 @@ test('ordinary XF100 read rules use the same retained stack, with input/child re
   expect(await rows()).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+async function setupRetainedOwner(
+  page: Page,
+  prefix: string,
+  configure?: (f: ReturnType<typeof retainedOwnerLifetimeFixture>) => void,
+) {
+  const f = retainedOwnerLifetimeFixture(prefix, prefix.includes('Alternate'));
+  configure?.(f);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: prefix } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + f.header.id + '_CRUD/records', {
+        data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const open = async (owner: 'batch' | 'edit') => {
+    await page.getByRole('button', { name: new RegExp(f[owner].name) }).click();
+    if (owner === 'edit') await page.getByRole('button', { name: /before/ }).click();
+  };
+  const logs = async () => {
+    const response = await page.request.get(base + '/execute/' + f.logs.id + '/records');
+    expect(response.ok()).toBe(true);
+    return (await response.json()).records.map((row: { key: { ID: string } }) => row.key.ID).sort();
+  };
+  return { f, base, open, logs };
+}
+
+for (const owner of ['batch', 'edit'] as const)
+  test(`ordinary ${owner === 'batch' ? 'XF110' : 'XF310'} read retains its owner through input, saved grandchild and reload without replay`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const { f, open, logs } = await setupRetainedOwner(page, 'BrowserOwner' + owner);
+    await open(owner);
+    const input = page.getByRole('dialog', { name: '共通ownerの入力', exact: true });
+    await expect(input).toBeVisible();
+    await page.reload();
+    await expect(input.getByLabel('保持する回答', { exact: true })).toBeEnabled();
+    await input.getByLabel('保持する回答', { exact: true }).fill('answer');
+    await input.getByRole('button', { name: '確定', exact: true }).click();
+    const child = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
+    await expect(child).toBeVisible();
+    await page.reload();
+    await expect(child.getByLabel('記録番号', { exact: true })).toBeEnabled();
+    await child.getByLabel('記録番号', { exact: true }).fill('child');
+    await child.getByRole('button', { name: '保存する', exact: true }).click();
+    if (owner === 'batch')
+      await expect(page.getByRole('dialog', { name: f.batch.name })).toContainText(
+        'before / resumed',
+      );
+    else await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('before / resumed');
+    await page.reload();
+    if (owner === 'batch') {
+      const parent = page.getByRole('dialog', { name: f.batch.name });
+      await expect(parent).toContainText('before / resumed');
+      await parent.getByRole('button', { name: '閉じる', exact: true }).click();
+      await expect(parent).toBeHidden();
+    } else {
+      await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('before / resumed');
+      const stopped = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'DELETE' &&
+          /\/runs\/[^/]+$/.test(new URL(response.url()).pathname),
+      );
+      await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+      expect((await (await stopped).json()).status).toBe('cancelled');
+      await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+    }
+    expect(await logs()).toEqual(['before', 'child']);
+    expect(errors).toEqual([]);
+  });
+
+for (const code of ['00', '99', 'missing'])
+  test(`ordinary XF310 CALL_TO_ADD MENU/${code} closes after any mapped BC wait and preserves child commits`, async ({
+    page,
+  }) => {
+    const { f, base, open, logs } = await setupRetainedOwner(page, 'BrowserMenu' + code, (f) => {
+      f.edit.scripts = [];
+      f.child.scripts[0]!.text = `
+        var op=instance.createTableOperator('Insert','${f.log.id}'); op.addValue('ID','before'); op.execute(); instance.commit();
+        var after=instance.createTableOperator('Insert','${f.log.id}'); after.addValue('ID','after'); after.execute();
+        instance.returnMap.put('RETURN_TO','MENU'); instance.returnMap.put('RETURN_CODE','${code === 'missing' ? '00' : code}');
+        ${code === 'missing' ? '' : "instance.returnMap.put('ITEM','X');"}
+        instance.returnMap.put('VERSION','1'); instance.returnMap.put('LABEL','mapped');
+      `;
+      f.edit.details[0]!.scripts = [
+        f.script(
+          'BC',
+          'AR()',
+          `
+        var option=session.getOptionDialog(); option.addOption('完了'); option.request('閉じたownerのBC');
+      `,
+        ),
+      ];
+    });
+    await open('edit');
+    await page.getByLabel('見出し名', { exact: true }).fill('unsaved');
+    await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+    if (code === '00') {
+      const bc = page.getByRole('dialog', { name: '閉じたownerのBC', exact: true });
+      await expect(bc).toBeVisible();
+      await page.reload();
+      await expect(bc.getByRole('button', { name: '完了', exact: true })).toBeEnabled();
+      await bc.getByRole('button', { name: '完了', exact: true }).click();
+    }
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveText('更新処理は取り消されました。');
+    expect(await logs()).toEqual(['before']);
+    const records = await (
+      await page.request.get(base + '/execute/' + f.header.id + '_CRUD/records')
+    ).json();
+    expect(records.records[0].values[f.header.id + '.TITLE']).toBe('before');
+  });
+
+test('ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and explicit child commit survives parent stop', async ({
+  page,
+}) => {
+  const { f, base, open, logs } = await setupRetainedOwner(page, 'BrowserAlternateFailure', (f) => {
+    f.edit.scripts = [];
+    f.child.scripts[0]!.text = `
+      var option=session.getOptionDialog(); option.addOption('99'); option.addOption('error after commit');
+      var answer=option.request('追加の終了方法');
+      if(answer===1) {
+        var op=instance.createTableOperator('Insert','${f.log.id}'); op.addValue('ID','before'); op.execute(); instance.commit();
+        var after=instance.createTableOperator('Insert','${f.log.id}'); after.addValue('ID','after'); after.execute();
+        throw Error('committed addition failure');
+      }
+      instance.returnMap.put('RETURN_CODE',answer<0?'01':'99');
+    `;
+  });
+  await open('edit');
+  await page.getByLabel('見出し名', { exact: true }).fill('accepted draft');
+  for (const action of ['cancel', '99', 'error']) {
+    await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+    const child = page.getByRole('dialog', { name: '追加の終了方法', exact: true });
+    await expect(child).toBeVisible();
+    await page.reload();
+    await expect(child.getByRole('button', { name: '99', exact: true })).toBeEnabled();
+    await child
+      .getByRole('button', {
+        name: action === 'cancel' ? 'キャンセル' : action === '99' ? '99' : 'error after commit',
+        exact: true,
+      })
+      .click();
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('accepted draft');
+    await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toHaveCount(0);
+    if (action === 'error')
+      await expect(page.getByRole('alert')).toContainText('committed addition failure');
+  }
+  const stopped = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'DELETE' &&
+      /\/runs\/[^/]+$/.test(new URL(response.url()).pathname),
+  );
+  page.once('dialog', (dialog) => dialog.accept()); // Confirm discarding the accepted unsaved aggregate draft.
+  await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+  expect((await (await stopped).json()).status).toBe('cancelled');
+  await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+  expect(await logs()).toEqual(['before']);
+  const records = await (
+    await page.request.get(base + '/execute/' + f.header.id + '_CRUD/records')
+  ).json();
+  expect(records.records[0].values[f.header.id + '.TITLE']).toBe('before');
+});
+
+test('ordinary XF310 recovery before key selection completes uses the live run and restarts only after SAVE with its resolved key', async ({
+  page,
+}) => {
+  const { f, base } = await setupRetainedOwner(page, 'BrowserKeyRecovery', (f) => {
+    f.edit.scripts = [
+      f.script(
+        'AR',
+        'BR()',
+        `
+      if(!instance.getVariant('read')) {
+        instance.setVariant('read',true);
+        var option=session.getOptionDialog(); option.addOption('continue'); option.request('initial read owner');
+      }
+    `,
+      ),
+    ];
+  });
+  const started = await (
+    await page.request.post(base + '/execute/' + f.edit.id + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+    })
+  ).json();
+  expect(started.aggregateKey).toBeUndefined();
+  expect(started.pending.dialog.title).toBe(f.edit.name + '・見出しキー');
+  await page.reload();
+  const keys = page.getByRole('dialog', { name: f.edit.name + '・見出しキー', exact: true });
+  for (const [key, value] of Object.entries(f.key))
+    await keys
+      .getByLabel(f.header.fields.find((field) => field.id === key)!.name, { exact: true })
+      .fill(value!);
+  await keys.getByRole('button', { name: '確定', exact: true }).click();
+  const read = page.getByRole('dialog', { name: 'initial read owner', exact: true });
+  await expect(read).toBeVisible();
+  await page.reload();
+  await expect(read.getByRole('button', { name: 'continue', exact: true })).toBeEnabled();
+  await read.getByRole('button', { name: 'continue', exact: true }).click();
+  await page.getByLabel('見出し名', { exact: true }).fill('saved after recovery');
+  const reopened = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === base + '/execute/' + f.edit.id + '/start',
+  );
+  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  const fresh = await (await reopened).json();
+  expect(fresh.id).not.toBe(started.id);
+  expect(fresh.pending.dialog.title).toBe('initial read owner');
+  await read.getByRole('button', { name: 'continue', exact: true }).click();
+  await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('saved after recovery');
+  await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+  await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+});
+
+for (const ending of ['key-cancel', 'parent-cancel', 'stop', 'header-reselect'])
+  test(`RV-02: restored XF310 ${ending} then header reselection starts a fresh run, not the old recovery snapshot`, async ({
+    page,
+  }) => {
+    const { f, base, open } = await setupRetainedOwner(
+      page,
+      'BrowserReselect' + ending.replaceAll('-', ''),
+      (f) => {
+        f.edit.scripts = [
+          f.script(
+            'BU',
+            'AR()',
+            `
+        if(${f.header.id}_TITLE.value==='cancel parent') instance.cancelWithMessage('parent cancelled');
+      `,
+          ),
+        ];
+      },
+    );
+    if (ending === 'key-cancel') {
+      expect(
+        (
+          await page.request.post(base + '/execute/' + f.edit.id + '/start', {
+            data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+          })
+        ).ok(),
+      ).toBe(true);
+    } else {
+      await open('edit');
+      await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
+    }
+    const original = (await (await page.request.get(base + '/execute')).json()).execution;
+    expect(original.status).toBe('waiting');
+    await page.reload();
+    if (ending === 'key-cancel') {
+      const keys = page.getByRole('dialog', { name: f.edit.name + '・見出しキー', exact: true });
+      await keys.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    } else {
+      await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
+      if (ending === 'parent-cancel') {
+        await page.getByLabel('見出し名', { exact: true }).fill('cancel parent');
+        await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+      } else if (ending === 'header-reselect') {
+        const cancelled = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'DELETE' &&
+            new URL(response.url()).pathname === base + '/execute/runs/' + original.id,
+        );
+        await page.getByRole('button', { name: '見出しを選び直す', exact: true }).click();
+        expect((await cancelled).ok()).toBe(true);
+        await expect
+          .poll(
+            async () =>
+              (await (await page.request.get(base + '/execute/runs/' + original.id)).json()).status,
+          )
+          .toBe('cancelled');
+      } else await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+    }
+    await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();
+    const reopened = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === base + '/execute/' + f.edit.id + '/start',
+      { timeout: 5000 },
+    );
+    await page.getByRole('button', { name: /before/ }).click();
+    const fresh = await (await reopened).json();
+    expect(fresh.id).not.toBe(original.id);
+    expect(fresh.status, fresh.error).toBe('waiting');
+    expect(fresh.pending.dialog.kind).toBe('aggregate');
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('before');
+    await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+  });
+
+for (const owner of ['edit', 'batch'] as const)
+  test(`RV-02 adjacent: leaving a restored ${owner} for another function consumes its snapshot before the first return`, async ({
+    page,
+  }) => {
+    const { f, base, open } = await setupRetainedOwner(
+      page,
+      'BrowserRestoreDeparture' + owner,
+      (f) => {
+        f.edit.scripts = [];
+        f.batch.scripts = [];
+      },
+    );
+    await open(owner);
+    if (owner === 'edit') await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
+    else await expect(page.getByRole('dialog', { name: f.batch.name, exact: true })).toBeVisible();
+    const original = (await (await page.request.get(base + '/execute')).json()).execution;
+    await page.reload();
+    if (owner === 'batch') {
+      const restored = page.getByRole('dialog', { name: f.batch.name, exact: true });
+      await expect(restored.getByRole('button', { name: '閉じる', exact: true })).toBeEnabled();
+      await restored.getByRole('button', { name: '閉じる', exact: true }).click();
+      await expect(restored).toBeHidden();
+    } else await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
+    const other = owner === 'edit' ? f.child : f.edit;
+    // A script launch/picker does not auto-start and race the old launcher's DELETE.
+    // Select it through the full function menu rather than the fixture's restricted menu.
+    await page.getByRole('combobox', { name: '実行メニュー', exact: true }).selectOption('');
+    if (owner === 'edit') {
+      const cancelled = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'DELETE' &&
+          new URL(response.url()).pathname === base + '/execute/runs/' + original.id,
+      );
+      await page.getByRole('button', { name: new RegExp(other.name) }).click();
+      expect((await cancelled).ok()).toBe(true);
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(base + '/execute/runs/' + original.id)).json()).status,
+        )
+        .toBe('cancelled');
+    } else await page.getByRole('button', { name: new RegExp(other.name) }).click();
+    const staleRecoveries: string[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname === base + '/execute/runs/' + original.id
+      )
+        staleRecoveries.push(request.url());
+    });
+    const reopened = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === base + '/execute/' + f[owner].id + '/start',
+      { timeout: 5000 },
+    );
+    await page.getByRole('button', { name: new RegExp(f[owner].name) }).click();
+    if (owner === 'edit') await page.getByRole('button', { name: /before/ }).click();
+    const fresh = await (await reopened).json();
+    expect(fresh.id).not.toBe(original.id);
+    expect(fresh.status, fresh.error).toBe('waiting');
+    expect(fresh.pending.dialog.kind).toBe(owner === 'edit' ? 'aggregate' : 'batch');
+    expect(staleRecoveries).toEqual([]);
+    if (owner === 'edit')
+      await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+    else
+      await page
+        .getByRole('dialog', { name: f.batch.name, exact: true })
+        .getByRole('button', { name: '閉じる', exact: true })
+        .click();
+  });
+
+test('RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retained owner and preserves the saved grandchild', async ({
+  page,
+}) => {
+  const { f, open, logs } = await setupRetainedOwner(page, 'BrowserBCCancel', (f) => {
+    f.edit.scripts = [];
+    f.child.scripts[0]!.text = `
+      instance.parmMap.clear(); instance.callFunction('${f.grandchild.id}');
+      var after=instance.createTableEvaluator('${f.log.id}'); after.setValueOf('${f.log.id}_ID','after'); after.insert(false);
+      instance.returnMap.put('RETURN_TO',''); instance.returnMap.put('RETURN_CODE','00');
+      instance.returnMap.put('ITEM','X'); instance.returnMap.put('VERSION','1'); instance.returnMap.put('LABEL','mapped');
+    `;
+    f.edit.details[0]!.scripts = [
+      f.script(
+        'BC',
+        'AR()',
+        `
+      var input=session.getInputDialog(); input.request('BC cancel after reload');
+      instance.cancelWithMessage('BC parent cancelled');
+    `,
+      ),
+    ];
+  });
+  await open('edit');
+  await page.getByLabel('見出し名', { exact: true }).fill('unsaved');
+  await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+  const child = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
+  await child.getByLabel('記録番号', { exact: true }).fill('durable');
+  await child.getByRole('button', { name: '保存する', exact: true }).click();
+  const bc = page.getByRole('dialog', { name: 'BC cancel after reload', exact: true });
+  await expect(bc).toBeVisible();
+  await page.reload();
+  await expect(bc.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+  const terminal = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
+  );
+  await bc.getByRole('button', { name: '確定', exact: true }).click();
+  const completed = await (await terminal).json();
+  expect(completed.status, completed.error).toBe('completed');
+  expect(completed.result).toMatchObject({
+    RETURN_CODE: '21',
+    RETURN_MESSAGE: 'BC parent cancelled',
+  });
+  await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();
+  expect(await logs()).toEqual(['durable']);
+});
+
+for (const path of ['row-input', 'row-call', 'reload'] as const)
+  test(`RV-04: ordinary XF310 ${path} cancellation after browser reload closes the owner, preserving the saved child`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const { f, base, open, logs } = await setupRetainedOwner(
+      page,
+      'BrowserCancelTurn' + path.replaceAll('-', ''),
+      (f) => {
+        configureAggregateCancellation(f, path);
+      },
+    );
+    await open('edit');
+    const savedChild = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
+    await savedChild.getByLabel('記録番号', { exact: true }).fill('durable');
+    await savedChild.getByLabel('記録内容', { exact: true }).fill('saved child');
+    await savedChild.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('before');
+    if (path === 'reload')
+      await page.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
+    else {
+      await page.getByLabel('見出し名', { exact: true }).fill('unsaved');
+      await page.getByRole('button', { name: '行を追加', exact: true }).click();
+    }
+    const wait = page.getByRole('dialog', {
+      name: path === 'row-call' ? 'cancel owner after child wait' : 'cancel owner after rule wait',
+      exact: true,
+    });
+    await expect(wait).toBeVisible();
+    await page.reload();
+    await expect(wait.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    const terminal = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
+    );
+    await wait.getByRole('button', { name: '確定', exact: true }).click();
+    const completed = await (await terminal).json();
+    expect(completed.status, completed.error).toBe('completed');
+    expect(completed.pending).toBeUndefined();
+    expect(completed.result).toMatchObject({
+      RETURN_CODE: '21',
+      RETURN_MESSAGE: 'aggregate parent cancelled',
+    });
+    expect(completed.commits).toBe(1);
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();
+    expect(await logs()).toEqual(['durable']);
+    const headers = await (
+      await page.request.get(base + '/execute/' + f.header.id + '_CRUD/records')
+    ).json();
+    expect(headers.records[0].values[f.header.id + '.TITLE']).toBe('before');
+    const details = await (
+      await page.request.get(base + '/execute/' + f.detail.id + '_CRUD/records')
+    ).json();
+    expect(details.records).toEqual([]);
+    const reopened = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === base + '/execute/' + f.edit.id + '/start',
+    );
+    await page.getByRole('button', { name: /before/ }).click();
+    expect((await (await reopened).json()).id).not.toBe(completed.id);
+    await expect(savedChild).toBeVisible();
+    await savedChild.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('before');
+    await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+    await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });

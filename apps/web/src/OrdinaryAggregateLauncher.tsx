@@ -34,7 +34,11 @@ export function OrdinaryAggregateLauncher({
   );
   const [inputs, setInputs] = useState<RecordValues>(initial);
   const [selected, setSelected] = useState<RecordValues | undefined>(
-    keys.length && keys.every((key) => initial[key] !== '') ? initial : undefined,
+    keys.length && keys.every((key) => initial[key] !== '')
+      ? initial
+      : initialState && ['waiting', 'running'].includes(initialState.status)
+        ? {} // Initial read/key-input may suspend before aggregateKey is published. Recover the run, not a picker.
+        : undefined,
   );
   const [generation, setGeneration] = useState(0);
   const [message, setMessage] = useState('');
@@ -73,7 +77,16 @@ export function OrdinaryAggregateLauncher({
         </>
       ) : (
         <>
-          <button className="button secondary" onClick={() => setSelected(undefined)}>
+          <button
+            className="button secondary"
+            onClick={() => {
+              // Unmount cancellation does not call onFinished. Retire the initial
+              // recovery snapshot before the picker can mount another launcher.
+              setGeneration((value) => value + 1);
+              setSelected(undefined);
+              setMessage('');
+            }}
+          >
             見出しを選び直す
           </button>
           <ScriptLauncher
@@ -87,9 +100,14 @@ export function OrdinaryAggregateLauncher({
             autoStart
             aggregateInline
             onFinished={(state) => {
+              // Initial recovery is single-use, including cancellation and stop.
+              // Reselecting a header must start a new run rather than GET the terminal snapshot.
+              setGeneration((value) => value + 1);
               if (state.result?.RETURN_CODE === '20') {
                 setMessage('見出しと明細をまとめて保存しました。');
-                setGeneration((value) => value + 1);
+                // A recovered initial read may not have supplied a key at mount.
+                // Only the completed retained owner knows the key for the next invocation.
+                setSelected(state.aggregateKey ?? selected);
               } else {
                 setSelected(undefined);
                 setMessage('');
