@@ -41,8 +41,13 @@ type Operation = {
   checkOnly: boolean;
   session: RuntimeSession;
   changed: boolean;
+  publish: () => void;
   endNumberingPreview?: () => void;
 };
+
+// Evaluator writes may suspend into another function/VM on the same connection.
+// The atomic owner is connection-scoped, not the guest registry or frame stack.
+const atomicOperations = new WeakMap<DatabaseSync, Operation[]>();
 export type EvaluatorRequest = { id?: number; action: string; args: unknown[] };
 
 /** One registry per guest VM. Row snapshots and transactions stay on the host. */
@@ -63,16 +68,25 @@ export class TableEvaluators {
     private functionId: string,
     private changed = () => {},
   ) {}
+  static inOperation(db: DatabaseSync) {
+    return !!atomicOperations.get(db)?.length;
+  }
+  static noteWrite(db: DatabaseSync, publish: () => void) {
+    const op = atomicOperations.get(db)?.at(-1);
+    if (op) op.changed = true;
+    else publish();
+  }
   get inOperation() {
-    return this.operations.length > 0;
+    return TableEvaluators.inOperation(this.db);
   }
   get checking() {
-    return this.operations.some((op) => op.checkOnly);
+    return !!atomicOperations.get(this.db)?.some((op) => op.checkOnly);
+  }
+  get hasPendingOperations() {
+    return this.operations.length > 0;
   }
   noteWrite() {
-    const op = this.operations.at(-1);
-    if (op) op.changed = true;
-    else this.changed();
+    TableEvaluators.noteWrite(this.db, this.changed);
   }
 
   private from(table: ModelTable) {
@@ -108,20 +122,56 @@ export class TableEvaluators {
   }
   private finish(abort: boolean) {
     const op = this.operations.at(-1)!;
-    if (abort || op.checkOnly) {
-      this.db.exec('ROLLBACK TO ' + op.savepoint);
-      Object.assign(runtimeSession(this.db), op.session);
+    const shared = atomicOperations.get(this.db)!;
+    if (shared.at(-1) !== op) throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
+    try {
+      if (abort || op.checkOnly) {
+        this.db.exec('ROLLBACK TO ' + op.savepoint);
+        Object.assign(runtimeSession(this.db), op.session);
+      }
+      this.db.exec('RELEASE ' + op.savepoint);
+    } catch (error) {
+      this.fatal = 'TableEvaluatorの保存点の復旧に失敗しました: ' + String(error);
+      throw error;
+    } finally {
+      // A host/ancestor rollback may already have removed the SQL savepoint.
+      // Still retire ownership and preview resources, but propagate the SQL
+      // failure to the frame owner rather than pretending cleanup succeeded.
+      this.operations.pop();
+      shared.pop();
+      if (!shared.length) atomicOperations.delete(this.db);
+      this.ended.add(op.savepoint);
+      try {
+        op.endNumberingPreview?.();
+      } finally {
+        recoverNumbering(this.db);
+      }
     }
-    this.db.exec('RELEASE ' + op.savepoint);
-    this.operations.pop();
-    this.ended.add(op.savepoint);
-    op.endNumberingPreview?.();
-    recoverNumbering(this.db);
-    if (!abort && !op.checkOnly && op.changed) this.noteWrite();
+    if (!abort && !op.checkOnly && op.changed) TableEvaluators.noteWrite(this.db, op.publish);
     return null;
   }
+  /** Host cleanup does not depend on guest catch/finally, API quota or VM liveness. */
+  abortPending() {
+    const errors: unknown[] = [];
+    while (this.operations.length) {
+      const previous = this.operations.length;
+      try {
+        this.finish(true);
+      } catch (error) {
+        errors.push(error);
+        // Do not pop an operation owned by another suspended VM out of order.
+        if (this.operations.length === previous) break;
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1)
+      throw new AggregateError(
+        errors,
+        'TableEvaluatorの保存点の復旧に失敗しました: ' + String(errors[0]),
+      );
+  }
   close() {
-    while (this.operations.length) this.finish(true);
+    this.abortPending();
   }
 
   request(input: EvaluatorRequest): unknown {
@@ -319,19 +369,25 @@ export class TableEvaluators {
     if (input.action === 'begin') {
       if (!this.db.isTransaction)
         throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
-      if (this.operations.length >= 16) throw new Error('TableEvaluatorの呼出が深すぎます。');
+      if ((atomicOperations.get(this.db)?.length ?? 0) >= 16)
+        throw new Error('TableEvaluatorの呼出が深すぎます。');
       if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
         throw new Error('このテーブルは更新禁止です。');
       const savepoint = 'evaluator_' + randomUUID().replaceAll('-', '');
       this.db.exec('SAVEPOINT ' + savepoint);
-      this.operations.push({
+      const operation: Operation = {
         id: input.id!,
         savepoint,
         checkOnly: arg === true,
         session: structuredClone(runtimeSession(this.db)),
         changed: false,
+        publish: this.changed,
         endNumberingPreview: arg === true ? beginNumberingPreview(this.db) : undefined,
-      });
+      };
+      this.operations.push(operation);
+      const shared = atomicOperations.get(this.db) ?? [];
+      shared.push(operation);
+      atomicOperations.set(this.db, shared);
       return savepoint;
     }
     const operation = this.operations.at(-1);

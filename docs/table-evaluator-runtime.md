@@ -1,6 +1,6 @@
 # TableEvaluatorの実装範囲
 
-2026-09-19。`instance.createTableEvaluator(tableID)`を通常の表/機能ルールとXF000の実行VMに接続した。アプリのIDによる本体分岐はない。全APIの完成ではない。
+更新: 2026-10-11（S08 batch-3再開）。`instance.createTableEvaluator(tableID)`を通常の表/機能ルールとXF000の実行VMに接続した。アプリのIDによる本体分岐はない。公開APIのローカル対応は下表の範囲。RangeKey、サブDB、未実装の帳票呼出元は残件として保持する。
 
 ## 利用できる操作
 
@@ -16,7 +16,7 @@ if (table.next()) {
 // XF000の呼出元で、関連する更新をまとめてinstance.commit()する。
 ```
 
-`addKeyValue`の2/4引数（比較・括弧による条件式。これは **RangeKey属性ではない**）、複数条件、`setOrderBy`、`select/next`、`clear`、`getTableID/getTableName`、`setValueOf/addValue/getValueOf`、`getFieldOf/getFieldAt/getFieldCount`、`insert/update/delete`とbooleanのcheckOnly引数を実装。フィールド名は原版どおり `テーブルまたは参照別名_項目ID`。`clear`は原版と同じく検索条件を残すため、条件を作り直すときは新しいEvaluatorを作成する。
+`addKeyValue`の2/4引数（比較・括弧による条件式。これは **RangeKey属性ではない**）、複数条件、`setOrderBy`、`select/next`、`clear`、`getTableID/getTableName`、`setValueOf/addValue/getValueOf`、`getFieldOf/getFieldAt/getFieldCount`、`insert/update/delete`とbooleanのcheckOnly引数を実装。フィールド名は原版どおり `テーブルまたは参照別名_項目ID`。`clear`は原版と同じく検索条件を残すため、条件を作り直すときは新しいEvaluatorを作成する。両方の`addKeyValue`は原典`:284,369`のように既存の検索カーソルと更新対象を破棄し、次の`next`で追加後の条件を再検索する。
 
 表ルールをHold込みで解釈し、BR/AR/BC/AC/BU/AU/BD/ADと参照前後を実行する。Evaluatorのルールは呼出元のinstance/variant/共有関数を使い、表のフィールド変数だけを一時的に差し替える。入れ子のEvaluatorから戻ると呼出元のフィールドを復元する。呼出元の機能ルールをEvaluatorの各行に再適用しない。
 
@@ -29,7 +29,7 @@ if (table.next()) {
 - 各Evaluator更新をSAVEPOINTで囲む。checkOnlyは業務行を保存せず、検査ルールが別表へ書いた変更も戻す。ルール中のフィールドエラー、後処理例外、呼出元で捕捉した失敗も行・履歴・セッション属性を戻す。
 - AUTO_NUMBERは実保存時に割り当て、ACにも生成値を渡す。checkOnly内の明示採番は仮実行して破棄する。実保存で独立確定済みの番号は業務rollback後も保持する。[採番の対応範囲](numbering-runtime.md)。`DetailRowNumberAuto=T` は別の仕組みで、主キー中最後のINTEGER項目を行番号とし、その他の主キーを親スコープとして実保存時に `MAX+1` を同一SAVEPOINTで採番する。checkOnlyでは番号を予約せず、rollbackで行番号も戻る。親キーを欠く/上限超過は失敗する。
 - 省略時UPDCOUNTER、明示名、`*NONE`に対応。更新でカウンタを加算する。取得時の全値と更新トークンを保持し、取得後の変更を検出する。更新/削除前のselect/nextを必須にしている。
-- 更新ルール内でのcommit/rollback・対話呼出は現在拒否する。単票UIなど全実行フレームへの接続は引き続き実装する。
+- 更新ルールは対話待ち・子機能呼出中も同じSAVEPOINTを保持する。接続単位のEvaluatorスタックで子VMのTableOperator/Evaluator/Session書込を外側の原子操作に帰属させる。子画面の通常closeによる自動commitは外側のEvaluator終了まで抑止し、明示commit/rollbackは子VMでも拒否する（原子性を守る意図的な制限）。checkOnly/失敗/取消は子の業務行・履歴・版・Session属性も戻す。待機中に接続/取引をpark/rebaseしない。
 
 ## 原版との比較と残件
 
@@ -37,7 +37,7 @@ if (table.next()) {
 
 [単体/統合テスト](../packages/storage/src/application-table-evaluator.test.ts)では基本CRUD、検査中/後処理失敗時の副作用取消、重複、古い行、参照イベント・欠損・親削除、入力エラー、先頭空白・引用符を確認。[対話実行テスト](../packages/storage/src/application-execution.test.ts)では親TableOperator→子Evaluatorのcommit/rollback、入れ子ルールの取消と呼出元フィールド復元を確認する。参照イベントの全組合せは原版との実行比較前。
 
-全Vitestは105件成功。TypeScript/lint/format、ビルド、機能台帳検査も成功。Edgeの既存15件成功後、[対話E2E](../tests/e2e/execution.spec.ts)の子更新をEvaluatorへ切り替え、入力待ちの再読込・不正入力の保持・更新保存を再検証して成功した。[読み込み用の動作例](../examples/interactive-flow.json)も同じAPIを使うよう更新し、起動中の版へ新しい検証プロジェクトとしてUIから取り込み、繰返し更新と取消を確認した。既存の58テーブル・744件は更新前後で全値ハッシュが一致し、下書き/適用版も2を維持した。
+現行の自己検査はコミット後の `.scratch/gate/<sha>.json` を正とする。過去の配布版比較と今回の実装自己検査・独立レビューは別の証拠であり、この文書だけで互換性検証済みとはしない。[対話E2E](../tests/e2e/execution.spec.ts)と[専用E2E](../tests/e2e/table-evaluator.spec.ts)は定義から実行し、入力待ちの再読込と保存/検査/後処理失敗を確認する。この作業で稼働中インスタンスへの適用は行わない。
 
 明細自動連番、ActiveWhere（一次表のselectと参照先）、参照のFixedWhere、キー条件の比較演算子は定義からパラメータ化して実行する。**RangeKey属性は未実装**であり、一次表・参照先に設定があれば実行前に拒否する。RangeKeyは比較キーではない。公開 `XFUtility.calculateExpireValue`（公開masterの1208–1282行、固定原典ではない）ではセミコロン区切りRangeKeyの**先頭項目**を開始値とし、同じPKの他の値と開始値より大きい値、ActiveWhereを満たす最初の行の開始値を期限値として返す。次の行がなければnull（[調査](fixed-where-runtime.md)）。ピン留めされた `XFTableEvaluator.java` はRangeKey属性もこの関数も呼ばず、公開XF100/200/300/310にも呼出箇所を見つけられない。配布版での適用時点・期限終端・参照との結合順序は [U04](inventory/open-questions.md) として未確定。黙って通常の等価/範囲比較として扱わない。未対応のSQL構文は固定条件の検証で明示的に拒否する。原版XFTableEvaluator.java:750の `fixedWhere` は空文字のままで、原版のselectはActiveWhereを参照しない。Web版はActiveWhereを有効にする意図的な追加であり、原版バイナリとの比較では未検証。原版の参照検索はFixedWhereを使わないが、Web版は有効にする。フィールドの基本型・型オプション・キー/仮想/一次表/NoUpdate/長さなどの公開照会を実装。`getFieldAt/getFieldOf` の存在しない項目は原版同様null。NoUpdateは更新のチェック中にフィールドエラーを返す。
 
@@ -69,10 +69,35 @@ if (table.next()) {
 | XF200単票 | `RecordInvocation.rules`（対話中は非同期）+ 同じEvaluator。`application-rule-execution.test.ts`でAUルールの更新・後処理失敗の行/履歴取消。`application-execution.ts`で単票保存の確定/取消。 |
 | XF300見出し/明細 | `HeaderInvocation.rules`（非同期）+ 同じEvaluator。`application-header-execution.test.ts`でAR preview・更新・通常closeの確定、RETURN_CODE=99の取消、履歴/版を区別。 |
 | LoginScript等同期ルール | `RuleExecution`。対話/commit/rollbackのInstance APIは拒否され、所有者の取引が境界。`application-table-evaluator.test.ts`で保存点/競合/履歴/版。 |
-| XF310一括編集 | `applicationAggregate/writeApplicationAggregate` + 同期 `withRules/RuleExecution`。`header-detail.test.ts`で見出し/明細の保存後のAUからEvaluatorを書き、後続例外で見出し・明細・副作用・履歴・版が一緒に戻ることを検証。`Execution.invoke` の対話型XF310起動と未対応のXF310操作は [R20](handoff/issues/R20.md)・[R21](handoff/remaining-tasks.md)・[R22](handoff/issues/R22.md) の機能型/呼出経路依存であり、実装済み一括編集経路の取引未対応とは区別する。 |
+| XF110一覧一括編集 | `Execution.batch` + retained `RuleExecution`。`application-evaluator-callers.test.ts`で通常/共通子からのBU→Evaluator→子XF000→入れ子Evaluator→対話待ち、CHECK、後続AU失敗の行/履歴/版取消と新しい呼出での修正保存を検証。原典XF110`:1987–1989`は同じInstanceをEvaluatorへ渡し、`:802–808,859–865,2033–2047`はSession呼出/共有取引/呼出元bindings。R09–R11は統合済みであり、R20–R22をXF110のブロッカーにしない。 |
+| XF310一括編集 | 同期 `applicationAggregate/writeApplicationAggregate` と対話型 `Execution.aggregate` は共通 `RuleExecution` + Evaluator。`header-detail.test.ts`のAU後処理失敗に加え、`application-evaluator-callers.test.ts`で通常/共通子からのBU→Evaluator→子XF000→入れ子Evaluator→対話待ち、CHECK、後続明細AU失敗、held VM修正保存、業務行/履歴/版を検証。原典XF310`:1109–1115,1155–1161,3650–3657,3721–3723`。R20の呼出元は統合済み。 |
 
-各Evaluator更新中のcommit/rollback/対話呼出はどちらのVM経路でも拒否する。同期経路はそれ以外のInstance制御も未対応（非同期経路と同一ではない）。正常終了の確定ルールは呼出元に従い、特にXF300通常closeはcommit、RETURN_CODE=99は取消。全機能型の完成を示す表ではない。
+非同期経路はEvaluator更新中の対話/子機能を許可する。同時に`TableEvaluators.inOperation(db)`と`noteWrite(db, publish)`が接続内の全VMで原子的な親を共有する。`Execution.commitReturn`はEvaluator動作中の子自動commitを抑止し、明示commit/rollbackは全VMで拒否する。`parkAggregate`は原子操作中の接続破棄を禁止する。同期経路に対話を追加したわけではなく、同期ルールのInstance制御は引き続き所有者の取引に従う。通常の非Evaluatorフレームの境界はS09の所有範囲。この変更はその確定規則を置き換えない。特にXF300通常closeはEvaluator外ではcommit、RETURN_CODE=99は取消。全機能型の完成を示す表ではない。
 
 ## 外部依存
 
-サブDB接続（DB属性）は単一SQLiteの接続・取引に統合されておらず明示的に拒否する（RV-04）。推奨: ローカルSQLiteにマップできるサブDBはATTACHを使う接続解決/スキーママッピングを設計し、同一所有者の保存点・rollback・障害回復を検証する。リモート異種DBは一つのSQLite取引と原子的に確定できないため、分散確定/補償と復旧ログの契約を別途定義するまで拒否を維持する。原版Windowsバイナリ・Mac実行比較およびRangeKey U04の配布版適用時点は未検証。RangeKeyで期限導出を自動適用する変更は、呼出箇所と対象フィールドが原典で確認できるまで行わない。選択上限1000行・作成1000個・更新の入れ子16段とVMの制限がある。
+サブDB接続（DB属性）は単一SQLiteの接続・取引に統合されておらず明示的に拒否する（RV-04）。推奨: ローカルSQLiteにマップできるサブDBはATTACHを使う接続解決/スキーママッピングを設計し、同一所有者の保存点・rollback・障害回復を検証する。リモート異種DBは一つのSQLite取引と原子的に確定できないため、分散確定/補償と復旧ログの契約を別途定義するまで拒否を維持する。帳票呼出元XF290（R15/R16）・XF390（R23/R24）は未実装のため、それらからのEvaluator実行証拠は所有者実装後に追加する。原版Windowsバイナリ・Mac実行比較およびRangeKey U04の配布版適用時点は未検証。RangeKeyで期限導出を自動適用する変更は、呼出箇所と対象フィールドが原典で確認できるまで行わない。選択上限1000行・作成1000個・更新の入れ子16段（子VMを含む接続全体）とVMの制限がある。
+
+## S08 batch-3 criteria checklist
+
+Original source is the read-only pinned Driver `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` copy, not modified by this work. Prior independent review: [S08-851d4c08](review/reports/S08-851d4c08.md). This resumption preserves those integrated implementations and adds caller evidence; it does not constitute another independent review or ledger promotion.
+
+| Criterion | Source / implementation evidence | Disposition |
+|---|---|---|
+| 1 — public API / overloads / context | `XFTableEvaluator:183–817,1067–1276`; API table above; `application-table-evaluator.test.ts` CRUD, diagnostic/manual scripts/reference API and both cursor-invalidation overloads; shared Instance/Session and field restoration in caller tests. | Available criteria implemented. |
+| 2 — parent-scoped detail sequence | `:103–113,550–560,817 onward`; existing detail-scope/rollback/duplicate/missing-parent/overflow/stale tests. Uses same savepoint; no S16 policy change. | Implemented, retained. |
+| 3 — reference/events/conditions | `:437–705,1067–1276`; existing reference phase, nullable/optional, post-BR keys, Hold, ActiveWhere/FixedWhere/comparison/order tests. | Available criteria implemented; only U04 RangeKey is blocked. ActiveWhere/FixedWhere additions remain intentionally documented. |
+| 4 — types/options/fields | `:1279–1698`; existing exact raw vs binary32 reads, metadata/virtual/reference fields, choices and YMONTH/FYEAR/MSEQ, NoUpdate/errors/warnings tests. | Implemented locally, retained; `delete(true)` inversion correction remains intentional. Java color/text differences remain compatibility-unverified, not hidden. |
+| 5 — all available callers / atomic waits | XF110/XF310 source ranges in caller table; `application-evaluator-callers.test.ts`: ordinary/common XF110/XF310, nested child VM, dialogs without replay, CHECK, failures, audit/revisions, column/header/Evaluator binding restoration, cancellation; XF200 child normal close cannot destroy the outer savepoint; explicit child commit/rollback rejected. Existing XF000/XF100/XF200/XF300 and conflict tests remain. Connection-scoped `TableEvaluators` and minimal VM/Execution glue own atomic suspension; S09 owns ordinary frame boundaries. | Available criteria implemented. External sub-DB contract and absent XF290/XF390 report owners remain blocked. |
+| 6 — unit/browser evidence | Dedicated unit file plus existing suite; `tests/e2e/table-evaluator.spec.ts` arbitrary definition IDs, positive/duplicate/preview/update/commit, nested Evaluator child wait after browser reload, preview and caught late failure. | Clean-commit gate artifact `.scratch/gate/<sha>.json` is the verification record; no deployment/push. |
+
+Exact implementation blockers retained: **U04 RangeKey application/expiry/reference ordering contract**; **external sub-DB connection, atomic transaction and crash-recovery contract**; **XF290 owners R15/R16 and XF390 owners R23/R24 absent**. No XF110 or retained XF310 invocation blocker remains. Original binary behavior comparison for the new combinations and Windows/Mac operation remain **unverified** and must not be represented as compatibility verification.
+
+### S08 review-1 corrections (RV-S08-01 / RV-S08-02)
+
+Both findings were reproduced against `6f6c5bae93f3` before changing implementation, using `application-evaluator-callers.test.ts -t RV-S08`: post-insert read-only/write cases failed on the Evaluator rollback guard; post-insert exceptions could not offer recovery; quota/interruption left XF310 waiting with a failed VM. These were five failing regression cases, not reviewer-run tests.
+
+- **RV-S08-01:** `FunctionAfterInsert` inside an Evaluator owns a child-only savepoint. Parent dirtiness is not a child failure; successful child writes remain with the Evaluator. A post-insert exception cancels only that child's pending rows/history/revisions, offers the existing warning, and leaves parent/XF200/Evaluator writes pending until their actual owner commits or rolls back. The original `XF200.java:1638–1653` ignores the post-insert return map and closes with code 10. Outside an Evaluator the existing already-committed-insertion/explicit-child-commit behavior is unchanged. Added tests assert the exact surviving row, history and revision keys for read-only, writing and throwing children with prior parent writes.
+- **RV-S08-02:** validated guest `abort` requests are exempt from API quotas and cancellation guards; data/control calls are not. Host `abortPending()` unwinds an interrupted VM's local Evaluator stack before ancestor frame rollback, independent of guest catch/finally. SQL cleanup failures still propagate, while connection ownership and numbering-preview resources retire in `finally`; a cleanup-failed registry cannot be reused. Quota exhaustion/interruption marks `RuleExecution` irrecoverably failed (`RuleVMError`), even if guest JS catches the error, so XF310 cannot reuse that VM as a recoverable 422 input attempt. Ordinary field validation/fully unwound rule errors retain their existing recovery semantics. VM disposal runs even if host cleanup throws.
+
+Regressions: retained XF310 quota and interruption terminate cleanly, then a fresh invocation saves once; child XF000 quota/interruption unwind both nested registries without stale-savepoint/order errors; direct quota tests observe the actual guest abort reaching the host, unchanged rows/history/revisions/Session, and refusal to reuse the failed VM; host tests cover nested ownership and deliberately missing SQL savepoints with visible errors, drained ownership and subsequent clean operations. Tests are in `application-evaluator-callers.test.ts` and `application-evaluator-cleanup.test.ts`; unchanged `application-record-continuation.test.ts` checks the non-atomic post-insert contract. The clean correction commit's `.scratch/gate/<sha>.json` is the self-check verdict. Independent re-review is separate and not claimed here.

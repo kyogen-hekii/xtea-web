@@ -33,6 +33,9 @@ import type { MapTransfer } from './application-map-transfer';
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
 export class RuleScriptError extends StorageError {}
 
+/** Resource exhaustion/interruption invalidates the VM, not the submitted data. */
+export class RuleVMError extends Error {}
+
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
 
 const quickJS = await getQuickJS();
@@ -58,6 +61,14 @@ export class RuleExecution {
   private evaluators?: TableEvaluators;
   private deadline = 0;
   private operations = 0;
+  private vmFailure?: string;
+
+  private countApi() {
+    if (++this.operations > 1000) {
+      this.vmFailure ??= '一連のルールのAPI呼出回数が上限を超えました。';
+      throw new RuleVMError(this.vmFailure);
+    }
+  }
   private ids = new WeakMap<RecordValues, number>();
   private nextId = 0;
   /** Physical row ownership survives header AS execution in a detail scope. */
@@ -111,21 +122,30 @@ export class RuleExecution {
   }
 
   private context() {
+    if (this.vmFailure) throw new RuleVMError(this.vmFailure);
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
     if (this.vm) return this.vm;
     const vm = this.asyncVm ?? quickJS.newContext();
     this.vm = vm;
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
-    vm.runtime.setInterruptHandler(() => Date.now() > this.deadline);
-    const methods = sessionApi(this.db, this.document, undefined, this.onWrite);
-    const evaluators = new TableEvaluators(this.db, this.document, this.functionId, this.onWrite);
+    vm.runtime.setInterruptHandler(() => {
+      if (Date.now() <= this.deadline) return false;
+      this.vmFailure ??= 'ルールの実行時間が上限を超えました。';
+      return true;
+    });
+    const noteWrite = () => TableEvaluators.noteWrite(this.db, () => this.onWrite?.());
+    const methods = sessionApi(this.db, this.document, undefined, noteWrite);
+    const evaluators = new TableEvaluators(this.db, this.document, this.functionId, noteWrite);
     this.evaluators = evaluators;
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
       const handle = vm.newFunction(name, (request) => {
-        if (++this.operations > 1000)
-          throw new Error('一連のルールのAPI呼出回数が上限を超えました。');
-        return vm.newString(JSON.stringify(run(JSON.parse(vm.getString(request)) as T)));
+        const input = JSON.parse(vm.getString(request)) as T;
+        // Abort is a validated cleanup-only operation. Exhausting an API quota
+        // must not prevent a guest finally from releasing its own savepoint.
+        if (!(name === '__evaluator' && (input as EvaluatorRequest).action === 'abort'))
+          this.countApi();
+        return vm.newString(JSON.stringify(run(input)));
       });
       vm.setProp(vm.global, name, handle);
       handle.dispose();
@@ -146,19 +166,11 @@ export class RuleExecution {
     });
     if (this.asyncVm && this.control) {
       const handle = this.asyncVm.newAsyncifiedFunction('__control', async (request) => {
-        if (++this.operations > 1000)
-          throw new Error('一連のルールのAPI呼出回数が上限を超えました。');
+        this.countApi();
         const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
         evaluators.assertActive();
-        if (
-          evaluators.inOperation &&
-          ['commit', 'rollback', 'call', 'sessionCall', 'dialog', 'checklist'].includes(
-            input.action,
-          )
-        )
-          throw new Error(
-            'TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。',
-          );
+        if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
+          throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         try {
           return vm.newString(JSON.stringify(await this.control!(input)));
         } finally {
@@ -232,13 +244,29 @@ export class RuleExecution {
   }
 
   private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
+    let message: string | undefined;
     if (result.error) {
       const error = this.vm!.dump(result.error) as { message?: string };
       result.error.dispose();
+      message = error.message ?? '実行エラー';
+    }
+    this.vmFailure ??= this.evaluators?.failure ?? undefined;
+    if (message || this.vmFailure) {
+      result.value?.dispose();
+      // Async interruption can skip all guest catch/finally blocks. Unwind this
+      // VM's Evaluators while their SQL points still exist, BEFORE the caller
+      // rolls back an ancestor frame. Never retain a half-unwound VM.
+      if (this.evaluators?.hasPendingOperations)
+        this.vmFailure ??= 'TableEvaluatorの処理を中断しました: ' + message;
+      try {
+        this.evaluators?.abortPending();
+      } catch (cleanupError) {
+        this.vmFailure ??= 'TableEvaluatorの保存点の復旧に失敗しました。';
+        throw new RuleVMError(this.vmFailure, { cause: cleanupError });
+      }
+      if (this.vmFailure) throw new RuleVMError(this.vmFailure);
       throw new RuleScriptError(
-        'ルールの実行を取り消しました: ' +
-          (label ? label + ': ' : '') +
-          (error.message ?? '実行エラー'),
+        'ルールの実行を取り消しました: ' + (label ? label + ': ' : '') + message,
         422,
       );
     }

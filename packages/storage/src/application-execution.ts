@@ -137,7 +137,7 @@ export class ScriptExecution {
     return this.aggregateParked && this.state.pending?.dialog.kind === 'aggregate';
   }
   private parkAggregate(depth: number) {
-    if (depth || this.dirty) return;
+    if (depth || this.dirty || TableEvaluators.inOperation(this.db)) return;
     // No uncommitted business writes exist. Release read/writer locks while retaining
     // the VM and immutable revisions, then recreate empty savepoint boundaries.
     endTransaction(this.db, false);
@@ -182,6 +182,8 @@ export class ScriptExecution {
   }
 
   private rollback() {
+    if (TableEvaluators.inOperation(this.db))
+      throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
     if (this.previewDepth || (this.aggregateDepth && !this.additionCallDepth))
       throw new Error('一括編集・入力確認中は共有取引を取り消せません。');
     endTransaction(this.db, false);
@@ -415,7 +417,7 @@ export class ScriptExecution {
       }
       this.endBoundary(boundary);
       if (!selectionDialog.referenceId) this.graphOwner = this.selectionRules;
-      if (changes() !== before && this.state.commits === commits) this.dirty = true;
+      if (changes() !== before && this.state.commits === commits) this.markWrite();
       // A GET of the suspended run must not re-execute read rules just to redraw the last page.
       selectionDialog.page = combined;
       selectionDialog.lastQuery = query;
@@ -470,9 +472,7 @@ export class ScriptExecution {
               }
               return this.control(input, depth, dialog.functionId);
             },
-            () => {
-              this.dirty = true;
-            },
+            () => this.markWrite(),
           );
           if (
             this.document.functions.find((fn) => fn.id === dialog.functionId)?.type === 'XF110' &&
@@ -1139,9 +1139,21 @@ export class ScriptExecution {
    * Explicit script commits remain independent of a transient return map. */
   private commitReturn(returnMap: ScriptParameters, functionId: string) {
     validateReturnMap(returnMap, functionId);
-    if (returnMap.RETURN_CODE !== '99' && !this.aggregateDepth) this.commit();
+    if (
+      returnMap.RETURN_CODE !== '99' &&
+      !this.aggregateDepth &&
+      !TableEvaluators.inOperation(this.db)
+    )
+      this.commit();
+  }
+  private markWrite() {
+    TableEvaluators.noteWrite(this.db, () => {
+      this.dirty = true;
+    });
   }
   private commit() {
+    if (TableEvaluators.inOperation(this.db))
+      throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
     if (this.previewDepth || (this.aggregateDepth && !this.additionCallDepth))
       throw new Error('一括編集・入力確認中は変更を確定できません。');
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
@@ -1491,7 +1503,7 @@ export class ScriptExecution {
                     row,
                     projectedRows,
                   );
-                  this.dirty = true;
+                  this.markWrite();
                   if (frame.close || this.failedChild !== failedBefore)
                     throw new Error('更新中の子処理が終了または失敗しました。');
                 },
@@ -1628,9 +1640,7 @@ export class ScriptExecution {
           }
           return this.control(input, depth, functionId);
         },
-        () => {
-          this.dirty = true;
-        },
+        () => this.markWrite(),
       );
       rules.replaceReturnMap({ ...parameters, RETURN_CODE: '21' });
       const fn = this.document.functions.find((item) => item.id === functionId)!;
@@ -2163,9 +2173,7 @@ export class ScriptExecution {
           }
           return this.control(input, depth, functionId);
         },
-        () => {
-          this.dirty = true;
-        },
+        () => this.markWrite(),
       );
       await frame.open();
       if (frame.isClosing) {
@@ -2438,18 +2446,26 @@ export class ScriptExecution {
 
   private async afterInsert(functionId: string, parameters: ScriptParameters, depth: number) {
     const failedBefore = this.failedChild;
+    // Inside an Evaluator the insertion has not committed yet. Isolate only the
+    // post-insert child: neither prior parent dirtiness nor child writes imply
+    // failure, and recovery must not destroy the enclosing atomic savepoint.
+    const atomic = TableEvaluators.inOperation(this.db);
+    const boundary = atomic ? this.boundary() : undefined;
     try {
       const result = await this.invoke(functionId, parameters, depth);
       this.guard();
-      if (this.failedChild || result.returnMap.RETURN_CODE === '99' || this.dirty)
+      if (this.failedChild || result.returnMap.RETURN_CODE === '99' || (!atomic && this.dirty))
         throw new Error(
           String(result.returnMap.RETURN_MESSAGE ?? '後続機能が正常に終了しませんでした。'),
         );
+      if (boundary) this.endBoundary(boundary);
     } catch (error) {
       if (this.stopped) throw error;
-      // Parent insertion is already committed. Discard only the child's pending work;
-      // any explicit child commits remain durable. Original XF200 ignores its return map.
-      this.rollback();
+      // Outside an Evaluator the parent insertion is already committed and
+      // explicit child commits remain durable. Inside one, discard only the
+      // post-insert child's pending work. XF200 ignores the child's return map.
+      if (boundary) this.endBoundary(boundary, true);
+      else this.rollback();
       this.failedChild = failedBefore;
       const message =
         '登録は完了しました。登録後の処理で問題が発生しました: ' +
@@ -2463,6 +2479,8 @@ export class ScriptExecution {
         fields: [],
       });
       this.guard();
+    } finally {
+      if (boundary) this.endBoundary(boundary, true);
     }
   }
 
@@ -2482,9 +2500,7 @@ export class ScriptExecution {
     try {
       await frame.rules.enableAsync(
         (input) => this.control(input, depth, functionId),
-        () => {
-          this.dirty = true;
-        },
+        () => this.markWrite(),
       );
       let message = await frame.open();
       for (;;) {
@@ -3335,15 +3351,13 @@ export class ScriptExecution {
     vm.runtime.setMaxStackSize(256 * 1024);
     let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
-    const methods = sessionApi(this.db, this.document, undefined, () => {
-      this.dirty = true;
-    });
-    const evaluators = new TableEvaluators(this.db, this.document, functionId, () => {
-      this.dirty = true;
-    });
+    const methods = sessionApi(this.db, this.document, undefined, () => this.markWrite());
+    const evaluators = new TableEvaluators(this.db, this.document, functionId, () =>
+      this.markWrite(),
+    );
     const evaluatorBridge = vm.newFunction('__evaluator', (request) => {
-      this.guard();
       const input = JSON.parse(vm.getString(request)) as EvaluatorRequest;
+      if (input.action !== 'abort') this.guard();
       return vm.newString(JSON.stringify(evaluators.request(input)));
     });
     const sessionBridge = vm.newFunction('__session', (request) => {
@@ -3367,11 +3381,8 @@ export class ScriptExecution {
       this.guard();
       evaluators.assertActive();
       const input = JSON.parse(vm.getString(request)) as { action: string; args: unknown[] };
-      if (
-        evaluators.inOperation &&
-        ['commit', 'rollback', 'call', 'sessionCall', 'dialog', 'checklist'].includes(input.action)
-      )
-        throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消・対話呼出はできません。');
+      if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
+        throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
       const result = await this.control(input, depth, functionId);
       this.guard();
       // Time spent waiting for human input is not script CPU time.
@@ -3393,6 +3404,9 @@ export class ScriptExecution {
         if (result.error) {
           const error = vm.dump(result.error) as { message?: string };
           result.error.dispose();
+          // An interrupted guest may never run TableEvaluator.write's catch.
+          // Host unwind precedes invokeFunction's ancestor-savepoint rollback.
+          evaluators.abortPending();
           throw new Error(
             functionId + ' / ' + label + ': ' + (error.message ?? 'スクリプトエラー'),
           );
@@ -3444,8 +3458,11 @@ export class ScriptExecution {
       }
     } finally {
       this.normalCallErrors.delete(depth);
-      evaluators.close();
-      vm.dispose();
+      try {
+        evaluators.close();
+      } finally {
+        vm.dispose();
+      }
     }
   }
 }

@@ -97,6 +97,8 @@ export const evaluatorEnvironment = `
       if (args.length===2) this.keys.push({field:String(args[0]),value:args[1],prefix:this.keys.length?'AND':'',postfix:''});
       else if (args.length===4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
       else throw new Error('addKeyValueには2個または4個の引数を指定してください。');
+      // Both original overloads discard the existing select operator.
+      this.selected=false; this.request('clear');
     }
     setOrderBy(value) { this.order=String(value); }
     clear() {

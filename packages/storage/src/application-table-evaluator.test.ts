@@ -1092,3 +1092,33 @@ test('stale snapshots, duplicate keys and retained clear predicates cannot overw
     db.close();
   }
 });
+
+test('both addKeyValue overloads invalidate an already selected cursor and its write target', () => {
+  const { db, physical, run } = setup('CursorReset');
+  for (const [id, quantity] of [
+    ['A', 1],
+    ['B', 2],
+  ] as const)
+    db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+      id.padEnd(8),
+      quantity,
+      id,
+    );
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    for (const key of ["ev.addKeyValue('ID','B');", "ev.addKeyValue('','ID','B','');"])
+      expect(
+        run(`
+        ev.setOrderBy('ID');ev.select();ev.next();
+        ${key}
+        let invalid='';try{ev.update(true);}catch(e){invalid=e.message;}
+        const found=ev.next();const id=ev.getValueOf('CursorReset_ID');
+        const quantity=ev.getFieldOf('CursorReset_QUANTITY');
+        session.setAttribute('Result',JSON.stringify([invalid,found,id,quantity.value,quantity.oldValue,ev.next()]));
+      `),
+      ).toEqual([expect.stringContaining('先に取得'), true, 'B', 2, 2, false]);
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});

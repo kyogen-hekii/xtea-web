@@ -196,7 +196,7 @@ test('XF300 header read rules use the common option continuation and retain head
   expect(state.status, state.error).toBe('completed');
 });
 
-test('atomic TableEvaluator mutation owner rejects a dialog explicitly and rolls back the mutation', async () => {
+test('atomic TableEvaluator mutation suspends a dialog and rolls back a caught post-wait failure', async () => {
   const m = executionFixture('AtomicOptions');
   m.table.scripts = [
     {
@@ -206,14 +206,19 @@ test('atomic TableEvaluator mutation owner rejects a dialog explicitly and rolls
       phase: 'BR()',
       attributes: {},
       text: `
+    var held=AtomicOptions_Rows_ID;
+    var write=instance.createTableOperator('Insert','AtomicOptions_Rows');
+    write.addValue('ID',2);write.addValue('COUNT',1);write.execute();
     var d=session.getOptionDialog();d.addOption('Confirm');d.request('Atomic wait');
+    if(held!==AtomicOptions_Rows_ID || held.value!==1) throw Error('field identity lost');
+    throw Error('atomic post-wait failure');
   `,
     },
   ];
   m.root.scripts[0]!.text = `
     var ev=instance.createTableEvaluator('${m.table.id}');
     ev.setValueOf('${m.table.id}_ID',1);ev.setValueOf('${m.table.id}_COUNT',0);
-    try { ev.insert(); } catch(e) { instance.returnMap.put('BLOCKER',e.message); }
+    try { ev.insert(); } catch(e) { instance.returnMap.put('ERROR',e.message); }
   `;
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-option-atomic-')));
   const id = store.create({ name: 'Atomic options' }).id;
@@ -225,12 +230,37 @@ test('atomic TableEvaluator mutation owner rejects a dialog explicitly and rolls
     { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
     'owner',
   );
-  expect(state.status, state.error).toBe('completed');
-  expect(state.pending).toBeUndefined();
-  expect(state.result?.BLOCKER).toContain('TableEvaluatorの更新ルール内では');
-  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
-  expect(
-    db.prepare('SELECT * FROM ' + quote(physicalTable(db, m.document.id, m.table.id))).all(),
-  ).toEqual([]);
-  db.close();
+  expect(state.status, state.error).toBe('waiting');
+  expect(state.pending?.dialog.title).toBe('Atomic wait');
+  expect(store.executionState(id, state.id, 'owner')).toEqual(state);
+  const snapshot = () => {
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      return {
+        rows: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, m.document.id, m.table.id)))
+          .all(),
+        history: db.prepare('SELECT * FROM xtea_app_history').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  expect(snapshot()).toEqual({ rows: [], history: [], versions: [] });
+  const done = await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: state.pending!.stepId,
+      cancel: false,
+      choice: 0,
+      values: {},
+    },
+    'owner',
+  );
+  expect(done.status, done.error).toBe('completed');
+  expect(done.pending).toBeUndefined();
+  expect(done.result?.ERROR).toBe('atomic post-wait failure');
+  expect(snapshot()).toEqual({ rows: [], history: [], versions: [] });
 });
