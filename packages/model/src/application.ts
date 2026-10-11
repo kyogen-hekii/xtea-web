@@ -498,6 +498,8 @@ export type AppAggregate = {
   offerRevision?: string;
   /** Retained BC/AS offers for staged rows (not part of the DB collection snapshot). */
   previews?: Record<string, AppRecord>;
+  /** Retained preview counters, including manual rows across CHECK/child waits/reload. */
+  previewVersions?: Record<string, number>;
   rowAddition?: import('./detail-row-add').AggregateAdditionState;
   header: AppRecord;
   detailId: string;

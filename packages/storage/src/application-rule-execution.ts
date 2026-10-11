@@ -488,31 +488,24 @@ export class RuleExecution {
     }
   }
 
-  /** Restore all guest field properties in place, preserving retained identities.
-   * Checkpoints can nest and survive a common dialog turn (delayed preview acknowledgement). */
+  /** Restore guest fields and computation state as one identity-preserving graph.
+   * Only speculative/rejected previews rewind variants: accepted CHECK/save calculations
+   * stay in this VM. Checkpoints nest and survive delayed dialog acknowledgement. */
   fieldCheckpoint() {
     const key = this.nextCheckpoint++;
     const slot = `globalThis.__fieldCheckpoints[${key}]`;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(`globalThis.__fieldCheckpoints??={}; ${slot}={
-      scopes:Object.fromEntries(Object.entries(__scopes).map(([id,cells])=>[id,{...cells}])),
-      headers:{...__headerCells}, current:{...__cells},
-      cells:new Map(Object.values(__scopes).flatMap(cells=>Object.values(cells)).map(cell=>[cell,{...cell,valueList:cell.valueList?.slice()??null}]))
+      current:__cells,
+      restore:__checkpointObjects([__scopes,__headerCells,__batchCells,__stageCells,__cells,__variants,instance])
     };`).dispose();
     return (restore: boolean) => {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       if (restore)
         this.eval(`{
         const saved=${slot};
-        for(const [cell,properties] of saved.cells) {
-          for(const key of Object.keys(cell)) if(!Object.hasOwn(properties,key)) delete cell[key];
-          Object.assign(cell,properties);
-        }
         for(const [key,cell] of Object.entries(__cells)) if(globalThis[key]===cell) delete globalThis[key];
-        for(const id of Object.keys(__scopes)) delete __scopes[id];
-        Object.assign(__scopes,saved.scopes);
-        for(const key of Object.keys(__headerCells)) delete __headerCells[key];
-        Object.assign(__headerCells,saved.headers);
+        saved.restore();
         __cells=saved.current;
         for(const [key,cell] of Object.entries(__cells)) globalThis[key]=cell;
       }`).dispose();

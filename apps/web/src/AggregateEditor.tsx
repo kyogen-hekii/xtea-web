@@ -96,9 +96,12 @@ export function AggregateEditor({
       }
       const value = retained.dialog.snapshot;
       previewGeneration.current++;
-      rowPreviews.current.clear();
+      rowPreviews.current = new Map(Object.entries(value.previewVersions ?? {}));
       for (const row of value.rowAddition?.added ?? [])
-        rowPreviews.current.set(row.rowId, row.version);
+        rowPreviews.current.set(
+          row.rowId,
+          Math.max(rowPreviews.current.get(row.rowId) ?? 0, row.version),
+        );
       setSnapshot(value);
       const draft = retained.dialog.input;
       setHeader({ ...localValues(headerTable, value.header), ...draft?.header });
@@ -137,9 +140,12 @@ export function AggregateEditor({
       .then(readResponse)
       .then((value) => {
         if (!live) return;
-        rowPreviews.current.clear();
+        rowPreviews.current = new Map(Object.entries(value.previewVersions ?? {}));
         for (const row of value.rowAddition?.added ?? [])
-          rowPreviews.current.set(row.rowId, row.version);
+          rowPreviews.current.set(
+            row.rowId,
+            Math.max(rowPreviews.current.get(row.rowId) ?? 0, row.version),
+          );
         setSnapshot(value);
         setHeader(localValues(headerTable, value.header));
         setRows(
@@ -337,6 +343,17 @@ export function AggregateEditor({
             // field checkpoint before returning this offer. Do not use its old
             // calculations, constraints or diagnostics with the newer local draft.
             setSnapshot(dialog.snapshot);
+            // Reattach recovered row offers (including a first-preview baseline)
+            // without replacing input typed while either HTTP reply was pending.
+            setRows((current) =>
+              current.map((row) => {
+                const original =
+                  row.operation === 'create'
+                    ? dialog.previews[row.id]
+                    : dialog.snapshot.rows.find((item) => item.revision === row.revision);
+                return { ...row, original };
+              }),
+            );
             setSuppressedMessage(dialog.message);
           }
         } else retainedPreview.current = false;
@@ -533,6 +550,7 @@ export function AggregateEditor({
                 fields={fn.fields}
                 values={header}
                 original={snapshot.header}
+                promptDisabled={!!previewing || !!retained?.busy}
                 onPrompt={retained ? (source) => retained.prompt(input(), source) : undefined}
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
                 onChange={(values) => {
@@ -555,7 +573,13 @@ export function AggregateEditor({
               <button
                 className="button secondary small"
                 type="button"
-                disabled={!operations.add || rows.length >= 1000 || missingKey.length > 0}
+                disabled={
+                  !operations.add ||
+                  !!previewing ||
+                  !!retained?.busy ||
+                  rows.length >= 1000 ||
+                  missingKey.length > 0
+                }
                 title={
                   missingKey.length
                     ? '未対応の行番号自動設定があります: ' + missingKey.join(', ')
@@ -599,7 +623,8 @@ export function AggregateEditor({
                       className="text-button danger"
                       disabled={!operations.remove}
                       onClick={() => {
-                        // Retire the row before any delayed success/error can update the header.
+                        // Any membership change invalidates the whole in-flight offer.
+                        previewGeneration.current++;
                         rowPreviews.current.delete(row.id);
                         setRows((current) =>
                           row.operation === 'create'
@@ -619,11 +644,11 @@ export function AggregateEditor({
                       {row.operation === 'delete' ? '削除を取り消す' : '行を削除'}
                     </button>
                   </div>
-                  {row.operation === 'create' && row.original && (
+                  {row.operation === 'create' && (
                     <button
                       type="button"
                       className="text-button"
-                      disabled={!operations.add}
+                      disabled={!operations.add || !!previewing || !!retained?.busy}
                       onClick={() => void previewRow(row.id, row.values)}
                     >
                       行の初期値・候補を確認
@@ -640,6 +665,7 @@ export function AggregateEditor({
                         fields={detail.columns}
                         values={row.values}
                         original={row.original}
+                        promptDisabled={!!previewing || !!retained?.busy}
                         newRow={row.operation === 'create'}
                         onPrompt={
                           retained ? (source) => retained.prompt(input(), source, index) : undefined
@@ -686,6 +712,7 @@ export function AggregateEditor({
               <button
                 className="button secondary"
                 type="button"
+                disabled={busy || !!retained?.busy || previewing > 0}
                 onClick={() => {
                   if (!dirty || window.confirm('入力を破棄して最新版を読み込みますか？')) {
                     setDirty(false);
@@ -738,6 +765,7 @@ function Fields({
   original,
   newRow = false,
   pending = false,
+  promptDisabled = false,
   locked,
   onChange,
   choices,
@@ -752,6 +780,7 @@ function Fields({
   original?: AppRecord;
   newRow?: boolean;
   pending?: boolean;
+  promptDisabled?: boolean;
   locked: string[];
   onChange: (values: RecordValues) => void;
   choices?: FieldChoiceMap;
@@ -837,6 +866,7 @@ function Fields({
             options={item.options}
             caption={caption}
             disabled={
+              promptDisabled ||
               (disabled &&
                 !(
                   resolved.reference &&

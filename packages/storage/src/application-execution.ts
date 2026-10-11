@@ -1952,7 +1952,7 @@ export class ScriptExecution {
           if (reply.action === 'aggregateRow') {
             const row = reply.row!;
             const previousVersion = frame.rowPreviews.get(row.rowId)?.version ?? -1;
-            frame.holdRowPreview(row.rowId, row.version);
+            frame.holdRowPreview(row.rowId, row.version, row.values);
             const preview = await frame.previewRowAsync(
               row.rowId,
               row.version,

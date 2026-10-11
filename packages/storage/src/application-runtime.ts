@@ -3370,8 +3370,53 @@ export class AggregateFrame {
   }
   /** A common preview remains speculative until its next dialog reply. A client
    * may discard only that exact in-flight preview, not earlier accepted constraints. */
-  holdRowPreview(rowId: string, version: number) {
+  holdRowPreview(rowId: string, version: number, values: RecordValues) {
     this.finishRowPreview();
+    this.assertDefinition();
+    const initial = !this.rowPreviews.has(rowId);
+    if (initial) {
+      // Establish only the static, authorized input baseline BEFORE speculative BC.
+      // Discarding a first offer must not retire the retained draft's row identity.
+      // No rules/SQL run here and no calculated constraints become accepted.
+      const { document, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
+      if (this.rowPreviews.size >= 1000) fail('新しい明細は1000行までです。');
+      const links = Object.fromEntries(
+        detailKeyMapping(headerTable, table, detail).map((pair) => [
+          pair.detail,
+          this.snapshot.header.values[headerTable.id + '.' + pair.header] ?? null,
+        ]),
+      );
+      assertNewRowInput(table, detail.columns, values, links);
+      const input = { ...values, ...links };
+      const scope = {
+        ...this.offer.header.values,
+        ...Object.fromEntries(
+          table.fields.map((field) => [table.id + '.' + field.id, input[field.id] ?? null]),
+        ),
+      };
+      for (const reference of table.references) {
+        const target = document.tables.find((table) => table.id === reference.target);
+        for (const field of target?.fields ?? [])
+          scope[(reference.alias || reference.target) + '.' + field.id] ??= null;
+      }
+      this.rules.initialize(table, input, scope);
+      this.rules.initializeOldForCreate(scope, table);
+      const offer: AppRecord = {
+        key: {},
+        revision: '',
+        values: { ...scope },
+        fieldStates: offeredStates(this.rules, scope),
+      };
+      const accepted = {
+        ...offer,
+        values: {
+          ...this.offer.header.values,
+          ...Object.fromEntries(table.fields.map((field) => [table.id + '.' + field.id, null])),
+        },
+      };
+      stageAcceptedInput(table, accepted, input);
+      this.rowPreviews.set(rowId, { scope, offer, accepted, version: version - 1 });
+    }
     const fields = this.rules.fieldCheckpoint();
     const offer = structuredClone(this.offer);
     const accepted = structuredClone(this.accepted);
@@ -3405,6 +3450,8 @@ export class AggregateFrame {
         Object.assign(session, checkpoint);
         this.rowPreviews.clear();
         for (const [id, row] of previews) this.rowPreviews.set(id, row);
+        // The discarded response consumed this version, but not its BC effects.
+        if (initial) this.rowPreviews.get(rowId)!.version = version;
       },
     };
   }
@@ -3489,6 +3536,9 @@ export class AggregateFrame {
       ...(this.rowPreviews.size
         ? {
             previews: Object.fromEntries([...this.rowPreviews].map(([id, row]) => [id, row.offer])),
+            previewVersions: Object.fromEntries(
+              [...this.rowPreviews].map(([id, row]) => [id, row.version]),
+            ),
           }
         : {}),
     });
