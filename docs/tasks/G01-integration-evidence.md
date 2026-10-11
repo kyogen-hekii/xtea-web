@@ -36,6 +36,17 @@ The first full gate (`.scratch/gate/087ae544bd12.json`) exposed a reference-dest
 
 Final clean-revision evidence is the full gate JSON supplied in the handoff. No remaining G01-RV-01 blocker is parked; independent re-review is still separate.
 
+## G01-RV-02 repair disposition
+
+Accepted P2 from the independent re-review of `38f38b3c792171fefb29852b4e8889a05b57e1a7` in `../../.orchestration/1011b2-integration-review2.md`. This disposition is an implementation self-check, not an independent re-review.
+
+- **Reproduction:** the new synchronous and retained `header-primary` cases fail on the reviewed runtime after initial LABEL locking, changing header TITLE to `unlock`, and CHECK: the first detail row remains non-editable. The four neighboring `references` / `detail-primary` cases pass unchanged. Negative evidence: `.scratch/g01-integration/editable-reset-negative.log` (two failures, four passes).
+- **Source / repair:** `XF310.java:1618–1627` clears header diagnostics without resetting header editability; `:6803–6811` resets every detail column before checking, independently of any shared header identity. `prepareWriteSteps` now decides editable reset by the detail phase, retaining the identity-based exclusions for genuinely shared header cells. An empty exclusion set no longer skips detail reset. Header phase, event order, typed values/old snapshots, public header priority and retained VM lifetimes are unchanged.
+- **Adjacent collision checks:** six cases (three collision shapes × synchronous/retained) cover lock→unlock→lock→unlock CHECK transitions, a separately editable second row, repeated BC previews with conditional locking, real edits accepted after unlocking and saved successfully. Header-only editability/enabled/color/warnings stay separate from colliding physical detail cells; detail/reference permanent locks and disabled/color state survive the reset. CHECK and previews leave audit/version rows unchanged. The existing thirteen RV-01 identity/snapshot/read/mutation cases and four distinct-alias G01 cases remain intact.
+- **Inspection:** `sharedHeaderSources` compares cell identities, `resetEditable` iterates physical scope cells, and repeated-preview reset already runs regardless of exclusion count. No additional production change is needed in those adjacent paths. Source-backed shared-header diagnostic exclusions remain in place; no behavior is selected by fixture names or IDs.
+
+Final clean-revision full-gate evidence is supplied in the handoff. G01-RV-02 is repaired with no fixable blocker parked; independent re-review remains the coordinator's separate disposition.
+
 ## Verification / limits
 
 Authoritative final evidence is `.scratch/gate/<commit-prefix>.json` for the commit containing this record, produced by clean-tree `npm run gate -- --full`; the handoff supplies its exact SHA and JSON path. No ledger changes, original-source edits, delegation, deployment or push. Existing missing report/header-delete/native-binary owners and original GUI/Mac/process-restart comparison limits in S02–S05 evidence remain unchanged; this is integration evidence, not a `verified` promotion.

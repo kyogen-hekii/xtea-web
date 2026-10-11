@@ -312,6 +312,210 @@ for (const kind of ['references', 'header-primary', 'detail-primary'] as const)
           ).toBe(mutate ? '15' : '10');
       });
 
+// XF310:6803–6811 resets every physical detail column before validation, even
+// when all header names have independent detail namesakes (no shared cells).
+for (const kind of ['references', 'header-primary', 'detail-primary'] as const)
+  for (const retained of [false, true])
+    test(`G01-RV-02 ${kind}/${retained ? 'retained' : 'sync'}: CHECK resets detail editability without resetting its public header namesake`, async () => {
+      const f = fixture(kind, 'Reset' + kind.replace('-', ''));
+      const headerNumber = f.alias + '.NUMBER';
+      const label = f.detail.id + '.LABEL';
+      const cost = f.detail.id + '.COST';
+      f.fn.scripts = [
+        script(
+          'header-controls',
+          'AR',
+          'AR()',
+          `${f.alias}_NUMBER.setEditable(false);${f.alias}_NUMBER.setEnabled(false);${f.alias}_NUMBER.setColor('red');`,
+        ),
+        script('header-warning', 'AR,BU', 'AR()', `${f.alias}_NUMBER.setWarning('header only');`),
+      ];
+      f.fn.details[0]!.scripts = [
+        script(
+          'conditional-lock',
+          'AR,BU,BC',
+          'AR()',
+          `if(${f.header.id}_TITLE.value==='lock' && ${f.detail.id}_SEQ.value!==2) ${f.detail.id}_LABEL.setEditable(false);`,
+        ),
+        script(
+          'detail-controls',
+          'AR,BC',
+          'AR()',
+          `${f.detail.id}_COST.setEnabled(false);${f.detail.id}_COST.setColor('blue');`,
+        ),
+      ];
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-owner-reset-')));
+      const id = store.create({ name: f.prefix }).id;
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      store.writeApplicationRecord(id, f.prefix + '_LOOKUP_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { CODE: 'A', NUMBER: '10' },
+      });
+      const key = { TENANT: '2026', CODE: 'A' };
+      store.writeApplicationRecord(id, f.prefix + '_PROJECT_EDIT', 'create', {
+        definitionRevision: 1,
+        values: {
+          ...key,
+          TITLE: 'lock',
+          REF: 'A',
+          ...(kind === 'header-primary' ? { NUMBER: '10' } : {}),
+        },
+      });
+      for (const seq of ['1', '2'])
+        store.writeApplicationRecord(id, f.prefix + '_TASK_EDIT', 'create', {
+          definitionRevision: 1,
+          values: {
+            YEAR: '2026',
+            OWNER: 'A',
+            SEQ: seq,
+            LABEL: 'row' + seq,
+            REF: 'A',
+            ...(kind === 'detail-primary' ? { NUMBER: '20' } : {}),
+          },
+        });
+      const persisted = () => {
+        const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+        try {
+          return {
+            audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const baseline = persisted();
+      let state = retained
+        ? await store.startExecution(
+            id,
+            f.fn.id,
+            { requestId: randomUUID(), definitionRevision: 1, parameters: key },
+            'owner',
+          )
+        : undefined;
+      const offer = () => {
+        expect(state!.status, state!.error).toBe('waiting');
+        expect(state!.pending!.dialog.kind).toBe('aggregate');
+        return state!.pending!.dialog as AggregateDialog;
+      };
+      const snapshot = () =>
+        state ? offer().snapshot : store.applicationAggregate(id, f.fn.id, key, undefined, true);
+      const assertControls = (current: AppAggregate, locked: boolean) => {
+        expect(current.rows.map((row) => row.fieldStates![label]!.editable)).toEqual([
+          !locked,
+          true,
+        ]);
+        expect(current.header.fieldStates![headerNumber]).toMatchObject({
+          editable: false,
+          enabled: false,
+          color: 'red',
+          warning: 'header only',
+        });
+        for (const row of current.rows) {
+          expect(row.fieldStates![cost]).toMatchObject({ enabled: false, color: 'blue' });
+          expect(row.fieldStates![f.detail.id + '.SEQ']!.editable).toBe(false);
+          expect(row.fieldStates![headerNumber]).toMatchObject({
+            editable: kind === 'detail-primary',
+            enabled: true,
+            color: 'black',
+            warning: '',
+          });
+        }
+      };
+      assertControls(snapshot(), true);
+      const input: AggregateWrite = {
+        key,
+        revision: snapshot().revision,
+        definitionRevision: 1,
+        header: { TITLE: 'unlock' },
+        rows: snapshot().rows.map((row) => ({
+          operation: 'update',
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+      };
+      const write = async (action: 'check' | 'save') => {
+        input.offerRevision = snapshot().offerRevision;
+        if (state) {
+          state = await store.replyExecution(
+            id,
+            state.id,
+            { stepId: state.pending!.stepId, cancel: false, values: {}, action, aggregate: input },
+            'owner',
+          );
+          if (action === 'check') expect(offer().message).toContain('まだ保存していません');
+          else expect(state.status, state.error).toBe('completed');
+        } else if (action === 'check')
+          expect(store.writeApplicationAggregate(id, f.fn.id, input, undefined, true)).toEqual({
+            checked: true,
+          });
+        else store.writeApplicationAggregate(id, f.fn.id, input);
+      };
+      for (const title of ['unlock', 'lock', 'unlock']) {
+        input.header = { TITLE: title };
+        await write('check');
+        assertControls(snapshot(), title === 'lock');
+        expect(persisted()).toEqual(baseline);
+      }
+      // Repeated new-row previews already reset by row phase, including an empty
+      // shared-header exclusion set. Exercise that adjacent boundary as well.
+      const rowId = randomUUID();
+      for (const version of [1, 2]) {
+        const row = {
+          rowId,
+          version,
+          values: { SEQ: '3', LABEL: 'preview' },
+          header: { TITLE: version === 1 ? 'lock' : 'unlock' },
+          offerRevision: snapshot().offerRevision,
+        };
+        let preview;
+        if (state) {
+          state = await store.replyExecution(
+            id,
+            state.id,
+            {
+              stepId: state.pending!.stepId,
+              cancel: false,
+              values: {},
+              action: 'aggregateRow',
+              row,
+            },
+            'owner',
+          );
+          expect(offer().message).toBe('');
+          preview = offer().previews[rowId]!;
+        } else
+          preview = store.previewAggregateRow(id, f.fn.id, {
+            ...row,
+            key,
+            revision: input.revision,
+          });
+        expect(preview.fieldStates![label]!.editable).toBe(version === 2);
+        expect(preview.fieldStates![cost]).toMatchObject({ enabled: false, color: 'blue' });
+        assertControls(snapshot(), false);
+        expect(persisted()).toEqual(baseline);
+      }
+      // The recovered offer must authorize real edits, not merely display an unlocked control.
+      input.rows[0]!.values = { LABEL: 'edited after CHECK' };
+      await write('check');
+      expect(snapshot().rows[0]!.values[label]).toBe('edited after CHECK');
+      assertControls(snapshot(), false);
+      expect(persisted()).toEqual(baseline);
+      await write('save');
+      expect(
+        store.applicationRecord(id, f.prefix + '_TASK_EDIT', {
+          YEAR: '2026',
+          OWNER: 'A',
+          SEQ: '1',
+        }).values[label],
+      ).toBe('edited after CHECK');
+      expect(
+        store.applicationRecord(id, f.prefix + '_PROJECT_EDIT', key).values[f.header.id + '.TITLE'],
+      ).toBe('unlock');
+    });
+
 // The host must also retain independent physical detail old values, including
 // read-string NULL origins, when scripts deliberately override the public header old value.
 test('G01-RV-01: detail physical rereads and header script old/current/control mutations use separate cells', () => {

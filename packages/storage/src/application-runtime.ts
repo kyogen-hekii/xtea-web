@@ -2885,11 +2885,13 @@ function* prepareWriteSteps(
     const header = document.tables.find(
       (item) => item.id === document.functions.find((item) => item.id === fn.id)?.table,
     );
-    // Header references are shared header fields too; row validation must not
-    // clear their diagnostics or reset their editability (XF310:6806–6810).
-    const except = header && header.id !== table.id ? rules.sharedHeaderSources(scope) : [];
+    const isDetail = !!header && header.id !== table.id;
+    // Reset every physical detail column (XF310:6803–6811), even when all header
+    // names have independent detail namesakes. Only genuinely shared header cells
+    // keep their diagnostics/editability; header validation must not reset them.
+    const except = isDetail ? rules.sharedHeaderSources(scope) : [];
     rules.clearErrors(scope, except);
-    if (except.length) rules.resetEditable(scope, except);
+    if (isDetail) rules.resetEditable(scope, except);
   }
   const phaseFailures = new Map<string, string>();
   const ownedAliases = new Set([
