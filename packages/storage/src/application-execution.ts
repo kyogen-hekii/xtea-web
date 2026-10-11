@@ -1891,7 +1891,7 @@ export class ScriptExecution {
         // CALL_TO_ADD invokes returnTo before mapping, but native execution still
         // finishes mapped-row BC (which may itself suspend) after closing the screen.
         let additionRoute: string | undefined;
-        const additionClosed = () => closedResult(String(rules.returnMap().RETURN_CODE ?? '21'));
+        let exportingRoutedClose = false;
         const finishAttempt = (rollback = false, recovery?: () => void) => {
           // Failed SAVE/prompt and external-addition recovery also need dry
           // numbering. Only the actual external child may commit/reserve.
@@ -2031,7 +2031,10 @@ export class ScriptExecution {
               );
               rules.replaceReturnMap(routed.returnMap);
               if (routed.close) {
-                const result = closedResult('21');
+                // returnTo changes only routing, not the caller's typed code.
+                // Once closed, a malformed final Map is terminal, not a prompt error.
+                exportingRoutedClose = true;
+                const result = closedResult();
                 finishAttempt(true);
                 this.endBoundary(boundary, true);
                 return result;
@@ -2068,7 +2071,7 @@ export class ScriptExecution {
               finishAttempt();
               message = '';
             } catch (error) {
-              if (this.stopped) throw error;
+              if (this.stopped || exportingRoutedClose) throw error;
               this.failedChild = failedBefore;
               draft = input;
               finishAttempt(true, () => {
@@ -2148,7 +2151,8 @@ export class ScriptExecution {
             finishAttempt(true);
             if (closing) return cancelledResult();
             if (additionRoute) {
-              const result = additionClosed();
+              exportingRoutedClose = true;
+              const result = closedResult();
               this.endBoundary(boundary, true);
               return result;
             }
@@ -2222,7 +2226,7 @@ export class ScriptExecution {
           this.commitReturn(returned, functionId);
           return { parameters: cachedControls!.parameters, returnMap: returned };
         } catch (error) {
-          if (this.stopped) throw error;
+          if (this.stopped || exportingRoutedClose) throw error;
           if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
           this.failedChild = failedBefore;
           message = error.message;
@@ -2241,7 +2245,7 @@ export class ScriptExecution {
             // A recoverable BC/mapping error cannot reopen a screen already closed or cancelled.
             this.state.logs.push(message);
             if (closing) return cancelledResult();
-            const result = additionClosed();
+            const result = closedResult();
             this.endBoundary(boundary, true);
             return result;
           }
