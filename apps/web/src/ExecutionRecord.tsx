@@ -14,7 +14,7 @@ import {
 } from './runtime-controls';
 import { Modal, Notice } from './components';
 import { RecordInput } from './RecordInput';
-import { fieldColor } from './FieldPresentation';
+import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import './record-controls.css';
 
 export function ExecutionRecord({
@@ -167,9 +167,9 @@ export function ExecutionRecord({
                     const props = {
                       'aria-label': caption,
                       disabled: !control?.editable || !control.enabled,
-                      'aria-invalid': !!control?.error,
+                      'aria-invalid': !!(control?.invalid || control?.error),
                       'aria-describedby':
-                        control?.error || control?.warning
+                        control?.invalid || control?.error || control?.warning
                           ? 'field-status-' + item.source
                           : undefined,
                       style: {
@@ -297,18 +297,9 @@ export function ExecutionRecord({
                             未対応のオプション: {input.unknown.join(', ')}
                           </small>
                         )}
-                        {(control?.warning || control?.error) && (
+                        {(control?.invalid || control?.warning || control?.error) && (
                           <span id={'field-status-' + item.source}>
-                            {control.warning && (
-                              <small className="field-warning" role="status">
-                                {control.warning}
-                              </small>
-                            )}
-                            {control.error && (
-                              <small className="field-error" role="alert">
-                                {control.error}
-                              </small>
-                            )}
+                            <FieldStateMessages state={control} />
                           </span>
                         )}
                       </label>

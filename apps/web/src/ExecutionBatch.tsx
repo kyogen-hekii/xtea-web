@@ -15,7 +15,7 @@ import {
 import { Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { RecordInput } from './RecordInput';
-import { fieldColor } from './FieldPresentation';
+import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import { acceptsRuntimeKey, runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
 import './batch-list.css';
 
@@ -204,6 +204,10 @@ export function ExecutionBatch({
                       <select
                         aria-label={'バッチ ' + dialog.batch!.captions[item.source]}
                         disabled={busy || !dialog.batch!.editable[item.source]}
+                        aria-invalid={!!dialog.batch!.fieldStates?.[item.source]?.invalid}
+                        style={{
+                          color: fieldColor(dialog.batch!.fieldStates?.[item.source]?.color),
+                        }}
                         value={dialog.batch!.lists![item.source]!.findIndex(
                           (choice) => choice.label === dialog.batch!.values[item.source],
                         )}
@@ -232,7 +236,7 @@ export function ExecutionBatch({
                         choices={dialog.batch!.choices[item.source]}
                         props={{
                           'aria-label': 'バッチ ' + dialog.batch!.captions[item.source],
-                          'aria-invalid': !!dialog.batch!.fieldStates?.[item.source]?.error,
+                          'aria-invalid': !!dialog.batch!.fieldStates?.[item.source]?.invalid,
                           style: {
                             color: fieldColor(
                               dialog.batch!.fieldStates?.[item.source]?.color ?? 'black',
@@ -265,12 +269,7 @@ export function ExecutionBatch({
                         検索して選択
                       </button>
                     )}
-                    {dialog.batch!.fieldStates?.[item.source]?.error && (
-                      <small role="alert">{dialog.batch!.fieldStates![item.source]!.error}</small>
-                    )}
-                    {dialog.batch!.fieldStates?.[item.source]?.warning && (
-                      <small>{dialog.batch!.fieldStates![item.source]!.warning}</small>
-                    )}
+                    <FieldStateMessages state={dialog.batch!.fieldStates?.[item.source]} />
                   </label>
                 );
               })}
@@ -395,6 +394,8 @@ export function ExecutionBatch({
                             <select
                               aria-label={`${index + 1}行 ${column.caption || field.name}`}
                               disabled={busy || !dialog.editable[index]?.[column.source]}
+                              aria-invalid={!!state?.invalid}
+                              style={{ color: fieldColor(state?.color) }}
                               value={dialog.lists[index]![column.source]!.findIndex(
                                 (candidate) => candidate.label === row.values[column.source],
                               )}
@@ -416,7 +417,7 @@ export function ExecutionBatch({
                                 </option>
                               ))}
                             </select>
-                          ) : edit && dialog.editable[index]?.[column.source] ? (
+                          ) : edit ? (
                             <RecordInput
                               field={field}
                               item={column}
@@ -434,8 +435,8 @@ export function ExecutionBatch({
                               }
                               props={{
                                 'aria-label': `${index + 1}行 ${column.caption || field.name}`,
-                                'aria-invalid': !!state?.error,
-                                disabled: busy,
+                                'aria-invalid': !!state?.invalid,
+                                disabled: busy || !dialog.editable[index]?.[column.source],
                                 required: !field.nullable,
                                 style: state?.color
                                   ? { color: fieldColor(state.color) }
@@ -489,12 +490,7 @@ export function ExecutionBatch({
                                 検索して選択
                               </button>
                             )}
-                          {state?.error && (
-                            <small role="alert" className="field-error">
-                              {state.error}
-                            </small>
-                          )}
-                          {state?.warning && <small>{state.warning}</small>}
+                          <FieldStateMessages state={state} />
                         </td>
                       );
                     })}

@@ -192,18 +192,25 @@ export class BatchGrouping {
   }
   private lists() {
     const config = this.configuration!;
+    const states = this.rules?.states(this.values) ?? {};
     const controls = Object.fromEntries(
-      config.fields.map((field) => [
-        field.source,
-        {
-          editable: batchFieldEditable(this.document, this.fn, field),
-          selectable: false,
-          enabled: true,
-          warning: '',
-          error: '',
-          color: 'black',
-        },
-      ]),
+      config.fields.map((field) => {
+        const state = states[field.source.replace('.', '_')];
+        return [
+          field.source,
+          {
+            editable:
+              batchFieldEditable(this.document, this.fn, field) &&
+              state?.editable !== false &&
+              state?.enabled !== false,
+            selectable: false,
+            enabled: state?.enabled ?? true,
+            warning: state?.warning ?? '',
+            error: state?.error ?? '',
+            color: state?.color ?? 'black',
+          },
+        ];
+      }),
     );
     return Object.fromEntries(
       config.fields
@@ -232,7 +239,14 @@ export class BatchGrouping {
   promptTarget(source: string) {
     const field = this.configuration?.fields.find((field) => field.source === source);
     const call = field && promptCall(field.options);
-    if (!field || !call || !batchFieldEditable(this.document, this.fn, field))
+    const state = this.rules?.states(this.values)[source.replace('.', '_')];
+    if (
+      !field ||
+      !call ||
+      !batchFieldEditable(this.document, this.fn, field) ||
+      state?.editable === false ||
+      state?.enabled === false
+    )
       throw new StorageError('このバッチ項目から候補を呼び出せません。', 422);
     const target = recordPromptFunction(this.document, call);
     return {
@@ -254,8 +268,22 @@ export class BatchGrouping {
   }
   private applyMapped(mapped: RecordValues) {
     const config = this.configuration!;
+    const states = this.rules?.states(this.values) ?? {};
     for (const [source, value] of Object.entries(mapped)) {
       const resolved = sourceField(this.document, config.table, source);
+      const item = config.fields.find((item) => item.source === source);
+      const state = states[source.replace('.', '_')];
+      // A selectable reference is not permission to rewrite its protected with-key.
+      // Hidden FK outputs keep the native mapping behavior; visible locked inputs
+      // and explicitly disabled fields remain authoritative across child waits.
+      if (
+        value !== this.values[source] &&
+        (state?.enabled === false ||
+          (item?.visible &&
+            !optionTokens(item.options).includes('HIDDEN') &&
+            (!batchFieldEditable(this.document, this.fn, item) || state?.editable === false)))
+      )
+        throw new StorageError('候補から変更できないバッチ項目です: ' + source, 422, source);
       if (
         !resolved ||
         (!resolved.reference &&
@@ -383,6 +411,24 @@ export class BatchGrouping {
           throw new StorageError(resolved.field.name + 'を入力してください。', 422, item.source);
       }
       const checked = { ...values, ...normalized(config.table, values, skip) };
+      // BC may replace the offered candidates after accepting the browser's input.
+      // Validate the final typed value, not only the list from the previous dialog.
+      const states = rules.states(this.values);
+      for (const item of config.fields) {
+        const resolved = sourceField(this.document, config.table, item.source)!;
+        if (resolved.reference || skip.includes(resolved.field.id)) continue;
+        const list = states[item.source.replace('.', '_')]?.valueList;
+        const value = checked[resolved.field.id];
+        if (
+          list?.length &&
+          value != null &&
+          !list.some((choice) => normalizeFieldValue(resolved.field, choice) === value)
+        ) {
+          const message = resolved.field.name + ': 定義されたバッチ候補から選択してください。';
+          rules.setFieldError(this.values, item.source, message);
+          throw new StorageError(message, 422, item.source);
+        }
+      }
       validateFieldChoices(this.db, this.document, config.table, checked, skip);
       validateReferences(this.db, this.document, config.table, { ...this.values, ...checked });
       validateUniqueKeys(this.db, this.document, config.table, checked, undefined, skip);

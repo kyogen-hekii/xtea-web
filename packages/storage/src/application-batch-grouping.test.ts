@@ -622,7 +622,11 @@ test('RV-10: batch BC/reference/AC retain the active detail row, aliases and fie
         `${f.table.id}_NOTE.value+='*';instance.returnMap.put('DETAIL_NOTES',(instance.returnMap.get('DETAIL_NOTES')||'')+${f.table.id}_NOTE.value+',');`,
       ),
     );
-    f.table.scripts.push(script('AU', '', `${f.table.id}_NOTE.value='updated';`));
+    // XF110 warnings set the native error flag. This binding-lifetime test
+    // clears its synthetic warning before AU; warning rejection is tested by S04.
+    f.table.scripts.push(
+      script('AU', '', `${f.table.id}_NOTE.setError(false);${f.table.id}_NOTE.value='updated';`),
+    );
   });
   try {
     f.db.exec('BEGIN IMMEDIATE');

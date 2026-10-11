@@ -1,8 +1,8 @@
 /** Guest objects keep raw NULL/exact decimals separate from the script-facing value. */
 export const fieldEnvironment = `
   class ScriptField {
-    constructor(definition, table, alias, kind='screen', locked=false, permanent=false) {
-      this.definition=definition; this.table=table; this.alias=alias; this.kind=kind;
+    constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
+      this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
@@ -218,7 +218,7 @@ export const fieldEnvironment = `
     getTableAlias() { return this.alias; } getName() { return this.definition.name; }
     getError() { return ['column','static-header'].includes(this.kind) ? '' : this.message; }
     appendMessage(current,value) {
-      if (!value || (['screen','detail110'].includes(this.kind) && current.includes(value))) return current;
+      if (!value || (this.kind!=='evaluator' && current.includes(value))) return current;
       return current ? current+' '+value : value;
     }
     setError(value) {
@@ -227,12 +227,23 @@ export const fieldEnvironment = `
         this.invalid=value;
         if (!value) { this.message=''; this.warning=''; }
       } else if (String(value)) {
-        this.invalid=true; this.message=this.appendMessage(this.message,String(value));
+        // XF110_SubListDetailColumn's String overload does not set the error flag.
+        // The Web save validator still rejects a nonempty error message (toJSON).
+        if(this.controls!=='detail110') this.invalid=true;
+        if(this.kind!=='batch' || !this.message) this.message=this.appendMessage(this.message,String(value));
       }
     }
     isError() { return this.invalid; }
-    getWarning() { return ['column','static-header'].includes(this.kind) ? '' : this.warning; }
-    setWarning(value) { if (!['column','static-header'].includes(this.kind)) this.warning=this.appendMessage(this.warning,String(value)); }
+    getWarning() { return ['column','static-header'].includes(this.kind) ? '' : this.kind==='batch' ? '(警告)'+this.warning : this.warning; }
+    setWarning(value) {
+      if (['column','static-header'].includes(this.kind)) return;
+      const text=String(value);
+      if(text && (this.kind!=='batch' || !this.warning)) {
+        // Both XF110 sublist classes flag warnings as errors, unlike XF200/310.
+        if(this.kind==='batch' || this.controls==='detail110') this.invalid=true;
+        this.warning=this.appendMessage(this.warning,text);
+      }
+    }
     isEditable() { return ['column','static-header'].includes(this.kind) ? false : this.editable; }
     setEditable(value) { if (!['column','static-header'].includes(this.kind)) this.editable=!!value && !this.permanent; }
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
@@ -255,6 +266,8 @@ export const fieldEnvironment = `
       this.valueList=Array.from(value);
     }
     load(value,fromRead=true) {
+      // Scope binding also loads unread reference placeholders. Column colors
+      // reset only at RuleExecution.markColumnRead's physical result-set boundary.
       this.ruleAssigned=false;
       if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
       this.floatRead=false;
@@ -270,7 +283,7 @@ export const fieldEnvironment = `
       this.raw=value===undefined ? null : value;
     }
     toJSON() {
-      return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid,
+      return {value:this.raw,oldValue:['column','static-header','batch'].includes(this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
         ...(this.kind==='column'?{replyValue:this.columnReplyValue(),columnOrigin:this.columnOrigin}:{}),
         ...(['screen','detail110'].includes(this.kind)?{visible:this.isVisible()}:{}),
         warning:this.getWarning(),editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,

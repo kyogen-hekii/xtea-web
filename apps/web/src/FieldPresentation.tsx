@@ -7,6 +7,14 @@ export function fieldColor(color?: string) {
 
 export function FieldPresentation({ record, source }: { record: AppRecord; source: string }) {
   const state: AppFieldState | undefined = record.fieldStates?.[source];
+  return <FieldStateMessages state={state} />;
+}
+
+export function FieldStateMessages({
+  state,
+}: {
+  state?: Pick<AppFieldState, 'error' | 'warning'> & { invalid?: boolean };
+}) {
   if (!state) return null;
   return (
     <>

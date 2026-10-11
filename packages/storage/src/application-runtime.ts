@@ -350,6 +350,7 @@ function* referenceSteps(
     rules.markColumnRead(
       result,
       table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id),
+      table.fields.map((field) => table.id + '.' + field.id),
     );
   yield* run('BR()');
   if (selectedAt && !selectedAt(result)) throw SKIP_READ_ROW;
@@ -473,13 +474,28 @@ function* referenceSteps(
           .filter((field) => !field.virtual)
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
-    if (fn && event.split(',').includes('AR') && row)
+    if (fn && event.split(',').includes('AR') && row) {
+      const physicalFields = target.fields.filter((field) => !field.virtual);
+      // XF100:1054–1056 guards reference readers with hasValueOf(), unlike
+      // primary reads and XF110/XF300 references. Native SELECT excludes virtual
+      // fields, falling back to target keys when none remain (6027–6046).
+      // XFTableOperator:1101–1114 resolves PhysicalID before testing membership.
+      // NULL values still count; extra DB/definition columns outside Fields do not.
+      const declaredFields = new Set(reference.displayFields);
+      const projectedFields = physicalFields.filter((field) => declaredFields.has(field.id));
+      const selectedFields = new Set(
+        projectedFields.length ? projectedFields.map((field) => field.id) : keys,
+      );
+      const colorFields = target.fields.filter(
+        (field) =>
+          fn.type !== 'XF100' || selectedFields.has(field.attributes.PhysicalID || field.id),
+      );
       rules.markColumnRead(
         result,
-        target.fields
-          .filter((field) => !field.virtual)
-          .map((field) => (reference.alias || reference.target) + '.' + field.id),
+        physicalFields.map((field) => (reference.alias || reference.target) + '.' + field.id),
+        colorFields.map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
+    }
     if (row) {
       yield* run('AR(' + (reference.alias || reference.target) + ')');
       // The original still dispatches terminal AR() after a reference-stage rejection,
@@ -644,7 +660,7 @@ export async function applicationValidateBatchRows(
     const retainFailures = (scope: RecordValues) => {
       for (const [source, state] of Object.entries(offeredStates(rules, scope)))
         if (state.invalid && !stageFailures.has(source))
-          stageFailures.set(source, state.error || '入力を確認してください。');
+          stageFailures.set(source, state.error || state.warning || '入力を確認してください。');
     };
     const values = localValues(table, scope);
     await runRuleStepsAsync(
@@ -740,7 +756,9 @@ export async function applicationValidateBatchRows(
     row.fieldStates = offeredStates(rules, scope);
     for (const [source, state] of Object.entries(row.fieldStates))
       if (state.invalid && !errors.includes(`${index + 1}行: ${state.error}`))
-        errors.push(`${index + 1}行: ${source}: ${state.error || '入力を確認してください。'}`);
+        errors.push(
+          `${index + 1}行: ${source}: ${state.error || state.warning || '入力を確認してください。'}`,
+        );
     prepared.push(entry);
   }
   // BU/AR() may change keys after reference reads. Validate the entire final
@@ -1503,6 +1521,7 @@ export class RecordInvocation {
         visible: recordFieldVisible(item) && (state?.visible ?? true),
         warning: state?.warning || '',
         error: state?.error ?? '',
+        invalid: state?.invalid ?? false,
         color: state?.color ?? 'black',
       };
       const inputKind = recordInput(resolved.field, item).kind;
@@ -1520,7 +1539,7 @@ export class RecordInvocation {
           })),
         };
       }
-      if (state?.valueList !== null && state?.valueList !== undefined)
+      if (state?.valueList?.length)
         choices[item.source] = {
           kind: 'values',
           items: state.valueList.map((value) => ({
@@ -1807,7 +1826,7 @@ export class RecordInvocation {
       for (const field of table.fields.filter((field) => !field.virtual)) {
         const state = this.rules.states(this.scope)[table.id + '_' + field.id];
         const choice = offered.choices[table.id + '.' + field.id];
-        if (state?.valueList == null || !choice) continue;
+        if (!state?.valueList?.length || !choice) continue;
         const value = normalizeFieldValue(field, prepared.values[field.id] ?? null);
         if (
           !(field.nullable && (value === null || value === '')) &&
@@ -3265,7 +3284,7 @@ function assertOfferedFields(
     if (state && (!state.editable || !state.enabled))
       fail('変更できない項目です: ' + source, source);
     if (
-      state?.valueList != null &&
+      state?.valueList?.length &&
       !(field.nullable && (value == null || value === '')) &&
       !state.valueList.some(
         (candidate) => normalizeFieldValue(field, candidate) === normalizeFieldValue(field, value),
@@ -3326,7 +3345,7 @@ function assertRuleChoices(
   for (const field of table.fields.filter((item) => !item.virtual)) {
     const source = table.id + '.' + field.id;
     const list = states[source.replace('.', '_')]?.valueList;
-    if (list == null) continue;
+    if (!list?.length) continue;
     const value = normalizeFieldValue(field, values[field.id] ?? null);
     if (
       !(field.nullable && (value === null || value === '')) &&

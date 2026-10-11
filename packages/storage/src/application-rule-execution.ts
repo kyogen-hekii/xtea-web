@@ -194,7 +194,7 @@ export class RuleExecution {
           const fresh=!cell;
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
-            cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent);
+            cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
             if (!inherited) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
           // A detail row sees the same header object as the parent, including unsaved changes.
@@ -265,6 +265,8 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // The API budget belongs to a row's rule evaluation, not the lifetime of a listing.
     this.operations = 0;
+    // fromRead preserves snapshot/value conversion, but this binds the whole scope,
+    // including unread references. Only markColumnRead resets physical-read colors.
     this.bind(table, values, scope, previous, true);
     // BR may have bound empty fields before the DB read. Only the DB load resets their old value.
     const snapshot =
@@ -323,6 +325,10 @@ export class RuleExecution {
                       : owner?.type === 'XF310' && alias !== owner.table
                         ? 'detail310'
                         : 'screen',
+              controls:
+                owner?.type === 'XF110' && this.batchEditing && !isBatchScope
+                  ? 'detail110'
+                  : undefined,
               header: (owner?.type === 'XF300' || owner?.type === 'XF310') && alias === owner.table,
               headerOwner:
                 (owner?.type === 'XF300' || owner?.type === 'XF310') &&
@@ -431,10 +437,17 @@ export class RuleExecution {
   }
 
   /** Mark physical loads separately from rule assignments, without changing raw DB NULLs. */
-  markColumnRead(scope: RecordValues, sources: string[]) {
+  markColumnRead(scope: RecordValues, sources: string[], colorSources = sources) {
     if (!this.vm) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.eval(`for (const source of ${JSON.stringify(sources)}) {
+    // The caller selects which readers ran: primary/XF110/XF300 readers include
+    // virtual colors, but XF100 reference readers require result-set membership.
+    // Keep color resets separate from S03's physical-value origin/null semantics.
+    this.eval(`for (const source of ${JSON.stringify(colorSources)}) {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if(cell?.kind==='column') cell.setColor('black');
+    }
+    for (const source of ${JSON.stringify(sources)}) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.kind==='column') cell.columnOrigin='read';
     }`).dispose();
@@ -519,7 +532,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(`{
       const cell=__scopes[${this.id(scope)}]?.[${JSON.stringify(source.replace('.', '_'))}];
-      if (cell && !cell.invalid) cell.setError(${JSON.stringify(message)});
+      if (cell && !cell.invalid) { cell.setError(${JSON.stringify(message)}); cell.setError(true); }
     }`).dispose();
   }
 
@@ -591,7 +604,11 @@ export class RuleExecution {
         Object.keys(scope).find((source) => source.replace('.', '_') === binding) ??
         binding;
       if (field.invalid)
-        throw new StorageError(field.error || '入力を確認してください。', 422, source);
+        throw new StorageError(
+          field.error || field.warning || '入力を確認してください。',
+          422,
+          source,
+        );
     }
   }
 

@@ -816,16 +816,15 @@ function Fields({
       const { field } = resolved;
       const local = !resolved.reference && resolved.table.id === table.id;
       const state = original?.fieldStates?.[item.source];
-      const dynamic =
-        state?.valueList == null
-          ? undefined
-          : {
-              kind: 'values' as const,
-              items: state.valueList.map((value) => ({
-                value: field.type === 'CHAR' ? value.trimEnd() : value,
-                label: value,
-              })),
-            };
+      const dynamic = !state?.valueList?.length
+        ? undefined
+        : {
+            kind: 'values' as const,
+            items: state.valueList.map((value) => ({
+              value: field.type === 'CHAR' ? value.trimEnd() : value,
+              label: value,
+            })),
+          };
       const available = dynamic ?? choices?.[item.source];
       const disabled =
         pending ||

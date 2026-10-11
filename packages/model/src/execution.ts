@@ -79,6 +79,8 @@ export type ScriptDialogField = Omit<z.infer<typeof dialogFieldSchema>, 'value' 
   promptDiagnostic?: string;
 };
 export type RecordControl = {
+  /** Flag-only setError(true) is still a field error, without a message. */
+  invalid?: boolean;
   editable: boolean;
   selectable: boolean;
   enabled: boolean;

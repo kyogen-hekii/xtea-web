@@ -54,7 +54,7 @@ for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
       await expect(dialog.getByRole('textbox', { name: '1行 説明', exact: true })).toHaveValue(
         'edit-ready',
       );
-      await expect(dialog.getByRole('textbox', { name: '1行 番号', exact: true })).toHaveCount(0);
+      await expect(dialog.getByRole('textbox', { name: '1行 番号', exact: true })).toBeDisabled();
       await expect(dialog.getByRole('button', { name: '更新', exact: true })).toBeEnabled();
       await dialog.getByRole('textbox', { name: '1行 数量', exact: true }).fill('1000');
       await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
