@@ -2626,13 +2626,16 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
-      "remaining": "実行所有者待ち: XF110の行選択/一括継続(R20)、XF290/XF390帳票(R21)、XF310 native行編集・対話/見出し削除経路(R22)。既存aggregateを含むイベント行列・Hold・段階選択は統合済み。原版全経路・版差・Mac比較は未検証。証拠: docs/review/reports/S02-b944b8bb.md。",
+      "remaining": "未実装owner依存: XF290帳票イベント(R15/R16)、XF390帳票イベント(R23/R24)、XF310見出し削除BD/AD(R22)。XF110/XF310の利用可能経路は統合済み。原版全経路・版差・GUI/Mac/再起動比較は未検証。証拠: docs/review/reports/S02-a5e74fc7.md。",
       "sources": [
         "driver/help/Table.HTML",
         "driver/help/Function110.HTML",
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S02-a5e74fc7.md",
+        "docs/tasks/S02-evidence.md",
+        "packages/storage/src/application-rule-events-review.test.ts",
         "docs/review/reports/S02-b944b8bb.md",
         "docs/inventory/rule-events-matrix.md",
         "packages/storage/src/application-rule-events.ts",
@@ -2679,11 +2682,15 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "XF110実行所有者(R20)が未実装のため機能寿命を接続できない。既存XF100/200/300/310・Evaluatorの型/旧値/再bind/再読込は統合済み。原版全条件、BYTEA/日時書式、Java数値演算とMac比較は未検証。証拠: docs/review/reports/S03-b1f1d164.md。",
+      "remaining": "未実装owner/adapter依存: XF290/XF390の項目実行寿命(R15/R23)、native BYTEA/BINARY/BLOB物理データとobject/file寿命の共有adapter(I07/S19)。対応scalarとXF110/XF310の型・旧値・寿命は統合済み。原版GUI・全条件・Mac比較は未検証。証拠: docs/review/reports/S03-4b7fc208.md。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S03-4b7fc208.md",
+        "docs/tasks/S03-evidence.md",
+        "packages/storage/src/application-field-values-lifetime.test.ts",
+        "packages/storage/src/application-field-values-review.test.ts",
         "docs/review/reports/S03-b1f1d164.md",
         "docs/field-values-runtime.md",
         "packages/storage/src/application-field-environment.ts",
@@ -2723,14 +2730,19 @@
       "id": "S04",
       "area": "スクリプト・共通API",
       "title": "フィールドの色・有効・編集・警告・候補",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P03",
       "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
-      "remaining": "XF110実行所有者(R20)待ち。既存画面の表示/保存制約、XF310保持フレーム・新規行BC・訂正再試行のofferは統合済み。原版GUI全組合せ・特殊部品・プロセス再起動復元・計算条件による並行明細集合変更の比較は未検証。証拠: docs/review/reports/S04-6d9ace47.md。",
+      "remaining": "実装受入は統合済み。原版GUI/配布版全組合せ・特殊部品・Mac・プロセス再起動復元・並行明細集合変更の比較は未検証。証拠: docs/review/reports/S04-1fb8c471.md、docs/review/reports/batch2-2b6d1a3f.md。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S04-1fb8c471.md",
+        "packages/storage/src/application-field-state.test.ts",
+        "packages/storage/src/application-runtime-integration.test.ts",
+        "packages/storage/src/application-runtime-owner-collision.test.ts",
+        "tests/e2e/owner-collision.spec.ts",
         "docs/review/reports/S04-6d9ace47.md",
         "docs/field-state-runtime.md",
         "apps/web/src/FieldPresentation.tsx",
@@ -2773,15 +2785,21 @@
       "id": "S05",
       "area": "スクリプト・共通API",
       "title": "instanceの値・状態・動的スクリプト",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P03",
       "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
-      "remaining": "XF110実行寿命は所有runtime R20未実装に依存。XF310共通対話内の入力待ち/子呼出寿命は所有runtime R22未実装に依存。既存XF000/100/200/300とAggregateFrameの状態/動的実行は統合済み。",
+      "remaining": "XF110/XF310を含む実装受入は統合済み。Instance.HTML本文、配布Driver GUI・Mac・server再起動、native binding間のscript-global同等性の原版比較は未検証。証拠: docs/review/reports/S05-732ddcf1.md、docs/review/reports/batch2-2b6d1a3f.md。",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
         "docs/instance-state-runtime.md",
+        "docs/review/reports/S05-732ddcf1.md",
+        "packages/storage/src/application-instance-state.test.ts",
+        "packages/storage/src/application-runtime-integration.test.ts",
+        "packages/storage/src/application-runtime-owner-collision.test.ts",
+        "tests/e2e/instance-state.spec.ts",
+        "tests/e2e/owner-collision.spec.ts",
         "docs/review/reports/S05-68c7c4e6.md",
         "packages/storage/src/application-script-environment.ts",
         "packages/storage/src/application-rules.ts",
