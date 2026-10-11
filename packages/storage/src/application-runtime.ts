@@ -3899,13 +3899,25 @@ export class AggregateFrame {
   async writeAsync(input: AggregateWrite, checkOnly = false) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
     const accepted = structuredClone(this.accepted);
+    let completed = false;
     try {
-      return await runRuleStepsAsync(
+      const result = await runRuleStepsAsync(
         this.rules,
         aggregateWriteSteps(this.db, this.functionId, input, this, accepted, checkOnly),
       );
+      completed = true;
+      return result;
     } finally {
-      this.retainAccepted(accepted);
+      // Match synchronous failed-write recovery. The action's SQL boundary is
+      // still open, but its outer dry-numbering recovery has not begun yet.
+      // Protect only failed reconciliation, never real rule/child reservations.
+      const endRecoveryPreview =
+        !completed && !checkOnly ? beginNumberingPreview(this.db) : undefined;
+      try {
+        this.retainAccepted(accepted);
+      } finally {
+        endRecoveryPreview?.();
+      }
     }
   }
   write(input: AggregateWrite, checkOnly = false) {
