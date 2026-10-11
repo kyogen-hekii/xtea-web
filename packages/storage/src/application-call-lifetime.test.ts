@@ -410,7 +410,7 @@ test('record CALL rereads only on 10/20, using the same VM and current mode rath
 });
 
 test('missing owning invocation runtimes reject explicitly rather than silently emulate another frame type', async () => {
-  for (const type of ['XF290', 'XF390', 'XF310']) {
+  for (const type of ['XF290', 'XF390']) {
     const { f, start } = setup('Missing' + type, (f) => {
       f.controller.type = type;
       f.form.scripts[0]!.text = `instance.callFunction('${f.controller.id}');`;
@@ -420,4 +420,17 @@ test('missing owning invocation runtimes reject explicitly rather than silently 
     expect(state.status).toBe('failed');
     expect(state.error).toContain('未対応の機能タイプです: ' + type);
   }
+});
+
+test('XF310 uses its owning runtime and explicitly rejects a malformed aggregate rather than emulating another screen', async () => {
+  const { f, start } = setup('MalformedAggregate', (f) => {
+    f.controller.type = 'XF310';
+    f.form.scripts[0]!.text = `instance.callFunction('${f.controller.id}');`;
+  });
+  const ordinary = await start(f.controller.id, { ID: 'A' });
+  expect(ordinary.status, ordinary.error).toBe('failed');
+  expect(ordinary.error).toContain('1つの明細定義');
+  const common = await start();
+  expect(common.status, common.error).toBe('failed');
+  expect(common.error).toContain('1つの明細定義');
 });

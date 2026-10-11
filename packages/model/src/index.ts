@@ -88,6 +88,7 @@ export * from './batch-grouping';
 export * from './function-keys';
 export * from './execution';
 export * from './record-buttons';
+export * from './aggregate-operations';
 export * from './record-controls';
 export * from './button-definitions';
 export * from './header-controls';

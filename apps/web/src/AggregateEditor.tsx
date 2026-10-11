@@ -6,6 +6,7 @@ import {
   sourceField,
   applyFormPrompt,
   buttonDefinitions,
+  aggregateOperations,
   type AppAggregate,
   type AppRecord,
   type AggregateWrite,
@@ -15,6 +16,7 @@ import {
   type RecordValues,
   type ScreenField,
   type FieldChoiceMap,
+  type AggregateDialog,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
@@ -36,11 +38,22 @@ export function AggregateEditor({
   document,
   fn,
   headerKey,
+  retained,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
   headerKey: RecordValues;
+  retained?: {
+    dialog: AggregateDialog;
+    busy: boolean;
+    submit: (input: AggregateWrite, check: boolean) => void;
+    reload: () => void;
+    preview: (
+      input: AggregateWrite,
+      row: { rowId: string; version: number; values: RecordValues },
+    ) => void;
+  };
 }) {
   const [snapshot, setSnapshot] = useState<AppAggregate>();
   const [header, setHeader] = useState<RecordValues>({});
@@ -52,16 +65,45 @@ export function AggregateEditor({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const choices = useFieldChoices(id, fn.id, refresh);
+  const requestedChoices = useFieldChoices(id, fn.id, refresh, !retained);
+  const choices = retained ? { value: retained.dialog.choices, error: '' } : requestedChoices;
   const root = useRef<HTMLDivElement>(null);
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
+  const operations = retained?.dialog.operations ?? aggregateOperations(document, fn);
   const table = document.tables.find((item) => item.id === detail?.table);
   const route = api.api.projects[':id'].execute[':functionId'].aggregate;
   const previewRoute = route.row;
   const param = { id, functionId: fn.id };
   useEffect(() => {
     if (!table) return;
+    if (retained) {
+      const value = retained.dialog.snapshot;
+      setSnapshot(value);
+      const draft = retained.dialog.input;
+      setHeader({ ...localValues(headerTable, value.header), ...draft?.header });
+      const drafts: AggregateWrite['rows'] =
+        draft?.rows ??
+        value.rows.map((row) => ({
+          operation: 'update',
+          values: localValues(table, row),
+          key: row.key,
+          revision: row.revision,
+        }));
+      setRows(
+        drafts.map((row) => {
+          const preview = row.rowId ? retained.dialog.previews[row.rowId] : undefined;
+          return {
+            ...row,
+            id: row.rowId ?? crypto.randomUUID(),
+            values: preview ? { ...localValues(table, preview), ...row.values } : row.values,
+            original: preview ?? value.rows.find((item) => item.revision === row.revision),
+          };
+        }),
+      );
+      setDirty(!!draft);
+      return;
+    }
     let live = true;
     setError('');
     setSnapshot(undefined);
@@ -93,7 +135,7 @@ export function AggregateEditor({
     return () => {
       live = false;
     };
-  }, [id, fn.id, headerKey, refresh]);
+  }, [id, fn.id, headerKey, refresh, retained?.dialog]);
   useEffect(() => {
     if (!dirty) return;
     const unload = (event: BeforeUnloadEvent) => {
@@ -127,41 +169,84 @@ export function AggregateEditor({
       !linked.includes(key) &&
       !detail.columns.some((column) => column.source === table.id + '.' + key && column.visible),
   );
-  async function save() {
-    if (!snapshot) return;
+  function input(drafts = rows): AggregateWrite {
+    return {
+      offerRevision: snapshot!.offerRevision,
+      definitionRevision: snapshot!.definitionRevision,
+      key: headerKey,
+      revision: snapshot!.revision,
+      header: Object.fromEntries(
+        Object.entries(header).filter(([key]) =>
+          headerTable.fields.some((field) => field.id === key),
+        ),
+      ),
+      rows: drafts.map(({ id: rowId, operation, values, key, revision }) => ({
+        operation,
+        values: Object.fromEntries(
+          Object.entries(values).filter(([key]) => table!.fields.some((field) => field.id === key)),
+        ),
+        ...(key ? { key } : {}),
+        ...(revision ? { revision } : {}),
+        ...(operation === 'create' ? { rowId } : {}),
+      })),
+    };
+  }
+  function receiveOffer(offered: AppAggregate) {
+    const merge = (
+      target: ModelTable,
+      current: RecordValues,
+      next: AppRecord,
+      previous?: AppRecord,
+    ) => ({
+      ...current,
+      ...Object.fromEntries(
+        Object.entries(localValues(target, next)).filter(
+          ([id, value]) =>
+            value !== previous?.values[target.id + '.' + id] && value !== current[id],
+        ),
+      ),
+    });
+    setSnapshot(offered);
+    setHeader((current) => merge(headerTable, current, offered.header, snapshot?.header));
+    setRows((current) =>
+      current.map((row) => {
+        const next =
+          row.operation === 'create'
+            ? offered.previews?.[row.id]
+            : offered.rows.find((item) => item.revision === row.revision);
+        return next
+          ? { ...row, original: next, values: merge(table!, row.values, next, row.original) }
+          : row;
+      }),
+    );
+  }
+  async function save(check = false) {
+    if (!snapshot || !(check ? operations.check : operations.save)) return;
+    if (retained) {
+      retained.submit(input(), check);
+      return;
+    }
     setBusy(true);
     setError('');
     setMessage('');
     try {
       await readResponse(
-        await route.$put({
-          param,
-          json: {
-            definitionRevision: snapshot.definitionRevision,
-            key: headerKey,
-            revision: snapshot.revision,
-            header: Object.fromEntries(
-              Object.entries(header).filter(([key]) =>
-                headerTable.fields.some((field) => field.id === key),
-              ),
-            ),
-            rows: rows.map(({ id: rowId, operation, values, key, revision }) => ({
-              operation,
-              values: Object.fromEntries(
-                Object.entries(values).filter(([key]) =>
-                  table!.fields.some((field) => field.id === key),
-                ),
-              ),
-              ...(key ? { key } : {}),
-              ...(revision ? { revision } : {}),
-              ...(operation === 'create' ? { rowId } : {}),
-            })),
-          },
-        }),
+        await (check
+          ? route.check.$post({ param, json: input() })
+          : route.$put({ param, json: input() })),
       );
-      setDirty(false);
-      setMessage('見出しと明細をまとめて保存しました。');
-      setRefresh((value) => value + 1);
+      if (check) {
+        receiveOffer(
+          await readResponse(
+            await route.$post({ param, json: headerKey }, { headers: { 'x-xtea-restore': '1' } }),
+          ),
+        );
+        setMessage('入力内容を確認しました。まだ保存していません。');
+      } else {
+        setDirty(false);
+        setMessage('見出しと明細をまとめて保存しました。');
+        setRefresh((value) => value + 1);
+      }
     } catch (error) {
       setError(errorMessage(error));
       // The original offer remains immutable; rechecked diagnostics come from the held VM.
@@ -169,18 +254,7 @@ export function AggregateEditor({
         const updated = await readResponse(
           await route.$post({ param, json: headerKey }, { headers: { 'x-xtea-restore': '1' } }),
         );
-        setSnapshot(updated);
-        setRows((previous) =>
-          previous.map((row) =>
-            row.original
-              ? {
-                  ...row,
-                  original:
-                    updated.rows.find((item) => item.revision === row.revision) ?? row.original,
-                }
-              : row,
-          ),
-        );
+        receiveOffer(updated);
       } catch {
         /* Keep the user's input and the original save error. */
       }
@@ -188,16 +262,32 @@ export function AggregateEditor({
       setBusy(false);
     }
   }
-  async function previewRow(rowId: string, values: RecordValues) {
-    if (!snapshot) return;
+  async function previewRow(rowId: string, values: RecordValues, drafts = rows) {
+    if (!snapshot || !operations.add) return;
     const version = (rowPreviews.current.get(rowId) ?? 0) + 1;
     rowPreviews.current.set(rowId, version);
+    if (retained) {
+      retained.preview(input(drafts.map((row) => (row.id === rowId ? { ...row, values } : row))), {
+        rowId,
+        version,
+        values,
+      });
+      return;
+    }
     setPreviewing((count) => count + 1);
     try {
       const offer = await readResponse(
         await previewRoute.$post({
           param,
-          json: { key: headerKey, revision: snapshot.revision, rowId, version, values },
+          json: {
+            key: headerKey,
+            revision: snapshot.revision,
+            rowId,
+            version,
+            values,
+            header,
+            offerRevision: snapshot.offerRevision,
+          },
         }),
       );
       if (rowPreviews.current.get(rowId) !== version) return;
@@ -215,7 +305,7 @@ export function AggregateEditor({
     }
   }
   function add() {
-    if (!snapshot) return;
+    if (!snapshot || !operations.add) return;
     const values = Object.fromEntries(
       mapping.map((pair) => [
         pair.detail,
@@ -223,8 +313,9 @@ export function AggregateEditor({
       ]),
     );
     const rowId = crypto.randomUUID();
-    setRows([...rows, { id: rowId, operation: 'create', values }]);
-    void previewRow(rowId, values);
+    const drafts: DraftRow[] = [...rows, { id: rowId, operation: 'create', values }];
+    setRows(drafts);
+    void previewRow(rowId, values, drafts);
     setDirty(true);
     setMessage('');
   }
@@ -232,30 +323,42 @@ export function AggregateEditor({
     <div
       ref={root}
       className="aggregate-editor"
-      onKeyDown={(event) => runtimeKeyDown(event, {}, busy || !!previewing || !snapshot)}
+      onKeyDown={(event) =>
+        runtimeKeyDown(
+          event,
+          event.target instanceof HTMLInputElement ? { Enter: 'check' } : {},
+          busy || !!retained?.busy || !!previewing || !snapshot,
+        )
+      }
     >
       <RuntimeHelp />
       {!!fn.buttons.length && (
         <div className="definition-tools" aria-label="未対応のXF310定義操作">
-          {buttonDefinitions(document, fn).map((button, index) => (
-            <button
-              key={index}
-              type="button"
-              className="button secondary small"
-              disabled
-              title={
-                (/^(ADD_ROW|ADD_SELECTED|CALL_TO_ADD)/.test(button.action)
-                  ? 'R21'
-                  : button.action === 'DELETE'
-                    ? 'R22'
-                    : 'R20') + ': XF310保持実行フレームの定義操作・サーバー検査は未実装です。'
-              }
-            >
-              {button.caption || button.action}（未対応）
-            </button>
-          ))}
+          {buttonDefinitions(document, fn)
+            .filter(
+              (button) =>
+                !['UPDATE', 'CHECK', 'ADD_ROW', 'REMOVE_ROW', 'EXIT'].includes(button.action),
+            )
+            .map((button, index) => (
+              <button
+                key={index}
+                type="button"
+                className="button secondary small"
+                disabled
+                title={
+                  (/^(ADD_ROW|ADD_SELECTED|CALL_TO_ADD)/.test(button.action)
+                    ? 'R21'
+                    : button.action === 'DELETE'
+                      ? 'R22'
+                      : 'R20') + ': XF310保持実行フレームの定義操作・サーバー検査は未実装です。'
+                }
+              >
+                {button.caption || button.action}（未対応）
+              </button>
+            ))}
         </div>
       )}
+      {retained?.dialog.message && <Notice>{retained.dialog.message}</Notice>}
       {error && <Notice>{error}</Notice>}
       {choices.error && <Notice>{choices.error}</Notice>}
       {message && (
@@ -271,7 +374,10 @@ export function AggregateEditor({
             void save();
           }}
         >
-          <fieldset disabled={busy || !choices.value} className="aggregate-fieldset">
+          <fieldset
+            disabled={busy || retained?.busy || !choices.value}
+            className="aggregate-fieldset"
+          >
             <div className="aggregate-heading">
               <h3>{headerTable.name}</h3>
               {dirty && <span className="pill neutral">未保存</span>}
@@ -302,7 +408,7 @@ export function AggregateEditor({
               <button
                 className="button secondary small"
                 type="button"
-                disabled={rows.length >= 1000 || missingKey.length > 0}
+                disabled={!operations.add || rows.length >= 1000 || missingKey.length > 0}
                 title={
                   missingKey.length
                     ? '未対応の行番号自動設定があります: ' + missingKey.join(', ')
@@ -344,6 +450,7 @@ export function AggregateEditor({
                     <button
                       type="button"
                       className="text-button danger"
+                      disabled={!operations.remove}
                       onClick={() => {
                         setRows(
                           row.operation === 'create'
@@ -363,6 +470,16 @@ export function AggregateEditor({
                       {row.operation === 'delete' ? '削除を取り消す' : '行を削除'}
                     </button>
                   </div>
+                  {row.operation === 'create' && row.original && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={!operations.add}
+                      onClick={() => void previewRow(row.id, row.values)}
+                    >
+                      行の初期値・候補を確認
+                    </button>
+                  )}
                   {row.operation !== 'delete' && (
                     <div className="aggregate-row-fields form-fields">
                       <Fields
@@ -375,7 +492,11 @@ export function AggregateEditor({
                         values={row.values}
                         original={row.original}
                         newRow={row.operation === 'create'}
-                        pending={row.operation === 'create' && !row.original}
+                        pending={
+                          row.operation === 'create' &&
+                          !row.original &&
+                          (previewing > 0 || !!retained?.busy)
+                        }
                         locked={
                           row.operation === 'create' ? linked : [...linked, ...primaryKey(table!)]
                         }
@@ -385,7 +506,7 @@ export function AggregateEditor({
                               item.id === row.id ? { ...item, values } : item,
                             ),
                           );
-                          if (row.operation === 'create') void previewRow(row.id, values);
+                          // BC runs on add, explicit refresh, CHECK and SAVE, not per keystroke.
                           setDirty(true);
                           setMessage('');
                         }}
@@ -403,22 +524,36 @@ export function AggregateEditor({
               <button
                 className="button secondary"
                 type="button"
+                disabled={!operations.check || busy || previewing > 0}
+                onClick={() => void save(true)}
+                data-function-button="check"
+              >
+                入力を確認
+              </button>
+              <button
+                className="button secondary"
+                type="button"
                 onClick={() => {
                   if (!dirty || window.confirm('入力を破棄して最新版を読み込みますか？')) {
                     setDirty(false);
-                    setRefresh((value) => value + 1);
+                    if (retained) retained.reload();
+                    else setRefresh((value) => value + 1);
                   }
                 }}
               >
                 最新版を読み込む
               </button>
-              <button className="button primary" disabled={!dirty || busy || previewing > 0}>
+              <button
+                className="button primary"
+                disabled={!operations.save || !dirty || busy || retained?.busy || previewing > 0}
+              >
                 {busy ? '保存中…' : 'まとめて保存'}
               </button>
             </div>
             {fn.buttons
               .filter(
-                (button) => !['UPDATE', 'ADD_ROW', 'REMOVE_ROW', 'EXIT'].includes(button.action),
+                (button) =>
+                  !['UPDATE', 'CHECK', 'ADD_ROW', 'REMOVE_ROW', 'EXIT'].includes(button.action),
               )
               .map((button, index) => (
                 <button
@@ -493,7 +628,7 @@ function Fields({
         !local ||
         field.virtual ||
         locked.includes(field.id) ||
-        /(?:^|,)NO_EDIT(?:,|$)/.test(item.options);
+        /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options);
       const caption = item.caption || field.name;
       const common = {
         'aria-label': caption,

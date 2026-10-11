@@ -14,7 +14,7 @@ import {
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
-import { HeaderDetailRunner } from './HeaderDetailRunner';
+import { OrdinaryAggregateLauncher } from './OrdinaryAggregateLauncher';
 import { OrdinaryHeaderLauncher } from './OrdinaryHeaderLauncher';
 import { MetadataFilters } from './MetadataFilters';
 import { ScriptLauncher } from './ScriptLauncher';
@@ -262,11 +262,12 @@ export function ApplicationRunner({
                   initialKey={parameters}
                 />
               ) : fn.type === 'XF310' ? (
-                <HeaderDetailRunner
+                <OrdinaryAggregateLauncher
                   key={fn.id + JSON.stringify(parameters)}
                   id={id}
                   document={active.document}
                   fn={fn}
+                  definitionRevision={active.revision}
                   initialKey={parameters}
                 />
               ) : (

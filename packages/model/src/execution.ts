@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import {
   executeQuerySchema,
+  aggregateWriteSchema,
+  type AppAggregate,
+  type AggregateWrite,
   recordValuesSchema,
   type RecordValues,
   type AppRecord,
@@ -174,7 +177,21 @@ export type BatchDialog = {
   dependencies: string[];
   batch?: import('./batch-grouping').BatchInput & { choices: FieldChoiceMap };
 };
+export type AggregateDialog = {
+  kind: 'aggregate';
+  functionId: string;
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  snapshot: AppAggregate;
+  operations?: import('./aggregate-operations').AggregateOperations;
+  input?: AggregateWrite;
+  previews: Record<string, AppRecord>;
+  choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };
+};
 export type ScriptDialog =
+  | AggregateDialog
   | BatchDialog
   | CheckListDialog
   | RecordDialog
@@ -258,7 +275,20 @@ export const executionReplySchema = z
         'batchList',
         'batchFieldPrompt',
         'batchFieldList',
+        'aggregateRow',
+        'aggregateReload',
       ])
+      .optional(),
+    aggregate: aggregateWriteSchema.optional(),
+    row: z
+      .object({
+        rowId: z.uuid(),
+        version: z.number().int().positive(),
+        values: recordValuesSchema,
+        header: recordValuesSchema.optional(),
+        offerRevision: z.string().length(64).optional(),
+      })
+      .strict()
       .optional(),
     source: z.string().max(256).optional(),
     batchValues: recordValuesSchema.optional(),

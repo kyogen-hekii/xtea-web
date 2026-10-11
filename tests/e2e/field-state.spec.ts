@@ -133,7 +133,11 @@ test('batch header and row rule controls disable real inputs and guard forged ag
   expect(forged.status()).toBe(422);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(batch.id) }).click();
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + batch.id + '/start'),
+  );
   await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  const run = await (await started).json();
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toBeDisabled();
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveCSS(
     'color',
@@ -143,12 +147,15 @@ test('batch header and row rule controls disable real inputs and guard forged ag
   await expect(row.getByLabel('作業名', { exact: true })).toBeDisabled();
   await expect(row.getByLabel('作業名', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
   await expect(row.locator('[role="status"]')).toContainText('行は編集できません');
-  const previewResponse = page.waitForResponse((response) =>
-    response.url().endsWith('/aggregate/row'),
+  const previewResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/runs/' + run.id + '/reply') &&
+      response.request().postDataJSON()?.action === 'aggregateRow',
   );
-  const unsupported = page.getByRole('button', { name: '行を追加（未対応）', exact: true });
-  await expect(unsupported).toBeDisabled();
-  await expect(unsupported).toHaveAttribute('title', /R21/);
+  await expect(page.getByRole('button', { name: '行を追加（未対応）', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole('button', { name: '行を追加', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: '行を追加', exact: true }).click();
   const preview = await previewResponse;
   expect(preview.ok(), await preview.text()).toBe(true);
@@ -163,11 +170,12 @@ test('batch header and row rule controls disable real inputs and guard forged ag
     '2.50',
   ]);
   await page.reload();
-  await page.getByRole('button', { name: new RegExp(batch.id) }).click();
-  await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  // Restore the same retained invocation; do not reread rules or replace its new-row scope.
   await expect(
     page.getByRole('region', { name: '明細行 1' }).getByLabel('作業名', { exact: true }),
   ).toBeDisabled();
+  await expect(created.getByLabel('作業名', { exact: true })).toHaveValue('generated');
+  await expect(created.getByLabel('作業名', { exact: true })).toBeDisabled();
 });
 
 test('batch save rechecks BU after edits and shows rule errors before a successful correction', async ({
@@ -333,7 +341,11 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(batch.id) }).click();
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + batch.id + '/start'),
+  );
   await page.getByRole('button', { name: /2026 \/ A \/ initial/ }).click();
+  const run = await (await started).json();
   const row = page.getByRole('region', { name: '明細行 1' });
   const label = row.getByLabel('作業名', { exact: true });
   await label.fill('accepted');
@@ -344,33 +356,31 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   ).toBeVisible();
   await expect(label).toBeDisabled();
   await expect(label).toHaveValue('accepted');
-  const offered = await (
-    await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
-      data: { TENANT: '2026', CODE: 'A' },
-      headers: { 'x-xtea-restore': '1' },
-    })
-  ).json();
-  const tampered = await page.request.put(base + '/execute/' + batch.id + '/aggregate', {
-    data: {
-      definitionRevision: 1,
-      key: offered.header.key,
-      revision: offered.revision,
-      header: {},
-      rows: [
-        {
-          operation: 'update',
-          key: offered.rows[0].key,
-          revision: offered.rows[0].revision,
-          values: { LABEL: 'forged' },
-        },
-      ],
-    },
+  const held = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+  const aggregate = structuredClone(held.pending.dialog.input);
+  aggregate.rows[0].values.LABEL = 'forged';
+  const tampered = await page.request.post(base + '/execute/runs/' + run.id + '/reply', {
+    data: { stepId: held.pending.stepId, action: 'save', aggregate, values: {} },
   });
-  expect(tampered.status()).toBe(422);
+  expect(tampered.status()).toBe(200);
+  const rejected = await tampered.json();
+  expect(rejected.status).toBe('waiting');
+  expect(rejected.pending.dialog.message).toContain('変更できない');
+  expect(rejected.pending.dialog.snapshot.rows[0].values[prefix + '_TASK.LABEL']).toBe('accepted');
+  expect(rejected.pending.dialog.input.rows[0].values.LABEL).toBe('accepted');
+  // Synchronize the browser with the new step produced by the direct API reply.
+  await page.reload();
+  await expect(label).toBeDisabled();
+  await expect(label).toHaveValue('accepted');
   await row.getByLabel('費用', { exact: true }).fill('2.50');
   await page.getByRole('button', { name: 'まとめて保存' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
-  await expect(label).toHaveValue('accepted');
+  await expect(page.locator('.aggregate-editor')).toHaveCount(0);
+  const saved = await (
+    await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+    })
+  ).json();
+  expect(saved.rows[0].values[prefix + '_TASK.LABEL']).toBe('accepted');
 });
 
 test('renamed Web definition keeps rule controls across reload and rejects forged disabled/candidate input', async ({

@@ -1,0 +1,298 @@
+import { test, expect, type Page } from '@playwright/test';
+import { newFunction } from '@xtea/model';
+import { headerDetailFixture } from '../fixtures/header-detail';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+
+async function setup(page: Page, disabled = false, rowAwareDelete = false) {
+  const definition = headerDetailFixture('UX');
+  const document = definition.documents[0]!;
+  const fn = document.functions.find((fn) => fn.type === 'XF310')!;
+  fn.buttons[0]!.number = '7';
+  fn.buttons[0]!.position = 0;
+  fn.scripts.push({
+    id: 'initial-error',
+    name: '',
+    event: 'BU',
+    phase: 'AR()',
+    attributes: {},
+    text: `if(UX_PROJECT_TITLE.value==='before') UX_PROJECT_TITLE.setError('repair loaded header');`,
+  });
+  fn.scripts.push({
+    id: 'header-calc',
+    name: '',
+    event: 'BU',
+    phase: 'AS()',
+    attributes: {},
+    text: `if(UX_PROJECT_TITLE.getOldValue()!=='before' && UX_PROJECT_TITLE.getOldValue()!=='computed header') throw Error('header oldValue changed');
+      if(UX_PROJECT_TITLE.value==='draft header' && !instance.getVariant('headerCalc')) {
+        UX_PROJECT_TITLE.setValue('computed header'); UX_PROJECT_TITLE.setEnabled(false); instance.setVariant('headerCalc',1);
+      }`,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'row-calc',
+    name: '',
+    event: 'BU',
+    phase: 'AS()',
+    attributes: {},
+    text: `if(UX_TASK_SEQ.value===1 && UX_TASK_LABEL.value==='input row' && !instance.getVariant('rowCalc')) {
+      if(UX_TASK_LABEL.getOldValue()!=='before row') throw Error('row oldValue changed');
+      UX_TASK_LABEL.setValue('computed row'); UX_TASK_LABEL.setEnabled(false); instance.setVariant('rowCalc',1);
+    }`,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'draft-preview',
+    name: '',
+    event: 'BC',
+    phase: 'AR()',
+    attributes: {},
+    text: `if(!instance.getVariant('previewDefault')) {
+      UX_TASK_LABEL.setValue('BC:'+UX_PROJECT_TITLE.value); instance.setVariant('previewDefault',true);
+    }
+    UX_TASK_COST.setValueList(UX_PROJECT_TITLE.value==='before'?['2.50']:['1.25']);`,
+  });
+  if (rowAwareDelete) {
+    fn.scripts.push({
+      id: 'row-aware-delete-veto',
+      name: '',
+      event: 'BD',
+      phase: 'AS()',
+      attributes: {},
+      text: `var row=instance.getFieldObjectByID('UX_TASK','SEQ');
+        if(row && row.getValue()===1) UX_PROJECT_TITLE.setError('cannot remove row one');
+        if(row && row.getValue()===2 && UX_TASK_LABEL.getOldValue()!=='before second row')
+          throw Error('header BD lost selected row oldValue');`,
+    });
+    fn.details[0]!.scripts.push({
+      id: 'after-delete',
+      name: '',
+      event: 'AD',
+      phase: '',
+      attributes: {},
+      text: `if(UX_TASK_SEQ.getValue()===1) throw Error('AD ran on vetoed row');`,
+    });
+  }
+  const root = newFunction('UX_ROOT', document.tables[0]!, 'XF000');
+  root.name = '共通入力の検証';
+  root.scripts = [
+    {
+      id: 'call',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.parmMap.put('TENANT','2026'); instance.parmMap.put('CODE','A');
+      ${disabled ? "instance.parmMap.put('DISABLED_BUTTON_LIST','7');" : ''}
+      instance.callFunction('UX_BATCH');`,
+    },
+  ];
+  document.functions.push(root);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'R20 review UI' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: 'UX' },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/UX_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/UX_TASK_EDIT/records', {
+        data: {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before row' },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  if (rowAwareDelete)
+    expect(
+      (
+        await page.request.post(base + '/execute/UX_TASK_EDIT/records', {
+          data: {
+            definitionRevision: 1,
+            values: { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'before second row' },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  return { base, projectId: project.id as string };
+}
+function raw(projectId: string) {
+  // Nested-child waits intentionally deny competing HTTP runtime requests.
+  // This separate connection only inspects committed business/audit/version data.
+  const db = openDatabase(join(resolve('.scratch/e2e-projects'), projectId, 'data.sqlite3'));
+  try {
+    return {
+      header: db.prepare('SELECT * FROM ' + quote(physicalTable(db, 'UX', 'UX_PROJECT'))).all(),
+      rows: db
+        .prepare('SELECT * FROM ' + quote(physicalTable(db, 'UX', 'UX_TASK')) + ' ORDER BY SEQ')
+        .all(),
+      audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+    };
+  } finally {
+    db.close();
+  }
+}
+async function open(page: Page, child: boolean) {
+  if (child) {
+    await page.getByRole('button', { name: /共通入力の検証.*UX_ROOT/ }).click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: /プロジェクトと作業を一括編集.*UX_BATCH/ }).click();
+    await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
+  }
+}
+
+for (const child of [false, true]) {
+  for (const width of [1280, 390]) {
+    test(`R20 review ${child ? 'child' : 'ordinary'} ${width}px: initial error correction, draft-aware BC, continuous typing, calculated CHECK/restore/save`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const { base } = await setup(page);
+      await open(page, child);
+      const editor = child
+        ? page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true })
+        : page.locator('.aggregate-editor');
+      await expect(editor).toBeVisible();
+      await expect(editor.getByText('repair loaded header', { exact: true })).toBeVisible();
+      await editor.getByLabel('プロジェクト名', { exact: true }).fill('draft header');
+      const first = editor.getByRole('region', { name: '明細行 1', exact: true });
+      await first.getByLabel('作業名', { exact: true }).fill('input row');
+      await editor.getByRole('button', { name: '行を追加', exact: true }).click();
+      const added = editor.getByRole('region', { name: '明細行 2', exact: true });
+      const label = added.getByLabel('作業名', { exact: true });
+      await expect(label).toHaveValue('BC:draft header');
+      await added.getByLabel('作業番号', { exact: true }).fill('2');
+      await label.fill('');
+      await label.pressSequentially('continuously typed text', { delay: 25 });
+      await expect(label).toHaveValue('continuously typed text');
+      await expect(label).toBeFocused();
+      await added.getByLabel('費用', { exact: true }).selectOption('1.25');
+      await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+      await expect(
+        editor.getByRole('alert').filter({ hasText: 'まだ保存していません' }),
+      ).toBeVisible();
+      await expect(editor.getByText('repair loaded header', { exact: true })).toHaveCount(0);
+      await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+        'computed header',
+      );
+      await expect(first.getByLabel('作業名', { exact: true })).toHaveValue('computed row');
+      await expect(first.getByLabel('作業名', { exact: true })).toBeDisabled();
+      await expect(label).toHaveValue('continuously typed text');
+      await page.reload();
+      await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+        'computed header',
+      );
+      await expect(first.getByLabel('作業名', { exact: true })).toHaveValue('computed row');
+      await expect(label).toHaveValue('continuously typed text');
+      await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+      // Browser restoration uses the shared execution launcher, including for ordinary XF310.
+      await expect(editor).toHaveCount(0);
+      const saved = await (
+        await page.request.post(base + '/execute/UX_BATCH/aggregate', {
+          data: { TENANT: '2026', CODE: 'A' },
+        })
+      ).json();
+      expect(saved.header.values['UX_PROJECT.TITLE']).toBe('computed header');
+      expect(
+        saved.rows.map((row: { values: Record<string, unknown> }) => row.values['UX_TASK.LABEL']),
+      ).toEqual(['computed row', 'continuously typed text']);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+for (const child of [false, true]) {
+  test(`RV-08 ${child ? 'child' : 'ordinary'}: row-aware header BD veto survives CHECK/save/reload; another row can be removed`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const { projectId } = await setup(page, false, true);
+    const before = raw(projectId);
+    await open(page, child);
+    const editor = child
+      ? page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true })
+      : page.locator('.aggregate-editor');
+    await editor.getByLabel('プロジェクト名', { exact: true }).fill('corrected header');
+    const first = editor.getByRole('region', { name: '明細行 1', exact: true });
+    const second = editor.getByRole('region', { name: '明細行 2', exact: true });
+    await first.getByRole('button', { name: '行を削除', exact: true }).click();
+    for (const action of ['入力を確認', 'まとめて保存']) {
+      await editor.getByRole('button', { name: action, exact: true }).click();
+      await expect(editor.getByRole('alert').first()).toContainText('cannot remove row one');
+      await expect(first).toContainText('削除予定');
+    }
+    expect(raw(projectId)).toEqual(before);
+    await page.reload();
+    await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+      'corrected header',
+    );
+    await expect(first).toContainText('削除予定');
+    await first.getByRole('button', { name: '削除を取り消す', exact: true }).click();
+    await second.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(
+      editor.getByRole('alert').filter({ hasText: 'まだ保存していません' }),
+    ).toBeVisible();
+    await expect(editor.getByText('cannot remove row one', { exact: true })).toHaveCount(0);
+    await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    const saved = raw(projectId);
+    expect(saved.header[0]!.TITLE).toBe('corrected header');
+    expect(saved.rows).toHaveLength(1);
+    expect(saved.rows[0]!.SEQ).toBe(1);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('R20 review: disabled numbered UPDATE cannot be submitted from the common-child editor', async ({
+  page,
+}) => {
+  const { base } = await setup(page, true);
+  await open(page, true);
+  const editor = page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true });
+  await editor.getByLabel('プロジェクト名', { exact: true }).fill('draft header');
+  await expect(editor.getByRole('button', { name: 'まとめて保存', exact: true })).toBeDisabled();
+  await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await expect(editor.getByRole('alert').filter({ hasText: 'まだ保存していません' })).toBeVisible();
+  await expect(editor.getByText('repair loaded header', { exact: true })).toHaveCount(0);
+  await expect(editor.getByRole('button', { name: 'まとめて保存', exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(editor.getByRole('button', { name: 'まとめて保存', exact: true })).toBeDisabled();
+  page.once('dialog', (dialog) => dialog.accept());
+  await editor.getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  const unchanged = await (
+    await page.request.post(base + '/execute/UX_BATCH/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+    })
+  ).json();
+  expect(unchanged.header.values['UX_PROJECT.TITLE']).toBe('before');
+});

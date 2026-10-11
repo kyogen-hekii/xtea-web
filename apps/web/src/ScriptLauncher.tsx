@@ -20,6 +20,7 @@ import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionOption } from './ExecutionOption';
 import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
 import { ExecutionBatch } from './ExecutionBatch';
+import { AggregateEditor } from './AggregateEditor';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 
@@ -32,6 +33,7 @@ export function ScriptLauncher({
   initialState,
   autoStart = false,
   embedded = false,
+  aggregateInline = false,
   initialAction,
   onFinished,
   onClose,
@@ -44,6 +46,7 @@ export function ScriptLauncher({
   initialState?: ExecutionState;
   autoStart?: boolean;
   embedded?: boolean;
+  aggregateInline?: boolean;
   initialAction?: 'copy';
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
@@ -353,6 +356,71 @@ export function ScriptLauncher({
           <Notice>{error || state?.error}</Notice>
         </Modal>
       )}
+      {pending?.dialog.kind === 'aggregate' &&
+        (() => {
+          const dialog = pending.dialog;
+          const aggregateFunction = document.functions.find(
+            (item) => item.id === dialog.functionId,
+          )!;
+          const editor = (
+            <>
+              {error && <Notice>{error}</Notice>}
+              <AggregateEditor
+                id={id}
+                document={document}
+                fn={aggregateFunction}
+                headerKey={dialog.input?.key ?? dialog.snapshot.header.key}
+                retained={{
+                  dialog,
+                  busy,
+                  reload: () => {
+                    if (!busy)
+                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: 'aggregateReload',
+                        values: {},
+                      });
+                  },
+                  submit: (aggregate, check) => {
+                    if (!busy)
+                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: check ? 'check' : 'save',
+                        aggregate,
+                        values: {},
+                      });
+                  },
+                  preview: (aggregate, row) => {
+                    if (!busy)
+                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: 'aggregateRow',
+                        aggregate,
+                        row: {
+                          ...row,
+                          header: aggregate.header,
+                          offerRevision: aggregate.offerRevision,
+                        },
+                        values: {},
+                      });
+                  },
+                }}
+              />
+            </>
+          );
+          return aggregateInline ? (
+            editor
+          ) : (
+            <Modal
+              title={dialog.title}
+              onClose={() => {
+                if (!busy) reply(true);
+              }}
+            >
+              {editor}
+            </Modal>
+          );
+        })()}
       {pending?.dialog.kind === 'batch' && (
         <ExecutionBatch
           key={pending.stepId}

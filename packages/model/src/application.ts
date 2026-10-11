@@ -454,6 +454,7 @@ export const detailQuerySchema = z
   .strict();
 export const aggregateWriteSchema = z
   .object({
+    offerRevision: z.string().length(64).optional(),
     definitionRevision: z.number().int().positive(),
     key: recordValuesSchema,
     revision: z.string().length(64),
@@ -475,6 +476,10 @@ export const aggregateWriteSchema = z
   .strict();
 export type AggregateWrite = z.infer<typeof aggregateWriteSchema>;
 export type AppAggregate = {
+  /** Current field/constraint offer identity, separate from immutable DB concurrency revision. */
+  offerRevision?: string;
+  /** Retained BC/AS offers for staged rows (not part of the DB collection snapshot). */
+  previews?: Record<string, AppRecord>;
   header: AppRecord;
   detailId: string;
   rows: AppRecord[];

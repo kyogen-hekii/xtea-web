@@ -37,6 +37,7 @@ export type RuleControl = (input: { action: string; args: unknown[] }) => Promis
 
 const quickJS = await getQuickJS();
 type FieldState = {
+  ruleAssigned?: boolean;
   replyValue?: string | number | boolean | null;
   columnOrigin?: 'read' | 'set' | 'initialize';
   value: string | number | boolean | null;
@@ -471,10 +472,14 @@ export class RuleExecution {
     }
   }
 
-  states(scope: RecordValues): Record<string, FieldState> {
+  states(scope: RecordValues, includeValueOrigin = false): Record<string, FieldState> {
     if (!this.vm) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.eval(`JSON.stringify(__scopes[${this.id(scope)}] ?? {})`);
+    const result = this.eval(
+      includeValueOrigin
+        ? `JSON.stringify(Object.fromEntries(Object.entries(__scopes[${this.id(scope)}] ?? {}).map(([key,cell]) => [key,{...cell.toJSON(),ruleAssigned:cell.ruleAssigned}])))`
+        : `JSON.stringify(__scopes[${this.id(scope)}] ?? {})`,
+    );
     try {
       return JSON.parse(this.vm.getString(result));
     } finally {
@@ -482,17 +487,17 @@ export class RuleExecution {
     }
   }
 
-  resetEditable(scope: RecordValues) {
+  resetEditable(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
-      `for (const field of Object.values(__scopes[${this.id(scope)}] ?? {})) field.setEditable(true);`,
+      `for (const [binding,field] of Object.entries(__scopes[${this.id(scope)}] ?? {})) if (!${JSON.stringify(except.map((source) => source.replace('.', '_')))}.includes(binding)) field.setEditable(true);`,
     ).dispose();
   }
 
-  clearErrors(scope: RecordValues) {
+  clearErrors(scope: RecordValues, except: string[] = []) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(
-      `for (const field of Object.values(__scopes[${this.id(scope)}] ?? {})) field.setError(false)`,
+      `for (const [binding,field] of Object.entries(__scopes[${this.id(scope)}] ?? {})) if (!${JSON.stringify(except.map((source) => source.replace('.', '_')))}.includes(binding)) field.setError(false)`,
     ).dispose();
   }
 
@@ -574,6 +579,12 @@ export class RuleExecution {
       if (field.invalid)
         throw new StorageError(field.error || '入力を確認してください。', 422, source);
     }
+  }
+
+  /** Accept a validated aggregate header draft without replaying BU or changing oldValue. */
+  applyInput(table: ModelTable, values: RecordValues, scope: RecordValues) {
+    this.bind(table, values, scope);
+    return this.collect(table, values, scope, undefined, false);
   }
 
   evaluate(

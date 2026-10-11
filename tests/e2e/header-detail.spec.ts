@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { newFunction } from '@xtea/model';
 
 test('batch editor saves header/detail changes atomically and retains every input on a concurrent child edit', async ({
   page,
@@ -38,6 +39,15 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   await added.getByLabel('作業番号', { exact: true }).fill('2');
   await added.getByLabel('作業名', { exact: true }).fill('追加の作業');
   await added.getByLabel('費用', { exact: true }).fill('999999999999999999.12');
+  await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('まだ保存していません');
+  const checked = await (
+    await page.request.post(base + '/execute/WORK_BATCH/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+    })
+  ).json();
+  expect(checked.header.values['WORK_PROJECT.TITLE']).toBe('元の名前');
+  expect(checked.rows).toHaveLength(1);
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('一括編集の名前');
@@ -226,4 +236,106 @@ test('native definitions open header tabs from a list, edit a child and retain p
       .getByLabel('明細名', { exact: true }),
   ).toHaveValue('記録');
   expect(errors).toEqual([]);
+});
+
+test('common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update', async ({
+  page,
+}) => {
+  const definition = headerDetailFixture('CHILD');
+  const document = definition.documents[0]!;
+  const fn = document.functions.find((fn) => fn.type === 'XF310')!;
+  fn.details[0]!.scripts.push({
+    id: 'preview-failure',
+    name: '',
+    event: 'BC',
+    phase: 'AR()',
+    attributes: {},
+    text: `if(!instance.getVariant('previewRejected')) { instance.setVariant('previewRejected',true); throw Error('New preview rejected'); }`,
+  });
+  fn.details[0]!.scripts.push({
+    id: 'later',
+    name: '',
+    event: 'AU',
+    phase: '',
+    attributes: {},
+    text: `if(CHILD_TASK_LABEL.value==='fail') throw Error('Later row rejected');`,
+  });
+  const root = newFunction('COMMON_ROOT', document.tables[0]!, 'XF000');
+  root.name = '共通の一括編集';
+  root.scripts = [
+    {
+      id: 'call',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.parmMap.put('TENANT','2026'); instance.parmMap.put('CODE','A'); instance.callFunction('${fn.id}');`,
+    },
+  ];
+  document.functions.push(root);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '共通の一括更新' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: 'CHILD' },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.request.post(base + '/execute/CHILD_PROJECT_EDIT/records', {
+    data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
+  });
+  for (const seq of ['1', '2'])
+    await page.request.post(base + '/execute/CHILD_TASK_EDIT/records', {
+      data: {
+        definitionRevision: 1,
+        values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before ' + seq },
+      },
+    });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: /共通の一括編集.*COMMON_ROOT/ }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true });
+  await editor.getByLabel('プロジェクト名', { exact: true }).fill('retained header');
+  await editor
+    .getByRole('region', { name: '明細行 1', exact: true })
+    .getByRole('button', { name: '行を削除', exact: true })
+    .click();
+  await editor
+    .getByRole('region', { name: '明細行 2', exact: true })
+    .getByLabel('作業名', { exact: true })
+    .fill('fail');
+  await editor.getByRole('button', { name: '行を追加', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('New preview rejected');
+  const third = editor.getByRole('region', { name: '明細行 3', exact: true });
+  await third.getByLabel('作業番号', { exact: true }).fill('3');
+  await third.getByLabel('作業名', { exact: true }).fill('new');
+  await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('Later row rejected');
+  await page.reload();
+  await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue('retained header');
+  await expect(editor.getByRole('region', { name: '明細行 1', exact: true })).toContainText(
+    '削除予定',
+  );
+  const second = editor.getByRole('region', { name: '明細行 2', exact: true });
+  await expect(second.getByLabel('作業名', { exact: true })).toHaveValue('fail');
+  await second.getByLabel('作業名', { exact: true }).fill('corrected');
+  await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('まだ保存していません');
+  await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  const saved = await (
+    await page.request.post(base + '/execute/CHILD_BATCH/aggregate', {
+      data: { TENANT: '2026', CODE: 'A' },
+    })
+  ).json();
+  expect(saved.header.values['CHILD_PROJECT.TITLE']).toBe('retained header');
+  expect(
+    saved.rows.map((row: { values: Record<string, unknown> }) => row.values['CHILD_TASK.LABEL']),
+  ).toEqual(['corrected', 'new']);
 });

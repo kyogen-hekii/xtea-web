@@ -5,11 +5,11 @@ export const fieldEnvironment = `
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind;
       this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
-      this.columnOrigin='initialize';
+      this.columnOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
     }
     get value() { return this.kind==='column' ? this.columnValue() : this.kind==='detail310' ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false); }
-    set value(value) { this.raw=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; this.floatRead=false; this.columnOrigin='set'; }
+    set value(value) { this.raw=this.kind==='detail310' ? this.detailAssignment(value) : value === undefined ? null : value; this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; }
     // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
     // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
     detailTrim(value) {
@@ -195,6 +195,7 @@ export const fieldEnvironment = `
       this.valueList=Array.from(value);
     }
     load(value,fromRead=true) {
+      this.ruleAssigned=false;
       if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
       this.floatRead=false;
       if (this.kind==='detail310') this.columnOrigin=fromRead?'read':'set';

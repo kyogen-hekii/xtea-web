@@ -694,7 +694,12 @@ test('XF310 held frame keeps row state across restoration and retry while rechec
   const invalidNumeric = batchInput(before);
   invalidNumeric.rows[0]!.values = { COST: 'not-a-number' };
   expect(() => store.writeApplicationAggregate(id, fn.id, invalidNumeric)).toThrow();
-  expect(store.applicationAggregate(id, fn.id, key, undefined, true)).toEqual(before);
+  const diagnostic = store.applicationAggregate(id, fn.id, key, undefined, true);
+  expect(diagnostic.rows[0]!.values).toEqual(before.rows[0]!.values);
+  expect(diagnostic.rows[0]!.fieldStates![prefix + '_TASK.COST']).toMatchObject({ invalid: true });
+  expect(diagnostic.rows[0]!.fieldStates![prefix + '_TASK.LABEL']).toEqual(
+    before.rows[0]!.fieldStates![prefix + '_TASK.LABEL'],
+  );
   const valid = batchInput(before);
   valid.header = { TITLE: '一回だけ読取' };
   expect(store.writeApplicationAggregate(id, fn.id, valid).updated).toBe(true);

@@ -193,7 +193,7 @@ for (const type of ['XF000', 'XF100', 'XF110', 'XF200', 'XF300'])
     },
   );
 
-for (const type of ['XF290', 'XF310', 'XF390'])
+for (const type of ['XF290', 'XF390'])
   test(
     'absent post-insert owning runtime ' +
       type +
@@ -213,6 +213,20 @@ for (const type of ['XF290', 'XF310', 'XF390'])
       expect(f.snapshot().rows.map((row) => row.LABEL)).toEqual(['saved']);
     },
   );
+
+test('malformed post-insert XF310 reports its aggregate definition error and preserves the already committed parent', async () => {
+  const f = setup('MalformedPostInsertAggregate', (m) => {
+    m.form.attributes.FunctionAfterInsert = m.child.id;
+    m.child.type = 'XF310';
+  });
+  let state = await f.start();
+  state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
+  expect(state.pending?.dialog.title).toBe('登録後の処理');
+  expect(state.pending?.dialog.message).toContain('1つの明細定義');
+  state = await f.reply(state, { choice: 0 });
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9' });
+  expect(f.snapshot().rows.map((row) => row.LABEL)).toEqual(['saved']);
+});
 
 test('closing the continue choice returns insertion success; stopping the whole run preserves committed insertion', async () => {
   for (const exit of ['choice', 'dismiss', 'stop']) {

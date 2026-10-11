@@ -386,8 +386,9 @@ export class ProjectStore {
   private withApplication<T>(
     id: string,
     action: (db: DatabaseSync, initial: ApplicationDefinition) => T,
+    allowIdleAggregate = false,
   ): T {
-    if (this.runningProjects.has(id))
+    if (this.runningProjects.has(id) && !allowIdleAggregate)
       throw new StorageError(
         'このプロジェクトは処理の実行・入力待ちです。実行中の処理を完了または中止してください。',
         409,
@@ -410,7 +411,7 @@ export class ProjectStore {
     if (project.template !== 'legacy')
       initial = applicationFromV1(db, this.definition(id), project);
     try {
-      migrateDetailDefinitions(db, initial, this.directory(id));
+      if (!allowIdleAggregate) migrateDetailDefinitions(db, initial, this.directory(id));
       return action(db, initial);
     } finally {
       db.close();
@@ -458,31 +459,37 @@ export class ProjectStore {
     client: string | undefined,
     action: (db: DatabaseSync, session: RuntimeSession) => T,
   ): T {
-    return this.withApplication(id, (db) => {
-      const active = activeApplication(db);
-      const key = (client ?? this.localClient) + ':' + id;
-      const previous = this.sessions.get(key);
-      const user = this.authenticatedUser(id, client ?? this.localClient);
-      const reusable =
-        previous?.document === active.document.id &&
-        previous.revision === active.revision &&
-        previous.user?.ID === user?.ID;
-      if (!previous && this.sessions.size >= 1000)
-        throw new StorageError(
-          '実行セッション数の上限です。不要なセッションを終了してください。',
-          422,
-        );
-      const session = reusable
-        ? structuredClone(previous)
-        : newRuntimeSession(db, active.document, active.revision);
-      session.user = user;
-      bindSession(db, session, active.document);
-      // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
-      if (!reusable) evaluateLoginScript(db, active.document);
-      const result = action(db, session);
-      this.sessions.set(key, session);
-      return result;
-    });
+    return this.withApplication(
+      id,
+      (db) => {
+        const active = activeApplication(db);
+        const key = (client ?? this.localClient) + ':' + id;
+        const previous = this.sessions.get(key);
+        const user = this.authenticatedUser(id, client ?? this.localClient);
+        const reusable =
+          previous?.document === active.document.id &&
+          previous.revision === active.revision &&
+          previous.user?.ID === user?.ID;
+        if (!previous && this.sessions.size >= 1000)
+          throw new StorageError(
+            '実行セッション数の上限です。不要なセッションを終了してください。',
+            422,
+          );
+        const session = reusable
+          ? structuredClone(previous)
+          : newRuntimeSession(db, active.document, active.revision);
+        session.user = user;
+        bindSession(db, session, active.document);
+        // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
+        if (!reusable) evaluateLoginScript(db, active.document);
+        const result = action(db, session);
+        this.sessions.set(key, session);
+        return result;
+      },
+      [...this.executions.values()].some(
+        (entry) => entry.project === id && entry.execution.runtimeIdleAggregate === true,
+      ),
+    );
   }
   activeApplication(
     id: string,
@@ -572,12 +579,14 @@ export class ProjectStore {
     if (
       !active.document.functions.some(
         (fn) =>
-          fn.id === functionId && ['XF000', 'XF100', 'XF110', 'XF200', 'XF300'].includes(fn.type),
+          fn.id === functionId &&
+          ['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type),
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
+    let publishedBaseline = structuredClone(session);
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
       this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
@@ -589,7 +598,12 @@ export class ProjectStore {
       functionId,
       input.parameters,
       (state) => {
+        // A detached XF310 wait permits runtime requests. Cancel/failure must not
+        // publish an obsolete session over attributes another request committed.
+        if (!isDeepStrictEqual(structuredClone(this.sessions.get(sessionKey)), publishedBaseline))
+          return;
         this.sessions.set(sessionKey, state);
+        publishedBaseline = structuredClone(state);
         this.invalidateListingCache(id);
       },
       () => {
@@ -598,6 +612,10 @@ export class ProjectStore {
         if (entry) entry.finishedAt = Date.now();
       },
       this.checkLists.get(sessionKey)!.dialog,
+      () => this.sessions.get(sessionKey),
+      (state) => {
+        publishedBaseline = structuredClone(state);
+      },
     );
     const first = execution.start();
     this.executions.set(execution.state.id, {
@@ -746,7 +764,7 @@ export class ProjectStore {
         sessionBaseline,
         expires: Date.now() + 600000,
       });
-      return structuredClone(frame.snapshot);
+      return frame.restore();
     } catch (error) {
       if (db.isOpen) db.close();
       throw error;
@@ -761,6 +779,8 @@ export class ProjectStore {
       rowId: string;
       version: number;
       values: RecordValues;
+      header?: RecordValues;
+      offerRevision?: string;
     },
     client?: string,
   ) {
@@ -769,13 +789,34 @@ export class ProjectStore {
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
-    return entry.frame.previewRow(input.rowId, input.version, input.values);
+    return entry.frame.previewRow(
+      input.rowId,
+      input.version,
+      input.values,
+      input.header,
+      input.offerRevision,
+    );
   }
   writeApplicationAggregate(
     id: string,
     functionId: string,
     input: AggregateWrite,
     client?: string,
+    checkOnly?: false,
+  ): { key: RecordValues; updated: true };
+  writeApplicationAggregate(
+    id: string,
+    functionId: string,
+    input: AggregateWrite,
+    client: string | undefined,
+    checkOnly: true,
+  ): { checked: true };
+  writeApplicationAggregate(
+    id: string,
+    functionId: string,
+    input: AggregateWrite,
+    client?: string,
+    checkOnly = false,
   ) {
     const owner = client ?? this.localClient;
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
@@ -800,7 +841,8 @@ export class ProjectStore {
         409,
       );
     // Validation failures retain the same guest fields and offer for correction/retry.
-    const result = entry.frame.write(input);
+    const result = entry.frame.write(input, checkOnly);
+    if (checkOnly) return { checked: true as const };
     // Publish this isolated frame's attributes only after its DB commit.
     this.sessions.set(owner + ':' + id, structuredClone(runtimeSession(entry.frame.db)));
     this.aggregateFrames.delete(key);

@@ -31,6 +31,7 @@ import {
   listChildMessage,
   batchButtons,
   batchListsOnOpen,
+  aggregateOperations,
   type BatchDialog,
   type AppRecord,
   type ExecutionState,
@@ -58,6 +59,9 @@ import {
   referenceOptions,
   RecordInvocation,
   HeaderInvocation,
+  AggregateFrame,
+  loadAggregateAsync,
+  applicationFieldOptions,
 } from './application-runtime';
 import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering, beginNumberingPreview } from './numbering-journal';
@@ -116,6 +120,22 @@ export class ScriptExecution {
   private batchFrame?: BatchNavigation;
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
+  /** XF310 owns a single atomic business boundary, including common children. */
+  private aggregateDepth = 0;
+  private aggregateParked = false;
+  /** Runtime requests may use another connection only during a clean top-level aggregate wait. */
+  get runtimeIdleAggregate() {
+    return this.aggregateParked && this.state.pending?.dialog.kind === 'aggregate';
+  }
+  private parkAggregate(depth: number) {
+    if (depth || this.dirty) return;
+    // No uncommitted business writes exist. Release read/writer locks while retaining
+    // the VM and immutable revisions, then recreate empty savepoint boundaries.
+    endTransaction(this.db, false);
+    this.db.exec('BEGIN');
+    this.rebaseBoundaries();
+    this.aggregateParked = true;
+  }
 
   private boundary(): Boundary {
     const boundary = {
@@ -153,7 +173,8 @@ export class ScriptExecution {
   }
 
   private rollback() {
-    if (this.previewDepth) throw new Error('入力確認中は共有取引を取り消せません。');
+    if (this.previewDepth || this.aggregateDepth)
+      throw new Error('一括編集・入力確認中は共有取引を取り消せません。');
     endTransaction(this.db, false);
     this.dirty = false;
     this.resetSession();
@@ -542,6 +563,8 @@ export class ScriptExecution {
     private publishSession: (session: RuntimeSession) => void,
     private finish: () => void,
     private checkList = new CheckList(),
+    private readPublishedSession?: () => RuntimeSession | undefined,
+    private adoptPublishedSession?: (session: RuntimeSession) => void,
   ) {
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
     this.checkpoint = structuredClone(session);
@@ -772,6 +795,35 @@ export class ScriptExecution {
         if (!fn.buttons.some((button) => button.action === 'NULL'))
           throw new StorageError('空値返信のボタンが定義されていません。', 422);
         Object.assign(values, nullSelectionReturn(this.document, fn, table));
+      }
+      if (dialog.kind === 'aggregate') {
+        if (!['save', 'check', 'aggregateRow', 'aggregateReload'].includes(input.action ?? 'save'))
+          throw new StorageError('この一括編集では実行できない操作です。', 422);
+        if (
+          input.action !== 'aggregateReload' &&
+          (input.action === 'aggregateRow' ? !input.row : !input.aggregate)
+        )
+          throw new StorageError('一括編集の入力がありません。', 422);
+        if (input.aggregate && input.aggregate.revision !== dialog.snapshot.revision)
+          throw new StorageError('一括編集の版が変更されています。', 409);
+        const operations = dialog.operations ?? {
+          save: true,
+          check: true,
+          add: true,
+          remove: true,
+        };
+        if (!operations.save && (input.action ?? 'save') === 'save')
+          throw new StorageError('UPDATE ボタンは無効です。', 422);
+        if (!operations.check && input.action === 'check')
+          throw new StorageError('CHECK ボタンは無効です。', 422);
+        if (
+          !operations.add &&
+          (input.action === 'aggregateRow' ||
+            input.aggregate?.rows.some((row) => row.operation === 'create'))
+        )
+          throw new StorageError('ADD_ROW ボタンは無効です。', 422);
+        if (!operations.remove && input.aggregate?.rows.some((row) => row.operation === 'delete'))
+          throw new StorageError('REMOVE_ROW ボタンは無効です。', 422);
       }
       if (dialog.kind === 'record') {
         if (input.action === 'recordButton') this.recordFrame!.callTarget(input.source ?? '');
@@ -1024,10 +1076,11 @@ export class ScriptExecution {
    * Explicit script commits remain independent of a transient return map. */
   private commitReturn(returnMap: ScriptParameters, functionId: string) {
     validateReturnMap(returnMap, functionId);
-    if (returnMap.RETURN_CODE !== '99') this.commit();
+    if (returnMap.RETURN_CODE !== '99' && !this.aggregateDepth) this.commit();
   }
   private commit() {
-    if (this.previewDepth) throw new Error('入力確認中は変更を確定できません。');
+    if (this.previewDepth || this.aggregateDepth)
+      throw new Error('一括編集・入力確認中は変更を確定できません。');
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
     endTransaction(this.db, true);
     this.dirty = false;
@@ -1436,6 +1489,244 @@ export class ScriptExecution {
     frame.selected = [];
   }
 
+  private async aggregate(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+    transfer: MapTransfer | undefined,
+    capture: (graph: MapTransfer) => void,
+  ) {
+    const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
+    const boundary = this.boundary();
+    const parentGraph = this.graphOwner;
+    this.graphOwner = rules;
+    this.aggregateDepth++;
+    let frame: AggregateFrame | undefined;
+    let draft: ExecutionReply['aggregate'];
+    let closing = false;
+    let closeMessage = '';
+    let message = '';
+    try {
+      await rules.enableAsync(
+        (input) => {
+          if (input.action === 'cancel') {
+            closing = true;
+            closeMessage = String(input.args[0] ?? '');
+            return Promise.resolve(null);
+          }
+          return this.control(input, depth, functionId);
+        },
+        () => {
+          this.dirty = true;
+        },
+      );
+      rules.replaceReturnMap({ ...parameters, RETURN_CODE: '21' });
+      const fn = this.document.functions.find((item) => item.id === functionId)!;
+      const table = this.document.tables.find((item) => item.id === fn.table)!;
+      const keys = fn.headerKeys.length
+        ? fn.headerKeys
+        : table.keys.find((key) => key.type === 'PK')!.fields;
+      const key: RecordValues = {};
+      for (const id of keys) {
+        const value = parameters[id] ?? parameters[table.id + '.' + id];
+        if (value == null || value === '') continue;
+        if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
+          throw new StorageError('見出しキーを指定してください: ' + id, 422);
+        key[id] = isLongTransfer(value) ? value.$xteaLong : String(value);
+      }
+      const keyInputRequired = keys.some((id) => key[id] == null);
+      let keyMessage = '編集する見出しのキーを指定してください。';
+      let snapshot: Awaited<ReturnType<typeof loadAggregateAsync>>;
+      for (;;) {
+        if (keyInputRequired) {
+          const supplied = await this.dialog({
+            kind: 'input',
+            title: fn.name + '・見出しキー',
+            message: keyMessage,
+            options: [],
+            fields: keys.map((id) => {
+              const field = table.fields.find((item) => item.id === id)!;
+              return {
+                key: id,
+                caption: field.name,
+                type:
+                  field.type === 'DATE'
+                    ? ('DATE' as const)
+                    : ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(field.type)
+                      ? ('NUMERIC' as const)
+                      : ('ALPHA' as const),
+                area: 0,
+                editable: true,
+                size: field.size,
+                decimal: field.scale,
+                value: key[id] ?? '',
+                comment: '',
+                items: [],
+              };
+            }),
+          });
+          this.guard();
+          if (supplied.cancel) {
+            this.endBoundary(boundary, true);
+            return {
+              parameters: rules.parameterMap(),
+              returnMap: { ...rules.returnMap(), RETURN_CODE: '01' },
+            };
+          }
+          for (const id of keys) key[id] = String(supplied.values[id] ?? '');
+          rules.replaceParameters({ ...rules.parameterMap(), ...key });
+        }
+        const emptyKey = keys.some((id) => key[id] == null || key[id] === '');
+        try {
+          if (emptyKey) throw new StorageError('見出しのキーを入力してください。', 422);
+          snapshot = await loadAggregateAsync(this.db, rules, functionId, key);
+          break;
+        } catch (error) {
+          if (error instanceof StorageError && error.status === 404 && !keyInputRequired) {
+            this.endBoundary(boundary, true);
+            return {
+              parameters: rules.parameterMap(),
+              returnMap: { ...rules.returnMap(), RETURN_CODE: '01' },
+            };
+          }
+          if (
+            keyInputRequired &&
+            error instanceof StorageError &&
+            (error.status === 404 ||
+              (error.status === 422 && (emptyKey || keys.includes(error.field ?? ''))))
+          ) {
+            keyMessage = error.message;
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (closing) {
+        this.endBoundary(boundary, true);
+        return {
+          parameters: rules.parameterMap(),
+          returnMap: { ...rules.returnMap(), RETURN_CODE: '21', RETURN_MESSAGE: closeMessage },
+        };
+      }
+      frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot });
+      for (;;) {
+        const choices = applicationFieldOptions(this.db, functionId);
+        const offered = frame.restore();
+        this.parkAggregate(depth);
+        const reply = await this.dialog({
+          kind: 'aggregate',
+          functionId,
+          title: fn.name,
+          message,
+          options: [],
+          fields: [],
+          snapshot: offered,
+          operations: aggregateOperations(this.document, fn, rules.parameterMap()),
+          choices,
+          input: draft,
+          previews: Object.fromEntries([...frame.rowPreviews].map(([id, row]) => [id, row.offer])),
+        });
+        this.aggregateParked = false;
+        this.guard();
+        if (reply.cancel) {
+          this.endBoundary(boundary, true);
+          return {
+            parameters: rules.parameterMap(),
+            returnMap: { ...rules.returnMap(), RETURN_CODE: '21' },
+          };
+        }
+        if (reply.aggregate) draft = structuredClone(reply.aggregate);
+        const published = !depth ? this.readPublishedSession?.() : undefined;
+        if (published && !isDeepStrictEqual(structuredClone(published), this.checkpoint)) {
+          if (reply.action !== 'aggregateReload' || this.dirty) {
+            message = 'セッションが別の処理で変更されました。一括編集画面を読み直してください。';
+            continue;
+          }
+          Object.assign(this.session, structuredClone(published));
+          this.checkpoint = structuredClone(published);
+          this.adoptPublishedSession?.(published);
+          for (const open of this.boundaries) open.session = structuredClone(published);
+        }
+        const attempt = this.boundary();
+        const check = reply.action === 'check' || reply.action === 'aggregateRow';
+        const failedBefore = this.failedChild;
+        const endPreview = check ? beginNumberingPreview(this.db) : undefined;
+        if (check) this.previewDepth++;
+        try {
+          if (reply.action === 'aggregateReload') {
+            const refreshed = await loadAggregateAsync(this.db, rules, functionId, key);
+            frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot: refreshed });
+            draft = undefined;
+            this.endBoundary(attempt);
+            message = '';
+            continue;
+          }
+          if (reply.action === 'aggregateRow') {
+            const row = reply.row!;
+            await frame.previewRowAsync(
+              row.rowId,
+              (frame.rowPreviews.get(row.rowId)?.version ?? 0) + 1,
+              row.values,
+              row.header ?? draft?.header,
+              row.offerRevision ?? reply.aggregate?.offerRevision,
+            );
+            this.endBoundary(attempt, true);
+            message = '';
+            continue;
+          }
+          await frame.writeAsync(reply.aggregate!, check);
+          if (closing) {
+            this.endBoundary(attempt, true);
+            this.endBoundary(boundary, true);
+            return {
+              parameters: rules.parameterMap(),
+              returnMap: { ...rules.returnMap(), RETURN_CODE: '21', RETURN_MESSAGE: closeMessage },
+            };
+          }
+          this.endBoundary(attempt, check);
+          if (check) {
+            message = '入力内容を確認しました。まだ保存していません。';
+            continue;
+          }
+          this.endBoundary(boundary);
+          const returned = { ...rules.returnMap(), RETURN_CODE: '20' };
+          // The outermost aggregate publishes once; nested ordinary saves only release savepoints.
+          this.aggregateDepth--;
+          try {
+            this.commitReturn(returned, functionId);
+          } finally {
+            this.aggregateDepth++;
+          }
+          return { parameters: rules.parameterMap(), returnMap: returned };
+        } catch (error) {
+          this.endBoundary(attempt, true);
+          if (this.stopped) throw error;
+          if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
+          this.failedChild = failedBefore;
+          frame.refreshOffer();
+          message = error.message;
+        } finally {
+          if (draft) draft = frame.restoreDraft(draft);
+          if (check) this.previewDepth--;
+          endPreview?.();
+        }
+      }
+    } finally {
+      this.aggregateParked = false;
+      this.aggregateDepth--;
+      try {
+        this.endBoundary(boundary, true);
+      } finally {
+        this.graphOwner = parentGraph;
+        try {
+          capture(rules.mapGraph());
+        } finally {
+          rules.close();
+        }
+      }
+    }
+  }
+
   private async record(
     functionId: string,
     parameters: ScriptParameters,
@@ -1508,7 +1799,9 @@ export class ScriptExecution {
           action === 'batchCellPrompt' ||
           action === 'batchList' ||
           action === 'batchFieldPrompt' ||
-          action === 'batchFieldList'
+          action === 'batchFieldList' ||
+          action === 'aggregateRow' ||
+          action === 'aggregateReload'
         )
           throw new Error('単票では行返信を実行できません。');
         if (action === 'recordTab') {
@@ -2242,6 +2535,8 @@ export class ScriptExecution {
       const result = await this.record(functionId, parameters, depth, transfer, capture);
       return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
     }
+    if (fn.type === 'XF310')
+      return this.aggregate(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF300') return this.header(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF110') return this.batch(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF100') {

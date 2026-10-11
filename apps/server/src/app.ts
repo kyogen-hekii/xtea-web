@@ -114,8 +114,10 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       ? importLimit(c, next)
       : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
         ? dataLimit(c, next)
-        : /^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate$/.test(c.req.path) &&
-            c.req.method === 'PUT'
+        : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate(?:\/check)?$/.test(c.req.path) &&
+              ['PUT', 'POST'].includes(c.req.method)) ||
+            (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/reply$/.test(c.req.path) &&
+              c.req.method === 'POST')
           ? aggregateLimit(c, next)
           : c.req.path === '/api/script-syntax' && c.req.method === 'POST'
             ? syntaxLimit(c, next)
@@ -308,6 +310,8 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             rowId: z.string().uuid(),
             version: z.number().int().positive(),
             values: recordValuesSchema,
+            header: recordValuesSchema.optional(),
+            offerRevision: z.string().length(64).optional(),
           })
           .strict(),
       ),
@@ -318,6 +322,20 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             c.req.param('functionId'),
             c.req.valid('json'),
             c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .post(
+      '/api/projects/:id/execute/:functionId/aggregate/check',
+      jsonBody(aggregateWriteSchema),
+      (c) =>
+        c.json(
+          store.writeApplicationAggregate(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+            true,
           ),
         ),
     )
