@@ -628,10 +628,9 @@ test('RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retai
   await bc.getByRole('button', { name: '確定', exact: true }).click();
   const completed = await (await terminal).json();
   expect(completed.status, completed.error).toBe('completed');
-  expect(completed.result).toMatchObject({
-    RETURN_CODE: '21',
-    RETURN_MESSAGE: 'BC parent cancelled',
-  });
+  expect(completed.result).toMatchObject({ RETURN_CODE: '21' });
+  expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
+  expect(completed.logs).toContain('BC parent cancelled');
   await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();
   expect(await logs()).toEqual(['durable']);
@@ -678,10 +677,9 @@ for (const path of ['row-input', 'row-call', 'reload'] as const)
     const completed = await (await terminal).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.pending).toBeUndefined();
-    expect(completed.result).toMatchObject({
-      RETURN_CODE: '21',
-      RETURN_MESSAGE: 'aggregate parent cancelled',
-    });
+    expect(completed.result).toMatchObject({ RETURN_CODE: '21' });
+    expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
+    expect(completed.logs).toContain('aggregate parent cancelled');
     expect(completed.commits).toBe(1);
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();

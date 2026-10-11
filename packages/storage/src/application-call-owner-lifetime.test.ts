@@ -437,9 +437,10 @@ for (const nested of [false, true])
         expect(completed.pending).toBeUndefined();
         expect(completed.result).toMatchObject({
           RETURN_CODE: '21',
-          RETURN_MESSAGE: 'BC parent cancelled',
           ...(nested ? { ROOT_RESUMED: 'once' } : {}),
         });
+        expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
+        expect(completed.logs).toContain('BC parent cancelled');
         expect(await store.replyExecution(id, state.id, answer, 'owner')).toEqual(completed);
         expect(raw()).toEqual(checkpoint);
         const attributes = store.activeApplication(id, 'owner').session.attributes;
@@ -527,9 +528,10 @@ test.each(cancellationCases)(
     expect(completed.pending).toBeUndefined();
     expect(completed.result).toMatchObject({
       RETURN_CODE: '21',
-      RETURN_MESSAGE: 'aggregate parent cancelled',
       ...(nested ? { ROOT_RESUMED: 'once' } : {}),
     });
+    expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
+    expect(completed.logs).toContain('aggregate parent cancelled');
     expect(completed.commits).toBe(1);
     if (invalidKey) expect(completed.logs.join('\n')).toContain('BC failure after cancellation');
     expect(await store.replyExecution(id, state.id, answer, 'owner')).toEqual(completed);
@@ -590,9 +592,10 @@ for (const nested of [false, true])
     expect(completed.pending).toBeUndefined();
     expect(completed.result).toMatchObject({
       RETURN_CODE: '21',
-      RETURN_MESSAGE: 'initial read cancelled',
       ...(nested ? { ROOT_RESUMED: 'once' } : {}),
     });
+    expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
+    expect(completed.logs).toContain('initial read cancelled');
     expect(completed.commits).toBe(1);
     expect(cancellationSnapshot(store, id, f)).toEqual(checkpoint);
     expect(store.activeApplication(id, 'owner').session.attributes.AfterCheckpoint).toBeUndefined();

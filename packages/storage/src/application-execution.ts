@@ -1858,7 +1858,10 @@ export class ScriptExecution {
           frame.finishRowPreview();
         if (reply.cancel) {
           // XF310 window close retains the current code; MENU adds only its route.
-          const result = closedResult(undefined, reply.source === 'MENU' ? { RETURN_TO: 'MENU' } : {});
+          const result = closedResult(
+            undefined,
+            reply.source === 'MENU' ? { RETURN_TO: 'MENU' } : {},
+          );
           this.endBoundary(boundary, true);
           return result;
         }
