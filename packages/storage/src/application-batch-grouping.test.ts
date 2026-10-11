@@ -1182,6 +1182,148 @@ test('RV-06/RV-07/RV-09: shared batch state survives main/sublist switches and i
   }
 });
 
+for (const owner of ['detail', 'batch'])
+  for (const hold of ['T', 'F'])
+    test(`S02 ${owner} unsupported before target is inert only while Hold=${hold}`, async () => {
+      const f = await setup('HeldTarget', (f) => {
+        const held = script(
+          owner === 'detail' ? 'BU' : 'BC',
+          'unknown-phase',
+          "throw Error('must not execute');",
+        );
+        held.attributes.Hold = hold;
+        (owner === 'detail' ? f.table : f.header).scripts.push(held);
+      });
+      const api = await apiBatch(f);
+      if (hold === 'T') {
+        expect(batch(api.state()).stage).toBe('edit');
+        await api.reply({ cancel: true });
+      } else {
+        expect(api.state().status).toBe('completed');
+        expect(api.state().result!.RETURN_CODE).toBe('99');
+        expect(api.state().result!.RETURN_MESSAGE).toContain('未対応です: unknown-phase');
+      }
+    });
+
+for (const phase of ['BR()', 'BR(batchCategory)', 'AR(batchCategory)'])
+  test(`S02 batch BC ${phase} errors survive later clearing, CHECK/UPDATE reject and retry succeeds`, async () => {
+    const f = await setup('BatchPhase', (f) => {
+      f.batch.batchFields!.push({
+        source: 'batchCategory.NAME',
+        caption: 'Category',
+        options: '',
+        visible: true,
+      });
+      f.header.scripts.unshift(
+        script('BC', phase, `${f.header.id}_COMMENT.setError('phase veto');`),
+      );
+      f.header.scripts.push(script('BC', 'AR()', `${f.header.id}_COMMENT.setError(false);`));
+      // Initialization remains an offer, not a CHECK boundary.
+      f.header.scripts[0]!.text = `if(${f.header.id}_COMMENT.value==='reject') ${f.header.id}_COMMENT.setError('phase veto');`;
+    });
+    const api = await apiBatch(f);
+    const snapshot = () => {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+      try {
+        return {
+          headers: db
+            .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.header.id)))
+            .all(),
+          rows: db
+            .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+            .all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const original = snapshot();
+    await api.reply({
+      action: 'batchCheck',
+      batchValues: { [f.header.id + '.COMMENT']: 'reject' },
+      batchFollowUp: false,
+    });
+    expect(batch(api.state()).message).toContain('phase veto');
+    expect(batch(api.state()).batch!.fieldStates![f.header.id + '.COMMENT']).toMatchObject({
+      invalid: true,
+      error: 'phase veto',
+    });
+    await api.reply({
+      action: 'batchButton',
+      source: batch(api.state()).buttons.find((b) => b.action === 'UPDATE')!.id,
+    });
+    expect(batch(api.state()).message).toContain('phase veto');
+    expect(snapshot()).toEqual(original);
+    await api.reply({
+      action: 'batchCheck',
+      batchValues: { [f.header.id + '.COMMENT']: 'corrected' },
+    });
+    expect(batch(api.state()).message).toContain('全行');
+    const done = await api.reply({
+      action: 'batchButton',
+      source: batch(api.state()).buttons.find((b) => b.action === 'UPDATE')!.id,
+    });
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result!.RETURN_CODE).toBe('20');
+  });
+
+test('S02 XF110 full main/sublist/group lifecycle uses ordered targets once through CHECK and a BC wait/replay', async () => {
+  const f = await setup('Lifecycle', (f) => {
+    f.batch.batchFields!.push({
+      source: 'batchCategory.NAME',
+      caption: 'Category',
+      options: '',
+      visible: true,
+    });
+    f.batch.scripts = [];
+    f.table.scripts = [];
+    const phases = ['BR()', 'BR(category)', 'AR(category)', 'BR(batch)', 'AR(batch)', 'AR()'];
+    for (const event of ['AR', 'BU'])
+      for (const phase of phases)
+        f.table.scripts.push(
+          script(
+            event,
+            phase,
+            log(event + '/' + phase) +
+              `if(${f.table.id}_ID.value===0) throw Error('primary binding');`,
+          ),
+        );
+    f.table.scripts.push(script('BR', '', log('BR')));
+    f.table.scripts.push(script('AU', '', log('AU')));
+    f.header.scripts.push(
+      script(
+        'BC',
+        'AR()',
+        `if(!instance.getVariant('waited')){instance.setVariant('waited',true);var d=session.getOptionDialog();d.addOption('Continue');d.request('BC wait');}`,
+      ),
+    );
+  });
+  const api = await apiBatch(f, 2);
+  expect(api.state().pending!.dialog.kind).toBe('option');
+  const answer = { stepId: api.state().pending!.stepId, cancel: false, choice: 0, values: {} };
+  await api.reply(answer);
+  expect(await f.store.replyExecution(f.id, api.state().id, answer, 'owner')).toEqual(api.state());
+  await api.reply({ action: 'batchCheck', batchFollowUp: false });
+  expect(batch(api.state()).message).toContain('全行');
+  const done = await api.reply({
+    action: 'batchButton',
+    source: batch(api.state()).buttons.find((b) => b.action === 'UPDATE')!.id,
+  });
+  expect(done.status, done.error).toBe('completed');
+  const ar = 'AR/BR(),AR/BR(category),AR/AR(category),AR/BR(batch),AR/AR(),'; // absent optional batch: no AR(batch)
+  const bu = 'BU/BR(),BU/BR(category),BU/AR(category),BU/BR(batch),BU/AR(),';
+  const bc = 'BC/BR,BC/refBR,BC/refAR,BC/AR,';
+  expect(done.result!.EVENTS).toBe(
+    ('BR,' + ar).repeat(3) +
+      ('BU/BR(),' + ar + 'BU/AR(),').repeat(2) +
+      bc +
+      (bu.repeat(2) + bc).repeat(2) +
+      'AU,AU,AC,',
+  );
+});
+
 test('RV-08: normal follow-up 99 maps are ignored and all generated keys are called; thrown child exceptions still roll back', async () => {
   const f = await setup('Normal99');
   try {

@@ -77,7 +77,7 @@ import { runtimeApplication, runtimeSession } from './application-session';
 import { saveFilterValues } from './application-filter-history';
 import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
-import { hasRuleEvent } from './application-rule-events';
+import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
@@ -316,6 +316,7 @@ function* referenceSteps(
   terminalEmpty = true,
   onValidationStage?: (scope: RecordValues) => void,
   deferredSources: string[] = [],
+  validateReferenceStages = false,
 ): RuleSteps<RecordValues> {
   const result: RecordValues = Object.assign(reuse ?? {}, {
     ...ambient,
@@ -392,11 +393,28 @@ function* referenceSteps(
         sourceField(document, table, id.includes('.') ? id : table.id + '.' + id)?.field.nullable,
     );
     const nullKey = referenceValues.some((value) => value === null || value === '');
+    const markMissingReference = () => {
+      if (!fn) return;
+      const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
+      const states = rules.states(result);
+      const visible = sources.filter(
+        (source) =>
+          (fn.type === 'XF110' ? fn.columns : fn.fields).some(
+            (item) => item.source === source && item.visible,
+          ) && states[source.replace('.', '_')]?.editable !== false,
+      );
+      for (const source of visible.length ? visible : sources.slice(0, 1))
+        rules.setFieldError(result, source, '参照先の' + target.name + 'が見つかりません。');
+      onValidationStage?.(result);
+    };
     if (
       (nullableKey && nullKey) ||
       referenceValues.every((value) => value === null || value === '')
-    )
+    ) {
+      if (validateReferenceStages && !nullableKey && reference.attributes.Optional !== 'T')
+        markMissingReference();
       continue;
+    }
     let params: ReturnType<typeof boundValue>[];
     try {
       params = referenceValues.map((value, index) =>
@@ -428,24 +446,13 @@ function* referenceSteps(
     if (
       !row &&
       fn &&
-      ['XF200', 'XF110'].includes(fn?.type ?? '') &&
-      checkErrors &&
+      ['XF200', 'XF110', 'XF310'].includes(fn?.type ?? '') &&
+      (checkErrors || validateReferenceStages) &&
       /^B[CDU]$/.test(event) &&
       !deferMissing &&
       reference.attributes.Optional !== 'T'
-    ) {
-      const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
-      const states = rules.states(result);
-      const visible = sources.filter(
-        (source) =>
-          (fn.type === 'XF110' ? fn.columns : fn.fields).some(
-            (item) => item.source === source && item.visible,
-          ) && states[source.replace('.', '_')]?.editable !== false,
-      );
-      for (const source of visible.length ? visible : sources.slice(0, 1))
-        rules.setFieldError(result, source, '参照先の' + target.name + 'が見つかりません。');
-      onValidationStage?.(result);
-    }
+    )
+      markMissingReference();
     // XF100 only loads reference columns when a row exists. A missing reference
     // keeps initialized values and assignments from BR(alias).
     if (row || !['XF100', 'XF110', 'XF200'].includes(fn?.type ?? ''))
@@ -516,6 +523,7 @@ export async function applicationBatchRows(
 ): Promise<AppRecord[]> {
   const { document, table, fn } = context(db, functionId);
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
+  assertBatchDetailPhases(table, fn, 'AR,BU');
   const rows: AppRecord[] = [];
   for (const offer of offers) {
     const item = record(db, document, table, rawRecord(db, document, table, offer.key, fn));
@@ -575,6 +583,19 @@ export async function applicationBatchRows(
   return rows;
 }
 
+function assertBatchDetailPhases(table: ModelTable, fn: ModelFunction, events: string) {
+  const unsupported = unsupportedRulePhase([...table.scripts, ...fn.scripts], events, [
+    '',
+    'BR()',
+    'AR()',
+    ...table.references.flatMap((ref) => [
+      'BR(' + (ref.alias || ref.target) + ')',
+      'AR(' + (ref.alias || ref.target) + ')',
+    ]),
+  ]);
+  if (unsupported !== undefined) fail('このイベントの実行段階は未対応です: ' + unsupported);
+}
+
 /** R10/R11 additive interface: validation prepares the entire authoritative detail set;
  * persistence is a separate per-row hook so R11 can insert groups before each detail
  * and run its post-group events before the common invocation commits. No transaction
@@ -589,6 +610,7 @@ export async function applicationValidateBatchRows(
   const ctx = context(db, functionId);
   const { document, table, fn } = ctx;
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
+  assertBatchDetailPhases(table, fn, 'BU');
   const assertRows = () =>
     rows.map((row) => {
       const before = record(db, document, table, rawRecord(db, document, table, row.key, fn));
@@ -923,6 +945,7 @@ function* listRecordSteps(
   limit = 50,
   fullList = false,
   readEvents = 'AR',
+  readCompleted?: (lastRow?: AppRecord) => void,
 ): RuleSteps<AppPage> {
   if (
     !preview &&
@@ -1091,6 +1114,9 @@ function* listRecordSteps(
         : {}),
     });
   }
+  // XF310 header AS keeps the cursor's final row, not the evaluated display
+  // tail. Retain that row before selectEvaluated changes the presentation order.
+  readCompleted?.(records.at(-1));
   const choices = screenChoices(db, document, table, fn);
   const continuation = ['XF100', 'XF110'].includes(fn.type)
     ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
@@ -1890,9 +1916,8 @@ function* readValueSteps(
       'AR(' + (ref.alias || ref.target) + ')',
     ]),
   ];
-  for (const script of [...table.scripts, ...fn.scripts])
-    if (hasRuleEvent(script, 'AR') && !phases.includes(script.phase))
-      fail('読取ルールの実行段階は未対応です: ' + script.phase);
+  const unsupported = unsupportedRulePhase([...table.scripts, ...fn.scripts], readEvents, phases);
+  if (unsupported !== undefined) fail('読取ルールの実行段階は未対応です: ' + unsupported);
   return yield* referenceSteps(
     db,
     rules,
@@ -2824,6 +2849,19 @@ function* prepareWriteSteps(
     rules.clearErrors(scope, except);
     if (except.length) rules.resetEditable(scope, except);
   }
+  const phaseFailures = new Map<string, string>();
+  const ownedAliases = new Set([
+    table.id,
+    ...table.references.map((ref) => ref.alias || ref.target),
+  ]);
+  const retainPhaseFailures = (current: RecordValues) => {
+    if (!aggregateValidation) return;
+    // XF310 counts final errors after each script group, not just after AR().
+    // Detail groups count their own columns, never the shared header cells.
+    for (const [source, state] of Object.entries(offeredStates(rules, current)))
+      if (ownedAliases.has(source.split('.')[0]!) && state.invalid && !phaseFailures.has(source))
+        phaseFailures.set(source, state.error || '入力を確認してください。');
+  };
   scope = yield* referenceSteps(
     db,
     rules,
@@ -2841,7 +2879,14 @@ function* prepareWriteSteps(
     !aggregateValidation,
     undefined,
     Object.keys(input.values).map((field) => table.id + '.' + field),
+    true,
+    retainPhaseFailures,
+    [],
+    // XF310 removeRow fetches BD references with toBeChecked=false (:2176).
+    // Script phase vetoes still accumulate; only missing-reference checks differ.
+    aggregateValidation && operation !== 'delete',
   );
+  for (const [source, message] of phaseFailures) rules.setFieldError(scope, source, message);
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );
@@ -3083,13 +3128,33 @@ export async function applicationBatchReferences(
     fields: fn.batchFields ?? [],
     scripts: [],
   };
-  return runRuleStepsAsync(
+  const referenceTable = batchReferenceTable(document, table, fn);
+  const unsupported = unsupportedRulePhase(table.scripts, 'BC', [
+    '',
+    'BR()',
+    'AR()',
+    ...table.references.flatMap((ref) => [
+      'BR(' + (ref.alias || ref.target) + ')',
+      'AR(' + (ref.alias || ref.target) + ')',
+    ]),
+  ]);
+  if (unsupported !== undefined) fail('このイベントの実行段階は未対応です: ' + unsupported);
+  // SubList:1056–1095 accumulates errors after each BC phase. Later
+  // clearing may fix redisplay, but cannot approve this CHECK/UPDATE attempt.
+  const failures = new Map<string, string>();
+  const retainFailures = () => {
+    if (!check) return;
+    for (const [source, state] of Object.entries(offeredStates(rules, scope)))
+      if (state.invalid && !failures.has(source))
+        failures.set(source, state.error || '入力を確認してください。');
+  };
+  const result = await runRuleStepsAsync(
     rules,
     referenceSteps(
       db,
       rules,
       document,
-      batchReferenceTable(document, table, fn),
+      referenceTable,
       localValues(table, scope),
       screen,
       scope,
@@ -3103,8 +3168,12 @@ export async function applicationBatchReferences(
       undefined,
       [],
       false,
+      retainFailures,
     ),
   );
+  for (const [source, message] of failures) rules.setFieldError(scope, source, message);
+  if (check) rules.assertValid(scope, table);
+  return result;
 }
 export async function applicationBatchInsert(
   db: DatabaseSync,
@@ -3267,6 +3336,32 @@ function loadAggregate(...args: Parameters<typeof loadAggregateSteps>): AppAggre
 export function loadAggregateAsync(...args: Parameters<typeof loadAggregateSteps>) {
   return runRuleStepsAsync(args[1], loadAggregateSteps(...args));
 }
+const emptyAggregateDetailScopes = new WeakMap<RuleExecution, RecordValues>();
+/** Header summary/after scripts keep the final detail scope active (XF310:1579/1644/1744).
+ * Empty collections still expose initialized detail/reference objects, without row events. */
+function aggregateHeaderScope(
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  headerValues: RecordValues,
+  detailScope?: RecordValues,
+  initializeEmpty = true,
+): RecordValues {
+  if (detailScope) return detailScope;
+  // Script-free header phases must not activate new globals/accessors. Construct
+  // an empty detail context only for a rule that actually requests that context.
+  if (!initializeEmpty) return headerValues;
+  const previous = emptyAggregateDetailScopes.get(rules);
+  if (previous) return previous;
+  const scope: RecordValues = { ...headerValues };
+  for (const field of table.fields) scope[table.id + '.' + field.id] = null;
+  for (const reference of table.references)
+    for (const field of document.tables.find((item) => item.id === reference.target)!.fields)
+      scope[(reference.alias || reference.target) + '.' + field.id] = null;
+  rules.initialize(table, localValues(table, scope), scope);
+  emptyAggregateDetailScopes.set(rules, scope);
+  return scope;
+}
 function* loadAggregateSteps(
   db: DatabaseSync,
   rules: RuleExecution,
@@ -3280,6 +3375,7 @@ function* loadAggregateSteps(
   const prequeryBr = detailPrequeryBr(table, scoped, detail);
   if (prequeryBr)
     yield [table, scoped, {}, 'BR', '', undefined, { ...header.values }, undefined, true, 'QUERY'];
+  let finalRead: AppRecord | undefined;
   const rows = (yield* listRecordSteps(
     db,
     rules,
@@ -3293,7 +3389,20 @@ function* loadAggregateSteps(
     1000,
     false,
     'AR,BU',
+    (lastRow) => {
+      finalRead = lastRow;
+    },
   )).records;
+  const summaryScope = aggregateHeaderScope(
+    rules,
+    document,
+    table,
+    header.values,
+    finalRead?.values,
+    [...headerTable.scripts, ...fn.scripts].some((script) =>
+      matchesRuleEvent(script, 'AR,BU', 'AS()'),
+    ),
+  );
   const summarized = yield [
     headerTable,
     fn,
@@ -3301,10 +3410,11 @@ function* loadAggregateSteps(
     'AR,BU',
     'AS()',
     undefined,
-    header.values,
+    summaryScope,
     undefined,
     false,
   ];
+  if (finalRead) finalRead.fieldStates = offeredStates(rules, summaryScope);
   for (const [id, value] of Object.entries(summarized))
     header.values[headerTable.id + '.' + id] = value;
   header.fieldStates = offeredStates(rules, header.values);
@@ -4642,7 +4752,7 @@ function* aggregateWriteSteps(
   function* summary(
     entry: PreparedWrite,
     event = 'B' + entry.event,
-    context = entry,
+    context: Pick<PreparedWrite, 'table' | 'values' | 'scope' | 'scopeWrites'> = entry,
   ): RuleSteps<void> {
     if (entry.operation === 'delete') return;
     // XF310.removeRow runs header BD/AS with the selected detail still bound.
@@ -4675,7 +4785,24 @@ function* aggregateWriteSteps(
         if (Object.hasOwn(context.scopeWrites, headerTable.id + '.' + field.id))
           header.values[field.id] = context.scopeWrites[headerTable.id + '.' + field.id]!;
   }
-  yield* summary(header);
+  const finalDetail =
+    prepared.filter((entry) => entry.operation !== 'delete').at(-1) ?? prepared.at(-1);
+  const headerContext = finalDetail ?? {
+    table,
+    values: localValues(table, {}),
+    scope: aggregateHeaderScope(
+      rules,
+      document,
+      table,
+      header.scope,
+      undefined,
+      [...headerTable.scripts, ...fn.scripts].some(
+        (script) => matchesRuleEvent(script, 'BU', 'AS()') || matchesRuleEvent(script, 'AU', ''),
+      ),
+    ),
+    scopeWrites: {},
+  };
+  yield* summary(header, 'BU', headerContext);
   validateEntry(header);
   // The source always reaches header BU/AS(), but detail AS only follows a
   // clean header/row validation boundary. All current rows are checked first.
@@ -4695,7 +4822,14 @@ function* aggregateWriteSteps(
     yield* persistWriteSteps(db, rules, document, entry);
   for (const entry of prepared.filter((item) => item.operation !== 'delete'))
     yield* persistWriteSteps(db, rules, document, entry);
-  yield [headerTable, fn, header.values, 'AU', '', header.before?.values, header.scope];
+  // Row after-events can change shared header cells. Do not reload stale header
+  // values over them when activating the final row for header AU.
+  const afterContext =
+    prepared.filter((entry) => entry.operation !== 'delete').at(-1) ??
+    prepared.at(-1) ??
+    headerContext;
+  header.values = localValues(headerTable, afterContext.scope);
+  yield [headerTable, fn, header.values, 'AU', '', header.before?.values, afterContext.scope];
   return { key: savedHeader.key, updated: true as const };
 }
 function validateAggregateKeys(

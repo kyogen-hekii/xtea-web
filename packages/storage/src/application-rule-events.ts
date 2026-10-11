@@ -18,6 +18,18 @@ export function matchesRuleEvent(script: ModelScript, event: string, phase: stri
 export function hasRuleEvent(script: ModelScript, event: string): boolean {
   return (
     script.attributes.Hold !== 'T' &&
-    script.event.split(/[,;]/).some((part) => part.trim() === event)
+    script.event
+      .split(/[,;]/)
+      .some((part) => event.split(/[,;]/).some((requested) => requested.trim() === part.trim()))
   );
+}
+
+/** Diagnose only requested events. Held definitions remain inert until release. */
+export function unsupportedRulePhase(
+  scripts: ModelScript[],
+  events: string,
+  phases: string[],
+): string | undefined {
+  return scripts.find((script) => hasRuleEvent(script, events) && !phases.includes(script.phase))
+    ?.phase;
 }

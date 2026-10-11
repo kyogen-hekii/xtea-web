@@ -375,12 +375,20 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   await row.getByLabel('費用', { exact: true }).fill('2.50');
   await page.getByRole('button', { name: 'まとめて保存' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
-  const saved = await (
-    await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
-      data: { TENANT: '2026', CODE: 'A' },
+  // Ordinary SAVE reopens its owner. Wait for its clean aggregate wait before
+  // reading the committed result; a transient running reply is not a snapshot.
+  let saved: { rows: { values: Record<string, unknown> }[] } | undefined;
+  await expect
+    .poll(async () => {
+      const response = await page.request.post(base + '/execute/' + batch.id + '/aggregate', {
+        data: { TENANT: '2026', CODE: 'A' },
+      });
+      saved = await response.json();
+      return response.status();
     })
-  ).json();
-  expect(saved.rows[0].values[prefix + '_TASK.LABEL']).toBe('accepted');
+    .toBe(200);
+  if (!saved) throw Error('Missing saved aggregate');
+  expect(saved.rows[0]!.values[prefix + '_TASK.LABEL']).toBe('accepted');
 });
 
 test('renamed Web definition keeps rule controls across reload and rejects forged disabled/candidate input', async ({

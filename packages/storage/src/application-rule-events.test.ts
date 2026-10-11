@@ -14,6 +14,7 @@ import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { matchesRuleEvent } from './application-rule-events';
+import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 
 const rule = (event: string, phase: string, text: string, hold = ''): ModelScript => ({
   id: event + phase + text.length,
@@ -32,6 +33,7 @@ test('EventP comma/semicolon, EventR, Hold and original empty-phase wildcard sel
   expect(matchesRuleEvent(script, 'AR', '')).toBe(false); // Web terminal AR/empty only
   expect(matchesRuleEvent({ ...script, attributes: { Hold: 'T' } }, 'BU', '')).toBe(false);
   expect(matchesRuleEvent(rule('AC', 'AR(ref)', ''), 'AC', '')).toBe(true);
+  expect(matchesRuleEvent(script, 'AR,BU', 'BR(ref)')).toBe(true);
 });
 
 test('import and Web validation retain unknown and held targets until release', () => {
@@ -50,6 +52,62 @@ test('import and Web validation retain unknown and held targets until release', 
   fn.scripts[0]!.attributes.Hold = 'F';
   expect(validateApplication(definition).some((item) => item.message.includes('AR(missing)'))).toBe(
     true,
+  );
+});
+
+test('native XML EventP/EventR/Hold/order survive import and Web save and use the same record dispatcher', () => {
+  const xml = `<System Name="Events">
+    <Table ID="ImportedRows" Name="Rows">
+      <Field ID="ID" Name="ID" Type="CHAR" Size="8" Nullable="F" />
+      <Field ID="TITLE" Name="Title" Type="VARCHAR" Size="100" />
+      <Key Type="PK" Fields="ID" />
+      <Script Name="after" Order="20" EventP="AR,BU" EventR="AR()" Hold="F" Future="retained" Text="ImportedRows_TITLE.value+='|after';" />
+      <Script Name="held" Order="30" EventP="AR,BU" EventR="unknown-phase" Hold="T" Text="throw Error('held executed');" />
+      <Script Name="primary" Order="10" EventP="AR,BU" EventR="BR()" Hold="F" Text="ImportedRows_TITLE.value+='|primary';" />
+    </Table>
+    <Function ID="ImportedForm" Name="Form" Type="XF200" PrimaryTable="ImportedRows">
+      <Field DataSource="ImportedRows.ID" /><Field DataSource="ImportedRows.TITLE" />
+      <Script Name="held-function" EventP="AR" EventR="AR(missing)" Hold="T" Text="throw Error('held function');" />
+    </Function>
+  </System>`;
+  const imported = importLegacyFiles({
+    name: 'Events',
+    files: [{ name: 'events.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const definition = applicationFromLegacy(
+    imported.bundle,
+    Object.fromEntries(imported.sources.map((source) => [source.document.id, source.tree])),
+  );
+  const doc = definition.documents[0]!;
+  expect(doc.tables[0]!.scripts.map((script) => script.name)).toEqual(['primary', 'after', 'held']);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-import-events-')));
+  const id = store.create({ name: 'Imported events' }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  store.writeApplicationRecord(id, 'ImportedForm', 'create', {
+    definitionRevision: 1,
+    values: { ID: 'A', TITLE: 'original' },
+  });
+  expect(
+    store.applicationRecord(id, 'ImportedForm', { ID: 'A' }).values['ImportedRows.TITLE'],
+  ).toBe('original|primary|after');
+  const saved = store.application(id).definition;
+  expect(saved.documents[0]!.tables[0]!.scripts[1]).toMatchObject({
+    event: 'AR,BU',
+    phase: 'AR()',
+    attributes: { Hold: 'F', Future: 'retained' },
+  });
+  expect(saved.documents[0]!.functions[0]!.scripts[0]).toMatchObject({
+    event: 'AR',
+    phase: 'AR(missing)',
+    attributes: { Hold: 'T' },
+  });
+  // A Web edit releases the same imported definition, not an import-only dispatch.
+  saved.documents[0]!.tables[0]!.scripts[2]!.attributes.Hold = 'F';
+  store.saveApplication(id, 1, saved);
+  store.applyApplication(id, 2, doc.id);
+  expect(() => store.applicationRecord(id, 'ImportedForm', { ID: 'A' })).toThrow(
+    '未対応です: unknown-phase',
   );
 });
 
@@ -294,6 +352,170 @@ test('XF310 selects AR,BU once at every header/detail/reference/summary target i
     ],
   ).toContain('detail-after|summary|');
 });
+
+test('XF310 composite read diagnoses BU targets, but keeps held unsupported targets inert', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bu-target-')));
+  const id = store.create({ name: 'BU target' }).id;
+  const definition = headerDetailFixture('Target');
+  const doc = definition.documents[0]!;
+  const batch = doc.functions.find((fn) => fn.type === 'XF310')!;
+  batch.scripts.push(rule('BU', 'unknown-phase', "throw Error('must not execute');", 'T'));
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  store.writeApplicationRecord(id, 'Target_PROJECT_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { TENANT: '2026', CODE: 'A', TITLE: 'header' },
+  });
+  expect(store.applicationAggregate(id, batch.id, { TENANT: '2026', CODE: 'A' }).rows).toHaveLength(
+    0,
+  );
+  batch.scripts[0]!.attributes.Hold = 'F';
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, doc.id);
+  expect(() => store.applicationAggregate(id, batch.id, { TENANT: '2026', CODE: 'A' })).toThrow(
+    '未対応です: unknown-phase',
+  );
+});
+
+for (const retained of [false, true])
+  test(`XF310 ${retained ? 'retained' : 'compatibility'} CHECK/mixed CRUD has one ordered primary/reference/summary/after sequence`, async () => {
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-crud-events-')));
+    const id = store.create({ name: 'CRUD events' }).id;
+    const definition = headerDetailFixture('CrudEvents');
+    const doc = definition.documents[0]!;
+    const header = doc.tables[0]!;
+    const table = doc.tables[1]!;
+    const batch = doc.functions.find((fn) => fn.type === 'XF310')!;
+    const scoped = batch.details[0]!;
+    table.references.push({
+      ...structuredClone(table.references[0]!),
+      id: 'second',
+      alias: 'second',
+    });
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, doc.id);
+    store.writeApplicationRecord(id, 'CrudEvents_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'header' },
+    });
+    for (const seq of ['1', '2'])
+      store.writeApplicationRecord(id, 'CrudEvents_TASK_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'child' },
+      });
+    const log = (label: string) =>
+      `instance.setVariant('events',(instance.getVariant('events')||'')+'${label}|');`;
+    for (const event of ['AR,BU', 'BU'])
+      for (const phase of ['BR()', 'AR()', 'AS()'])
+        header.scripts.push(rule(event, phase, log('H:' + event + '/' + phase)));
+    header.scripts.push(rule('BR', '', log('H:BR')));
+    header.scripts.push(
+      rule(
+        'BD',
+        'AS()',
+        log('H:BD/AS()') +
+          `if(${table.id}_SEQ.value!==2 || project_TITLE.value!=='header') throw Error('BD summary lost selected row bindings');`,
+      ),
+    );
+    for (const event of ['AR,BU', 'BU', 'BC', 'BD'])
+      for (const phase of [
+        'BR()',
+        'BR(project)',
+        'AR(project)',
+        'BR(second)',
+        'AR(second)',
+        'AR()',
+        ...(['BU', 'BC'].includes(event) ? ['AS()'] : []),
+      ])
+        scoped.scripts.push(rule(event, phase, log('D:' + event + '/' + phase)));
+    scoped.scripts.push(rule('BR', '', log('D:BR')));
+    for (const event of ['AC', 'AU', 'AD'])
+      scoped.scripts.push(rule(event, 'AR(any)', log('D:' + event)));
+    const d = (event: string) =>
+      ['BR()', 'BR(project)', 'AR(project)', 'BR(second)', 'AR(second)', 'AR()']
+        .map((phase) => 'D:' + event + '/' + phase + '|')
+        .join('');
+    // Composite scripts precede single-BU scripts in definition order, and run once.
+    const hb = 'H:AR,BU/BR()|H:BU/BR()|H:AR,BU/AR()|H:BU/AR()|';
+    const db = ['BR()', 'BR(project)', 'AR(project)', 'BR(second)', 'AR(second)', 'AR()']
+      .map((phase) => 'D:AR,BU/' + phase + '|D:BU/' + phase + '|')
+      .join('');
+    const initial = 'H:BR|' + hb + ('D:BR|' + db).repeat(2) + 'H:AR,BU/AS()|H:BU/AS()|';
+    const before =
+      hb + db + d('BD') + 'H:BD/AS()|' + d('BC') + 'H:AR,BU/AS()|H:BU/AS()|D:BU/AS()|D:BC/AS()|';
+    // header AU is deferred until all row after-events; CHECK has none.
+    header.scripts.push(
+      rule(
+        'AU',
+        '',
+        `var expected=${JSON.stringify(initial + before.repeat(2) + 'D:AD|D:AU|D:AC|')};if(instance.getVariant('events')!==expected) throw Error('event order: '+instance.getVariant('events'));instance.returnMap.put('ORDER_OK',true);`,
+      ),
+    );
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, doc.id);
+    const key = { TENANT: '2026', CODE: 'A' };
+    let state = retained
+      ? await store.startExecution(
+          id,
+          batch.id,
+          { requestId: crypto.randomUUID(), definitionRevision: 2, parameters: key },
+          'owner',
+        )
+      : undefined;
+    const snapshot = retained
+      ? (state!.pending!.dialog as import('@xtea/model').AggregateDialog).snapshot
+      : store.applicationAggregate(id, batch.id, key);
+    const input: import('@xtea/model').AggregateWrite = {
+      key,
+      definitionRevision: 2,
+      revision: snapshot.revision,
+      header: {},
+      rows: snapshot.rows.map((row, index) => ({
+        operation: index ? 'delete' : 'update',
+        key: row.key,
+        revision: row.revision,
+        values: {},
+      })),
+    };
+    input.rows.push({ operation: 'create', values: { SEQ: '3', LABEL: 'new' } });
+    if (retained) {
+      state = await store.replyExecution(
+        id,
+        state!.id,
+        {
+          stepId: state!.pending!.stepId,
+          cancel: false,
+          values: {},
+          action: 'check',
+          aggregate: input,
+        },
+        'owner',
+      );
+      expect(state.status, state.error).toBe('waiting');
+      state = await store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          action: 'save',
+          aggregate: input,
+        },
+        'owner',
+      );
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result!.ORDER_OK).toBe(true);
+    } else {
+      expect(store.writeApplicationAggregate(id, batch.id, input, undefined, true)).toEqual({
+        checked: true,
+      });
+      expect(store.writeApplicationAggregate(id, batch.id, input).updated).toBe(true);
+    }
+    expect(
+      store.applicationList(id, 'CrudEvents_TASK_EDIT', {}).records.map((row) => row.key.SEQ),
+    ).toEqual(['1', '3']);
+  });
 
 test('XF300 detail selection rejects primary rows before references', () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-detail-selection-')));
