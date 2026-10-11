@@ -3417,7 +3417,7 @@ export class AggregateFrame {
       stageAcceptedInput(table, accepted, input);
       this.rowPreviews.set(rowId, { scope, offer, accepted, version: version - 1 });
     }
-    const fields = this.rules.fieldCheckpoint();
+    const fields = this.rules.fieldCheckpoint(true);
     const offer = structuredClone(this.offer);
     const accepted = structuredClone(this.accepted);
     const session = runtimeSession(this.db);

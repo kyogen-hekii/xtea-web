@@ -488,16 +488,16 @@ export class RuleExecution {
     }
   }
 
-  /** Restore guest fields and computation state as one identity-preserving graph.
-   * Only speculative/rejected previews rewind variants: accepted CHECK/save calculations
-   * stay in this VM. Checkpoints nest and survive delayed dialog acknowledgement. */
-  fieldCheckpoint() {
+  /** Restore guest fields in place; an explicitly discarded common reply also
+   * rewinds its computation graph. Acknowledged preview errors keep the existing
+   * variant retry lifetime, and CHECK/save calculations remain in this VM. */
+  fieldCheckpoint(discardComputation = false) {
     const key = this.nextCheckpoint++;
     const slot = `globalThis.__fieldCheckpoints[${key}]`;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.eval(`globalThis.__fieldCheckpoints??={}; ${slot}={
       current:__cells,
-      restore:__checkpointObjects([__scopes,__headerCells,__batchCells,__stageCells,__cells,__variants,instance])
+      restore:__checkpointObjects([__scopes,__headerCells,__batchCells,__stageCells,__cells${discardComputation ? ',__variants,instance' : ''}])
     };`).dispose();
     return (restore: boolean) => {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;

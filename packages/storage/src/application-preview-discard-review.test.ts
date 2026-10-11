@@ -144,6 +144,46 @@ for (const nested of [false, true])
       }
     });
 
+for (const discard of [false, true])
+  test(`R20/INT-RV01: ${discard ? 'discarded' : 'acknowledged'} first-preview exception has its own variant retry lifetime`, async () => {
+    const h = await harness(({ detail }) => {
+      detail.scripts.push({
+        id: 'reject-once',
+        name: '',
+        event: 'BC',
+        phase: 'AR()',
+        attributes: {},
+        text: `if(${detail.id}_LABEL.value==='initial' && !instance.getVariant('previewRejected')) {instance.setVariant('previewRejected',true);throw Error('New preview rejected');}`,
+      });
+    });
+    const { reply, initial, rowId, dialog, db, raw } = h;
+    try {
+      const original = raw();
+      const row = { rowId, version: 1, values: initial.rows[0]!.values };
+      await reply({ action: 'aggregateRow', aggregate: initial, row });
+      expect(dialog().message).toContain('New preview rejected');
+      if (discard) {
+        const latest = structuredClone(initial);
+        latest.rows[0]!.values.COST = '3.50';
+        await reply({ action: 'aggregateRowDiscard', aggregate: latest, row });
+        expect(dialog().message).toBe('');
+        await reply({ action: 'check', aggregate: dialog().input });
+        expect(dialog().message).toContain('New preview rejected');
+      } else {
+        await reply({ action: 'check', aggregate: dialog().input });
+        expect(dialog().message).toContain('まだ保存していません');
+      }
+      expect(raw()).toEqual(original);
+      const corrected = structuredClone(dialog().input!);
+      corrected.rows[0]!.values.LABEL = 'corrected';
+      const saved = await reply({ action: 'save', aggregate: corrected });
+      expect(saved.result?.RETURN_CODE, JSON.stringify(saved)).toBe('20');
+      expect(raw().detail[0]!.LABEL).toBe('corrected');
+    } finally {
+      db.close();
+    }
+  });
+
 for (const invalid of [false, true])
   test(`INT-RV01 round 2: discard restores variant graph with ${invalid ? 'invalid' : 'valid'} one-time BC calculation, without replacing VM/field identities`, async () => {
     const h = await harness(({ header, detail }) => {
