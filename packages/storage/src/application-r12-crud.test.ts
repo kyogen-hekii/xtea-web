@@ -675,7 +675,10 @@ test('R12 before-write closure is a normal parent-child cancellation with no wri
   let state = await f.start({}, f.root.id);
   state = await f.reply(state, 'save', { [f.source + 'LABEL']: 'beforeClose' });
   expect(state.status, state.error).toBe('completed');
-  expect(state.result).toMatchObject({ RETURN_CODE: '21', RETURN_MESSAGE: 'before write closure' });
+  expect(state.result).toMatchObject({ RETURN_CODE: '21' });
+  // XF200.cancelWithMessage displays the diagnostic without adding a return key.
+  expect(state.result?.RETURN_MESSAGE).toBeUndefined();
+  expect(state.logs).toContain('before write closure');
   expect(state.commits).toBe(0);
   expect(f.inspect()).toEqual(before);
 });

@@ -748,6 +748,25 @@ export class RuleExecution {
     }
   }
 
+  /** Native XF310 reads/removes this key only. Do not serialize unrelated guest
+   * accessors or rebuild their held object references while consuming a message. */
+  consumeInitialMessage(): string | undefined {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(`__stringify((() => {
+      const map=instance.parmMap;
+      if(!map.containsKey('INITIAL_MESSAGE')) return {};
+      const value=map.get('INITIAL_MESSAGE');
+      if(value!==null && typeof value!=='string') throw Error('INITIAL_MESSAGE must be a string or null.');
+      map.remove('INITIAL_MESSAGE');
+      return {message:value===null?'':value};
+    })())`);
+    try {
+      return JSON.parse(this.vm!.getString(result)).message;
+    } finally {
+      result.dispose();
+    }
+  }
+
   replaceParameters(parameters: ScriptParameters, graph?: MapTransfer) {
     this.replaceMap('parmMap', parameters, graph);
   }

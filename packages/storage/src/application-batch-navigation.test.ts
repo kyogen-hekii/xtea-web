@@ -606,7 +606,7 @@ test('common child entry observes parent pending transaction and returns origina
   ).toThrow('実行定義');
 });
 
-test('ordinary EXIT does not commit a suspended caller; original cancelWithMessage is 01 on main and 21 on sublist', async () => {
+test('ordinary EXIT does not commit a suspended caller; original cancelWithMessage is 01 on main and preserves the current 21 on SubList', async () => {
   const held = await setup('BatchUncommitted', (f) => {
     f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
       "if (instance.returnMap.get('RETURN_CODE') !== '99') instance.commit();",
@@ -637,8 +637,10 @@ test('ordinary EXIT does not commit a suspended caller; original cancelWithMessa
     expect(state.status, state.error).toBe('completed');
     expect(state.result).toMatchObject({
       RETURN_CODE: stage === 'main' ? '01' : '21',
-      RETURN_MESSAGE: 'source cancellation',
     });
+    // Native cancellation displays a modal message; it does not create a return key.
+    expect(state.result?.RETURN_MESSAGE).toBeUndefined();
+    expect(state.logs).toContain('source cancellation');
   }
 });
 

@@ -9,6 +9,7 @@ import {
 } from './application';
 import type { ExecutionState, ScriptParameters } from './execution';
 import { filterOperandProblem } from './filter-operands';
+import { isLongTransfer } from './prompt';
 
 export type AddRowList = NonNullable<ModelFunction['addRowList']>;
 export type AggregateAdditionDraft = Pick<AggregateWrite, 'header' | 'rows'>;
@@ -74,14 +75,15 @@ export function externalAdditionRows(
   const call = callToAdd(action);
   if (returned.RETURN_TO != null && returned.RETURN_TO !== caller)
     throw new Error('行追加の戻り先が異なります。');
-  if (!['00', '10'].includes(String(returned.RETURN_CODE))) return [];
+  // Native compares the returned object to String codes, without numeric coercion.
+  if (returned.RETURN_CODE !== '00' && returned.RETURN_CODE !== '10') return [];
   if (!call.get.length) return [];
   const vectors = call.get.map(({ from }) => {
     const value = returned[from];
     if (value == null) throw new Error('行追加の返信項目がありません: ' + from);
-    if (!['string', 'number', 'boolean'].includes(typeof value))
+    if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
       throw new Error('行追加の返信値が不正です: ' + from);
-    const text = String(value);
+    const text = isLongTransfer(value) ? value.$xteaLong : String(value);
     return text.includes('<ListSeparator>')
       ? text.split('<ListSeparator>')
       : text.includes(';')
@@ -91,14 +93,20 @@ export function externalAdditionRows(
   const count = Math.max(...vectors.map((v) => v.length));
   if (
     count > 200 ||
-    vectors.some((v) => (v.length !== 1 && v.length !== count) || v.some((s) => !s.length))
+    vectors.some(
+      (v) => (v.length !== 1 && v.length !== count) || (v.length > 1 && v.some((s) => !s.length)),
+    )
   )
     throw new Error('行追加の返信行数・空値を確認してください。');
   return Array.from({ length: count }, (_, index) =>
     Object.fromEntries(
-      call.get.map(({ to }, i) => [to, vectors[i]![vectors[i]!.length === 1 ? 0 : index]!]),
+      call.get.flatMap(({ to }, i) => {
+        const value = vectors[i]![vectors[i]!.length === 1 ? 0 : index]!;
+        // XF310:2416–2460 omits empty scalar outputs (new-row defaults apply).
+        return value === '' ? [] : [[to, value]];
+      }),
     ),
-  );
+  ).filter((row) => Object.keys(row).length > 0);
 }
 
 export function rowAdditionProblems(

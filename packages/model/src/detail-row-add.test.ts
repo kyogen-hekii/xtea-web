@@ -51,6 +51,29 @@ test('00/10, exact ListSeparator or semicolon vectors and scalar broadcasting; m
     ).toThrow();
 });
 
+test('CALL_TO_ADD keeps exact Long and zero, omits empty defaults, diagnoses null and does not coerce codes', () => {
+  const action = 'CALL_TO_ADD(Child) GET_FROM(K;V;E) GET_TO(D.K;D.V;D.E)';
+  expect(
+    externalAdditionRows(
+      action,
+      { RETURN_CODE: '00', K: { $xteaLong: '9223372036854775807' }, V: 0, E: '' },
+      'Parent',
+    ),
+  ).toEqual([{ 'D.K': '9223372036854775807', 'D.V': '0' }]);
+  expect(
+    externalAdditionRows(
+      'CALL_TO_ADD(Child) GET_FROM(E) GET_TO(D.E)',
+      { RETURN_CODE: '10', E: '' },
+      'Parent',
+    ),
+  ).toEqual([]);
+  for (const RETURN_CODE of [0, 10, { $xteaLong: '10' }, null])
+    expect(externalAdditionRows(action, { RETURN_CODE }, 'Parent')).toEqual([]);
+  expect(() =>
+    externalAdditionRows(action, { RETURN_CODE: '00', K: 0, V: '', E: null }, 'Parent'),
+  ).toThrow('返信項目');
+});
+
 test('shared persisted model retains candidate metadata and validates mappings/child targets for both independent shapes', () => {
   for (const alternate of [false, true]) {
     const { definition, edit } = rowAdditionFixture('Test' + alternate, alternate);

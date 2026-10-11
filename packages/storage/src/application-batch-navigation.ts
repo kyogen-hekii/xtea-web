@@ -31,7 +31,7 @@ export class BatchNavigation {
   selected: BatchDialog['selected'] = [];
   filters: RecordValues = {};
   sort?: BatchDialog['sort'];
-  close?: { code: '01' | '21'; message: string };
+  close?: { message: string };
   rows: AppRecord[] = [];
   editOffset = 0;
   readonly grouping: BatchGrouping;

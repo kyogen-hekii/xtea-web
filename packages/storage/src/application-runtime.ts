@@ -1271,12 +1271,12 @@ export class RecordInvocation {
     return this.closing;
   }
 
-  requestClose(message: string) {
+  requestClose() {
     this.closing = true;
+    // XF200.cancelWithMessage displays its diagnostic separately; only code changes.
     this.rules.replaceReturnMap({
       ...this.rules.returnMap(),
       RETURN_CODE: this.mode === 'DISPLAY' ? '01' : this.mode === 'EDIT' ? '21' : '11',
-      ...(message ? { RETURN_MESSAGE: message } : {}),
     });
   }
   private tabs: NonNullable<RecordDialog['tabs']> = [];

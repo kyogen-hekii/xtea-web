@@ -1,7 +1,8 @@
 /** HashMap<String,Object> exposed by XFScriptable; views stay attached to their map.
  * Iteration order is deliberately unspecified (as in Java HashMap). */
 export const mapEnvironment = `
-    const __mapEqual=(a,b)=>Object.is(a,b) || (a instanceof LongBox && b instanceof LongBox && BigInt(a.text)===BigInt(b.text));
+    // Java Map values/keys use Map.equals, but opaque guest objects stay reference-only.
+    const __mapEqual=(a,b)=>Object.is(a,b) || (a instanceof LongBox && b instanceof LongBox && BigInt(a.text)===BigInt(b.text)) || (a instanceof ScriptMap && b instanceof ScriptMap && a.equals(b));
     const __mapHash=value=> {
       if(value===null) return 0;
       if(typeof value==='boolean') return value?1231:1237;

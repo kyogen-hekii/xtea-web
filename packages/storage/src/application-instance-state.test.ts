@@ -181,7 +181,8 @@ for (const prefix of ['StateAggregate', 'RenamedAggregate']) {
     expect(aggregate(s).message).toContain('まだ保存していません');
     s = await r.reply(s, { cancel: true });
     expect(s.status, s.error).toBe('completed');
-    expect(s.result).toMatchObject({ RETURN_CODE: '21', WAITED: true, CHILD_CODE: '11' });
+    // Native window close preserves the Map/code adopted by instance.callFunction.
+    expect(s.result).toMatchObject({ RETURN_CODE: '11', WAITED: true, CHILD_CODE: '11' });
     expect(
       r.store.applicationRecord(r.id, prefix + '_PROJECT_EDIT', { TENANT: '2026', CODE: 'A' })
         .values[f.header.id + '.TITLE'],

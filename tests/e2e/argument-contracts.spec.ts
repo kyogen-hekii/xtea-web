@@ -1,6 +1,47 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { argumentContractsFixture } from '../fixtures/argument-contracts';
 import { headerRule } from '../fixtures/header-execution';
+import { retainedArgumentsFixture } from '../fixtures/retained-arguments';
+import { cancellationMapTiming } from '../fixtures/cancellation-map-timing';
+
+async function installRetained(
+  request: APIRequestContext,
+  prefix: string,
+  configure?: (m: ReturnType<typeof retainedArgumentsFixture>) => void,
+) {
+  const m = retainedArgumentsFixture(prefix);
+  configure?.(m);
+  const { project } = await (
+    await request.post('/api/projects', { data: { name: prefix } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await request.put(base + '/application', { data: { revision: 0, definition: m.definition } })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: m.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const seeded = await (
+    await request.post(base + '/execute/' + m.seed.id + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+    })
+  ).json();
+  expect(seeded.status, seeded.error).toBe('completed');
+  expect(
+    (
+      await request.post(base + '/execute/' + m.headerEdit.id + '/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  return { ...m, base, project };
+}
 
 async function install(
   request: APIRequestContext,
@@ -261,4 +302,465 @@ for (const type of ['XF100', 'XF300'] as const)
     expect((await (await page.request.get(f.base + '/execute')).json()).session.attributes).toEqual(
       beforeSession,
     );
+  });
+
+for (const type of ['XF110', 'XF310'] as const)
+  test(`${type} retained nested Map return survives reload/close/replay with numeric zero and parent state`, async ({
+    page,
+  }) => {
+    const f = await installRetained(page.request, 'ArgumentRetained' + type);
+    const fn = type === 'XF110' ? f.batch : f.aggregate;
+    const root = type === 'XF110' ? f.root : f.aggregateRoot;
+    const rowsUrl = f.base + '/execute/' + f.headerEdit.id + '/records';
+    const before = await (await page.request.get(rowsUrl)).json();
+    let state = await (
+      await page.request.post(f.base + '/execute/' + root.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: {
+            TENANT: 2026,
+            CODE: 'A',
+            INITIAL_MESSAGE: 'start message',
+            OBJECT: { value: 1 },
+            REMOVE_ME: 'delete',
+            ZERO: 0,
+            EMPTY: '',
+            NULL_VALUE: null,
+            INSTANCE_MODE: 'not-a-panel-mode',
+            DISABLED_BUTTON_LIST: null,
+          },
+        },
+      })
+    ).json();
+    expect(state.status, state.error).toBe('waiting');
+    if (type === 'XF110')
+      state = await (
+        await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+          data: {
+            stepId: state.pending.stepId,
+            cancel: false,
+            values: {},
+            action: 'batchQuery',
+            query: {
+              search: '',
+              offset: 0,
+              direction: 'asc',
+              filters: '{}',
+              refresh: crypto.randomUUID(),
+            },
+          },
+        })
+      ).json();
+    expect(state.status, state.error).toBe('waiting');
+    await page.goto('/#/projects/' + f.project.id + '/run');
+    const screen = page.getByRole('dialog', { name: fn.name, exact: true });
+    await expect(screen).toBeVisible();
+    if (type === 'XF310')
+      await expect(screen.getByText('read supplied message', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(screen).toBeVisible();
+    const closing = page.waitForResponse(
+      (r) => r.url().endsWith('/reply') && r.request().postDataJSON().cancel,
+    );
+    await screen.getByRole('button', { name: '閉じる', exact: true }).click();
+    const response = await closing;
+    const done = await response.json();
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toEqual({
+      RETURN_CODE: 0,
+      RETURN_MESSAGE: '',
+      ZERO: 0,
+      EMPTY: '',
+      NULL_VALUE: null,
+      PARENT_STATE: 'retained',
+      ARG_HAS_MESSAGE: type === 'XF110',
+      ARG_MESSAGE: type === 'XF110' ? 'read supplied message' : null,
+    });
+    expect(done.commits).toBe(0);
+    expect(
+      await (
+        await page.request.post(f.base + '/execute/runs/' + done.id + '/reply', {
+          data: response.request().postDataJSON(),
+        })
+      ).json(),
+    ).toEqual(done);
+    expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before.records);
+  });
+
+for (const code of ['00', '10'])
+  test(`retained XF310 CALL_TO_ADD ${code} maps only declared arguments/returns and keeps parent after reload/replay`, async ({
+    page,
+  }) => {
+    const f = await installRetained(page.request, 'ArgumentAddition' + code, (m) => {
+      m.aggregate.scripts = [];
+      const table = m.document.tables.find((t) => t.id === m.aggregate.details[0]!.table)!;
+      m.aggregate.buttons.push({
+        caption: 'Mapped argument child',
+        action: `CALL_TO_ADD(${m.child.id}) PUT_FROM(${m.aggregate.table}.TITLE) PUT_TO(TITLE) GET_FROM(SEQ;LABEL;COST) GET_TO(${table.id}.SEQ;${table.id}.LABEL;${table.id}.COST)`,
+      });
+      m.child.scripts[0]!.text = `
+        if(instance.parmMap.size()!==2 || instance.parmMap.get('TITLE')!=='parent draft' || instance.parmMap.get('RETURN_TO')!=='${m.aggregate.id}') throw Error('call mapping');
+        instance.parmMap.put('LEAK','not shared');
+        instance.returnMap.put('RETURN_CODE','${code}');instance.returnMap.put('SEQ','1<ListSeparator>2');instance.returnMap.put('LABEL','constant');instance.returnMap.put('COST',0);
+        instance.returnMap.put('RETURN_MESSAGE','not adopted');
+      `;
+    });
+    let state = await (
+      await page.request.post(f.base + '/execute/' + f.aggregate.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: {
+            TENANT: 2026,
+            CODE: 'A',
+            INITIAL_MESSAGE: null,
+            ZERO: 0,
+            EMPTY: '',
+            NULL_VALUE: null,
+          },
+        },
+      })
+    ).json();
+    expect(state.status, state.error).toBe('waiting');
+    const sent = {
+      stepId: state.pending.stepId,
+      cancel: false,
+      values: {},
+      action: 'aggregateAddition',
+      aggregateAddition: {
+        action: 'call',
+        key: state.pending.dialog.snapshot.header.key,
+        revision: state.pending.dialog.snapshot.revision,
+        button: 2,
+        draft: { header: { TITLE: 'parent draft' }, rows: [] },
+      },
+    };
+    const response = await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+      data: sent,
+    });
+    const called = await response.json();
+    expect(called.status, called.error).toBe('waiting');
+    expect(called.pending.dialog.snapshot.rowAddition.added).toHaveLength(2);
+    expect(called.pending.dialog.input.header.TITLE).toBe('parent draft');
+    expect(called.pending.dialog.input.rows.map((r: { values: unknown }) => r.values)).toEqual([
+      expect.objectContaining({ SEQ: '1', LABEL: 'constant', COST: '0.00' }),
+      expect.objectContaining({ SEQ: '2', LABEL: 'constant', COST: '0.00' }),
+    ]);
+    expect(
+      await (
+        await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
+      ).json(),
+    ).toEqual(called);
+    await page.goto('/#/projects/' + f.project.id + '/run');
+    await page.reload();
+    // A directly invoked XF310 is inline; nested XF310 frames use the modal above.
+    await expect(page.locator('.aggregate-editor')).toBeVisible();
+    const done = await (
+      await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+        data: { stepId: called.pending.stepId, cancel: true, values: {} },
+      })
+    ).json();
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toEqual({
+      TENANT: 2026,
+      CODE: 'A',
+      INITIAL_MESSAGE: null,
+      ZERO: 0,
+      EMPTY: '',
+      NULL_VALUE: null,
+      RETURN_CODE: '21',
+    });
+    expect(done.commits).toBe(0);
+    const rows = await (
+      await page.request.get(f.base + '/execute/' + f.headerEdit.id + '/records')
+    ).json();
+    expect(rows.records[0].values[f.aggregate.table + '.TITLE']).toBe('parent');
+  });
+
+for (const code of ['zero', '99', 'missing', 'null'] as const)
+  test(`RV-04/05 SubList ${code} cancellation after reload preserves code and conditional parent checkpoint`, async ({
+    page,
+  }) => {
+    const f = await installRetained(page.request, 'ResumeSubList' + code, (m) => {
+      m.batch.scripts = [
+        headerRule(
+          `
+        ${code === 'missing' ? "instance.returnMap.remove('RETURN_CODE');" : `instance.returnMap.put('RETURN_CODE',${code === 'zero' ? '0' : code === 'null' ? 'null' : "'99'"});`}
+        instance.cancelWithMessage('SubList diagnostic');
+      `,
+          'BU',
+        ),
+      ];
+      m.batch.scripts[0]!.phase = 'AR()';
+      m.root.scripts = [
+        headerRule(
+          `
+        var a=new instance.parmMap.constructor({n:0}), b=a.clone(), values=new a.constructor({x:a});
+        if(a===b || !values.containsValue(b) || !values.remove('x',b)) throw Error('RV-05 Map equality');
+        session.setAttribute('parent-pending','pending');
+        var op=instance.createTableOperator('Update','${m.headerEdit.table}');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.setValueOf('TITLE','parent pending');op.execute();
+        instance.callFunction('${m.batch.id}');
+        if(instance.returnMap.get('RETURN_CODE')!=='99') instance.commit();
+      `,
+          'execute',
+        ),
+      ];
+    });
+    const rowsUrl = f.base + '/execute/' + f.headerEdit.id + '/records';
+    const before = await (await page.request.get(rowsUrl)).json();
+    const beforeSession = (await (await page.request.get(f.base + '/execute')).json()).session
+      .attributes;
+    let state = await (
+      await page.request.post(f.base + '/execute/' + f.root.id + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(state.status, state.error).toBe('waiting');
+    state = await (
+      await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+        data: {
+          stepId: state.pending.stepId,
+          cancel: false,
+          values: {},
+          action: 'batchQuery',
+          query: {
+            search: '',
+            offset: 0,
+            direction: 'asc',
+            filters: '{}',
+            refresh: crypto.randomUUID(),
+          },
+        },
+      })
+    ).json();
+    await page.goto('/#/projects/' + f.project.id + '/run');
+    await page.reload();
+    await expect(page.getByRole('dialog', { name: f.batch.name, exact: true })).toBeVisible();
+    const d = state.pending.dialog,
+      row = d.page.records[0];
+    const sent = {
+      stepId: state.pending.stepId,
+      cancel: false,
+      values: {},
+      action: 'batchButton',
+      source: d.buttons.find((b: { action: string }) => b.action === 'NEXT').id,
+      selections: [{ key: row.key, revision: row.revision }],
+    };
+    const done = await (
+      await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
+    ).json();
+    expect(done.status, done.error).toBe(
+      code === 'missing' || code === 'null' ? 'failed' : 'completed',
+    );
+    if (code === 'missing' || code === 'null') expect(done.error).toContain('RETURN_CODE');
+    else expect(done.result.RETURN_CODE).toBe(code === 'zero' ? 0 : '99');
+    expect(done.commits).toBe(code === 'zero' ? 1 : 0);
+    const after = await (await page.request.get(rowsUrl)).json();
+    const afterSession = (await (await page.request.get(f.base + '/execute')).json()).session
+      .attributes;
+    if (code === 'zero') {
+      expect(after.records[0].values[f.headerEdit.table + '.TITLE']).toBe('parent pending');
+      expect(after.records[0].revision).not.toBe(before.records[0].revision);
+      expect(afterSession['parent-pending']).toBe('pending');
+    } else {
+      expect(after.records).toEqual(before.records);
+      expect(afterSession).toEqual(beforeSession);
+    }
+    expect(
+      await (
+        await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
+      ).json(),
+    ).toEqual(done);
+    expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
+  });
+
+for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
+  for (const tail of ['keep', 'child-zero', 'child-99'] as const) {
+    // The aggregate-write child-99 recovery/closure guard is independently owned by R29.
+    if (path === 'aggregateWrite' && tail === 'child-99') continue;
+    test(`RV-07 ${path} API-time Map mutation and ${tail} final code survive reload/replay`, async ({
+      page,
+    }) => {
+      let contract!: ReturnType<typeof cancellationMapTiming>;
+      const f = await installRetained(
+        page.request,
+        'CancelTiming' + path + tail.replaceAll('-', ''),
+        (m) => {
+          contract = cancellationMapTiming(m, path, tail);
+        },
+      );
+      const rowsUrl = f.base + '/execute/' + f.headerEdit.id + '/records';
+      const before = await (await page.request.get(rowsUrl)).json();
+      const beforeSession = (await (await page.request.get(f.base + '/execute')).json()).session
+        .attributes;
+      let state = await (
+        await page.request.post(f.base + '/execute/' + f.root.id + '/start', {
+          data: {
+            requestId: crypto.randomUUID(),
+            definitionRevision: 1,
+            parameters: { TENANT: 2026, CODE: 'A' },
+          },
+        })
+      ).json();
+      expect(state.status, state.error).toBe('waiting');
+      if (path === 'main')
+        state = await (
+          await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+            data: {
+              stepId: state.pending.stepId,
+              cancel: false,
+              values: {},
+              action: 'batchQuery',
+              query: {
+                search: '',
+                offset: 0,
+                direction: 'asc',
+                filters: '{}',
+                refresh: crypto.randomUUID(),
+              },
+            },
+          })
+        ).json();
+      else if (path === 'aggregateWrite') {
+        const s = state.pending.dialog.snapshot;
+        state = await (
+          await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+            data: {
+              stepId: state.pending.stepId,
+              cancel: false,
+              values: {},
+              action: 'save',
+              aggregate: {
+                definitionRevision: s.definitionRevision,
+                key: s.header.key,
+                revision: s.revision,
+                offerRevision: s.offerRevision,
+                header: { TITLE: 'cancel-draft' },
+                rows: [],
+              },
+            },
+          })
+        ).json();
+      }
+      expect(state.pending.dialog.title, state.error).toBe('Cancellation pause');
+      await page.goto('/#/projects/' + f.project.id + '/run');
+      await page.reload();
+      const pause = page.getByRole('dialog', { name: 'Cancellation pause', exact: true });
+      await expect(pause).toBeVisible();
+      let responsePromise = page.waitForResponse((r) => r.url().endsWith('/reply'));
+      await pause.getByRole('button', { name: 'Continue', exact: true }).click();
+      let response = await responsePromise;
+      let done = await response.json();
+      expect(
+        await (
+          await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+            data: response.request().postDataJSON(),
+          })
+        ).json(),
+      ).toEqual(done);
+      if (tail.startsWith('child-')) {
+        expect(done.status, done.error).toBe('waiting');
+        expect(done.pending.dialog.title).toBe('After cancellation child');
+        await page.reload();
+        const child = page.getByRole('dialog', { name: 'After cancellation child', exact: true });
+        await expect(child).toBeVisible();
+        responsePromise = page.waitForResponse((r) => r.url().endsWith('/reply'));
+        await child.getByRole('button', { name: 'Continue', exact: true }).click();
+        response = await responsePromise;
+        done = await response.json();
+      }
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: contract.finalCode,
+        SEEN: contract.immediateCode,
+        VIEW_SEEN: contract.immediateCode,
+        SAME_MAP: true,
+        PARENT_STATE: 'retained',
+        RETURN_MESSAGE: tail === 'keep' ? 'existing return' : 'child return',
+      });
+      expect(done.logs).toContain('timing diagnostic');
+      expect(done.commits).toBe(contract.finalCode === '99' ? 0 : 1);
+      const after = await (await page.request.get(rowsUrl)).json();
+      const afterSession = (await (await page.request.get(f.base + '/execute')).json()).session
+        .attributes;
+      if (contract.finalCode === '99') {
+        expect(after.records).toEqual(before.records);
+        expect(afterSession).toEqual(beforeSession);
+      } else {
+        expect(after.records[0].values[f.headerEdit.table + '.TITLE']).toBe('parent pending');
+        expect(after.records[0].revision).not.toBe(before.records[0].revision);
+        expect(afterSession['parent-pending']).toBe('pending');
+      }
+      expect(
+        await (
+          await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+            data: response.request().postDataJSON(),
+          })
+        ).json(),
+      ).toEqual(done);
+      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
+    });
+  }
+
+for (const existing of ['absent', 'text'] as const)
+  test(`RV-06 XF200 diagnostic stays separate from ${existing} return message across rule wait/reload/replay`, async ({
+    page,
+  }) => {
+    const f = await installRetained(page.request, 'ResumeRecord' + existing, (m) => {
+      m.root.scripts = [
+        headerRule(
+          `instance.callFunction('${m.headerEdit.id}');instance.returnMap.put('PARENT_STATE','retained');`,
+          'execute',
+        ),
+      ];
+      m.headerEdit.scripts = [
+        headerRule(
+          `
+        ${existing === 'absent' ? "instance.returnMap.remove('RETURN_MESSAGE');" : "instance.returnMap.put('RETURN_MESSAGE','existing return');"}
+        var d=session.getOptionDialog();d.addOption('Continue');d.request('Cancellation pause');
+        instance.cancelWithMessage('record diagnostic');
+      `,
+          'AR',
+        ),
+      ];
+    });
+    const before = await (
+      await page.request.get(f.base + '/execute/' + f.headerEdit.id + '/records')
+    ).json();
+    const state = await (
+      await page.request.post(f.base + '/execute/' + f.root.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: { TENANT: 2026, CODE: 'A', INSTANCE_MODE: 'EDIT' },
+        },
+      })
+    ).json();
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending.dialog.kind).toBe('option');
+    await page.goto('/#/projects/' + f.project.id + '/run');
+    await page.reload();
+    await expect(
+      page.getByRole('dialog', { name: 'Cancellation pause', exact: true }),
+    ).toBeVisible();
+    const sent = { stepId: state.pending.stepId, cancel: false, choice: 0, values: {} };
+    const done = await (
+      await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
+    ).json();
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '21', PARENT_STATE: 'retained' });
+    expect(Object.hasOwn(done.result, 'RETURN_MESSAGE')).toBe(existing !== 'absent');
+    if (existing === 'text') expect(done.result.RETURN_MESSAGE).toBe('existing return');
+    expect(done.logs).toContain('record diagnostic');
+    expect(done.commits).toBe(0);
+    expect(
+      await (
+        await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', { data: sent })
+      ).json(),
+    ).toEqual(done);
+    expect(
+      (await (await page.request.get(f.base + '/execute/' + f.headerEdit.id + '/records')).json())
+        .records,
+    ).toEqual(before.records);
   });

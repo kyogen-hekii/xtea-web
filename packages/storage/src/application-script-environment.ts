@@ -112,8 +112,14 @@ export function scriptHostEnvironment(
       createTableOperator: (operation,table) => new TableOperator(operation,table),
       createTableEvaluator: (table) => new TableEvaluator(table),
       cancelWithMessage: (message) => {
-        try { __xteaControl('cancel',String(message)); }
-        catch (error) { __dynamicCancel=true; throw error; }
+        try {
+          __xteaControl('cancel',String(message));
+          // Mutate the live guest Map before returning to the script, not when
+          // the frame later closes: subsequent writes/callFunction may replace it.
+          // XF110 main:779–784; SubList:973–982 does not change the Map.
+          if (__functionType==='XF110' && !__dynamicBatchEditing) instance.returnMap.put('RETURN_CODE','01');
+          else if (__functionType==='XF310') instance.returnMap.put('RETURN_CODE','21');
+        } catch (error) { __dynamicCancel=true; throw error; }
       },
       getFieldObjectByID: (table,field) => __functionType==='XF000' ? null : (__cells[String(table)+'_'+String(field)] ?? null),
       setVariant: (key,value) => { __variants.put(key,value); },

@@ -406,7 +406,11 @@ export class ScriptExecution {
         const parameters = rules.parameterMap();
         const returned = rules.returnMap();
         // XF100's nonempty-list path consumes from BOTH maps; zero rows consume neither.
-        if (combined.records.length > 0) {
+        if (
+          combined.records.length > 0 &&
+          this.document.functions.find((fn) => fn.id === selectionDialog.functionId)?.type ===
+            'XF100'
+        ) {
           const message = consumeInitialMessage(parameters, false);
           if (message !== undefined) {
             delete returned.INITIAL_MESSAGE;
@@ -469,10 +473,9 @@ export class ScriptExecution {
             (input) => {
               const frame = this.batchFrame;
               if (input.action === 'cancel' && frame?.fn.id === dialog.functionId) {
-                frame.close = {
-                  code: frame.stage === 'main' ? '01' : '21',
-                  message: String(input.args[0] ?? ''),
-                };
+                // The guest cancellation API owns the immediate Map mutation.
+                // This flag only closes the frame; never reset later script/child codes.
+                frame.close = { message: String(input.args[0] ?? '') };
                 return Promise.resolve(null);
               }
               return this.control(input, depth, dialog.functionId);
@@ -1206,7 +1209,15 @@ export class ScriptExecution {
         returned: { ...parameters, RETURN_CODE: '21' },
         graph: transfer,
       };
-      let message = consumeInitialMessage(parameters, false) ?? '';
+      // XF110 consumes only on the editable-filter branch (execute:426–445).
+      // With no editable filter even an invalid INITIAL_MESSAGE remains an ordinary value.
+      const hasEditableFilter = fn.filters.some(
+        (filter) =>
+          !optionTokens(filter.options).some((token) =>
+            ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+          ),
+      );
+      let message = hasEditableFilter ? (consumeInitialMessage(parameters) ?? '') : '';
       const metadata = applicationFilterMetadata(this.db, functionId, JSON.stringify(filters));
       const listing = (): Extract<ScriptDialog, { kind: 'selection' }> => ({
         kind: 'selection',
@@ -1221,15 +1232,13 @@ export class ScriptExecution {
       if (batchListsOnOpen(fn)) await this.querySelection(listing(), { offset: 0 }, depth);
       for (;;) {
         if (frame.close) {
-          const returned = {
-            ...(this.selectionRules?.returnMap() ?? this.selectionContract.returned),
-            RETURN_CODE: frame.close.code,
-            RETURN_MESSAGE: frame.close.message,
-          };
+          const returned = this.selectionRules?.returnMap() ?? this.selectionContract.returned;
+          if (frame.close.message) this.state.logs.push(frame.close.message);
           this.selectionRules?.replaceReturnMap(returned);
           return {
             parameters: this.selectionRules?.parameterMap() ?? parameters,
             returnMap: returned,
+            normalErrorReturn: returned.RETURN_CODE === '99',
           };
         }
         const dialog: BatchDialog = {
@@ -1634,13 +1643,20 @@ export class ScriptExecution {
     let closeMessage = '';
     let message = '';
     let closingGraph: MapTransfer | undefined;
-    const closedResult = (code: string, extra: ScriptParameters = {}) => {
+    const closedResult = (code?: string, extra: ScriptParameters = {}) => {
       const endPreview = beginTransactionPreview(this.db);
       this.previewDepth++;
       try {
         const result = {
           parameters: rules.parameterMap(),
-          returnMap: { ...rules.returnMap(), RETURN_CODE: code, ...extra },
+          returnMap: validateReturnMap(
+            {
+              ...rules.returnMap(),
+              ...(code === undefined ? {} : { RETURN_CODE: code }),
+              ...extra,
+            },
+            functionId,
+          ),
         };
         const graph = rules.mapGraph();
         frame?.refreshOffer();
@@ -1653,7 +1669,8 @@ export class ScriptExecution {
       }
     };
     const cancelledResult = () => {
-      const result = closedResult('21', { RETURN_MESSAGE: closeMessage });
+      const result = closedResult();
+      if (closeMessage) this.state.logs.push(closeMessage);
       this.endBoundary(boundary, true);
       return result;
     };
@@ -1750,6 +1767,7 @@ export class ScriptExecution {
         }
       }
       if (closing) return cancelledResult();
+      message = rules.consumeInitialMessage() ?? '';
       frame = new AggregateFrame(this.db, functionId, key, { rules, snapshot });
       if (!depth && this.state.functionId === functionId)
         this.state.aggregateKey = structuredClone(key);
@@ -1807,7 +1825,8 @@ export class ScriptExecution {
         if (!['aggregateRowDiscard', 'aggregateRow'].includes(reply.action ?? ''))
           frame.finishRowPreview();
         if (reply.cancel) {
-          const result = closedResult('21');
+          // XF310 window close logs the current map; it does not reset an adopted code.
+          const result = closedResult();
           this.endBoundary(boundary, true);
           return result;
         }
@@ -2092,10 +2111,9 @@ export class ScriptExecution {
                 rows: state.draft.rows,
               };
             finishAttempt(true);
-            if (closing || additionRoute) {
-              const result = closing
-                ? closedResult('21', { RETURN_MESSAGE: closeMessage })
-                : additionClosed();
+            if (closing) return cancelledResult();
+            if (additionRoute) {
+              const result = additionClosed();
               this.endBoundary(boundary, true);
               return result;
             }
@@ -2145,7 +2163,8 @@ export class ScriptExecution {
           }
           await frame.writeAsync(reply.aggregate!, check);
           if (closing) {
-            const result = closedResult('21', { RETURN_MESSAGE: closeMessage });
+            const result = closedResult();
+            if (closeMessage) this.state.logs.push(closeMessage);
             finishAttempt(true);
             this.endBoundary(boundary, true);
             return result;
@@ -2186,9 +2205,8 @@ export class ScriptExecution {
           if (closing || additionRoute) {
             // A recoverable BC/mapping error cannot reopen a screen already closed or cancelled.
             this.state.logs.push(message);
-            const result = closing
-              ? closedResult('21', { RETURN_MESSAGE: closeMessage })
-              : additionClosed();
+            if (closing) return cancelledResult();
+            const result = additionClosed();
             this.endBoundary(boundary, true);
             return result;
           }
@@ -2240,7 +2258,9 @@ export class ScriptExecution {
       await frame.rules.enableAsync(
         (input) => {
           if (input.action === 'cancel') {
-            frame.requestClose(String(input.args[0] ?? ''));
+            const diagnostic = String(input.args[0] ?? '');
+            if (diagnostic) this.state.logs.push(diagnostic);
+            frame.requestClose();
             return Promise.resolve(null);
           }
           return this.control(input, depth, functionId);
@@ -3062,8 +3082,10 @@ export class ScriptExecution {
       const result = await this.record(functionId, parameters, depth, transfer, capture);
       return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
     }
-    if (fn.type === 'XF310')
-      return this.aggregate(functionId, parameters, depth, transfer, capture);
+    if (fn.type === 'XF310') {
+      const result = await this.aggregate(functionId, parameters, depth, transfer, capture);
+      return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+    }
     if (fn.type === 'XF300') return this.header(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF110') return this.batch(functionId, parameters, depth, transfer, capture);
     if (fn.type === 'XF100') {
