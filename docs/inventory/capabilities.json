@@ -1971,7 +1971,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
-      "remaining": "C1.7/12/13: I07/S19の画像・添付ファイルサービスとS03/I02のBYTEA/BINARY/BLOB共有値転送待ち（既存FOR BIT DATA Base64編集は対応）。C1.14: S27 HTTP方針と承認済みZIP住所プロバイダーの決定待ち。C1.18b: R13の明細連番生成待ち。C1.2: XF110/310/290/390の保持呼出はR20/R22/R21所有実行基盤待ち。C1.1の外部DB参照はS08設計待ち。原版GUI・Mac全比較は未了。",
+      "remaining": "C1.7/12/13: I07/S19の画像・添付ファイルサービスとS03/I02のBYTEA/BINARY/BLOB共有値転送待ち（FOR BIT DATA Base64編集は対応）。C1.14: S27 HTTP方針と承認済みZIP住所プロバイダーの製品判断待ち。C1.2: XF290 R15/R16・XF390 R23/R24呼出owner待ち。C1.1: I04/I05外部DB adapter待ち。R13明細採番、XF110/XF310 prompt、NoUpdate例外・virtual入力/検査・KUBUN prompt保護は統合済み。原版GUI・Mac比較は未検証。",
       "sources": [
         "driver/help/Function200.HTML",
         "driver/help/Table.HTML"
@@ -1983,6 +1983,10 @@
         "apps/web/src/RecordLayoutEditor.tsx",
         "docs/tasks/R14-evidence.md",
         "docs/review/reports/R14-75e11c4d.md",
+        "docs/review/reports/R14-58e22f59.md",
+        "apps/server/src/record-controls.test.ts",
+        "apps/web/src/RecordInput.test.tsx",
+        "packages/storage/src/application-record-values.ts",
         "packages/model/src/record-controls.test.ts",
         "packages/storage/src/application-record-controls.test.ts",
         "tests/e2e/r14-record-controls.spec.ts",
@@ -3334,7 +3338,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "選択肢を組み立て同期的な結果と取消を返す",
-      "remaining": "未実装ownerに依存する対話: R10/R11のXF110バッチ/書込段階、XF290 R15-R16、保持XF310 R20-R22、XF390 R23-R24。TableEvaluator原子更新内の待機はS08の操作/savepoint owner待ち。利用可能な5型のAPI・幅・取消・再入場は統合済み。原版GUI/Mac比較は未検証。",
+      "remaining": "未実装ownerに依存する対話: XF290 R15/R16、XF390 R23/R24、R22のXF310見出し一括削除。XF110バッチ/書込・保持XF310・原子Evaluator待機を含む利用可能なAPI/幅/取消/復元/replay/取引は統合済み。原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3343,6 +3347,9 @@
         "apps/web/src/ExecutionOption.tsx",
         "docs/option-dialog-runtime.md",
         "docs/review/reports/S22-76cdd4c7.md",
+        "docs/review/reports/S22-bb3f9a98.md",
+        "packages/storage/src/application-option-owners.test.ts",
+        "tests/fixtures/option-owners.ts",
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
@@ -3376,7 +3383,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
-      "remaining": "ファイル/ディレクトリ選択は認可済みホストパス契約と共有chooser adapter（S26/I07）の製品判断待ち。R10/R11のXF110バッチ/書込段階、XF290 R15-R16、保持XF310 R20-R22、XF390 R23-R24、原子Evaluator待機S08はowner未実装。利用可能な型/API/候補/プロンプト/レイアウトは統合済み。原版GUI/Mac比較は未検証。",
+      "remaining": "ファイル/ディレクトリ選択は認可済みホストパス契約と共有chooser adapter（S26/I07）の製品判断待ち。XF290 R15/R16、XF390 R23/R24、R22のXF310見出し一括削除はowner待ち。XF110/保持XF310/原子Evaluator対話、正常99/MENU、Object/array/正確なLong候補PUT/GETを含む利用可能な基準は統合済み。原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3386,6 +3393,12 @@
         "apps/web/src/ExecutionInputDialog.tsx",
         "docs/tasks/S23-evidence.md",
         "docs/review/reports/S23-8db205ee.md",
+        "docs/review/reports/S23-e22bee26.md",
+        "packages/model/src/input-prompt.ts",
+        "packages/model/src/input-prompt.test.ts",
+        "packages/storage/src/application-input-dialog-callers.test.ts",
+        "packages/storage/src/application-input-dialog-review.test.ts",
+        "tests/fixtures/input-dialog-review.ts",
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
         "docs/execution-runtime.md",
@@ -3416,7 +3429,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "複数選択・整列・初期選択と取消を扱う",
-      "remaining": "R10/R11のXF110バッチ/書込段階、XF290 R15-R16、保持XF310 R20-R22、XF390 R23-R24の対話owner待ち。TableEvaluator原子更新内の待機はS08の操作/savepoint owner未実装。利用可能な5型、200件超、順序/幅/取消/復元は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
+      "remaining": "XF290 R15/R16、XF390 R23/R24、R22のXF310見出し一括削除の対話owner待ち。XF110 grouped/batch/write・保持XF310・原子Evaluatorを含む利用可能なAPI/200件超/順序/幅/取消/復元/replay/取引は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3428,7 +3441,11 @@
         "docs/inventory/driver-checklist-reference.md",
         "docs/inventory/driver-checklist-reference.json",
         "docs/tasks/S24-evidence.md",
-        "docs/review/reports/S24-09dfab64.md"
+        "docs/review/reports/S24-09dfab64.md",
+        "docs/review/reports/S24-e80b81a5.md",
+        "packages/storage/src/application-check-list-grouped.test.ts",
+        "packages/storage/src/application-check-list-retained.test.ts",
+        "tests/fixtures/check-list-retained.ts"
       ],
       "verification": {
         "status": "partial-tests",
