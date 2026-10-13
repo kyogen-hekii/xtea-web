@@ -2277,7 +2277,16 @@ export class ScriptExecution {
             message = '入力内容を確認しました。まだ保存していません。';
             continue;
           }
-          const returned = { ...rules.returnMap(), RETURN_CODE: deleting ? '30' : '20' };
+          const currentReturn = rules.returnMap();
+          const code = currentReturn.RETURN_CODE;
+          // XF310.closeFunction preserves an adopted99, including after a child
+          // rolled back the shared DELETE. Do not advertise a deletion success.
+          const deleteError =
+            deleting && (isLongTransfer(code) ? code.$xteaLong : String(code)) === '99';
+          const returned = {
+            ...currentReturn,
+            RETURN_CODE: deleteError ? code : deleting ? '30' : '20',
+          };
           const graph = rules.mapGraph();
           finishAttempt();
           // SAVE leaves the loop, so it also needs the post-reconciliation guard
@@ -2287,7 +2296,13 @@ export class ScriptExecution {
           this.endBoundary(boundary);
           // XF310 update and ordinary child saves use the shared Session checkpoint,
           // rebasing every suspended parent rather than deferring the child's save.
-          this.commitReturn(returned, functionId);
+          if (deleting) {
+            // DELETE explicitly commits after AD (XF310:1934), independently of
+            // closeFunction's code. A shared child rollback remains effective;
+            // only the subsequent continuation is in this checkpoint.
+            validateReturnMap(returned, functionId);
+            if (!TableEvaluators.inOperation(this.db)) this.commit();
+          } else this.commitReturn(returned, functionId);
           return { parameters: cachedControls!.parameters, returnMap: returned };
         } catch (error) {
           if (this.stopped || exportingRoutedClose) throw error;

@@ -1,4 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+import {
+  aggregateCallLifetimeFixture,
+  type AggregateCallPhase,
+  type AggregateChildEnding,
+} from '../fixtures/aggregate-call-lifetime';
 import { callLifetimeFixture } from '../fixtures/call-lifetime';
 import {
   configureAggregateCancellation,
@@ -635,6 +646,273 @@ test('RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retai
   await expect(page.getByRole('button', { name: '見出しを開く', exact: true })).toBeVisible();
   expect(await logs()).toEqual(['durable']);
 });
+
+async function setupAggregateCall(
+  page: Page,
+  phase: AggregateCallPhase,
+  ending: AggregateChildEnding = 'save',
+  parentEnding: 'cancel' | 'success' | 'error' = 'cancel',
+) {
+  const f = aggregateCallLifetimeFixture(phase, ending, parentEnding, phase === 'header-AD');
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'R29 ' + phase } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [fn, values] of [
+    ['HeaderEdit', { ...f.key, TITLE: 'original' }],
+    ['LineEdit', { ...f.rowLinks(f.key), TEXT: 'original line' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  const raw = () => {
+    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    try {
+      return {
+        tables: [f.header, f.line, f.log].map((table) =>
+          db
+            .prepare(
+              'SELECT * FROM ' + quote(physicalTable(db, f.document.id, table.id)) + ' ORDER BY 1',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: /採番と見出し削除.*Aggregate/ }).click();
+  await page
+    .getByRole('button', {
+      name: phase === 'header-AD' ? '2026-10-01 / original' : 'north / A / original',
+      exact: true,
+    })
+    .click();
+  const editor = page.locator('.aggregate-editor');
+  await editor
+    .locator('.aggregate-header')
+    .getByLabel('見出し名', { exact: true })
+    .fill('accepted draft');
+  if (phase === 'number-BC')
+    await editor.getByRole('button', { name: '行を追加', exact: true }).click();
+  else {
+    await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+  }
+  return { f, base, raw, editor };
+}
+
+for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header-AD'] as const)
+  test(`R22 ordinary ${phase}: reload at rule/child/return retains VM and cancels only uncommitted effects`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const ending = phase === 'number-BC' ? 'cancel' : 'save';
+    const { f, base, raw, editor } = await setupAggregateCall(page, phase, ending);
+    const before = raw();
+    const rule = page.getByRole('dialog', { name: 'owner ' + phase, exact: true });
+    await expect(rule).toBeVisible();
+    await page.reload();
+    await expect(rule.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    await rule.getByRole('button', { name: '確定', exact: true }).click();
+    const child = page.getByRole('dialog', { name: f.child.name, exact: true });
+    await expect(child).toBeVisible();
+    await page.reload();
+    await expect(child.getByLabel('記録番号', { exact: true })).toBeEnabled();
+    if (ending === 'save') {
+      await child.getByLabel('記録番号', { exact: true }).fill('durable');
+      await child.getByRole('button', { name: '保存する', exact: true }).click();
+    } else await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
+    await expect(after).toBeVisible();
+    const checkpoint = raw();
+    if (phase === 'number-BC') expect(checkpoint).toEqual(before);
+    else {
+      expect(checkpoint.tables[2]).toMatchObject([{ ID: 'durable' }]);
+      expect(checkpoint.tables[0]).toHaveLength(phase === 'header-AD' ? 0 : 1);
+      expect(checkpoint.tables[1]).toHaveLength(
+        ['detail-AD', 'header-BD', 'header-AD'].includes(phase) ? 0 : 1,
+      );
+    }
+    await page.reload();
+    await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    const terminal = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
+    );
+    await after.getByRole('button', { name: '確定', exact: true }).click();
+    const completed = await (await terminal).json();
+    expect(completed.status, completed.error).toBe('completed');
+    expect(completed.result).toMatchObject({
+      RETURN_CODE: '21',
+      TURNS: 1,
+      NUMBER: phase === 'number-BC' ? '2' : '1',
+    });
+    expect(completed.logs).toContain('lifetime parent cancelled');
+    expect(completed.commits).toBe(phase === 'number-BC' ? 0 : 1);
+    expect(raw()).toEqual(checkpoint);
+    await expect(editor).toHaveCount(0);
+    const session = await (await page.request.get(base + '/execute')).json();
+    expect(session.session.attributes.LifetimeTail).toBeUndefined();
+    expect(errors).toEqual([]);
+  });
+
+test('R22 pre-BC native number and accepted draft survive cancelled child and repeated reload without another BC', async ({
+  page,
+}) => {
+  const { base, f, raw, editor } = await setupAggregateCall(page, 'number-BC', 'cancel', 'success');
+  const before = raw();
+  await page
+    .getByRole('dialog', { name: 'owner number-BC', exact: true })
+    .getByRole('button', { name: '確定', exact: true })
+    .click();
+  await page
+    .getByRole('dialog', { name: f.child.name, exact: true })
+    .getByRole('button', { name: 'キャンセル', exact: true })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'parent after child', exact: true })
+    .getByRole('button', { name: '確定', exact: true })
+    .click();
+  await expect(
+    editor.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+  ).toHaveValue('accepted draft');
+  for (let i = 0; i < 2; i++) {
+    await page.reload();
+    await expect(editor.getByRole('region')).toHaveCount(2);
+    await expect(
+      editor.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+    ).toHaveValue('accepted draft');
+    const { execution } = await (await page.request.get(base + '/execute')).json();
+    const previews = Object.values(execution.pending.dialog.previews) as {
+      values: Record<string, string>;
+    }[];
+    expect(previews[0]!.values[f.line.id + '.' + f.number]).toBe('2');
+    expect(execution.logs).toContain('retained number-BC / 1 / 2');
+    expect(raw()).toEqual(before);
+  }
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  expect(raw()).toEqual(before);
+});
+
+test('R22 header AD child exception after explicit commit survives reload and terminal parent failure without replay', async ({
+  page,
+}) => {
+  const { raw, editor } = await setupAggregateCall(page, 'header-AD', 'committed-error');
+  await page
+    .getByRole('dialog', { name: 'owner header-AD', exact: true })
+    .getByRole('button', { name: '確定', exact: true })
+    .click();
+  const child = page.getByRole('dialog', { name: '子の終了前', exact: true });
+  await expect(child).toBeVisible();
+  await page.reload();
+  await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+  await child.getByRole('button', { name: '確定', exact: true }).click();
+  const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
+  await expect(after).toBeVisible();
+  const checkpoint = raw();
+  expect(checkpoint.tables[0]).toEqual([]);
+  expect(checkpoint.tables[1]).toEqual([]);
+  expect(checkpoint.tables[2]).toMatchObject([{ ID: 'child-before' }]);
+  await page.reload();
+  await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+  const terminal = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
+  );
+  await after.getByRole('button', { name: '確定', exact: true }).click();
+  const completed = await (await terminal).json();
+  expect(completed.status).toBe('failed');
+  expect(completed.commits).toBe(1);
+  expect(completed.logs).toContain('retained header-AD / 1 / 1');
+  await expect(editor).toHaveCount(0);
+  expect(raw()).toEqual(checkpoint);
+});
+
+for (const ending of ['99', 'rollback'] as const)
+  test(`RV-05 ordinary header AD ${ending}: reload resumes once, returns99 rather than false deletion30, and preserves the shared checkpoint`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const { base, f, raw, editor } = await setupAggregateCall(page, 'header-AD', ending, 'success');
+    const before = raw();
+    const owner = page.getByRole('dialog', { name: 'owner header-AD', exact: true });
+    await expect(owner).toBeVisible();
+    await page.reload();
+    await expect(owner.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    await owner.getByRole('button', { name: '確定', exact: true }).click();
+    const child = page.getByRole('dialog', { name: '子の終了前', exact: true });
+    await expect(child).toBeVisible();
+    await page.reload();
+    await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    await child.getByRole('button', { name: '確定', exact: true }).click();
+    const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
+    await expect(after).toBeVisible();
+    expect(raw()).toEqual(before); // Shared rollback, not just a callee-local savepoint.
+    await page.reload();
+    await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    const terminal = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
+    );
+    await after.getByRole('button', { name: '確定', exact: true }).click();
+    const completed = await (await terminal).json();
+    expect(completed.status, completed.error).toBe('completed');
+    expect(completed.pending).toBeUndefined();
+    expect(completed.result).toMatchObject({ RETURN_CODE: '99', TURNS: 1, NUMBER: '1' });
+    expect(completed.commits).toBe(1); // Native DELETE's explicit commit after AD, not ordinary99 close.
+    expect(completed.logs).toContain('retained header-AD / 1 / 1');
+    await expect(editor).toHaveCount(0);
+    const final = raw();
+    expect(final.tables[0]).toEqual(before.tables[0]);
+    expect(final.tables[1]).toEqual(before.tables[1]);
+    expect(final.tables[2]).toMatchObject([{ ID: 'parent-tail' }]);
+    expect(final.history.slice(0, before.history.length)).toEqual(before.history);
+    expect(final.history).toHaveLength(before.history.length + 1);
+    expect(final.history.at(-1)).toMatchObject({
+      function_id: f.aggregate.id,
+      operation: 'operator-insert',
+    });
+    expect(JSON.parse(String(final.history.at(-1)!.after_json))).toMatchObject({
+      table: f.log.id,
+      rows: [{ ID: 'parent-tail' }],
+    });
+    expect(final.versions.slice(0, before.versions.length)).toEqual(before.versions);
+    expect(final.versions).toHaveLength(before.versions.length + 1);
+    const active = await (await page.request.get(base + '/execute')).json();
+    expect(active.session.attributes.LifetimeTail).toBe('pending');
+    expect(errors).toEqual([]);
+  });
 
 for (const path of ['row-input', 'row-call', 'reload'] as const)
   test(`RV-04: ordinary XF310 ${path} cancellation after browser reload closes the owner, preserving the saved child`, async ({
