@@ -1128,12 +1128,16 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
-      "remaining": "全参照オプションと参照編集",
+      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05、帳票での参照実行はR15/R16・R23/R24依存。利用可能な条件1–5は実装済み (docs/review/reports/E08-8bbe3d45.md)。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。", 
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
         "apps/web/src/DefinitionEditor.tsx",
+        "apps/web/src/ReferenceEditor.tsx",
+        "packages/model/src/reference-editing.ts",
+        "tests/e2e/reference-editor.spec.ts",
+        "docs/review/reports/E08-8bbe3d45.md",
         "docs/record-continuation-runtime.md"
       ],
       "verification": {
@@ -1183,15 +1187,20 @@
       "id": "E10",
       "area": "Editor",
       "title": "スクリプト順序・イベント・保留",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P02",
       "acceptance": "イベント順と保留を設定して実行対象を確認する",
-      "remaining": "イベント全体・Hold・関連読取と集計タイミング",
+      "remaining": "原版GUI/Macでのイベント編集・順序・Hold・失敗系比較は未検証。R15/R16・R23/R24の未実装帳票ownerは編集・診断上で明示され、実行比較は各ownerで追跡。全編集受入: docs/review/reports/E10-406adbb1.md。",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "apps/web/src/DefinitionEditor.tsx"
+        "apps/web/src/DefinitionEditor.tsx",
+        "apps/web/src/ScriptEditor.tsx",
+        "packages/model/src/script-events.ts",
+        "packages/model/src/script-events.test.ts",
+        "tests/e2e/script-events-editor.spec.ts",
+        "docs/review/reports/E10-406adbb1.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2058,7 +2067,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
-      "remaining": "InitialReadCount、キー入力/U17、通常起動統合、execute/一覧SQL/GUI本体と全組合せの原版照合。20タブ/共通呼出内タブ別時点は限定区切りのみ検証",
+      "remaining": "条件6: missing-key入力とnative numeric boxingはU17依存で保留。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。", 
       "sources": [
         "driver/help/Function300.HTML"
       ],
@@ -2068,7 +2077,10 @@
         "docs/header-execution-runtime.md",
         "docs/inventory/driver-header-execution-reference.md",
         "docs/inventory/driver-header-tabs-reference.md",
-        "docs/inventory/r17-tabs-verification.json"
+        "docs/inventory/r17-tabs-verification.json",
+        "tests/e2e/header-read-count.spec.ts",
+        "packages/storage/src/application-header-read-count.test.ts",
+        "docs/review/reports/R17-be99dd95.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2211,15 +2223,19 @@
       "id": "R22",
       "area": "実行画面・呼出",
       "title": "XF310の採番・集計・親削除",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P07",
       "acceptance": "明細処理後の集計・行番号・削除順を再現する",
-      "remaining": "採番・全ASイベントと削除規則",
+      "remaining": "配布版GUI・Macでの採番、全AS、親削除、取消・失敗・競合の原版比較は未検証。実装受入と独立レビュー: docs/review/reports/R22-1c8c578c.md。",
       "sources": [
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
         "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-aggregate-numbering-delete.test.ts",
+        "packages/storage/src/application-aggregate-candidate-delete.test.ts",
+        "tests/e2e/aggregate-numbering-delete.spec.ts",
+        "docs/review/reports/R22-1c8c578c.md",
         "docs/header-detail-runtime.md"
       ],
       "verification": {
