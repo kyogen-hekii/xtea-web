@@ -561,10 +561,12 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
     });
     reconcile(node, new Set(oldReferences.map((child) => child.id)), references);
     const oldScripts = node.children.filter((child) => child.name === 'Script');
-    const scripts = table.scripts.map((script, index): XmlNode => {
-      const match = oldScripts.find((child) => child.id === script.id) ?? oldScripts[index];
+    const scripts = table.scripts.map((script): XmlNode => {
+      // Identity, never position: a new script must not inherit a removed/reordered
+      // script's unknown children or original attributes.
+      const match = oldScripts.find((child) => child.id === script.id);
       const child: XmlNode = match ?? {
-        id: `${node.id}:script:${index}`,
+        id: script.id,
         name: 'Script',
         path: '',
         text: '',

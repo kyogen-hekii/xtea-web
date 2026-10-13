@@ -12,6 +12,7 @@ import { batchConfiguration } from './batch-grouping';
 import { rowAdditionProblems } from './detail-row-add';
 import { headerInitialReadCount } from './header-controls';
 import { referenceProblems } from './reference-editing';
+import { functionScriptContexts, scriptTargetProblems, tableScriptContexts } from './script-events';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -842,61 +843,31 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       }
       for (const problem of referenceProblems(document, table))
         issue(table.id, problem.path + ': ' + problem.message, problem.severity);
-      // Import and Web editing share the same script diagnostics. Keep unknown
-      // phases visible, but do not destroy archived/held original definitions.
-      const diagnoseRules = (scripts: ModelScript[], target: string) => {
-        const phases = new Set([
-          '',
-          'BR()',
-          'AR()',
-          ...table.references.flatMap((ref) => [
-            'BR(' + (ref.alias || ref.target) + ')',
-            'AR(' + (ref.alias || ref.target) + ')',
-          ]),
-          ...(document.functions.some(
-            (fn) => fn.table === table.id && ['XF300', 'XF310'].includes(fn.type),
-          )
-            ? ['AS()']
-            : []),
-        ]);
-        for (const script of scripts) {
-          if (script.attributes.Hold === 'T') continue;
-          for (const event of script.event
-            .split(/[,;]/)
-            .map((part) => part.trim())
-            .filter(Boolean)) {
-            if (!['BR', 'AR', 'BC', 'AC', 'BU', 'AU', 'BD', 'AD'].includes(event)) {
-              issue(target, '未確認のルールイベントを保持しています: ' + event, 'warning');
-              continue;
-            }
-            if (script.phase && !phases.has(script.phase))
-              issue(target, 'ルールの参照先・段階を確認してください: ' + script.phase, 'warning');
-          }
-        }
-      };
-      if (document.kind === 'runtime') diagnoseRules(table.scripts, table.id);
+      for (const script of table.scripts)
+        for (const problem of scriptTargetProblems(
+          script,
+          tableScriptContexts(document, table),
+          table,
+        ))
+          issue(table.id + '/scripts[' + script.id + ']', problem, 'warning');
     }
     for (const fn of document.functions) {
       if (document.kind === 'design') continue;
       const table = document.tables.find((item) => item.id === fn.table);
       if (fn.type !== 'XF000' && !table) issue(fn.id, '使用テーブルがありません。');
-      const checkTargets = (scripts: ModelScript[], target: string, owner?: ModelTable) => {
-        const aliases = owner?.references.map((ref) => ref.alias || ref.target) ?? [];
-        for (const script of scripts) {
-          if (script.attributes.Hold === 'T' || fn.type === 'XF000') continue;
-          const phase = /^(?:BR|AR)\((.+)\)$/.exec(script.phase);
-          if (phase && !aliases.includes(phase[1]!))
-            issue(target, 'ルールの参照先を確認してください: ' + script.phase, 'warning');
-          if (script.phase === 'AS()' && !['XF300', 'XF310'].includes(fn.type))
-            issue(target, 'この機能タイプにはAS()の集計段階がありません。', 'warning');
-          if (
-            fn.type === 'XF100' &&
-            script.event
-              .split(/[,;]/)
-              .some((event) => ['BC', 'AC', 'BU', 'AU', 'BD', 'AD'].includes(event.trim()))
-          )
-            issue(target, '一覧では更新イベントを実行できません: ' + script.event, 'warning');
-        }
+      const checkTargets = (
+        scripts: ModelScript[],
+        target: string,
+        owner?: ModelTable,
+        detail = false,
+      ) => {
+        for (const script of scripts)
+          for (const problem of scriptTargetProblems(
+            script,
+            functionScriptContexts(fn, detail),
+            owner,
+          ))
+            issue(target + '/scripts[' + script.id + ']', problem, 'warning');
       };
       if (fn.type === 'XF300') {
         for (const detail of fn.details) {
@@ -935,6 +906,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           detail.scripts,
           fn.id + '/' + detail.id,
           document.tables.find((table) => table.id === detail.table),
+          true,
         );
       if (fn.type === 'XF200' && fn.attributes.FunctionAfterInsert) {
         const target = document.functions.find(

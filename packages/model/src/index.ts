@@ -96,3 +96,4 @@ export * from './record-controls';
 export * from './button-definitions';
 export * from './header-controls';
 export * from './definition-diagnostics';
+export * from './script-events';

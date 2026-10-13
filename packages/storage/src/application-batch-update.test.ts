@@ -11,6 +11,10 @@ import {
   newField,
   newFunction,
   newTable,
+  scriptContext,
+  scriptEventPlan,
+  functionScriptContexts,
+  scriptTargetProblems,
 } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -106,6 +110,52 @@ async function setup(
   };
   return { ...f, store, id, start, dialog, reply, button, enter, edits, record, auditSnapshot };
 }
+
+test('E10 RV-01: XF110 without BatchTable advertises and runs selected-row BU/AU in planned order', async () => {
+  const f = await setup('NoGeneratedBatch', (f) => {
+    f.batch.scripts = [
+      {
+        id: 'entry',
+        name: 'entry',
+        event: 'BU',
+        phase: 'AR()',
+        attributes: {},
+        text: "instance.setVariant('phaseLog',(instance.getVariant('phaseLog')||'')+'entry|');",
+      },
+      {
+        id: 'after',
+        name: 'after',
+        event: 'AU',
+        phase: '',
+        attributes: {},
+        text: "instance.setVariant('phaseLog',(instance.getVariant('phaseLog')||'')+'after|');instance.returnMap.put('PHASES',instance.getVariant('phaseLog'));",
+      },
+    ];
+  });
+  expect(f.batch.attributes.BatchTable).toBeUndefined();
+  for (const script of f.batch.scripts)
+    expect(scriptTargetProblems(script, functionScriptContexts(f.batch), f.table)).toEqual([]);
+  const planned = scriptEventPlan(
+    scriptContext(f.batch.type, true),
+    f.table,
+    f.batch.scripts,
+  ).flatMap((stage) => stage.rules.map((entry) => entry.script.id));
+  expect(planned).toEqual(['entry', 'entry', 'after']);
+  let s = await f.start();
+  s = await f.reply(s, {
+    action: 'batchQuery',
+    query: { offset: 0, search: '', direction: 'asc' },
+  });
+  const selected = f.dialog(s).page!.records.find((row) => row.key.ID === '1')!;
+  s = await f.button(s, 'NEXT', {
+    selections: [{ key: selected.key, revision: selected.revision }],
+  });
+  const done = await f.button(s, 'UPDATE', { edits: f.edits(s, ['5']) });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.PHASES).toBe(planned.join('|') + '|');
+  expect(f.record().values[f.table.id + '.COUNT']).toBe('5');
+  expect(f.record('2').values[f.table.id + '.COUNT']).toBe('2');
+});
 
 for (const prefix of ['UpdateA', 'UnrelatedUpdate'])
   for (const child of [false, true])

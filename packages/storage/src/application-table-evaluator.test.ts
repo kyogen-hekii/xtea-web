@@ -9,6 +9,9 @@ import {
   type ModelScript,
   type ModelDocument,
   type ModelTable,
+  scriptTargets,
+  scriptEventPlan,
+  scriptTargetProblems,
 } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
@@ -156,6 +159,78 @@ test('Evaluator matches the captured original CRUD counts/events/counters and co
         db.close();
       }
     }
+});
+
+test('E10 RV-03: evaluator CRUD logs match automatic presets and never run explicit-only empty stages', () => {
+  const manualEvents = ['AR', 'BC', 'BU', 'BD'];
+  const { db, table, rows, run } = setup('AutoStages', '', (_, table) => {
+    table.scripts.push(
+      ...manualEvents.map((event) => ({
+        id: 'manual-' + event,
+        name: event,
+        event,
+        phase: '',
+        attributes: {},
+        text: `trace.push('manual-${event}');`,
+      })),
+    );
+  });
+  const context = { type: 'XFTableEvaluator', role: 'main' } as const;
+  for (const event of manualEvents) {
+    expect(
+      scriptTargets(context, table).some((target) => target.events === event && !target.phase),
+    ).toBe(false);
+    expect(
+      scriptTargetProblems(
+        table.scripts.find((script) => script.id === 'manual-' + event)!,
+        [context],
+        table,
+      )[0],
+    ).toContain('明示呼出のみ');
+  }
+  const plan = scriptEventPlan(context, table, table.scripts);
+  const plannedLog = (events: string[]) =>
+    plan
+      .filter((stage) => events.includes(stage.events))
+      .flatMap((stage) =>
+        stage.rules
+          .filter((entry) => entry.status === 'planned')
+          .map((entry) => entry.script.event + '/' + entry.script.phase),
+      );
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const actual = run(`
+      const results=[];
+      function step(name,action) { trace=[]; action(); results.push({name,trace:Array.from(trace)}); }
+      ev.setValueOf('$TABLE_ID','A'); ev.setValueOf('$TABLE_QUANTITY',1); ev.setValueOf('$TABLE_LABEL','initial');
+      step('create',()=>ev.insert());
+      ev.clear(); ev.addKeyValue('ID','A');
+      step('read',()=>{ev.select();ev.next();});
+      ev.setValueOf('$TABLE_QUANTITY',2);
+      step('update',()=>ev.update());
+      ev.clear(); ev.next(); // Refresh the native optimistic counter before deleting.
+      step('delete',()=>ev.delete());
+      for (const event of ['AR','BC','BU','BD']) step('manual-'+event,()=>ev.runScript(event,''));
+      session.setAttribute('Result',JSON.stringify(results));
+    `) as { name: string; trace: string[] }[];
+    expect(actual.slice(0, 4)).toEqual([
+      { name: 'create', trace: plannedLog(['BC', 'AC']) },
+      { name: 'read', trace: plannedLog(['BR', 'AR']) },
+      { name: 'update', trace: plannedLog(['BU', 'AU']) },
+      { name: 'delete', trace: plannedLog(['BD', 'AD']) },
+    ]);
+    for (const [index, event] of manualEvents.entries())
+      expect(actual[index + 4]!.trace).toEqual([
+        event + '/BR()',
+        event + '/AR()',
+        'manual-' + event,
+      ]);
+    expect(rows()).toEqual([]);
+    db.exec('ROLLBACK');
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
 });
 
 test('Evaluator reads reference aliases in order and rejects missing references, bad values and parent deletion', () => {

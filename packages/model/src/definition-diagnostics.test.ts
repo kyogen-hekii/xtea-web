@@ -310,9 +310,12 @@ test('computed literal prefixes remain unresolved across function, table and fie
   expect(
     result.filter((d) => d.kind === 'missing').some((d) => /(?:T_|CODE_|F_|DST_)/.test(d.message)),
   ).toBe(false);
-  expect(result.filter((d) => d.kind === 'limited' && d.path.includes('scripts[DYN]')).length).toBe(
-    5,
-  );
+  expect(
+    result.filter(
+      (d) =>
+        d.kind === 'limited' && d.path.includes('scripts[DYN]') && !d.path.endsWith('.event/phase'),
+    ).length,
+  ).toBe(5);
   expect(
     definitionUsages(doc).some((u) => u.path.includes('copyTableRecords[1]') && u.id === 'TABLE'),
   ).toBe(true);

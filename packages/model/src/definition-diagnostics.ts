@@ -6,6 +6,14 @@ import { listLinkedCall } from './list-actions';
 import { promptCall } from './prompt';
 import type { ModelDocument, ModelButton, ScreenField } from './application';
 import type { XmlNode } from './legacy';
+import {
+  scriptContext,
+  functionScriptContexts,
+  scriptTargetProblems,
+  tableScriptContexts,
+  type ScriptContext,
+} from './script-events';
+import type { ModelScript, ModelTable } from './application';
 
 export type DiagnosticLocation =
   | { kind: 'menu'; id: string }
@@ -255,10 +263,17 @@ export function definitionInspection(document: ModelDocument): {
     }
   };
   const scripts = (
-    items: { id: string; text: string }[],
+    items: ModelScript[],
     location: DiagnosticLocation,
     path: string,
-  ) => items.forEach((item) => script(item.text, location, `${path}[${item.id}]`));
+    contexts: ScriptContext[],
+    owner?: ModelTable,
+  ) =>
+    items.forEach((item) => {
+      script(item.text, location, `${path}[${item.id}]`);
+      for (const problem of scriptTargetProblems(item, contexts, owner))
+        issue('limited', location, `${path}[${item.id}].event/phase`, problem);
+    });
   const buttons = (
     items: ModelButton[],
     location: DiagnosticLocation,
@@ -521,7 +536,7 @@ export function definitionInspection(document: ModelDocument): {
     }
     fields(fn.fields, loc, 'fields', fn.table);
     fields(fn.filters, loc, 'filters', fn.table);
-    scripts(fn.scripts, loc, 'scripts');
+    scripts(fn.scripts, loc, 'scripts', functionScriptContexts(fn), tables.get(fn.table));
     for (const detail of fn.details) {
       const at = `details[${detail.id}]`;
       table(detail.table, loc, `${at}.table`);
@@ -550,7 +565,13 @@ export function definitionInspection(document: ModelDocument): {
       );
       fields(detail.columns, loc, `${at}.columns`, detail.table);
       fields(detail.filters, loc, `${at}.filters`, detail.table);
-      scripts(detail.scripts, loc, `${at}.scripts`);
+      scripts(
+        detail.scripts,
+        loc,
+        `${at}.scripts`,
+        [scriptContext(fn.type, true)],
+        tables.get(detail.table),
+      );
       fieldList(detail.attributes.OrderBy ?? '', detail.table, loc, `${at}.OrderBy`);
     }
     // XF390's Detail children are not projected by legacy import. Once a canonical
@@ -647,7 +668,7 @@ export function definitionInspection(document: ModelDocument): {
         field(t.id, id, loc, `keys[${key.id ?? i + 1}].fields[${j + 1}]`),
       ),
     );
-    scripts(t.scripts, loc, 'scripts');
+    scripts(t.scripts, loc, 'scripts', tableScriptContexts(document, t), t);
   }
   for (const relation of document.relationships) {
     const loc = { kind: 'document', id: document.id } as const;

@@ -47,7 +47,8 @@ const recordOrdered = (nodes: XmlNode[]) =>
 const number = (value: string | undefined, fallback: number) =>
   value !== undefined && Number.isFinite(Number(value)) ? Number(value) : fallback;
 function scripts(node: XmlNode | undefined): ModelScript[] {
-  return ordered(child(node, 'Script')).map((script) => ({
+  // XFUtility:6886-6888 compares Order as strings (not numbers). Ties retain XML order.
+  return recordOrdered(child(node, 'Script')).map((script) => ({
     id: script.id,
     name: script.attributes.Name ?? '',
     event: script.attributes.EventP ?? '',
@@ -419,41 +420,40 @@ export function applicationFromLegacy(
                   },
                 }
               : {}),
-            details:
-              fn.type === 'XF300'
-                ? ordered(child(node, 'Detail')).map((detail) => ({
-                    id: detail.id,
-                    name: detail.attributes.Caption ?? '',
-                    table: detail.attributes.Table ?? '',
-                    headerFields: list(detail.attributes.HeaderKeyFields),
-                    keyFields: list(detail.attributes.KeyFields),
-                    columns: fields(detail, 'Column'),
-                    filters: fields(detail, 'Filter'),
-                    buttons: buttons(detail),
-                    scripts: scripts(detail),
-                    attributes: detail.attributes,
-                  }))
-                : fn.type === 'XF310' && node?.attributes.DetailTable
-                  ? [
-                      {
-                        id: 'detail',
-                        name:
-                          document.tables.find((table) => table.id === node.attributes.DetailTable)
-                            ?.name ?? '',
-                        table: node.attributes.DetailTable,
-                        headerFields: list(node.attributes.HeaderKeyFields),
-                        keyFields: list(node.attributes.DetailKeyFields),
-                        columns: fields(node, 'Column'),
-                        filters: [],
-                        buttons: [],
-                        scripts: [],
-                        attributes: {
-                          OrderBy: node.attributes.DetailOrderBy ?? '',
-                          FixedWhere: node.attributes.DetailFixedWhere ?? '',
-                        },
+            details: ['XF300', 'XF390'].includes(fn.type)
+              ? ordered(child(node, 'Detail')).map((detail) => ({
+                  id: detail.id,
+                  name: detail.attributes.Caption ?? '',
+                  table: detail.attributes.Table ?? '',
+                  headerFields: list(detail.attributes.HeaderKeyFields),
+                  keyFields: list(detail.attributes.KeyFields),
+                  columns: fields(detail, 'Column'),
+                  filters: fields(detail, 'Filter'),
+                  buttons: buttons(detail),
+                  scripts: scripts(detail),
+                  attributes: detail.attributes,
+                }))
+              : fn.type === 'XF310' && node?.attributes.DetailTable
+                ? [
+                    {
+                      id: 'detail',
+                      name:
+                        document.tables.find((table) => table.id === node.attributes.DetailTable)
+                          ?.name ?? '',
+                      table: node.attributes.DetailTable,
+                      headerFields: list(node.attributes.HeaderKeyFields),
+                      keyFields: list(node.attributes.DetailKeyFields),
+                      columns: fields(node, 'Column'),
+                      filters: [],
+                      buttons: [],
+                      scripts: [],
+                      attributes: {
+                        OrderBy: node.attributes.DetailOrderBy ?? '',
+                        FixedWhere: node.attributes.DetailFixedWhere ?? '',
                       },
-                    ]
-                  : [],
+                    },
+                  ]
+                : [],
             description:
               document.kind === 'design' ? decodeLegacyEol(fn.description) : fn.description,
             columns: fields(node, 'Column'),

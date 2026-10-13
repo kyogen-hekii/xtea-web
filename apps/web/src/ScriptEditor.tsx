@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   definitionSearchKey,
+  moveScript,
+  appendScript,
+  scriptContext,
+  functionScriptContexts,
+  scriptContexts,
+  scriptTargets,
+  scriptEventPlan,
+  scriptTargetProblems,
+  type ScriptTarget,
   type DefinitionSearchOwner,
   type ModelDocument,
   type ModelScript,
@@ -42,6 +51,28 @@ export function ScriptEditor({
   document?: ModelDocument;
   scope?: ModelTable;
 }) {
+  const fn = document?.functions.find(
+    (item) => item.id === (searchOwner?.functionId ?? searchOwner?.parentId),
+  );
+  const fixedContext =
+    fn && searchOwner?.parent !== 'table'
+      ? scriptContext(fn.type, searchOwner?.parent === 'detail')
+      : undefined;
+  const [contextChoice, setContextChoice] = useState('XFTableEvaluator:main');
+  const availableContexts =
+    fixedContext && fn
+      ? functionScriptContexts(fn, searchOwner?.parent === 'detail')
+      : scriptContexts.filter((item) => item.type !== 'XF000');
+  const context =
+    availableContexts.find((item) => item.type + ':' + item.role === contextChoice) ??
+    availableContexts[0]!;
+  // A function's scripts may target both XF110 roles. Selecting a preview role
+  // must not misdiagnose a valid rule for the other available role as unsupported.
+  const diagnosticContexts = fixedContext ? availableContexts : [context];
+  const targets = shared || labelPrefix ? [] : scriptTargets(context, scope);
+  const plannedScripts =
+    fixedContext && scope && context.type !== 'XF000' ? [...scope.scripts, ...scripts] : scripts;
+  const plan = scriptEventPlan(context, scope, plannedScripts);
   const searchKey = (scriptId: string, attribute: string) =>
     searchOwner
       ? definitionSearchKey(
@@ -57,10 +88,85 @@ export function ScriptEditor({
       <p className="muted">
         ルールは定義として保存します。未対応のAPIを呼ぶと、実行を取り消して理由を表示します。
       </p>
+      {!shared && !labelPrefix && (
+        <details className="script-event-plan">
+          <summary>イベント実行予定（定義順）</summary>
+          {availableContexts.length === 1 ? (
+            <p>
+              {context.type} / {context.role}
+            </p>
+          ) : (
+            <label>
+              イベントの実行コンテキスト
+              <select
+                aria-label="イベントの実行コンテキスト"
+                value={context.type + ':' + context.role}
+                onChange={(event) => setContextChoice(event.target.value)}
+              >
+                {availableContexts.map((item) => (
+                  <option key={item.type + ':' + item.role} value={item.type + ':' + item.role}>
+                    {item.type} / {item.role}
+                    {['XF290', 'XF390'].includes(item.type) ? '（実行owner未対応）' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <p className="muted">
+            静的な予定です。テーブル→機能/明細の定義順、参照は定義順。行選択・参照有無・CHECKで実行は変わります。BRと成功後AC/AU/ADの空段階はワイルドカード、旧Web
+            ARと書込前の空段階は画面ランタイムの完全一致拡張です。Evaluatorではこれらの空段階はrunScriptによる明示呼出のみです。並替時のみ原典Orderを文字列順の連番に更新します。
+          </p>
+          <ol>
+            {plan.map((stage, index) => (
+              <li key={index}>
+                <code>
+                  {stage.events} / {stage.phase || '空段階'}
+                </code>{' '}
+                — {stage.stage}
+                {stage.wildcard ? '（ワイルドカード）' : ''}
+                {!stage.supported ? '（実行owner未対応）' : ''}
+                <small> {stage.condition}</small>
+                <ol>
+                  {stage.rules.map(({ script, index: order, status }) => (
+                    <li key={order}>
+                      {order + 1}. {script.name || script.id} [{script.id}] —{' '}
+                      {status === 'held'
+                        ? '保留'
+                        : status === 'unsupported'
+                          ? '未対応'
+                          : '実行予定'}
+                    </li>
+                  ))}
+                </ol>
+              </li>
+            ))}
+          </ol>
+          {plannedScripts.map((script, index) => (
+            <div key={index}>
+              {scriptTargetProblems(script, diagnosticContexts, scope).map((problem) => (
+                <p key={problem} role="status">
+                  {script.name || script.id}: {problem}
+                </p>
+              ))}
+              {script.attributes.Hold === 'T' && (
+                <p>{script.name || script.id}: 保留（元のイベント・段階を保持）</p>
+              )}
+            </div>
+          ))}
+        </details>
+      )}
       {scripts.map((script, index) => (
         <ScriptPanel
           key={script.id}
           script={script}
+          targets={targets}
+          problems={
+            shared || labelPrefix ? [] : scriptTargetProblems(script, diagnosticContexts, scope)
+          }
+          order={index + 1}
+          first={index === 0}
+          last={index === scripts.length - 1}
+          onMove={(direction) => onChange(moveScript(scripts, script.id, direction))}
           identity={(syntax?.contextKey ?? '') + ':' + script.id}
           disabled={syntax?.disabled}
           document={document}
@@ -79,17 +185,20 @@ export function ScriptEditor({
         className="button secondary small"
         disabled={syntax?.disabled}
         onClick={() =>
-          onChange([
-            ...scripts,
-            {
+          onChange(
+            appendScript(scripts, {
               id: crypto.randomUUID(),
               name: '新しいルール',
-              event: shared ? 'ScriptFunctions' : launcher ? 'execute' : 'BC;BU',
-              phase: shared || launcher ? '' : 'BR()',
+              event: shared
+                ? 'ScriptFunctions'
+                : launcher
+                  ? 'execute'
+                  : (targets[0]?.events ?? 'BR'),
+              phase: shared || launcher ? '' : (targets[0]?.phase ?? ''),
               text: '',
               attributes: { ReadScope: 'ROW' },
-            },
-          ])
+            }),
+          )
         }
       >
         <Icon name="plus" />
@@ -101,6 +210,12 @@ export function ScriptEditor({
 
 function ScriptPanel({
   script,
+  targets,
+  problems,
+  order,
+  first,
+  last,
+  onMove,
   identity,
   disabled,
   document,
@@ -114,6 +229,12 @@ function ScriptPanel({
   labelPrefix,
 }: {
   script: ModelScript;
+  targets: ScriptTarget[];
+  problems: string[];
+  order: number;
+  first: boolean;
+  last: boolean;
+  onMove: (direction: -1 | 1) => void;
   identity: string;
   disabled?: boolean;
   document?: ModelDocument;
@@ -292,6 +413,7 @@ function ScriptPanel({
     nameMode && document ? displayScriptNames(script.text, document, scope) : script.text;
   return (
     <details
+      data-script-id={script.id}
       className={
         (labelPrefix ? 'system-script-definition' : 'script-definition') +
         (expanded ? ' script-fullscreen' : '')
@@ -303,6 +425,45 @@ function ScriptPanel({
           {script.event} {script.phase}
         </code>
       </summary>
+      <div className="script-edit-tools">
+        <span>
+          定義順 {order} / {script.id} / Order: {script.attributes.Order ?? '未指定'}
+        </span>
+        <button type="button" disabled={disabled || first} onClick={() => onMove(-1)}>
+          ルールを上へ
+        </button>
+        <button type="button" disabled={disabled || last} onClick={() => onMove(1)}>
+          ルールを下へ
+        </button>
+      </div>
+      {targets.length > 0 && (
+        <label>
+          イベント・段階を選択
+          <select
+            aria-label={`${labelPrefix}イベント・段階を選択`}
+            value=""
+            disabled={disabled}
+            onChange={(event) => {
+              const target = targets[Number(event.target.value)];
+              if (event.target.value && target)
+                onChange({ event: target.events, phase: target.phase });
+            }}
+          >
+            <option value="">定義済みの組合せ…（任意入力も保持）</option>
+            {targets.map((target, index) => (
+              <option key={index} value={index}>
+                {target.events} / {target.phase || '空段階'} — {target.stage}
+                {!target.supported ? '（実行owner未対応）' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {problems.map((problem) => (
+        <p role="status" key={problem}>
+          {problem}
+        </p>
+      ))}
       <label>
         ルール名
         <input

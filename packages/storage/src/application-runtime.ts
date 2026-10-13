@@ -84,6 +84,7 @@ import { saveFilterValues } from './application-filter-history';
 import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
+import { ruleReferencePhases } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
@@ -639,12 +640,7 @@ export async function applicationBatchRows(
 function assertBatchDetailPhases(table: ModelTable, fn: ModelFunction, events: string) {
   const unsupported = unsupportedRulePhase([...table.scripts, ...fn.scripts], events, [
     '',
-    'BR()',
-    'AR()',
-    ...table.references.flatMap((ref) => [
-      'BR(' + (ref.alias || ref.target) + ')',
-      'AR(' + (ref.alias || ref.target) + ')',
-    ]),
+    ...ruleReferencePhases(table),
   ]);
   if (unsupported !== undefined) fail('このイベントの実行段階は未対応です: ' + unsupported);
 }
@@ -2021,13 +2017,8 @@ function* readValueSteps(
 ): RuleSteps<RecordValues> {
   const phases = [
     '',
-    'BR()',
-    'AR()',
+    ...ruleReferencePhases(table),
     ...(['XF300', 'XF310'].includes(fn.type) && fn.table === table.id ? ['AS()'] : []),
-    ...table.references.flatMap((ref) => [
-      'BR(' + (ref.alias || ref.target) + ')',
-      'AR(' + (ref.alias || ref.target) + ')',
-    ]),
   ];
   const unsupported = unsupportedRulePhase([...table.scripts, ...fn.scripts], readEvents, phases);
   if (unsupported !== undefined) fail('読取ルールの実行段階は未対応です: ' + unsupported);

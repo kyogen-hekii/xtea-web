@@ -123,12 +123,10 @@ test('E15 reads projected BatchField and native XF390 Detail with canonical prec
   expect(usages.filter((u) => u.id === 'TARGET').map((u) => u.path)).toEqual([
     expect.stringContaining('batchFields'),
     'function.buttons[2]',
-    expect.stringContaining('sourceTree.Detail'),
+    expect.stringContaining('details['),
   ]);
   expect(
-    usages.some(
-      (u) => u.target === 'table' && u.id === 'U' && u.path.includes('sourceTree.Detail'),
-    ),
+    usages.some((u) => u.target === 'table' && u.id === 'U' && u.path.includes('details[')),
   ).toBe(true);
   expect(
     usages.some(

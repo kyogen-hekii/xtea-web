@@ -847,7 +847,7 @@ export function DefinitionEditor({
                 <small>明細テーブル共通。複合主キー末尾の整数を追加時、BCの前に設定します。</small>
               </label>
             )}
-            {['XF300', 'XF310'].includes(fn.type) && (
+            {['XF300', 'XF310', 'XF390'].includes(fn.type) && (
               <DetailEditor
                 document={document}
                 fn={fn}
