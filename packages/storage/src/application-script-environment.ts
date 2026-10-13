@@ -103,7 +103,7 @@ export function scriptHostEnvironment(
     const __xteaControl = (action,...args) => __parse(__control(__stringify({action,args})));
     const instance = {
       functionID: ${JSON.stringify(functionId)},
-      parmMap: new ScriptMap(__parameters),
+      parmMap: __restoreMapObject(__parameters,__incomingGraph,'parameters'),
       returnMap: new ScriptMap({...__parameters,RETURN_CODE:'00'}),
       getFunctionID() { return this.functionID; },
       getUserValueOf: (source) => session.getFilterValue(${JSON.stringify(functionId)},String(source)),
@@ -129,8 +129,8 @@ export function scriptHostEnvironment(
       callFunction(id) {
         const child=__xteaControl('call',String(id),this.parmMap.toJSON(),__exportGraph(this.parmMap,this.returnMap));
         __restoreGraph(child.graph);
-        this.parmMap.clear(); this.parmMap.putAll(__restoreMap(child.parameters,child.graph?.parameters));
-        this.returnMap=new ScriptMap(__restoreMap(child.returnMap,child.graph?.returned));
+        __replaceMapData(this.parmMap,__restoreMap(child.parameters,child.graph?.parameters));
+        this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');
       },
       setProcessLog: (text) => __xteaControl('log',String(text)),
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
@@ -155,8 +155,8 @@ export function scriptHostEnvironment(
       if(!(map instanceof ScriptMap)) throw new Error('Session.executeFunction requires a Map or null');
       const child=__xteaControl('sessionCall',String(id),map.toJSON(),__exportGraph(map,{}));
       __restoreGraph(child.graph);
-      map.clear();map.putAll(__restoreMap(child.parameters,child.graph?.parameters));
-      return new ScriptMap(__restoreMap(child.returnMap,child.graph?.returned));
+      __replaceMapData(map,__restoreMap(child.parameters,child.graph?.parameters));
+      return __restoreMapObject(child.returnMap,child.graph,'returned');
     };
     Object.defineProperties(session, {
       today: { get: () => session.getToday() },

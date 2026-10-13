@@ -43,6 +43,13 @@ export class RuleVMError extends Error {}
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
 
 const quickJS = await getQuickJS();
+/** Shared by initial close preparation and callback-free terminal finalization.
+ * XF310:1074–1075 compares native text: Double99 is99.0, not String/Long99. */
+const retainsDeleteCode = `(code,longText)=> {
+  if(code==null || (typeof code==='number' && !Number.isFinite(code)) || (longText===undefined && !['string','number','boolean'].includes(typeof code)))
+    throw Error('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
+  return code==='99' || (longText!==undefined && BigInt(longText)===99n);
+}`;
 type FieldState = {
   ruleAssigned?: boolean;
   replyValue?: string | number | boolean | null;
@@ -826,6 +833,42 @@ export class RuleExecution {
     this.replaceMap('returnMap', values, graph);
   }
 
+  /** XF310.closeFunction: String/Long99 stay99; guest Numbers represent Double,
+   * including FLOAT getters, whose native text99.0 does not suppress the30 code. */
+  prepareDeleteReturn() {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const map=instance.returnMap;
+      if(!(map instanceof ScriptMap)) throw Error('returnMap must be a Map');
+      const code=map.get('RETURN_CODE');
+      if(!(${retainsDeleteCode})(code,code instanceof LongBox ? code.text : undefined)) map.put('RETURN_CODE','30');
+    }`).dispose();
+  }
+
+  /** Materialize all terminal callbacks before applying XF310 DELETE close to
+   * the final code. Updating the live Map without getters aligns its wire values,
+   * graph roots and aliased nodes; no serializer may run before the checkpoint. */
+  finalizeDeleteReturn(): {
+    parameters: ScriptParameters;
+    returnMap: ScriptParameters;
+    graph: MapTransfer;
+  } {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(`__stringify(__snapshotMaps(
+      () => ({parmMap:instance.parmMap,returnMap:instance.returnMap}),
+      (maps,read) => {
+        const map=maps.returnMap, code=read(map,'RETURN_CODE');
+        const retained=(${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
+        Object.defineProperty(map.data,'RETURN_CODE',{value:retained ? code : '30',writable:true,enumerable:true,configurable:true});
+      }
+    ))`);
+    try {
+      return JSON.parse(this.vm!.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
   private replaceMap(name: 'parmMap' | 'returnMap', values: ScriptParameters, graph?: MapTransfer) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
@@ -839,7 +882,7 @@ export class RuleExecution {
         const old=map.get(key);
         if(value && typeof value==='object' && old && typeof old==='object' && __stringify(value)===__stringify(old)) restored[key]=old;
       }
-      map.clear(); map.putAll(restored);
+      __replaceMapData(map,restored);
     }`).dispose();
   }
 

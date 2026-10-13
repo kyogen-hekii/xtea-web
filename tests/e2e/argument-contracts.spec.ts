@@ -3,6 +3,343 @@ import { argumentContractsFixture } from '../fixtures/argument-contracts';
 import { headerRule } from '../fixtures/header-execution';
 import { retainedArgumentsFixture } from '../fixtures/retained-arguments';
 import { cancellationMapTiming } from '../fixtures/cancellation-map-timing';
+import { deleteArgumentsFixture, deleteArgumentParameters } from '../fixtures/delete-arguments';
+import { returnMapIdentityFixture } from '../fixtures/return-map-identity';
+import { mapIterationEpochFixture } from '../fixtures/map-iteration-epoch';
+
+async function installDelete(
+  request: APIRequestContext,
+  invocation: 'instance' | 'session',
+  outcome: string,
+) {
+  const m = deleteArgumentsFixture(invocation, outcome);
+  const { project } = await (
+    await request.post('/api/projects', { data: { name: 'Delete arguments' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await request.put(base + '/application', { data: { revision: 0, definition: m.definition } })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: m.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const key of [m.key, m.otherKey])
+    expect(
+      (
+        await request.post(base + '/execute/HeaderEdit/records', {
+          data: { definitionRevision: 1, values: { ...key, TITLE: 'parent', FLOAT_CODE: '99' } },
+        })
+      ).ok(),
+    ).toBe(true);
+  const baselineResponse = await request.get(base + '/execute/HeaderEdit/records');
+  expect(baselineResponse.ok()).toBe(true);
+  const before = await baselineResponse.json();
+  expect(before.records).toHaveLength(2);
+  const state = await (
+    await request.post(base + '/execute/' + m.root.id + '/start', {
+      data: {
+        requestId: crypto.randomUUID(),
+        definitionRevision: 1,
+        parameters: { ...m.key, ...deleteArgumentParameters },
+      },
+    })
+  ).json();
+  expect(state.status, state.error).toBe('waiting');
+  return { ...m, base, project, state, before };
+}
+
+for (const invocation of ['instance', 'session'] as const)
+  for (const outcome of [
+    'zero',
+    'string99',
+    'float99',
+    'missing',
+    'null',
+    'object',
+    'invalidMap99',
+    'lateMissing',
+    'lateNull',
+    'lateKeys',
+    'late99',
+    'lateFloat99',
+    'snapshotFloat99',
+    'snapshotCodeAccessor',
+    'snapshotReplacementFloat99',
+    'snapshot99',
+    'lateLong99',
+    'snapshotLong99',
+    'snapshotNull',
+    'snapshotInvalidMap99',
+    'snapshotEpoch',
+    'snapshotValueOnly',
+  ])
+    test(`header DELETE ${invocation}/${outcome} retains live Maps through BD/child/AD browser reloads and replay`, async ({
+      page,
+    }) => {
+      const f = await installDelete(page.request, invocation, outcome);
+      const rowsUrl = f.base + '/execute/HeaderEdit/records';
+      const before = f.before;
+      const sessionBefore = (await (await page.request.get(f.base + '/execute')).json()).session
+        .attributes;
+      const snapshot = f.state.pending.dialog.snapshot;
+      const sent = {
+        stepId: f.state.pending.stepId,
+        cancel: false,
+        values: {},
+        action: 'delete',
+        aggregate: {
+          key: snapshot.header.key,
+          revision: snapshot.revision,
+          definitionRevision: 1,
+          header: {},
+          rows: [],
+        },
+      };
+      let state = await (
+        await page.request.post(f.base + '/execute/runs/' + f.state.id + '/reply', { data: sent })
+      ).json();
+      expect(state.pending.dialog.title).toBe('見出し削除の確認');
+      state = await (
+        await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+          data: { stepId: state.pending.stepId, cancel: false, values: {}, choice: 0 },
+        })
+      ).json();
+      await page.goto('/#/projects/' + f.project.id + '/run');
+      for (const title of ['BD Map wait', 'Child Map wait', 'AD Map wait']) {
+        expect(state.pending.dialog.title, state.error).toBe(title);
+        await page.reload();
+        const dialog = page.getByRole('dialog', { name: title, exact: true });
+        await expect(dialog).toBeVisible();
+        // The execution owns this connection while a guest rule/child is waiting.
+        // Independent durable reads during these waits are checked in the storage suite.
+        expect((await page.request.get(rowsUrl)).status()).toBe(409);
+        const responsePromise = page.waitForResponse((r) => r.url().endsWith('/reply'));
+        await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+        const response = await responsePromise;
+        state = await response.json();
+        expect(
+          await (
+            await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+              data: response.request().postDataJSON(),
+            })
+          ).json(),
+        ).toEqual(state);
+      }
+      const after = await (await page.request.get(rowsUrl)).json();
+      const terminalSuccess = [
+        'lateKeys',
+        'late99',
+        'lateFloat99',
+        'snapshotFloat99',
+        'snapshotCodeAccessor',
+        'snapshotReplacementFloat99',
+        'snapshot99',
+        'lateLong99',
+        'snapshotLong99',
+        'snapshotEpoch',
+        'snapshotValueOnly',
+      ].includes(outcome);
+      if (['zero', 'string99', 'float99'].includes(outcome) || terminalSuccess) {
+        expect(state.status, state.error).toBe('completed');
+        const result = invocation === 'instance' ? state.result : state.result.CHILD_RESULT;
+        expect(result).toMatchObject({
+          RETURN_CODE: outcome.endsWith('Long99')
+            ? { $xteaLong: '99' }
+            : ['string99', 'late99', 'snapshot99'].includes(outcome)
+              ? '99'
+              : '30',
+          RETURN_MESSAGE: '',
+          OBJECT: { value: 3 },
+          ZERO: 0,
+          EMPTY: '',
+          NULL_VALUE: null,
+          AD_EMPTY: '',
+          ...(outcome === 'lateKeys' ? {} : { AD_NULL: null }),
+        });
+        if (outcome === 'snapshotCodeAccessor') expect(result).toHaveProperty('CODE_READS', 1);
+        expect(result).not.toHaveProperty('REMOVE_RETURN');
+        expect(result).not.toHaveProperty('BD_ZERO');
+        if (outcome === 'lateKeys') {
+          expect(result).not.toHaveProperty('AD_NULL');
+          expect(result).toMatchObject({
+            LATE_OBJECT: { value: 3 },
+            LATE_MAP: { OBJECT: { value: 3 }, ZERO: 0, EMPTY: '', NULL_VALUE: null },
+          });
+        }
+        expect(state.result.PARENT_OK).toBe(true);
+        if (invocation === 'session')
+          expect(state.result).toMatchObject({
+            RETURN_CODE: '00',
+            REMOVE_RETURN: 0,
+            REMOVE_ME: '',
+          });
+        expect(state.commits).toBe(1);
+        expect(after.records).toHaveLength(1);
+        expect(after.records[0]).toEqual(
+          before.records.find((row: { key: Record<string, string> }) =>
+            Object.entries(f.otherKey).every(([key, value]) => row.key[key] === value),
+          ),
+        );
+      } else {
+        expect(state.status, state.error).toBe('failed');
+        expect(state.error).toContain(
+          ['invalidMap99', 'snapshotInvalidMap99'].includes(outcome)
+            ? 'returnMap must be a Map'
+            : 'RETURN_CODE',
+        );
+        expect(state.commits).toBe(0);
+        expect(after.records).toEqual(before.records);
+      }
+      expect(
+        (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
+      ).toEqual(terminalSuccess ? { ...sessionBefore, DELETE_PENDING: 'pending' } : sessionBefore);
+      await page.reload();
+      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
+    });
+
+for (const invocation of ['instance', 'session'] as const)
+  for (const mode of ['fresh', 'existing', 'parameters'] as const)
+    test(`RV-11 record ${invocation}/${mode} returns the same mutable Map and preserves Session non-adoption`, async ({
+      page,
+    }) => {
+      const f = returnMapIdentityFixture('XF200', invocation, mode);
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: 'Return Map identity' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/execute/' + f.headerEdit.id + '/records', {
+            data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
+          })
+        ).ok(),
+      ).toBe(true);
+      const started = await (
+        await page.request.post(base + '/execute/' + f.root.id + '/start', {
+          data: {
+            requestId: crypto.randomUUID(),
+            definitionRevision: 1,
+            parameters: { TENANT: 2026, CODE: 'A' },
+          },
+        })
+      ).json();
+      expect(started.status, started.error).toBe('waiting');
+      await page.goto('/#/projects/' + project.id + '/run');
+      await page.reload();
+      await expect(page.getByRole('dialog', { name: f.target.name, exact: true })).toBeVisible();
+      const replyUrl = base + '/execute/runs/' + started.id + '/reply';
+      const reply = { stepId: started.pending.stepId, cancel: true, values: {} };
+      const state = await (await page.request.post(replyUrl, { data: reply })).json();
+      expect(state.status, state.error).toBe('completed');
+      expect(await (await page.request.post(replyUrl, { data: reply })).json()).toEqual(state);
+      const result = invocation === 'instance' ? state.result : state.result.CHILD_RESULT;
+      expect(result).toMatchObject({
+        RETURN_MESSAGE: 'identity checked',
+        IDENTITY_OK: true,
+        ROUND_TRIP: true,
+        ZERO: 0,
+        EMPTY: '',
+        NULL_VALUE: null,
+      });
+      expect(state.result.PARENT_OK).toBe(true);
+      if (invocation === 'session') expect(state.result.RETURN_CODE).toBe('00');
+      expect(JSON.stringify(state.result)).not.toMatch(/\$ref|MapId|nodes/);
+      await page.reload();
+      expect(await (await page.request.get(base + '/execute/runs/' + state.id)).json()).toEqual(
+        state,
+      );
+    });
+
+for (const invocation of ['instance', 'session'] as const)
+  for (const scope of ['root', 'nested', 'returned'] as const)
+    for (const mutation of ['add-remove', 'values'] as const)
+      test(`RV-12 ${invocation}/${scope}/${mutation} preserves Map epochs and value-only iterators through nested waits, reloads and replay`, async ({
+        page,
+      }) => {
+        const f = mapIterationEpochFixture(invocation, scope, mutation, true);
+        const { project } = await (
+          await page.request.post('/api/projects', { data: { name: 'Map iterator epochs' } })
+        ).json();
+        const base = '/api/projects/' + project.id;
+        expect(
+          (
+            await page.request.put(base + '/application', {
+              data: { revision: 0, definition: f.definition },
+            })
+          ).ok(),
+        ).toBe(true);
+        expect(
+          (
+            await page.request.post(base + '/application/apply', {
+              data: { revision: 1, documentId: f.document.id },
+            })
+          ).ok(),
+        ).toBe(true);
+        let state = await (
+          await page.request.post(base + '/execute/' + f.root.id + '/start', {
+            data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+          })
+        ).json();
+        await page.goto('/#/projects/' + project.id + '/run');
+        for (let round = 0; round < 2; round++) {
+          expect(state.status, state.error).toBe('waiting');
+          expect(state.pending.dialog.title).toBe('Iterator epoch wait');
+          await page.reload();
+          const dialog = page.getByRole('dialog', { name: 'Iterator epoch wait', exact: true });
+          await expect(dialog).toBeVisible();
+          expect(await (await page.request.get(base + '/execute/runs/' + state.id)).json()).toEqual(
+            state,
+          );
+          const responsePromise = page.waitForResponse((response) =>
+            response.url().endsWith('/reply'),
+          );
+          await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+          const response = await responsePromise;
+          state = await response.json();
+          expect(
+            await (
+              await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+                data: response.request().postDataJSON(),
+              })
+            ).json(),
+          ).toEqual(state);
+        }
+        expect(state.status, state.error).toBe('completed');
+        const result = invocation === 'instance' ? state.result : state.result.CHILD_RESULT;
+        expect(result).toMatchObject({
+          RETURN_CODE: '00',
+          KEEP: 2,
+          ROUND_TRIP: 2,
+          ITERATORS_OK: true,
+        });
+        expect(state.result.PARENT_OK).toBe(true);
+        expect(state.commits).toBe(0);
+        expect(JSON.stringify(state.result)).not.toMatch(/\$ref|MapId|mapEpoch|nodes/);
+        await page.reload();
+        expect(await (await page.request.get(base + '/execute/runs/' + state.id)).json()).toEqual(
+          state,
+        );
+      });
 
 async function installRetained(
   request: APIRequestContext,

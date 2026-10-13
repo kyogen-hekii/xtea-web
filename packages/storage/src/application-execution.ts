@@ -1708,6 +1708,7 @@ export class ScriptExecution {
     let closeMessage = '';
     let message = '';
     let closingGraph: MapTransfer | undefined;
+    let deleteFinalizationStarted = false;
     const closedResult = (code?: string, extra: ScriptParameters = {}) => {
       const endPreview = beginTransactionPreview(this.db);
       this.previewDepth++;
@@ -1928,7 +1929,7 @@ export class ScriptExecution {
         // finishes mapped-row BC (which may itself suspend) after closing the screen.
         let additionRoute: string | undefined;
         let exportingRoutedClose = false;
-        const finishAttempt = (rollback = false, recovery?: () => void) => {
+        const finishAttempt = (rollback = false, recovery?: () => void, finalize?: () => void) => {
           // Failed SAVE/prompt and external-addition recovery also need dry
           // numbering. Only the actual external child may commit/reserve.
           const endRecoveryPreview =
@@ -1946,6 +1947,9 @@ export class ScriptExecution {
               frame!.refreshOffer();
               if (draft) draft = frame!.restoreDraft(draft);
             }
+            // Terminal Map capture/validation must include reconciliation getters,
+            // while both the action and invocation still own their rollback boundaries.
+            finalize?.();
             this.endBoundary(attempt, rollback);
           } finally {
             if (endRecoveryPreview) this.previewDepth--;
@@ -2277,18 +2281,30 @@ export class ScriptExecution {
             message = '入力内容を確認しました。まだ保存していません。';
             continue;
           }
-          const currentReturn = rules.returnMap();
-          const code = currentReturn.RETURN_CODE;
-          // XF310.closeFunction preserves an adopted99, including after a child
-          // rolled back the shared DELETE. Do not advertise a deletion success.
-          const deleteError =
-            deleting && (isLongTransfer(code) ? code.$xteaLong : String(code)) === '99';
-          const returned = {
-            ...currentReturn,
-            RETURN_CODE: deleteError ? code : deleting ? '30' : '20',
-          };
-          const graph = rules.mapGraph();
-          finishAttempt();
+          // XF310:1074–1082 dereferences the adopted code before stamping30.
+          // Validate before the destructive checkpoint instead of repairing a missing/null code.
+          // Header DELETE explicitly commits (:1934), even when the script retained99.
+          if (deleting) exportingRoutedClose = true;
+          let returned: ScriptParameters;
+          let graph: MapTransfer;
+          let finalParameters: ScriptParameters;
+          if (deleting) {
+            deleteFinalizationStarted = true;
+            rules.prepareDeleteReturn();
+            let snapshot: ReturnType<RuleExecution['finalizeDeleteReturn']> | undefined;
+            finishAttempt(false, undefined, () => {
+              snapshot = rules.finalizeDeleteReturn();
+              validateReturnMap(snapshot.returnMap, functionId);
+            });
+            returned = snapshot!.returnMap;
+            graph = snapshot!.graph;
+            finalParameters = snapshot!.parameters;
+          } else {
+            returned = { ...rules.returnMap(), RETURN_CODE: '20' };
+            graph = rules.mapGraph();
+            finishAttempt();
+            finalParameters = cachedControls!.parameters;
+          }
           // SAVE leaves the loop, so it also needs the post-reconciliation guard
           // before releasing its cancellation boundary or sharing a checkpoint.
           if (closing) return cancelledResult();
@@ -2297,13 +2313,10 @@ export class ScriptExecution {
           // XF310 update and ordinary child saves use the shared Session checkpoint,
           // rebasing every suspended parent rather than deferring the child's save.
           if (deleting) {
-            // DELETE explicitly commits after AD (XF310:1934), independently of
-            // closeFunction's code. A shared child rollback remains effective;
-            // only the subsequent continuation is in this checkpoint.
             validateReturnMap(returned, functionId);
             if (!TableEvaluators.inOperation(this.db)) this.commit();
           } else this.commitReturn(returned, functionId);
-          return { parameters: cachedControls!.parameters, returnMap: returned };
+          return { parameters: finalParameters, returnMap: returned };
         } catch (error) {
           if (this.stopped || exportingRoutedClose) throw error;
           if (!(error instanceof StorageError) || ![422, 409].includes(error.status)) throw error;
@@ -2339,12 +2352,16 @@ export class ScriptExecution {
       }
     } finally {
       this.aggregateParked = false;
-      const endPreview = closingGraph ? undefined : beginTransactionPreview(this.db);
+      const endPreview =
+        closingGraph || deleteFinalizationStarted ? undefined : beginTransactionPreview(this.db);
       if (endPreview) this.previewDepth++;
       try {
         // Export before releasing the invocation boundary, never after SAVE's
         // commit. Fatal recovery is rollback-owned just like action recovery.
-        capture(closingGraph ?? rules.mapGraph());
+        // A failed DELETE finalization has no result to transfer. Never retry its
+        // getters during unwind: that can mask the original terminal diagnostic.
+        if (closingGraph) capture(closingGraph);
+        else if (!deleteFinalizationStarted) capture(rules.mapGraph());
       } finally {
         try {
           this.endBoundary(boundary, true);
@@ -2873,7 +2890,12 @@ export class ScriptExecution {
         const failedBefore = this.failedChild;
         let result;
         try {
-          result = await this.invoke(target.functionId, target.parameters, depth + 1);
+          result = await this.invoke(
+            target.functionId,
+            target.parameters,
+            depth + 1,
+            button.action === 'ADD' ? frame.rules.mapGraph() : undefined,
+          );
           this.guard();
           if (button.action === 'ADD')
             frame.rules.replaceParameters(result.parameters, result.graph);
@@ -3143,8 +3165,12 @@ export class ScriptExecution {
     // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
     // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
     const owner = transfer ? undefined : this.graphOwner;
-    transfer ??= owner?.mapGraph();
-    let graph = transfer ? { ...transfer, returned: { ...transfer.parameters } } : undefined;
+    // UI-generated parameters are a fresh Map, while retaining shared values.
+    // Script calls (and XF300 ADD) explicitly carry the shared argument Map root.
+    if (owner) transfer = { ...owner.mapGraph(), parametersMapId: undefined };
+    let graph: MapTransfer | undefined = transfer
+      ? { ...transfer, returned: { ...transfer.parameters }, returnedMapId: undefined }
+      : undefined;
     const result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
       graph = value;
     });

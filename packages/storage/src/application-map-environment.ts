@@ -76,7 +76,8 @@ export const mapEnvironment = `
       put(key,value) { const old=this.get(key); if(!this.containsKey(key)) this.version++; if(typeof key==='string') this.data[key]=value; else this.extra.set(key,value); return old; }
       putAll(values) { if(values===null || typeof values!=='object' || Array.isArray(values)) throw new Error('Map.putAll requires a Map'); if(values instanceof ScriptMap) { for(const entry of values.entrySet()) this.put(entry.getKey(),entry.getValue()); } else for(const [key,value] of Object.entries(values)) this.put(key,value); }
       remove(key,...value) { const old=this.get(key); if(value.length && (!this.containsKey(key) || !__mapEqual(old,value[0]))) return false; if(this.containsKey(key)) { if(typeof key==='string') delete this.data[key]; else this.extra.delete(key); this.version++; } return value.length ? true : old; }
-      clear() { if(!this.isEmpty()) { for(const key of Object.keys(this.data)) delete this.data[key]; this.extra.clear(); this.version++; } }
+      // HashMap.clear increments modCount even when empty (jdk8u402-b06:859–867).
+      clear() { this.version++; for(const key of Object.keys(this.data)) delete this.data[key]; this.extra.clear(); }
       containsKey(key) { return typeof key==='string' ? Object.hasOwn(this.data,key) : this.extra.has(key); }
       containsValue(value) { return [...Object.values(this.data),...this.extra.values()].some(item=>__mapEqual(item,value)); }
       size() { return Object.keys(this.data).length+this.extra.size; }
