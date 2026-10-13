@@ -604,10 +604,10 @@ test('the 20-tab limit is explicit, tokens stay strict and the frame reaches the
   expect(() => store21.saveApplication(id21, 0, oversized.definition)).toThrow();
 });
 
-test('InitialReadCount stays an explicit rejection', async () => {
+test('InitialReadCount accepts an empty native block without a continuation dialog', async () => {
   const f = setup((m) => {
     m.details[0]!.attributes.InitialReadCount = '10';
   });
   const state = await f.start();
-  expect(state.error).toContain('InitialReadCount');
+  expect(state.pending?.dialog.kind).toBe('header');
 });

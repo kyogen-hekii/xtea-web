@@ -618,7 +618,7 @@ test('qualified composite keys, initial message, all tabs disabled and initial l
   const limited = setup((m) => {
     m.header.details[0]!.attributes.InitialReadCount = '10';
   });
-  expect((await limited.start()).error).toContain('InitialReadCount');
+  expect(dialog(await limited.start()).page?.records).toHaveLength(0);
   const deferred = setup((m) => {
     m.header.details[0]!.filters = [
       { source: m.rows.id + '.LABEL', caption: '作業', options: 'SCAN', visible: true },

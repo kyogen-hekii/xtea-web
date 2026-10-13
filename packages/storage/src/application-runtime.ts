@@ -45,6 +45,7 @@ import {
   headerLinkedCall,
   headerDetailAutoList,
   headerDetailDeferred,
+  headerInitialReadCount,
   headerRowCheckbox,
   headerRowCall,
   headerRowColumns,
@@ -67,6 +68,7 @@ import {
   type ScriptParameters,
   type RecordDialog,
   type HeaderDialog,
+  type HeaderReadDialog,
   type ExecuteQuery,
   type AddRowList,
   type AggregateAdditionDraft,
@@ -991,6 +993,7 @@ function* listRecordSteps(
   readEvents = 'AR',
   readCompleted?: (lastRow?: AppRecord) => void,
   aggregateCandidate = false,
+  nativeHeaderRead?: { primaryAccepted: () => void; scope: RecordValues },
 ): RuleSteps<AppPage> {
   if (
     !preview &&
@@ -1010,14 +1013,14 @@ function* listRecordSteps(
     selectionAt,
     filterPromptLists,
     evaluated,
-  } = compileQuery(db, document, table, fn, query, condition);
+  } = compileQuery(db, document, table, fn, query, condition, !!nativeHeaderRead);
   const total = Number(
     db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n,
   );
-  if (!['XF100', 'XF110'].includes(fn.type) && limit === 1000 && total > limit)
+  if (!nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) && limit === 1000 && total > limit)
     fail('一括編集は1000行までです。明細を省略せず、処理を中止しました。');
   const block = ['XF100', 'XF110'].includes(fn.type) && listingReadCount(fn) > 0;
-  if (evaluated && !['XF100', 'XF110'].includes(fn.type) && total > 1000)
+  if (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) && total > 1000)
     fail(
       '計算・参照項目の検索は候補1000行までです。物理項目の条件で絞り込んでください。結果を省略せず、処理を中止しました。',
     );
@@ -1040,8 +1043,8 @@ function* listRecordSteps(
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
   const sourceRows = statement.iterate(
     ...params,
-    evaluated && !['XF100', 'XF110'].includes(fn.type) ? 1000 : limit,
-    (evaluated && !['XF100', 'XF110'].includes(fn.type)) ||
+    evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type) ? 1000 : limit,
+    (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)) ||
       (['XF100', 'XF110'].includes(fn.type) && !block)
       ? 0
       : (query.offset ?? 0),
@@ -1062,7 +1065,9 @@ function* listRecordSteps(
     // Native lists dispatch BR once per source row, never for a zero-row query.
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
-    const readScope: RecordValues = { ...ambient };
+    const readScope: RecordValues = nativeHeaderRead?.scope ?? {};
+    for (const key of Object.keys(readScope)) delete readScope[key];
+    Object.assign(readScope, ambient);
     if (aggregateCandidate) rules.setAggregateCandidateScope(readScope);
     rules.retainReadScope(table, item.values, readScope);
     for (const reference of table.references) {
@@ -1070,6 +1075,7 @@ function* listRecordSteps(
       for (const field of target?.fields ?? [])
         readScope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
+    if (nativeHeaderRead) rules.initializeHeaderReadColumns(table, readScope);
     const prepared = preview
       ? item.values
       : yield [
@@ -1104,6 +1110,8 @@ function* listRecordSteps(
       return selected;
     };
     let values: RecordValues;
+    if (nativeHeaderRead && !evaluated?.where && !Object.keys(reflections).length)
+      nativeHeaderRead.primaryAccepted();
     try {
       values = preview
         ? yield* referenceSteps(db, rules, document, table, item.values)
@@ -1141,7 +1149,9 @@ function* listRecordSteps(
                   const lateVirtuals = lateVirtualCandidates.filter(
                     (source) => !assigned.includes(source.replace('.', '_')),
                   );
-                  return selectRow(scope, available, lateVirtuals);
+                  const selected = selectRow(scope, available, lateVirtuals);
+                  if (!alias && selected) nativeHeaderRead?.primaryAccepted();
+                  return selected;
                 }
               : undefined,
           );
@@ -1154,7 +1164,9 @@ function* listRecordSteps(
     const selected = selectRow(values);
     const readRecord: AppRecord = {
       ...item,
-      values,
+      // Native XF300 reuses its column cells for the next source row. Offered
+      // records are immutable row snapshots, not aliases of that live binding.
+      values: nativeHeaderRead ? { ...values } : values,
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && ['XF100', 'XF110'].includes(fn.type)
         ? {
@@ -1176,11 +1188,25 @@ function* listRecordSteps(
   // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
   readCompleted?.(lastReadRecord);
   const choices = screenChoices(db, document, table, fn);
-  const continuation = ['XF100', 'XF110'].includes(fn.type)
-    ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
-    : {};
+  const continuation = nativeHeaderRead
+    ? { readCount }
+    : ['XF100', 'XF110'].includes(fn.type)
+      ? { readCount, ...(block ? { hasMore: (query.offset ?? 0) + readCount < total } : {}) }
+      : {};
   // Predicates already ran in source order before each REFLECT. Only ordering
   // remains here: filtering again would compare against the final reflected values.
+  // XF300 appends source-order snapshots while reading; it sorts only after header AS.
+  if (nativeHeaderRead)
+    return {
+      records,
+      total,
+      offset: query.offset ?? 0,
+      limit,
+      filterDefaults,
+      filterPromptLists,
+      fieldChoices: choices,
+      ...continuation,
+    };
   const evaluatedOrder = evaluated ? { ...evaluated, where: '', params: [] } : undefined;
   if (['XF100', 'XF110'].includes(fn.type) && !block) {
     const selected = evaluatedOrder
@@ -1203,7 +1229,7 @@ function* listRecordSteps(
       ...selectEvaluated(
         records,
         evaluatedOrder,
-        ['XF100', 'XF110'].includes(fn.type) ? 0 : (query.offset ?? 0),
+        nativeHeaderRead || ['XF100', 'XF110'].includes(fn.type) ? 0 : (query.offset ?? 0),
         limit,
       ),
       ...(block ? { total } : {}),
@@ -2107,6 +2133,10 @@ export class HeaderInvocation {
   private disabled = new Set<string>();
   private queries = new Map<string, ExecuteQuery>();
   private pages = new Map<string, AppPage>();
+  /** Paging is presentation of a completed native listing, never a second read. */
+  private allPages = new Map<string, AppPage>();
+  /** XF300 owns one column binding set per tab, not one cell set per fetched row. */
+  private detailScopes = new Map<string, RecordValues>();
   /** Checkbox marks per tab, like the original per-tab row models. */
   private checked = new Map<string, Set<string>>();
   private key: RecordValues;
@@ -2116,6 +2146,7 @@ export class HeaderInvocation {
     functionId: string,
     parameters: ScriptParameters,
     transfer?: MapTransfer,
+    private checkRead?: (offer: HeaderReadDialog) => Promise<ExecutionReply>,
   ) {
     this.ctx = context(db, functionId);
     const { document, fn, table } = this.ctx;
@@ -2123,8 +2154,13 @@ export class HeaderInvocation {
     if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
     if (fn.details.length > MAX_DETAIL_TABS)
       fail('明細タブは20個までです。定義を確認してください: ' + fn.details.length);
-    if (fn.details.some((detail) => detail.attributes.InitialReadCount))
-      fail('共通呼出でのInitialReadCountは未対応です。通常のページ検索を使用してください。');
+    for (const detail of fn.details) {
+      try {
+        headerInitialReadCount(detail);
+      } catch (error) {
+        fail((error as Error).message);
+      }
+    }
     const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
     this.key = Object.fromEntries(
       keys.map((key) => {
@@ -2184,6 +2220,8 @@ export class HeaderInvocation {
   /** List one tab with its stored search values, without moving the frame's active tab.
    * Internal native flows may require this after a reread disabled the selected tab. */
   private async listTab(id: string) {
+    // Internal rerequeries are new native listings, even if the retained query matches.
+    this.allPages.delete(id);
     const active = this.tab;
     this.tab = id;
     try {
@@ -2196,6 +2234,7 @@ export class HeaderInvocation {
   /** Original clearTableRows: rows and checkbox marks drop; entered search values stay. */
   private clearTab(id: string) {
     this.pages.delete(id);
+    this.allPages.delete(id);
     this.checked.delete(id);
   }
 
@@ -2224,11 +2263,15 @@ export class HeaderInvocation {
     return detailContext(this.db, this.ctx.fn.id, this.tab);
   }
 
-  private offeredRow(tab: string, selection: { key: RecordValues; revision: string }) {
+  private offeredRow(
+    tab: string,
+    selection: { key: RecordValues; revision: string },
+    retained = false,
+  ) {
     const wanted = JSON.stringify(
       Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
     );
-    const row = this.pages
+    const row = (retained ? this.allPages : this.pages)
       .get(tab)
       ?.records.find(
         (record) =>
@@ -2297,23 +2340,23 @@ export class HeaderInvocation {
       this.buttons.some((button) => button.action === 'RETURN_ROWS' && button.number === number),
     );
     if (blocked.length) fail('呼出元がボタン番号 ' + blocked[0] + ' を無効にしています。');
-    const page = this.pages.get(this.tab);
-    const order = new Map(
-      (page?.records ?? []).map((record, index) => [JSON.stringify(record.key), index]),
-    );
     const marks = this.checked.get(this.tab) ?? new Set<string>();
-    const rows = selections.map((selection) => {
-      const row = this.offeredRow(this.tab, selection);
+    // Validate any legacy/client-supplied hints, but never let a visible page subset
+    // replace the authoritative checked collection (XF300:2090 iterates all rows).
+    const supplied = selections.map((selection) => {
+      const row = this.offeredRow(this.tab, selection, true);
       if (!marks.has(JSON.stringify(row.key)))
         fail('チェックボックスで選んでいない行は返信できません。');
       return row;
     });
-    if (new Set(rows.map((row) => JSON.stringify(row.key))).size !== rows.length)
+    if (new Set(supplied.map((row) => JSON.stringify(row.key))).size !== supplied.length)
       fail('同じ行を重複して返信できません。');
-    // The original concatenates in table-model order regardless of check order.
-    return rows.sort(
-      (a, b) => (order.get(JSON.stringify(a.key)) ?? 0) - (order.get(JSON.stringify(b.key)) ?? 0),
+    const rows = (this.allPages.get(this.tab)?.records ?? []).filter((row) =>
+      marks.has(JSON.stringify(row.key)),
     );
+    if (!rows.length) fail('チェックボックスで返信する行を選んでください。');
+    // Retained model order already includes any explicit column resort.
+    return rows;
   }
 
   /** Checkbox toggling keeps its marks inside the invocation; a re-listed tab drops them. */
@@ -2579,7 +2622,68 @@ export class HeaderInvocation {
   }
 
   private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage> {
+    query = {
+      ...query,
+      search: query.search ?? '',
+      offset: Number(query.offset ?? 0),
+      direction: query.direction ?? 'asc',
+      filters: JSON.stringify(
+        Object.fromEntries(
+          Object.entries(JSON.parse(query.filters ?? '{}') as RecordValues).sort(([a], [b]) =>
+            a.localeCompare(b),
+          ),
+        ),
+      ),
+    };
     const { document, fn, headerTable, table, detail } = this.detailCtx();
+    const previous = this.queries.get(this.tab);
+    const all = this.allPages.get(this.tab);
+    if (
+      all &&
+      previous &&
+      (previous.sort !== query.sort || previous.direction !== query.direction) &&
+      (previous.search ?? '') === (query.search ?? '') &&
+      (previous.filters ?? '{}') === (query.filters ?? '{}') &&
+      previous.refresh === query.refresh
+    ) {
+      const ordering = compileQuery(
+        this.db,
+        document,
+        table,
+        detailFunction(fn, detail),
+        { ...query, offset: 0, more: undefined },
+        detailCondition(headerTable, table, detail, this.header.values),
+        true,
+      ).retainedOrder;
+      const sorted = { ...all, records: selectEvaluated(all.records, ordering, 0, -1).records };
+      const page = { ...sorted, records: sorted.records.slice(0, 50), offset: 0, limit: 50 };
+      this.allPages.set(this.tab, sorted);
+      this.queries.set(this.tab, { ...query, offset: 0 });
+      this.pages.set(this.tab, page);
+      return page;
+    }
+    if (
+      all &&
+      Number(query.offset ?? 0) > 0 &&
+      isDeepStrictEqual({ ...previous, offset: 0 }, { ...query, offset: 0 })
+    ) {
+      const offset = Number(query.offset ?? 0);
+      const page = { ...all, offset, limit: 50, records: all.records.slice(offset, offset + 50) };
+      this.queries.set(this.tab, { ...query });
+      this.pages.set(this.tab, page);
+      return page;
+    }
+    // Moving back to the first display page is also a redraw, not a native reread.
+    if (
+      all &&
+      Number(previous?.offset ?? 0) > 0 &&
+      isDeepStrictEqual({ ...previous, offset: 0 }, { ...query, offset: 0 })
+    ) {
+      const page = { ...all, offset: 0, limit: 50, records: all.records.slice(0, 50) };
+      this.queries.set(this.tab, { ...query });
+      this.pages.set(this.tab, page);
+      return page;
+    }
     this.rules.setDynamicTab(this.tab);
     const scoped = detailFunction(fn, detail);
     const prequeryBr = detailPrequeryBr(table, scoped, detail);
@@ -2616,27 +2720,75 @@ export class HeaderInvocation {
           ];
         }),
     );
-    const page = await runRuleStepsAsync(
-      this.rules,
-      listRecordSteps(
-        this.db,
+    // XF300:1543–1719: SQL limits source rows; only rows passing the primary
+    // AR/BR() selection advance blockRows. A short/rejected block finishes without
+    // another offer. Exact full blocks offer even at EOF (no speculative read).
+    let countUnit = headerInitialReadCount(detail);
+    let fromRow = 0;
+    let records: AppRecord[] = [];
+    let page!: AppPage;
+    const condition = detailCondition(headerTable, table, detail, this.header.values);
+    const readQuery = {
+      ...query,
+      more: query.more === true || query.more === 'true',
+      offset: 0,
+      parameters: JSON.stringify(filters),
+    };
+    const scope = this.detailScopes.get(this.tab) ?? {};
+    this.detailScopes.set(this.tab, scope);
+    for (;;) {
+      let primaryAccepted = 0;
+      const block = await runRuleStepsAsync(
         this.rules,
-        document,
-        table,
-        scoped,
-        {
-          ...query,
-          more: query.more === true || query.more === 'true',
-          offset: Number(query.offset ?? 0),
-          parameters: JSON.stringify(filters),
-        },
-        detailCondition(headerTable, table, detail, this.header.values),
-        this.header.values,
-        false,
-        50,
-        false,
-      ),
-    );
+        listRecordSteps(
+          this.db,
+          this.rules,
+          document,
+          table,
+          scoped,
+          { ...readQuery, offset: fromRow },
+          condition,
+          this.header.values,
+          false,
+          countUnit || -1,
+          false,
+          'AR',
+          undefined,
+          false,
+          { primaryAccepted: () => primaryAccepted++, scope },
+        ),
+      );
+      records.push(...block.records);
+      page = {
+        ...block,
+        // Each offered/cached wait owns its row collection. Later blocks append to
+        // the accumulator, never to a previously published response (including replays).
+        records: [...records],
+        offset: 0,
+        limit: records.length,
+        readCount: fromRow + (block.readCount ?? 0),
+      };
+      if (!countUnit || primaryAccepted !== countUnit) break;
+      if (!this.checkRead) fail('InitialReadCountの対話には共通実行を使用してください。');
+      const reply = await this.checkRead({
+        kind: 'headerRead',
+        functionId: fn.id,
+        tab: detail.id,
+        title: '明細の追加読取',
+        message: detail.name || detail.table,
+        options: [],
+        fields: [],
+        page,
+        nextRow: fromRow + countUnit + 1,
+        countUnit,
+      });
+      if (reply.cancel) break;
+      fromRow = Number(reply.values.nextRow) - 1;
+      countUnit = Number(reply.values.countUnit);
+      if (fromRow < 0 || countUnit < 1) break;
+      if (reply.choice === 1) records = []; // restart clears rows, not the VM/variants
+      if (reply.choice === 2) countUnit = 0; // Web convenience: read all remaining
+    }
     this.rules.setDynamicTab(null);
     await this.rules.evaluateAsync(
       headerTable,
@@ -2647,10 +2799,23 @@ export class HeaderInvocation {
       undefined,
       this.header.values,
     );
-    this.queries.set(this.tab, { ...query });
-    this.pages.set(this.tab, page);
+    // XF300:1719–1733: AS precedes the working-row sort. Physical OrderBy remains
+    // the original SQL order, even if AR changed those cells' displayed values.
+    const compiled = compileQuery(this.db, document, table, scoped, readQuery, condition, true);
+    page = {
+      ...page,
+      records: compiled.deferredOrder
+        ? selectEvaluated(records, compiled.retainedOrder, 0, -1).records
+        : records,
+    };
+    page = { ...page, total: page.records.length, offset: 0, limit: 50 };
+    this.allPages.set(this.tab, page);
+    const offset = Number(query.offset ?? 0);
+    const displayed = { ...page, offset, records: page.records.slice(offset, offset + 50) };
+    this.queries.set(this.tab, { ...query, offset });
+    this.pages.set(this.tab, displayed);
     this.checked.set(this.tab, new Set());
-    return page;
+    return displayed;
   }
 
   dialog(message = ''): HeaderDialog {

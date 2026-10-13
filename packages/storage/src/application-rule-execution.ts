@@ -563,6 +563,19 @@ export class RuleExecution {
     ).dispose();
   }
 
+  /** XF300:1578–1583/5341: initialize the same column objects before each row BR.
+   * Loading unread NULL placeholders must not leave the previous read/set origin. */
+  initializeHeaderReadColumns(table: ModelTable, scope: RecordValues) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.operations = 0;
+    this.bind(table, Object.fromEntries(table.fields.map((field) => [field.id, null])), scope);
+    this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
+      if (cell.kind === 'column') {
+        cell.raw=null; cell.columnOrigin='initialize'; cell.ruleAssigned=false; cell.floatRead=false;
+      }
+    }`).dispose();
+  }
+
   /** New rows start with the type's null sentinel, not a snapshot of input supplied for creation. */
   initializeOldForCreate(scope: RecordValues, table: ModelTable) {
     this.setOld(

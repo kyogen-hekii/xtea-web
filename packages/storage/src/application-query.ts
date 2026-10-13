@@ -80,6 +80,7 @@ export function compileQuery(
   fn: ModelFunction,
   query: RuntimeQuery,
   parent?: { sql: string; params: SQLInputValue[] },
+  nativeHeaderRead = false,
 ) {
   registerQueryFunctions(db);
   const base = quote('xtea_base');
@@ -383,29 +384,42 @@ export function compileQuery(
       before: orderedExpression(value.field, value.before) + suffix,
       after: orderedExpression(value.field, value.after) + suffix,
       afterRead: value.afterRead,
+      headerDeferred: value.field.virtual || value.alias !== table.id,
     };
   };
   const reverseOrder = query.reverseOrder === true || query.reverseOrder === 'true';
-  const ordering = query.sort
-    ? [order(query.sort, query.direction === 'desc')]
-    : (fn.attributes.OrderBy ?? '')
+  const ordering = query.sort ? [order(query.sort, query.direction === 'desc')] : [];
+  // XF300:1787–1831 prepends the clicked column; definition OrderBy still breaks ties.
+  // Keep the other function types' existing user-sort replacement semantics unchanged.
+  if (!query.sort || nativeHeaderRead)
+    ordering.push(
+      ...(fn.attributes.OrderBy ?? '')
         .split(';')
         .filter(Boolean)
         .map((entry) => {
           const match = /^(.*?)(?:\((A|D)\)|\s+(ASC|DESC))?$/.exec(entry.trim())!;
           const descending = match[2] === 'D' || match[3] === 'DESC';
           return order(match[1]!, reverseOrder ? !descending : descending);
-        });
+        }),
+    );
   const keyOrder = primaryKey(table).map((id) => order(id, !query.sort && reverseOrder));
   ordering.push(...keyOrder);
   const where = (parts: string[]) =>
     parts.length ? ' WHERE ' + parts.map((part) => '(' + part + ')').join(' AND ') : '';
+  const deferredOrder = ordering.some((item) =>
+    nativeHeaderRead ? item.headerDeferred : item.afterRead,
+  );
   const needsEvaluation = after.length > 0 || ordering.some((item) => item.afterRead);
   return {
     from: quote(physicalTable(db, document.id, table.id)) + ' AS ' + base,
     where: where(before),
     params,
-    ordering: (needsEvaluation ? keyOrder : ordering).map((item) => item.before).join(', '),
+    // XF300 physical definition order is SQL order even when selection is evaluated.
+    // Only virtual/reference ordering belongs to its post-AS working-row sort.
+    ordering: (needsEvaluation && (!nativeHeaderRead || deferredOrder) ? keyOrder : ordering)
+      .map((item) => item.before)
+      .join(', '),
+    deferredOrder,
     filterDefaults,
     reflections,
     selectionAt: (

@@ -622,6 +622,38 @@ export class ScriptExecution {
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
+    const values: ScriptParameters = {};
+    if (dialog.kind === 'headerRead') {
+      if (
+        input.action ||
+        input.source ||
+        input.query ||
+        input.selection ||
+        input.selections ||
+        input.checked ||
+        Object.keys(input.values).some((key) => !['nextRow', 'countUnit'].includes(key))
+      )
+        throw new StorageError('追加読取の返信が不正です。', 422);
+      if (!input.cancel) {
+        if (![0, 1, 2].includes(input.choice ?? -1))
+          throw new StorageError('追加読取の方法を選んでください。', 422);
+        for (const [key, fallback] of [
+          ['nextRow', dialog.nextRow],
+          ['countUnit', dialog.countUnit],
+        ] as const) {
+          const value = input.values[key] ?? fallback;
+          if (
+            !/^[+-]?\d+$/.test(String(value)) ||
+            Number(value) < -2147483648 ||
+            Number(value) > 2147483647
+          )
+            throw new StorageError('追加読取には整数を指定してください。', 422);
+          values[key] = String(value);
+        }
+        if (input.choice !== 1 && Number(values.nextRow) !== dialog.nextRow)
+          throw new StorageError('続きの読取位置は変更できません。', 409);
+      }
+    }
     if (dialog.kind === 'checklist') {
       const offered = new Set(dialog.rows.map((row) => row.key));
       if (
@@ -638,7 +670,6 @@ export class ScriptExecution {
       dialog.kind === 'selection' && !dialog.referenceId
         ? xf100SelectionMode(this.document.functions.find((fn) => fn.id === dialog.functionId)!)
         : 'single';
-    const values: ScriptParameters = {};
     if (dialog.kind === 'option') {
       if (
         input.action !== undefined ||
@@ -954,7 +985,7 @@ export class ScriptExecution {
           this.headerFrame!.linkedAction(input.source ?? '', input.selection);
         else if (input.action === 'headerRow' && input.selection)
           this.headerFrame!.validateRow(input.selection);
-        else if (input.action === 'headerRows' && input.selections?.length)
+        else if (input.action === 'headerRows' && input.selections !== undefined)
           this.headerFrame!.validateRows(input.selections);
         else if (input.action === 'headerCheck' && input.selection)
           this.headerFrame!.validateCheck(input.selection);
@@ -2654,7 +2685,11 @@ export class ScriptExecution {
     transfer: MapTransfer | undefined,
     capture: (graph: MapTransfer) => void,
   ) {
-    const frame = new HeaderInvocation(this.db, functionId, parameters, transfer);
+    const frame = new HeaderInvocation(this.db, functionId, parameters, transfer, async (offer) => {
+      const reply = await this.dialog(offer);
+      this.guard();
+      return reply;
+    });
     const parentFrame = this.headerFrame;
     const parentGraphOwner = this.graphOwner;
     this.graphOwner = frame.rules;

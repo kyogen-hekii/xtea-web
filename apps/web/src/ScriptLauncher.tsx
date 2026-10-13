@@ -15,6 +15,7 @@ import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
 import { ExecutionHeader } from './ExecutionHeader';
+import { ExecutionHeaderRead } from './ExecutionHeaderRead';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionOption } from './ExecutionOption';
@@ -653,6 +654,23 @@ export function ScriptLauncher({
           }}
         />
       )}
+      {pending?.dialog.kind === 'headerRead' && (
+        <ExecutionHeaderRead
+          key={pending.stepId}
+          dialog={pending.dialog}
+          busy={busy}
+          error={error}
+          onReply={(cancel, choice, values = {}) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                cancel,
+                choice,
+                values,
+              });
+          }}
+        />
+      )}
       {pending && header && (
         <ExecutionHeader
           key={header.functionId + ':' + header.tab}
@@ -691,12 +709,12 @@ export function ScriptLauncher({
               values: {},
             })
           }
-          onRows={(rows) =>
+          onRows={() =>
             void act('/runs/' + state!.id + '/reply', 'POST', {
               stepId: pending!.stepId,
               cancel: false,
               action: 'headerRows',
-              selections: rows.map((row) => ({ key: row.key, revision: row.revision })),
+              selections: [],
               values,
             })
           }

@@ -10,6 +10,7 @@ import { recordInput } from './record-controls';
 import { filterOperandProblem } from './filter-operands';
 import { batchConfiguration } from './batch-grouping';
 import { rowAdditionProblems } from './detail-row-add';
+import { headerInitialReadCount } from './header-controls';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -908,6 +909,15 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             issue(target, '一覧では更新イベントを実行できません: ' + script.event, 'warning');
         }
       };
+      if (fn.type === 'XF300') {
+        for (const detail of fn.details) {
+          try {
+            headerInitialReadCount(detail);
+          } catch (error) {
+            issue(fn.id + '/' + detail.id, (error as Error).message);
+          }
+        }
+      }
       if (fn.type === 'XF110') {
         try {
           batchConfiguration(document, fn);

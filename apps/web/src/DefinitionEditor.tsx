@@ -1201,6 +1201,44 @@ function DetailEditor({
                 }
               />
             </label>
+            {fn.type === 'XF300' && (
+              <div className="two-inputs">
+                <label>
+                  明細の初期読取件数（0は全件）
+                  <input
+                    type="number"
+                    min="0"
+                    max="2147483647"
+                    step="1"
+                    aria-label="明細の初期読取件数"
+                    value={detail.attributes.InitialReadCount ?? '0'}
+                    onChange={(event) =>
+                      change({
+                        ...detail,
+                        attributes: { ...detail.attributes, InitialReadCount: event.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    aria-label="明細を初期一覧する"
+                    checked={detail.attributes.InitialListing === 'T'}
+                    onChange={(event) =>
+                      change({
+                        ...detail,
+                        attributes: {
+                          ...detail.attributes,
+                          InitialListing: event.target.checked ? 'T' : '',
+                        },
+                      })
+                    }
+                  />
+                  明細を初期一覧する
+                </label>
+              </div>
+            )}
             <label>
               明細の固定検索条件
               <textarea

@@ -42,7 +42,7 @@ export function ExecutionHeader({
   onButton: (button: string) => void;
   onRow: (row: AppRecord) => void;
   onLink: (row: AppRecord, source: string) => void;
-  onRows: (rows: AppRecord[]) => void;
+  onRows: () => void;
   onCheck: (row: AppRecord) => void;
   onClose: () => void;
 }) {
@@ -142,10 +142,9 @@ export function ExecutionHeader({
                     title={button.reason}
                     onClick={() => {
                       if (button.action === 'RETURN_ROWS') {
-                        const rows = (dialog.page?.records ?? []).filter((record) =>
-                          checked.has(JSON.stringify(record.key)),
-                        );
-                        if (rows.length) onRows(rows);
+                        // The execution owns checks over the entire retained listing,
+                        // including rows outside this display page.
+                        onRows();
                         return;
                       }
                       onButton(button.id);

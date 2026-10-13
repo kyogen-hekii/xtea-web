@@ -13,6 +13,15 @@ import {
 } from './application';
 import type { HeaderDialog, ScriptParameters } from './execution';
 
+/** XF300:869–872 parses a Java int; zero/empty reads without a block dialog. */
+export function headerInitialReadCount(detail: ModelDetail): number {
+  const raw = detail.attributes.InitialReadCount ?? '';
+  if (raw === '') return 0;
+  if (!/^\+?\d+$/.test(raw) || Number(raw) > 2147483647)
+    throw new Error('InitialReadCountは0以上2147483647以下の整数で指定してください。');
+  return Number(raw);
+}
+
 /** XF300_DetailColumn LINKED_CALL options. Mapping lists are positional, never inferred
  * from field names. Invalid imported/editor definitions remain visible but cannot execute. */
 export function headerLinkedDefinition(column: ScreenField) {

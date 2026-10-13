@@ -130,6 +130,19 @@ export type RecordDialog = {
   recordLists?: Record<string, { label: string; key: RecordValues }[]>;
   captions?: Record<string, string>;
 };
+/** Native XF300 DialogCheckRead, suspended inside the same listing/transaction. */
+export type HeaderReadDialog = {
+  kind: 'headerRead';
+  functionId: string;
+  tab: string;
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  page: AppPage;
+  nextRow: number;
+  countUnit: number;
+};
 export type HeaderDialog = {
   kind: 'header';
   functionId: string;
@@ -204,6 +217,7 @@ export type ScriptDialog =
   | CheckListDialog
   | RecordDialog
   | HeaderDialog
+  | HeaderReadDialog
   | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
   | {
       kind: 'selection';
