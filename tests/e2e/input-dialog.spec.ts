@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { inputDialogFixture } from '../fixtures/input-dialog';
 import { inputPromptFixture } from '../fixtures/prompt-exchange';
 import { inputDialogCallerFixture } from '../fixtures/input-dialog-callers';
+import { inputDialogDeleteFixture } from '../fixtures/input-dialog-delete';
 import {
   inputCancelReviewFixture,
   inputLongReviewFixture,
@@ -363,6 +364,198 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
     if (kind === 'XF110') expect((await business())[f.batch.table.id + '.COUNT']).toBe('12');
     if (kind === 'XF310') expect((await business())[prefix + '_PROJECT.TITLE']).toBe('after');
   });
+
+async function prepareDeleteInput(page: Page, alternate = false) {
+  const f = inputDialogDeleteFixture(alternate, true);
+  const { base, id } = await prepare(page, f.definition);
+  for (const key of [f.key, f.otherKey]) {
+    for (const [functionId, values] of [
+      ['HeaderEdit', { ...key, TITLE: 'original' }],
+      ['LineEdit', { ...f.rowLinks(key), TEXT: 'original line' }],
+    ] as const)
+      expect(
+        (
+          await page.request.post(base + '/execute/' + functionId + '/records', {
+            data: { definitionRevision: 1, values },
+          })
+        ).ok(),
+      ).toBe(true);
+  }
+  const snapshot = () => {
+    const db = openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+    try {
+      return {
+        tables: f.document.tables.map((table) =>
+          db
+            .prepare(
+              'SELECT * FROM ' +
+                quote(physicalTable(db, f.document.id, table.id)) +
+                ' ORDER BY rowid',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const before = snapshot();
+  // Real API entry, then restore the same live server invocation in the browser.
+  const started = await (
+    await page.request.post(base + '/execute/' + f.startId + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
+    })
+  ).json();
+  expect(started.pending?.dialog.kind, started.error).toBe('aggregate');
+  await page.reload();
+  const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+  await expect(editor).toBeVisible();
+  await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+  const deleting = async () => {
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: '見出し削除の確認', exact: true })
+      .getByRole('button', { name: '削除する', exact: true })
+      .click();
+  };
+  return { ...f, base, id, before, snapshot, editor, deleting };
+}
+
+for (const alternate of [false, true])
+  test(`XF310 DELETE ${alternate ? 'date' : 'compound'} keys: BD/AD typed nested InputDialog, cancellation/error correction, reload and coherent persistence`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const h = await prepareDeleteInput(page, alternate);
+    await h.editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(h.editor.getByRole('alert')).toContainText('まだ保存');
+    expect(h.snapshot()).toEqual(h.before);
+    await h.deleting();
+    const bd = page.getByRole('dialog', { name: 'Delete BD input', exact: true });
+    const ad = page.getByRole('dialog', { name: 'Delete AD input', exact: true });
+    await bd.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(ad).toBeVisible();
+    await page.reload();
+    await ad.getByLabel('Delete code', { exact: true }).fill('declined draft');
+    await ad.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(h.editor.getByRole('alert')).toContainText('Delete input declined AD');
+    expect(h.snapshot()).toEqual(h.before);
+    await page.reload();
+    await h.deleting();
+    const prompt = page.getByRole('dialog', { name: 'Delete input prompt', exact: true });
+    const nested = page.getByRole('dialog', { name: 'Delete nested input', exact: true });
+    // A child exception resumes the accepted draft and rolls back child-only writes.
+    await bd.getByLabel('Delete code', { exact: true }).fill('explode');
+    await bd.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
+    await page.reload();
+    await prompt.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(bd.locator('.input-dialog-message')).toContainText('delete prompt exploded');
+    await expect(bd.getByLabel('Delete code', { exact: true })).toHaveValue('explode');
+    expect(h.snapshot()).toEqual(h.before);
+    for (const phase of ['BD', 'AD']) {
+      const dialog = phase === 'BD' ? bd : ad;
+      await expect(dialog.getByLabel('Delete code', { exact: true })).toBeFocused();
+      expect(h.snapshot()).toEqual(h.before);
+      await dialog.getByLabel('Delete code', { exact: true }).fill('draft');
+      await dialog.getByLabel('Delete amount', { exact: true }).fill('1.234');
+      await dialog.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(dialog.getByRole('alert')).toContainText('Delete amount');
+      await dialog.getByLabel('Delete amount', { exact: true }).fill('2.25');
+      await dialog.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
+      await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('draft');
+      await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
+      await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
+      await page.reload();
+      await nested.getByRole('button', { name: 'キャンセル', exact: true }).click();
+      await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('nested draft');
+      await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
+      await nested.getByLabel('Nested value').fill('chosen');
+      await nested.getByRole('button', { name: '確定', exact: true }).click();
+      await prompt.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(dialog.getByLabel('Delete code', { exact: true })).toHaveValue('chosen');
+      await expect(dialog.getByLabel('Delete amount')).toHaveValue('0.00');
+      await expect(dialog.getByLabel('Delete flag')).not.toBeChecked();
+      await expect(dialog.getByLabel('Delete empty')).toHaveValue('');
+      await expect(dialog.getByLabel('Delete locked')).toHaveCount(0);
+      await page.reload();
+      await expect(dialog.getByLabel('Delete date')).toHaveValue('2024-02-29');
+      await expect(dialog.getByLabel('Delete choice')).toHaveValue('0');
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      expect(h.snapshot()).toEqual(h.before);
+      await dialog.getByLabel('Delete amount').fill('2.25');
+      if (phase === 'BD') await dialog.getByRole('button', { name: '確定', exact: true }).click();
+      else {
+        const response = page.waitForResponse((r) => r.url().endsWith('/reply'));
+        await dialog.getByRole('button', { name: '確定', exact: true }).click();
+        expect(await (await response).json()).toMatchObject({
+          status: 'completed',
+          commits: 1,
+          result: {
+            CHILD_CODE: '30',
+            OWNER: 'retained',
+            BD: { code: 'chosen', amount: 2.25 },
+            AD: { code: 'chosen', amount: 2.25 },
+          },
+        });
+      }
+    }
+    const after = h.snapshot();
+    expect(after.tables[0]).toEqual([h.before.tables[0]![1]]);
+    expect(after.tables[1]).toEqual([h.before.tables[1]![1]]);
+    expect(after.tables[2]).toMatchObject([
+      { ID: 1, TEXT: 'BD' },
+      { ID: 2, TEXT: 'AD' },
+    ]);
+    expect(after.history.length - h.before.history.length).toBe(4);
+    expect(after.versions.length - h.before.versions.length).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+for (const phase of ['BD', 'AD'])
+  for (const operation of ['commit', 'rollback', 'normal99'])
+    test(`XF310 DELETE ${phase} InputDialog prompt ${operation} shares the real checkpoint across reload and later cancellation`, async ({
+      page,
+    }) => {
+      const h = await prepareDeleteInput(page);
+      await h.deleting();
+      if (phase === 'AD')
+        await page
+          .getByRole('dialog', { name: 'Delete BD input', exact: true })
+          .getByRole('button', { name: '確定', exact: true })
+          .click();
+      const dialog = page.getByRole('dialog', { name: 'Delete ' + phase + ' input', exact: true });
+      await dialog.getByLabel('Delete code', { exact: true }).fill(operation);
+      await dialog.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
+      const prompt = page.getByRole('dialog', { name: 'Delete input prompt', exact: true });
+      await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
+      await page.reload();
+      expect(h.snapshot()).toEqual(h.before);
+      await prompt.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(dialog.getByLabel('Delete code', { exact: true })).toHaveValue(operation);
+      await expect(dialog.locator('.input-dialog-message')).not.toContainText('候補の呼出を終了');
+      const checkpoint = h.snapshot();
+      if (operation === 'commit') {
+        expect(checkpoint.tables[0]).toHaveLength(phase === 'BD' ? 2 : 1);
+        expect(checkpoint.tables[1]).toHaveLength(1);
+        expect(checkpoint.tables[2]).toHaveLength(phase === 'BD' ? 2 : 3);
+        expect(checkpoint.history.length - h.before.history.length).toBe(phase === 'BD' ? 3 : 5);
+      } else expect(checkpoint).toEqual(h.before);
+      await page.reload();
+      await expect(dialog.getByLabel('Delete code', { exact: true })).toHaveValue(operation);
+      await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+      await expect(h.editor.getByRole('alert')).toContainText('Delete input declined ' + phase);
+      expect(h.snapshot()).toEqual(checkpoint);
+      const response = page.waitForResponse((r) => r.url().endsWith('/reply'));
+      await h.editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+      expect((await (await response).json()).status).toBe('completed');
+      expect(h.snapshot()).toEqual(checkpoint);
+    });
 
 for (const owner of ['atomic', 'preview'] as const)
   for (const menu of [false, true])
