@@ -377,6 +377,21 @@ function* referenceSteps(
     rules.initialize(table, values, result, previous, previousScope);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
   }
+  // XF310:6806–6817 resets non-detail current columns before BU/BC BR(),
+  // including a previously previewed BC row. Initial AR,BU, removed-row BD and
+  // setup-only BC previews (with AddRowList seeds) do not run countErrors.
+  // Only this row's reference sources reset, never shared header cells or
+  // physical detail columns, oldValue or identity.
+  if (detailOwner && validateReferenceStages && (event === 'BU' || event === 'BC'))
+    rules.initializeCurrentNulls(
+      result,
+      table.references.flatMap((reference) => {
+        const alias = reference.alias || reference.target;
+        if (alias === table.id) return [];
+        const target = document.tables.find((item) => item.id === reference.target);
+        return (target?.fields ?? []).map((field) => alias + '.' + field.id);
+      }),
+    );
   if (assignedSources.length) rules.markDetailInputs(result, assignedSources);
   // Only column guest objects are marked; XF300 headers and XF310 detail cells
   // keep their distinct read/snapshot semantics in ScriptField.load.
@@ -484,19 +499,24 @@ function* referenceSteps(
       reference.attributes.Optional !== 'T'
     )
       markMissingReference();
-    // XF100 only loads reference columns when a row exists. A missing reference
-    // keeps initialized values and assignments from BR(alias).
+    // XF310:1368–1382 loads alias columns only on success, just like XF100/110.
+    // A miss skips AR(alias) and preserves initialized or previously loaded cells,
+    // including BR(alias) assignments; required BU/BC validation above still applies.
+    // XF200 separately clears its reference cells before the lookup.
     const fetched = new Set(referenceFetchedFields(document, table, reference));
-    if (row || !['XF100', 'XF110', 'XF200'].includes(fn?.type ?? ''))
+    if (row || !['XF100', 'XF110', 'XF200', 'XF310'].includes(fn?.type ?? ''))
       for (const field of target.fields.filter((field) => !field.virtual && fetched.has(field.id)))
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? wire(row[field.id], field.type === 'CHAR')
           : null;
-    // Retained BU bindings keep values/state, not a successfully read reference's
-    // old value: XF110_SubList.setValueOfResultSet snapshots the physical DB load.
+    // A successful reference load restores physical-read origin/snapshots, even
+    // after typed initialization. XF110_SubList and XF310 (:7722–7760) both use
+    // setValueOfResultSet; a miss must not overwrite the existing old value.
     if (
       fn &&
-      (event.split(',').includes('AR') || (fn.type === 'XF110' && event === 'BU')) &&
+      (event.split(',').includes('AR') ||
+        (fn.type === 'XF110' && event === 'BU') ||
+        (fn.type === 'XF310' && !!row)) &&
       (!retained || row)
     )
       rules.captureOld(

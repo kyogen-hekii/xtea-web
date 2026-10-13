@@ -543,6 +543,16 @@ for (const retained of [false, true])
           const rejects = event !== 'BD' || scriptVeto;
           const targetSeq = event === 'BC' ? 3 : 1;
           const target = `EventReview_PROJECT_TITLE.value==='reject' && EventReview_TASK_SEQ.value===${targetSeq}`;
+          // XF310:6809–6811 resets BU/BC current references before BR(), unlike BD.
+          // A miss preserves that phase's current values, never resetting oldValue.
+          const retainedAliases =
+            event !== 'BD'
+              ? "if(!project_TITLE.isNull() || !second_TITLE.isNull()) throw Error('BU/BC miss borrowed alias');"
+              : "if(project_TITLE.value!=='before' || second_TITLE.value!=='before') throw Error('miss cleared retained alias');";
+          const oldAliases =
+            event === 'BC'
+              ? "if(project_TITLE.oldValue!=='' || second_TITLE.oldValue!=='') throw Error('fresh BC alias oldValue changed');"
+              : "if(project_TITLE.oldValue!=='before' || second_TITLE.oldValue!=='before') throw Error('alias oldValue changed');";
           f.fn.details[0]!.scripts.push(
             script(
               'temporary-missing',
@@ -560,7 +570,7 @@ for (const retained of [false, true])
               'restore-key',
               event,
               'AR()',
-              `if(${target}) {EventReview_TASK_YEAR.value=2026;EventReview_TASK_OWNER.value='A';EventReview_TASK_YEAR.setError(false);EventReview_TASK_OWNER.setError(false);EventReview_TASK_LABEL.setError(false);EventReview_TASK_TRACE.value+='AR|';}`,
+              `if(${target}) {${retainedAliases}${oldAliases}EventReview_TASK_YEAR.value=2026;EventReview_TASK_OWNER.value='A';EventReview_TASK_YEAR.setError(false);EventReview_TASK_OWNER.setError(false);EventReview_TASK_LABEL.setError(false);EventReview_TASK_TRACE.value+='AR|';}`,
             ),
             script(
               'after-write',

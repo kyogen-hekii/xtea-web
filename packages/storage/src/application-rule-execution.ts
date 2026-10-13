@@ -576,6 +576,24 @@ export class RuleExecution {
     }`).dispose();
   }
 
+  /** Reset current cells to their typed null sentinel, preserving old values and controls. */
+  initializeCurrentNulls(scope: RecordValues, sources: string[]) {
+    if (!sources.length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if (!cell) return [source,null];
+      cell.load(cell.getNullValue(),false);
+      return [source,cell.raw==null ? null : String(cell.raw)];
+    })))`);
+    try {
+      Object.assign(scope, JSON.parse(this.vm!.getString(result)) as RecordValues);
+    } finally {
+      result.dispose();
+    }
+  }
+
   /** New rows start with the type's null sentinel, not a snapshot of input supplied for creation. */
   initializeOldForCreate(scope: RecordValues, table: ModelTable) {
     this.setOld(

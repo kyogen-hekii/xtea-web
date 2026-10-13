@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { newField } from '@xtea/model';
+import { newField, newFunction, type ModelScript } from '@xtea/model';
+import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { headerDetailFixture } from '../fixtures/header-detail';
@@ -256,6 +263,137 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   expect(savedRows.records.map((row: { key: { SEQ: string } }) => row.key.SEQ)).toEqual(['1']);
 });
 
+test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references before CHECK/save, not stale calculations', async ({
+  page,
+}) => {
+  const definition = headerDetailFixture('ReferenceCheckBrowser');
+  const doc = definition.documents[0]!;
+  const detail = doc.tables[1]!;
+  const fn = doc.functions.find((item) => item.type === 'XF310')!;
+  detail.references.push({
+    ...structuredClone(detail.references[0]!),
+    id: 'second',
+    alias: 'second',
+    attributes: { Optional: 'T' },
+  });
+  const rule = (id: string, phase: string, text: string): ModelScript => ({
+    id,
+    name: id,
+    event: 'BU,BC',
+    phase,
+    text,
+    attributes: {},
+  });
+  const active = "ReferenceCheckBrowser_PROJECT_TITLE.value==='changed'";
+  const old = "if(second_TITLE.oldValue!=='before') throw Error('reset oldValue');";
+  fn.details[0]!.scripts.push(
+    rule(
+      'clear-entry',
+      'BR()',
+      `if(${active}) {if(!project_TITLE.isNull() || !second_TITLE.isNull()) throw Error('stale reference before BR');${old}}`,
+    ),
+    rule(
+      'missing',
+      'BR(second)',
+      `if(${active}) {if(project_TITLE.value!=='before' || !second_TITLE.isNull()) throw Error('reference order/reset');ReferenceCheckBrowser_TASK_OWNER.value='missing';}`,
+    ),
+    rule('skip-missing', 'AR(second)', `if(${active}) throw Error('miss dispatched AR(alias)');`),
+    rule(
+      'calculate',
+      'AR()',
+      `if(${active}) {${old}if(!second_TITLE.isNull() || instance.getFieldObjectByID('second','TITLE')!==second_TITLE) throw Error('stale reference after miss');ReferenceCheckBrowser_TASK_COST.value=second_TITLE.isNull()?7:99;ReferenceCheckBrowser_TASK_OWNER.value='A';}`,
+    ),
+    rule(
+      'summary',
+      'AS()',
+      `if(${active} && (!second_TITLE.isNull() || ReferenceCheckBrowser_TASK_COST.value!==7)) throw Error('stale summary calculation');`,
+    ),
+  );
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Reference entry reset' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: doc.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/ReferenceCheckBrowser_PROJECT_EDIT/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records', {
+        data: {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before row' },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  const storedRows = async () =>
+    (
+      await (
+        await page.request.get(base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records')
+      ).json()
+    ).records;
+  const baseline = await storedRows();
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: new RegExp(fn.id) }).click();
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + fn.id + '/start'),
+  );
+  await page.getByRole('button', { name: /2026 \/ A \/ before/ }).click();
+  const run = await (await started).json();
+  const first = page.getByRole('region', { name: '明細行 1', exact: true });
+  await expect(first.getByLabel('作業名', { exact: true })).toHaveValue('before row');
+  await page.getByRole('button', { name: '行を追加', exact: true }).click();
+  const added = page.getByRole('region', { name: '明細行 2', exact: true });
+  await added.getByLabel('作業番号', { exact: true }).fill('2');
+  await added.getByLabel('作業名', { exact: true }).fill('new');
+  await added.getByRole('button', { name: '行の初期値・候補を確認', exact: true }).click();
+  await expect
+    .poll(async () => {
+      const state = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+      return Object.values(state.pending?.dialog.previews ?? {}).some((row: unknown) => {
+        const values = (row as { values: Record<string, string> }).values;
+        return (
+          values['ReferenceCheckBrowser_TASK.SEQ'] === '2' && values['second.TITLE'] === 'before'
+        );
+      });
+    })
+    .toBe(true);
+  await page.getByLabel('プロジェクト名', { exact: true }).fill('changed');
+  await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'まだ保存していません' })).toBeVisible();
+  await expect(first.getByLabel('費用', { exact: true })).toHaveValue('7.00');
+  // Current-row CHECK offers normalized scale; the staged new preview keeps its setter text.
+  await expect(added.getByLabel('費用', { exact: true })).toHaveValue('7');
+  expect(await storedRows()).toEqual(baseline);
+  await page.reload();
+  await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('changed');
+  await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
+  const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+  expect(done.status, done.error).toBe('completed');
+  const saved = await storedRows();
+  expect(saved).toHaveLength(2);
+  expect(
+    saved.map(
+      (row: { values: Record<string, string> }) => row.values['ReferenceCheckBrowser_TASK.COST'],
+    ),
+  ).toEqual(['7.00', '7.00']);
+});
+
 test('XF110 batch BC stage veto blocks CHECK/UPDATE after terminal clearing; correction survives reload and saves', async ({
   page,
 }) => {
@@ -438,3 +576,245 @@ test('imported multi-event rule and held rule survive apply; read and update con
     ).attributes.ReadScope,
   ).toBe('QUERY');
 });
+
+for (const missing of [false, true])
+  test(`S02 header DELETE ${missing ? 'reference miss retention' : 'found references'}: veto/correction, ordered references and table/function wildcard targets survive BD/AD waits and reload without replay`, async ({
+    page,
+  }) => {
+    const f = aggregateNumberingDeleteFixture();
+    f.line.references.push({
+      ...structuredClone(f.line.references[0]!),
+      id: 'second',
+      alias: 'second',
+    });
+    f.aggregate.details[0]!.columns.push({
+      source: 'second.TITLE',
+      caption: 'Second',
+      options: '',
+      visible: true,
+    });
+    const rule = (
+      id: string,
+      event: string,
+      phase: string,
+      text: string,
+      hold = '',
+    ): ModelScript => ({
+      id,
+      name: id,
+      event,
+      phase,
+      text,
+      attributes: hold ? { Hold: hold } : {},
+    });
+    const log = (value: string) =>
+      `instance.setVariant('log',(instance.getVariant('log')||'')+${value}+'|');`;
+    const bound =
+      "if(instance.getFieldObjectByID('Entries','POS')!==Entries_POS || instance.getFieldObjectByID('Documents','TITLE')!==Documents_TITLE || !instance.getFieldObjectByID('parent','TITLE') || instance.getFieldObjectByID('second','TITLE')!==second_TITLE) throw Error('lost DELETE binding');if(second_TITLE.value!=='original') throw Error('reference miss lost retained value');";
+    const phases = ['BR()', 'BR(parent)', 'AR(parent)', 'BR(second)', 'AR(second)', 'AR()'];
+    for (const [i, phase] of phases.entries()) {
+      f.line.scripts.push(
+        rule(
+          'table-' + i,
+          'BD',
+          phase,
+          bound +
+            log(`'t${i}:'+Entries_POS.value`) +
+            (i === 0
+              ? "if(Entries_TEXT.value==='reject') Entries_TEXT.setError('delete phase veto');"
+              : i === 5
+                ? 'Entries_TEXT.setError(false);'
+                : '') +
+            (missing && phase === 'BR(second)' ? "Entries_AREA.value='missing';" : '') +
+            (missing && phase === 'AR()' ? "Entries_AREA.value='north';" : '') +
+            (phase.startsWith('AR(') && phase !== 'AR()'
+              ? `if(${phase === 'AR(parent)' ? 'parent' : 'second'}_TITLE.value!=='original') throw Error('wrong reference');`
+              : ''),
+        ),
+      );
+      f.aggregate.details[0]!.scripts.push(
+        rule('detail-' + i, 'BD', phase, bound + log(`'f${i}:'+Entries_POS.value`)),
+      );
+    }
+    f.aggregate.details[0]!.scripts.push(
+      rule('after-detail', 'AD', 'wild', bound + log("'dAD:'+Entries_POS.value")),
+      rule('held-detail', 'BD', 'unsupported-held', "throw Error('held detail');", 'T'),
+    );
+    f.header.scripts.push(
+      rule('summary-table', 'BD', 'AS()', bound + log("'tAS:'+Entries_POS.value")),
+      rule('wild-table', 'BD', 'unknown-native-target', bound + log("'tBD'")),
+      rule('after-table', 'AD', 'wild', bound + log("'tAD'")),
+    );
+    f.aggregate.scripts.push(
+      rule('reset', 'BU', 'AS()', "instance.setVariant('log','');"),
+      rule('summary-function', 'BD', 'AS()', bound + log("'fAS:'+Entries_POS.value")),
+      rule('held-header', 'BD,AD', 'unsupported-held', "throw Error('held header');", 'T'),
+      rule(
+        'before-header',
+        'BD',
+        'unknown-native-target',
+        bound +
+          log("'fBD'") +
+          "var option=session.getOptionDialog();option.addOption('Continue');option.request('BD event wait');",
+      ),
+      rule(
+        'after-header',
+        'AD',
+        'wild',
+        bound +
+          log("'fAD'") +
+          "session.executeFunction('DeleteChild',null);" +
+          bound +
+          log("'returned'") +
+          "instance.returnMap.put('LOG',instance.getVariant('log'));",
+      ),
+    );
+    const child = newFunction('DeleteChild', f.header, 'XF000');
+    child.scripts = [
+      rule(
+        'wait',
+        'execute',
+        '',
+        "var option=session.getOptionDialog();option.addOption('Continue');option.request('AD child event wait');",
+      ),
+    ];
+    f.document.functions.push(child);
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'S02 header DELETE events' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/execute/HeaderEdit/records', {
+          data: { definitionRevision: 1, values: { ...f.key, TITLE: 'original' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const text of ['reject', 'two'])
+      expect(
+        (
+          await page.request.post(base + '/execute/LineEdit/records', {
+            data: { definitionRevision: 1, values: { ...f.rowLinks(f.key), TEXT: text } },
+          })
+        ).ok(),
+      ).toBe(true);
+    const raw = () => {
+      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      try {
+        return {
+          tables: f.document.tables.map((table) =>
+            db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table.id))).all(),
+          ),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: /採番と見出し削除.*Aggregate/ }).click();
+    await page.getByRole('button', { name: 'north / A / original', exact: true }).click();
+    const editor = page.locator('.aggregate-editor');
+    const first = editor.getByRole('region', { name: '明細行 1', exact: true });
+    const before = raw();
+    await first.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('delete phase veto');
+    expect(raw()).toEqual(before);
+    await page.reload();
+    await first.getByRole('button', { name: '削除を取り消す', exact: true }).click();
+    await first.getByLabel('明細名', { exact: true }).fill('corrected');
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(editor.locator('.notice[role="alert"]')).toContainText('まだ保存');
+    expect(raw()).toEqual(before); // CHECK does not write or run AD.
+    for (const row of await editor.getByRole('region').all())
+      await row.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
+    expect(raw()).toEqual(before);
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    const response = (choice: number) =>
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          /\/runs\/[^/]+\/reply$/.test(r.url()) &&
+          r.request().postDataJSON().choice === choice,
+      );
+    const bdReply = response(0);
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    const bd = await (await bdReply).json();
+    await expect(page.getByRole('dialog', { name: 'BD event wait', exact: true })).toBeVisible();
+    await page.reload();
+    const adReply = response(0);
+    await page
+      .getByRole('dialog', { name: 'BD event wait', exact: true })
+      .getByRole('button', { name: 'Continue', exact: true })
+      .click();
+    const ad = await (await adReply).json();
+    expect(
+      await (
+        await page.request.post(base + '/execute/runs/' + bd.id + '/reply', {
+          data: { stepId: bd.pending.stepId, choice: 0, values: {}, cancel: false },
+        })
+      ).json(),
+    ).toEqual(ad);
+    await expect(
+      page.getByRole('dialog', { name: 'AD child event wait', exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    const doneReply = response(0);
+    await page
+      .getByRole('dialog', { name: 'AD child event wait', exact: true })
+      .getByRole('button', { name: 'Continue', exact: true })
+      .click();
+    const done = await (await doneReply).json();
+    await expect(editor).toHaveCount(0);
+    const rowLog = (n: number) =>
+      phases
+        .flatMap((phase, i) =>
+          missing && phase === 'AR(second)' ? [] : [`t${i}:${n}`, `f${i}:${n}`],
+        )
+        .concat([`tAS:${n}`, `fAS:${n}`]);
+    const expected =
+      [
+        ...rowLog(1),
+        ...rowLog(2),
+        'dAD:1',
+        'dAD:2',
+        'tAS:2',
+        'tBD',
+        'fAS:2',
+        'fBD',
+        'tAD',
+        'fAD',
+        'returned',
+      ].join('|') + '|';
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '30', LOG: expected });
+    expect(
+      await (
+        await page.request.post(base + '/execute/runs/' + ad.id + '/reply', {
+          data: { stepId: ad.pending.stepId, choice: 0, values: {}, cancel: false },
+        })
+      ).json(),
+    ).toEqual(done);
+    expect(raw().tables).toEqual([[], []]);
+    expect(raw().history.length - before.history.length).toBe(3);
+  });
