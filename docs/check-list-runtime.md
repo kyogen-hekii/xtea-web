@@ -1,6 +1,6 @@
 # 複数チェック選択
 
-S24 の実装範囲: 保持する XF000 / XF100 / XF200 / XF300（見出し・明細）のルールから `session.getCheckListDialog()` を開く。定義内のスクリプトで動作し、アプリケーションの名前や ID による本体分岐はない。`examples/check-list.json` はインポート用の例。
+S24 の実装範囲（batch 1012b1 再開）: 保持する XF000 / XF100 / XF110 / XF200 / XF300（見出し・明細）/ XF310 のルールから `session.getCheckListDialog()` を開く。定義内のスクリプトで動作し、アプリケーションの名前や ID による本体分岐はない。`examples/check-list.json` はインポート用の例。
 
 ## 公開 API と寿命
 
@@ -31,9 +31,13 @@ setWidth は既定 300px の要求幅として DTO に保存し、ブラウザ�
 
 共通 `ExecutionRun.control('checklist')` は保持 XF000/100/200/300 で使用する。XF100 の非対話 records GET はルールの待機を提供する経路ではない。UI/保持実行の selectionQuery は待機できる。
 
-XF310 は `AggregateFrame` がフィールド/ルール状態を保持するものの、load/preview/write が同期 `RuleExecution.evaluate` を使用する。enableAsync/RuleControl と入力待ち step/reply がなく、保持 ExecutionRun の invokeFrame に XF310 dispatch もない。既存の aggregate continuation は存在しないため、XF310 対話は R20–R22 所有 runtime 待ち。拒否を待機成功と扱わない。
+R09–R11 XF110 と R20 XF310 の保持実行は統合済み。`Execution.batch/aggregate` の非同期 `RuleExecution` は同じ RuleControl に接続する。XF110 の BU/AU、バッチ表 BC/AC、生成レコードの子機能、XF310 の見出し BU/AU と明細 AU からチェックリスト待機・回答・復元できる。従来の XF110 待機→PREV→NEXT の提示行・選択・draft 保持も維持する。同期 records GET / aggregate API に人の入力待ちを追加したわけではない。
 
-統合後はR09のXF110保持ナビゲーションにも接続。BUでチェックリスト待機→PREV→NEXTを通して親の提示行・選択・編集draft・未確定書込を保持し、確定/取消を試験する（application-batch-navigation.test.ts）。R10/R11のバッチ項目・書込イベントは別所有者待ち。XF290（R15–R16）、XF390（R23–R24）の保持ownerも未実装。TableEvaluator更新内の対話は、待機可能な操作/savepoint owner（S08）が未実装のため明示拒否する。
+S08 の接続単位 `TableEvaluators` が原子更新の SAVEPOINT を保持し、Evaluator の BC/AC → 子 XF000 → 入れ子 Evaluator → チェックリストの待機も同じ共通制御を使う。子 VM の明示 commit/rollback は原子更新内では拒否する。CHECK / insert(true)、失敗、全体中止、親の明示 rollback は行・履歴・版・未公開 Session 属性を戻す。通常の共有取引境界は S09 の契約に従う。AUTO_NUMBER の独立確定済み予約は失敗後も保持する（S16 の既存契約）。チェックリスト自身の session 状態は業務 rollback と分離する。
+
+`application-check-list-retained.test.ts` と `application-check-list-grouped.test.ts` は普通/共通子、前後の待機、候補、選択順、CHECK、取消、例外、共有確定/取消、restore/replay、履歴/版の不変性と一回だけの保存を試験する。専用 E2E は両保持 owner と入れ子の各待機で再読込し、未送信選択と編集 draft を維持する。
+
+残る外部 owner は XF290（R15/R16）、XF390（R23/R24）。XF310 の見出し一括削除経路は R22 の owner がなく、そこでの BD/AD 呼出元待機は未実装のまま（既存明細削除経路とは別）。これらは owner が共通 RuleControl を提供した後に証拠を追加する。XF110、保持 XF310、原子 Evaluator を現在の blocker として扱わない。
 
 ## 証拠
 

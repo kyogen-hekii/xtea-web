@@ -1,0 +1,279 @@
+import { expect, test } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AggregateDialog, BatchDialog, ExecutionReply, ExecutionState } from '@xtea/model';
+import { retainedCheckListFixture } from '../../../tests/fixtures/check-list-retained';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+
+async function harness(
+  type: 'XF110' | 'XF310',
+  child: boolean,
+  parameters = {},
+  atomic?: 'checkOnly' | 'rollback' | 'commit',
+) {
+  const prefix = `Checks_${type}_${child ? 'Child' : 'Ordinary'}`;
+  const f = retainedCheckListFixture(type, prefix);
+  if (atomic)
+    f.root.scripts[0]!.text = `
+    var ev=instance.createTableEvaluator('${f.effects.id}');
+    ev.setValueOf('${f.effects.id}_ID',1);ev.setValueOf('${f.effects.id}_VALUE',7);
+    var count=ev.insert(${atomic === 'checkOnly'});instance.returnMap.put('COUNT',count);
+    ${atomic === 'checkOnly' ? '' : `instance.${atomic}();`}
+  `;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-check-retained-')));
+  const id = store.create({ name: prefix }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  const start = (fn: string, parms = parameters) =>
+    store.startExecution(
+      id,
+      fn,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: parms,
+      },
+      'owner',
+    );
+  const reply = (s: ExecutionState, input: Partial<ExecutionReply> = {}) =>
+    store.replyExecution(
+      id,
+      s.id,
+      {
+        stepId: s.pending!.stepId,
+        cancel: false,
+        values: {},
+        ...input,
+      },
+      'owner',
+    );
+  if (type === 'XF110') await start(f.batch.seed.id, {});
+  else {
+    store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'before' },
+    });
+    store.writeApplicationRecord(id, prefix + '_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
+    });
+  }
+  const snapshot = () => {
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      return {
+        tables: f.document.tables.map((t) =>
+          db
+            .prepare(
+              'SELECT * FROM ' + quote(physicalTable(db, f.document.id, t.id)) + ' ORDER BY rowid',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const batch = (s: ExecutionState) => {
+    expect(s.pending?.dialog.kind, s.error).toBe('batch');
+    return s.pending!.dialog as BatchDialog;
+  };
+  const aggregate = (s: ExecutionState) => {
+    expect(s.pending?.dialog.kind, s.error).toBe('aggregate');
+    return s.pending!.dialog as AggregateDialog;
+  };
+  let state = await start(child ? f.root.id : f.owner.id, {
+    ...parameters,
+    ...(type === 'XF310' ? { TENANT: '2026', CODE: 'A' } : {}),
+  });
+  if (type === 'XF110' && !atomic) {
+    state = await reply(state, {
+      action: 'batchQuery',
+      query: { offset: 0, direction: 'asc', search: '' },
+    });
+    state = await reply(state, {
+      action: 'batchButton',
+      source: batch(state).buttons.find((b) => b.action === 'NEXT')!.id,
+      selections: batch(state)
+        .page!.records.filter((r) => String(r.key.ID) === '2')
+        .map(({ key, revision }) => ({ key, revision })),
+    });
+  }
+  const input = (s: ExecutionState, check: boolean): Partial<ExecutionReply> => {
+    if (type === 'XF110')
+      return {
+        action: check ? 'batchCheck' : 'batchButton',
+        ...(!check ? { source: batch(s).buttons.find((b) => b.action === 'UPDATE')!.id } : {}),
+        edits: batch(s).rows.map((row) => ({
+          key: row.key,
+          revision: row.revision,
+          values: { [f.batch.table.id + '.COUNT']: '12', [f.batch.table.id + '.NOTE']: 'draft' },
+        })),
+      };
+    const snap = aggregate(s).snapshot;
+    return {
+      action: check ? 'check' : 'save',
+      aggregate: {
+        key: snap.header.key,
+        revision: snap.revision,
+        definitionRevision: 1,
+        offerRevision: snap.offerRevision,
+        header: { TITLE: 'after' },
+        rows: snap.rows.map((row) => ({
+          operation: 'update',
+          key: row.key,
+          revision: row.revision,
+          values: { LABEL: 'draft' },
+        })),
+      },
+    };
+  };
+  const drain = async (s: ExecutionState, before: ReturnType<typeof snapshot>) => {
+    const titles: string[] = [];
+    while (s.pending?.dialog.kind === 'checklist') {
+      const dialog = s.pending.dialog;
+      titles.push(dialog.title);
+      expect(titles.length).toBeLessThanOrEqual(6);
+      expect(dialog.rows).toEqual([
+        { key: 'A', label: 'Alpha', selected: false },
+        { key: 'B', label: 'Beta', selected: true },
+      ]);
+      expect(snapshot()).toEqual(before);
+      expect(store.executionState(id, s.id, 'owner')).toEqual(s);
+      expect(() => reply(s, { checked: ['forged'] })).toThrow('チェック');
+      const previous = s;
+      s = await reply(previous, { checked: ['B', 'A'] });
+      expect(await reply(previous, { checked: ['B', 'A'] })).toEqual(s);
+      expect(() => reply(previous, { checked: ['B'] })).toThrow('異なる');
+    }
+    return { state: s, titles };
+  };
+  return { ...f, store, id, state, reply, snapshot, input, drain, batchDialog: batch, aggregate };
+}
+const beforeTitles = [
+  'Before owner mutation',
+  'Before evaluator mutation',
+  'Nested evaluator choices',
+  'After evaluator mutation',
+];
+
+for (const type of ['XF110', 'XF310'] as const)
+  for (const child of [false, true]) {
+    test(`${type} ${child ? 'common child' : 'ordinary'} checklist CHECK/save shares atomic waits, restores drafts and never replays mutations`, async () => {
+      const h = await harness(type, child);
+      const before = h.snapshot();
+      const checked = await h.drain(await h.reply(h.state, h.input(h.state, true)), before);
+      expect(checked.titles).toEqual(beforeTitles);
+      if (type === 'XF110') {
+        expect(h.batchDialog(checked.state).rows).toHaveLength(1);
+        expect(h.batchDialog(checked.state).rows[0]!.key.ID).toBe('2');
+        expect(h.batchDialog(checked.state).rows[0]!.values[h.batch.table.id + '.NOTE']).toBe(
+          'draft',
+        );
+      } else expect(h.aggregate(checked.state).input?.header.TITLE).toBe('after');
+      expect(h.snapshot()).toEqual(before);
+      expect(h.store.executionState(h.id, checked.state.id, 'owner')).toEqual(checked.state);
+      expect(
+        h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
+      ).toBeUndefined();
+      const saving = await h.reply(checked.state, h.input(checked.state, false));
+      const done = await h.drain(saving, before);
+      expect(done.titles).toEqual([
+        ...beforeTitles,
+        ...(type === 'XF310' ? ['After detail mutation'] : []),
+        'After owner mutation',
+      ]);
+      expect(done.state.status, done.state.error).toBe('completed');
+      expect(done.state.result).toMatchObject({ RETURN_CODE: '20', CHECK_KEYS: 'A;B' });
+      const after = h.snapshot();
+      expect(after.tables.at(-1)).toMatchObject([
+        { ID: 1, VALUE: 7 },
+        { ID: 2, VALUE: 42 },
+      ]);
+      const writes = type === 'XF110' ? 3 : 4;
+      expect(after.history.length - before.history.length).toBe(writes);
+      expect(after.versions.length - before.versions.length).toBe(2);
+      expect(h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect).toBe(
+        'pending',
+      );
+      // Replay the initiating save as well as all intermediate answers: no extra writes/history.
+      // The replay cache returns that reply's original next step, not the latest state.
+      expect(await h.reply(checked.state, h.input(checked.state, false))).toEqual(saving);
+      expect(h.snapshot()).toEqual(after);
+    });
+
+    for (const mode of ['decline', 'stop', 'exception'] as const)
+      test(`${type} ${child ? 'common child' : 'ordinary'} checklist ${mode} after nested/owner mutations rolls back rows, revisions, audit and session`, async () => {
+        const h = await harness(type, child, { FAIL: mode === 'exception' });
+        const before = h.snapshot();
+        let s = await h.reply(h.state, h.input(h.state, false));
+        for (const title of beforeTitles.slice(0, 3)) {
+          expect(s.pending?.dialog.title, s.error).toBe(title);
+          expect(h.snapshot()).toEqual(before);
+          s = await h.reply(s, { checked: ['A', 'B'] });
+        }
+        expect(s.pending?.dialog.title, s.error).toBe('After evaluator mutation');
+        expect(h.snapshot()).toEqual(before);
+        if (mode === 'stop') {
+          s = await h.store.cancelExecution(h.id, s.id, 'owner');
+          expect(s.status).toBe('cancelled');
+        } else if (mode === 'decline') {
+          s = await h.reply(s, { cancel: true, checked: [] });
+          expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
+            'checklist declined',
+          );
+        } else {
+          s = await h.reply(s, { checked: ['A', 'B'] });
+          if (type === 'XF310') {
+            expect(s.pending?.dialog.title, s.error).toBe('After detail mutation');
+            expect(h.snapshot()).toEqual(before);
+            s = await h.reply(s, { checked: ['A', 'B'] });
+          }
+          expect(s.pending?.dialog.title, s.error).toBe('After owner mutation');
+          expect(h.snapshot()).toEqual(before);
+          s = await h.reply(s, { checked: ['A', 'B'] });
+          expect(s.error ?? s.result?.RETURN_MESSAGE ?? s.pending?.dialog.message).toContain(
+            'late checklist failure',
+          );
+        }
+        expect(h.snapshot()).toEqual(before);
+        expect(
+          h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
+        ).toBeUndefined();
+        if (s.status === 'waiting') {
+          // XF310's recoverable rule error keeps the editor, not the failed atomic write.
+          expect(h.aggregate(s).input?.header.TITLE).toBe('after');
+          await h.reply(s, { cancel: true });
+          expect(h.snapshot()).toEqual(before);
+        }
+      });
+  }
+
+for (const atomic of ['checkOnly', 'rollback', 'commit'] as const)
+  test(`XF000 checklist atomic Evaluator ${atomic} retains the shared savepoint through child waits`, async () => {
+    const h = await harness('XF310', true, {}, atomic);
+    const before = h.snapshot();
+    const done = await h.drain(h.state, before);
+    expect(done.titles).toEqual(
+      atomic === 'checkOnly' ? beforeTitles.slice(1, 3) : beforeTitles.slice(1),
+    );
+    expect(done.state.status, done.state.error).toBe('completed');
+    expect(done.state.result?.COUNT).toBe(atomic === 'checkOnly' ? 0 : 1);
+    expect(done.state.commits).toBe(atomic === 'commit' ? 1 : 0);
+    if (atomic === 'commit') {
+      expect(h.snapshot().tables.at(-1)).toHaveLength(2);
+      expect(h.snapshot().history.length - before.history.length).toBe(2);
+      expect(h.snapshot().versions.length - before.versions.length).toBe(2);
+    } else {
+      expect(h.snapshot()).toEqual(before);
+      expect(
+        h.store.activeApplication(h.id, 'owner').session.attributes.CheckListEffect,
+      ).toBeUndefined();
+    }
+  });

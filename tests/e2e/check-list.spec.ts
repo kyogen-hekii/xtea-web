@@ -2,6 +2,10 @@ import { test, expect } from '@playwright/test';
 import { checkListFixture } from '../fixtures/check-list';
 import { executionFixture } from '../fixtures/execution';
 import { headerRule, headerTabsFixture } from '../fixtures/header-tabs';
+import { retainedCheckListFixture } from '../fixtures/check-list-retained';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 
 test('checklist restores initial choices after reload, keeps filtered choices and saves once', async ({
   page,
@@ -317,5 +321,171 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await expect(dialog.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('selection tests complete');
+  });
+}
+
+for (const type of ['XF110', 'XF310'] as const) {
+  test(`${type} common owner checklist before/after atomic writes restores choices, CHECK draft and saves once`, async ({
+    page,
+  }) => {
+    const prefix = 'BrowserAtomic' + type;
+    const f = retainedCheckListFixture(type, prefix);
+    if (type === 'XF310')
+      f.root.scripts[0]!.text =
+        "instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');" +
+        f.root.scripts[0]!.text;
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const { project } = await (
+      await page.request.post('/api/projects', {
+        data: { name: prefix },
+      })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    if (type === 'XF110') {
+      const seed = await (
+        await page.request.post(base + '/execute/' + f.batch.seed.id + '/start', {
+          data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+        })
+      ).json();
+      expect(seed.status, seed.error).toBe('completed');
+    } else {
+      for (const [fn, values] of [
+        [prefix + '_PROJECT_EDIT', { TENANT: '2026', CODE: 'A', TITLE: 'before' }],
+        [prefix + '_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' }],
+      ] as const)
+        expect(
+          (
+            await page.request.post(base + '/execute/' + fn + '/records', {
+              data: { definitionRevision: 1, values },
+            })
+          ).ok(),
+        ).toBe(true);
+    }
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    if (type === 'XF110') {
+      const owner = page.getByRole('dialog', { name: f.owner.name, exact: true });
+      await owner.getByRole('button', { name: '検索', exact: true }).click();
+      // Descending ID: the middle offer is ID 2, not the unchecked neighbouring rows.
+      await owner.getByRole('checkbox', { name: '2行を選択', exact: true }).check();
+      await owner.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
+      await owner.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
+      await owner.getByRole('textbox', { name: '1行 説明', exact: true }).fill('draft');
+    } else {
+      const owner = page.getByRole('dialog', { name: f.owner.name, exact: true });
+      await owner.getByLabel('プロジェクト名', { exact: true }).fill('after');
+      await owner
+        .getByRole('region', { name: '明細行 1', exact: true })
+        .getByLabel('作業名', { exact: true })
+        .fill('draft');
+    }
+    const effects = async () =>
+      await (await page.request.get(base + '/execute/' + f.effectsList.id + '/records')).json();
+    // Read a noninteractive list of effects through an ordinary function definition.
+    const ownerRecord = async () =>
+      await (
+        await page.request.post(
+          base +
+            '/execute/' +
+            (type === 'XF110' ? f.batch.edit.id : prefix + '_PROJECT_EDIT') +
+            '/record',
+          { data: type === 'XF110' ? { TENANT: '2026', ID: '2' } : { TENANT: '2026', CODE: 'A' } },
+        )
+      ).json();
+    // HTTP business reads are blocked during a write run. Inspect committed data via
+    // a separate connection, never via the retained transaction's private connection.
+    const observe = () => {
+      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      try {
+        return {
+          tables: f.document.tables.map((table) =>
+            db
+              .prepare(
+                'SELECT * FROM ' +
+                  quoteIdentifier(physicalTable(db, f.document.id, table.id)) +
+                  ' ORDER BY rowid',
+              )
+              .all(),
+          ),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const baseline = observe();
+    const titles = [
+      'Before owner mutation',
+      'Before evaluator mutation',
+      'Nested evaluator choices',
+      'After evaluator mutation',
+    ];
+    const answer = async (title: string) => {
+      let checklist = page.getByRole('dialog', { name: title, exact: true });
+      await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
+      await checklist.getByRole('checkbox', { name: 'Alpha' }).focus();
+      await page.keyboard.press('Space');
+      await page.reload();
+      checklist = page.getByRole('dialog', { name: title, exact: true });
+      await expect(checklist.getByRole('status')).toContainText('2件を選択');
+      expect(observe()).toEqual(baseline);
+      await checklist.getByRole('button', { name: '選択を確定', exact: true }).click();
+    };
+    await page
+      .getByRole('dialog', { name: f.owner.name, exact: true })
+      .getByRole('button', {
+        name: type === 'XF110' ? '更新検査（CHECK）' : '入力を確認',
+        exact: true,
+      })
+      .click();
+    for (const title of titles) await answer(title);
+    const owner = page.getByRole('dialog', { name: f.owner.name, exact: true });
+    if (type === 'XF110') {
+      await expect(owner.getByRole('textbox', { name: '1行 説明', exact: true })).toHaveValue(
+        'draft',
+      );
+      await expect(owner.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('12');
+    } else await expect(owner.getByLabel('プロジェクト名', { exact: true })).toHaveValue('after');
+    expect(observe()).toEqual(baseline);
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: f.owner.name, exact: true })
+      .getByRole('button', { name: type === 'XF110' ? '更新' : 'まとめて保存', exact: true })
+      .click();
+    for (const title of [
+      ...titles,
+      ...(type === 'XF310' ? ['After detail mutation'] : []),
+      'After owner mutation',
+    ])
+      await answer(title);
+    await expect(page.getByRole('status')).toContainText('retained checklist complete');
+    const saved = await ownerRecord();
+    expect(
+      saved.values[type === 'XF110' ? f.batch.table.id + '.COUNT' : prefix + '_PROJECT.TITLE'],
+    ).toBe(type === 'XF110' ? '12' : 'after');
+    expect((await effects()).total).toBe(2);
+    const committed = observe();
+    expect(committed.history.length - baseline.history.length).toBe(type === 'XF110' ? 3 : 4);
+    expect(committed.versions.length - baseline.versions.length).toBe(2);
+    await page.reload();
+    expect(observe()).toEqual(committed);
+    expect(errors).toEqual([]);
   });
 }
