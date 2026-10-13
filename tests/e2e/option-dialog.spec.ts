@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
+import { optionOwnerFixture } from '../fixtures/option-owners';
 
 for (const [prefix, distinct] of [
   ['BrowserOptions', false],
@@ -178,3 +179,198 @@ test('mouse choice and cancel button return numeric values; leaving the run disc
   ).json();
   expect(rows.total).toBe(0);
 });
+
+for (const type of ['XF110', 'XF310'] as const)
+  for (const atomic of [false, true])
+    for (const outcome of ['save', 'check', 'decline', 'failure', 'cancel'] as const)
+      test(`resumed ${type} ${atomic ? 'atomic/common child' : 'ordinary'} options: ${outcome}`, async ({
+        page,
+      }) => {
+        const f = optionOwnerFixture(type, atomic);
+        const errors: string[] = [];
+        page.on('pageerror', (e) => errors.push(e.message));
+        const { project } = await (
+          await page.request.post('/api/projects', { data: { name: f.prefix } })
+        ).json();
+        const base = '/api/projects/' + project.id;
+        expect(
+          (
+            await page.request.put(base + '/application', {
+              data: { revision: 0, definition: f.definition },
+            })
+          ).ok(),
+        ).toBe(true);
+        expect(
+          (
+            await page.request.post(base + '/application/apply', {
+              data: { revision: 1, documentId: f.document.id },
+            })
+          ).ok(),
+        ).toBe(true);
+        if (type === 'XF110') {
+          const seed = await (
+            await page.request.post(base + '/execute/' + f.batch.seed.id + '/start', {
+              data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+            })
+          ).json();
+          expect(seed.status, seed.error).toBe('completed');
+        } else {
+          for (const [fn, values] of [
+            [f.prefix + '_PROJECT_EDIT', { TENANT: '2026', CODE: 'A', TITLE: 'before' }],
+            [f.prefix + '_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' }],
+          ] as const)
+            expect(
+              (
+                await page.request.post(base + '/execute/' + fn + '/records', {
+                  data: { definitionRevision: 1, values },
+                })
+              ).ok(),
+            ).toBe(true);
+        }
+        const started = await (
+          await page.request.post(
+            base + '/execute/' + (atomic ? f.root.id : f.owner.id) + '/start',
+            {
+              data: {
+                requestId: crypto.randomUUID(),
+                definitionRevision: 1,
+                parameters: { ...f.parameters, FAIL: outcome === 'failure' },
+              },
+            },
+          )
+        ).json();
+        expect(started.status, started.error).toBe('waiting');
+        await page.goto('/#/projects/' + project.id + '/run');
+        const editor =
+          type === 'XF310' && !atomic
+            ? page.locator('.script-launcher')
+            : page.getByRole('dialog', { name: f.owner.name, exact: true });
+        if (type === 'XF110') {
+          await editor.getByRole('button', { name: '検索', exact: true }).click();
+          // Descending ID order: select only ID 1 (the third displayed row).
+          await editor.getByRole('checkbox', { name: '3行を選択', exact: true }).check();
+          await editor.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
+          await editor.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
+          await editor
+            .getByRole('button', {
+              name: outcome === 'check' ? '更新検査（CHECK）' : '更新',
+              exact: true,
+            })
+            .click();
+        } else {
+          await editor.getByLabel('プロジェクト名', { exact: true }).fill('after');
+          await editor
+            .getByRole('region', { name: '明細行 1', exact: true })
+            .getByLabel('作業名', { exact: true })
+            .fill('after');
+          await editor
+            .getByRole('button', {
+              name: outcome === 'check' ? '入力を確認' : 'まとめて保存',
+              exact: true,
+            })
+            .click();
+        }
+        const active = async () =>
+          (await (await page.request.get(base + '/execute')).json()).execution;
+        const sideRows = async () =>
+          (
+            await (
+              await page.request.get(base + '/execute/' + f.effectsList.id + '/records')
+            ).json()
+          ).total;
+        const replyURL = base + '/execute/runs/' + started.id + '/reply';
+        const titles =
+          outcome === 'check' || outcome === 'decline' || outcome === 'cancel'
+            ? ['Before write', 'After write']
+            : ['Before write', 'After write', 'After owner write'];
+        for (const title of titles) {
+          const dialog = page.getByRole('dialog', { name: title, exact: true });
+          await expect(dialog).toBeVisible();
+          const pending = await active();
+          // Direct-query routes cannot bypass this client's live owner; raw DB
+          // invariance throughout each wait is asserted in the focused unit matrix.
+          expect(
+            (await page.request.get(base + '/execute/' + f.effectsList.id + '/records')).status(),
+          ).toBe(409);
+          await page.reload();
+          const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
+          await expect(options.nth(0)).toBeFocused();
+          expect((await active()).pending.stepId).toBe(pending.pending.stepId);
+          const forged = await page.request.post(replyURL, {
+            data: { stepId: pending.pending.stepId, cancel: false, values: {}, choice: 99 },
+          });
+          expect(forged.ok()).toBe(false);
+          if (title === 'After write' && outcome === 'cancel') {
+            expect(
+              (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
+            ).toBe(true);
+            await page.reload();
+            break;
+          }
+          const responsePromise = page.waitForResponse(
+            (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+          );
+          if (title === 'After write' && outcome === 'decline')
+            await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+          else {
+            await options.nth(0).press('ArrowDown');
+            await options.nth(1).press('Enter');
+          }
+          const response = await responsePromise;
+          expect(response.ok()).toBe(true);
+          const answer = response.request().postDataJSON();
+          const next = await response.json();
+          const replay = await page.request.post(replyURL, { data: answer });
+          expect(replay.ok()).toBe(true);
+          expect(await replay.json()).toEqual(next);
+          const stale = await page.request.post(replyURL, {
+            data: { ...answer, cancel: false, choice: 0 },
+          });
+          expect(stale.status()).toBe(409);
+        }
+        const done = await (await page.request.get(base + '/execute/runs/' + started.id)).json();
+        if (outcome === 'save') {
+          expect(done.status, done.error).toBe('completed');
+          expect(done.commits).toBe(1);
+        } else if (outcome === 'check') {
+          await expect(editor).toBeVisible();
+          expect(done.pending.dialog.kind).toBe(type === 'XF110' ? 'batch' : 'aggregate');
+          await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
+        } else if (outcome !== 'cancel') {
+          expect(
+            done.error ?? done.result?.RETURN_MESSAGE ?? done.pending?.dialog.message,
+          ).toContain(outcome === 'failure' ? 'late owner failure' : 'option declined');
+          if (done.status === 'waiting')
+            await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
+        }
+        // The ordinary XF310 launcher automatically opens the saved header again.
+        const reopened = await active();
+        if (reopened?.status === 'waiting')
+          await page.request.delete(base + '/execute/runs/' + reopened.id, { data: {} });
+        expect(await sideRows()).toBe(outcome === 'save' ? (atomic ? 2 : 1) : 0);
+        const record = await (
+          await page.request.post(
+            base +
+              '/execute/' +
+              (type === 'XF110' ? f.batch.edit.id : f.prefix + '_PROJECT_EDIT') +
+              '/record',
+            {
+              data: type === 'XF110' ? { TENANT: '2026', ID: '1' } : f.parameters,
+            },
+          )
+        ).json();
+        expect(
+          record.values[
+            type === 'XF110' ? f.batch.table.id + '.COUNT' : f.prefix + '_PROJECT.TITLE'
+          ],
+        ).toBe(
+          outcome === 'save'
+            ? type === 'XF110'
+              ? '12'
+              : 'after'
+            : type === 'XF110'
+              ? '1'
+              : 'before',
+        );
+        expect(errors).toEqual([]);
+      });
