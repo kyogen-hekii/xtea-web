@@ -16,6 +16,7 @@ import {
   scriptTargetProblems,
   tableScriptContexts,
   functionScriptContexts,
+  matchesRuleEvent,
 } from './script-events';
 const rule = (id: string, event = 'AR', phase = 'AR()'): ModelScript => ({
   id,
@@ -24,6 +25,20 @@ const rule = (id: string, event = 'AR', phase = 'AR()'): ModelScript => ({
   phase,
   text: '// 日本語\r\nvar a = "😀";',
   attributes: { Unknown: id, Order: '10', EventP: event, EventR: phase },
+});
+test('integrated XF310 deletion has supported native wildcard and after targets', () => {
+  const context = { type: 'XF310', role: 'header' as const };
+  const targets = scriptTargets(context);
+  expect(targets.find((target) => target.events === 'BD' && target.phase === '')).toMatchObject({
+    supported: true,
+    wildcard: true,
+  });
+  expect(targets.find((target) => target.events === 'AD' && target.phase === '')).toMatchObject({
+    supported: true,
+  });
+  expect(scriptTargetProblems(rule('delete', 'BD', ''), [context])).toEqual([]);
+  expect(matchesRuleEvent(rule('native', 'BD', 'AS()'), 'BD', '', true)).toBe(true);
+  expect(matchesRuleEvent(rule('exact', 'BD', 'AS()'), 'BD', '')).toBe(false);
 });
 const table = () => {
   const result = newTable('T', 'Table');

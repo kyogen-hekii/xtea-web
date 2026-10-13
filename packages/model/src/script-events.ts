@@ -176,8 +176,8 @@ export function scriptTargets(context: ScriptContext, table?: ModelTable): Scrip
   }
   if (type === 'XF310' && role === 'header') {
     add('BD', 'AS()', '削除選択行の集計', '明細BD後');
-    add('BD', '', '見出し削除前', 'R22: 見出し削除owner未実装', false, true);
-    add('AD', '', '見出し削除後', 'R22: 見出し削除owner未実装', false);
+    add('BD', '', '見出し削除前', '明細削除後・見出しDELETE確認時', true, true);
+    add('AD', '', '見出し削除後', '見出しDELETE成功後');
   }
   return out;
 }
