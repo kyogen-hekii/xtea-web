@@ -4,8 +4,15 @@ import { headerExecutionFixture } from '../fixtures/header-execution';
 import { promptFixture } from '../fixtures/prompt';
 import { batchFixture } from '../fixtures/batch-list';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
+import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
 import { newFunction } from '@xtea/model';
 import type { ApplicationDefinition } from '@xtea/model';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
 
 async function install(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -452,6 +459,442 @@ for (const nested of [false, true])
     await page.keyboard.press('F6'); // Overwritten CALL slot aliases EXIT, not the old child.
     await expect(child).toHaveCount(0);
     await expect(editor).toHaveCount(0);
+  });
+
+for (const nested of [false, true])
+  test(`R22 ${nested ? 'nested date-key' : 'ordinary composite-key'}: DELETE aliases, dynamic guards, numbering waits and focus`, async ({
+    page,
+  }) => {
+    const f = aggregateNumberingDeleteFixture(nested);
+    f.aggregate.buttons = [
+      { caption: '保存', action: 'UPDATE', number: '7', position: 0 },
+      { caption: '採番行追加', action: 'ADD_ROW', number: '4', position: 1 },
+      { caption: '旧削除', action: 'DELETE', number: '2', position: 5 },
+      { caption: '見出し削除', action: 'DELETE', number: '9', position: 5 },
+      { caption: '終了', action: 'EXIT', number: '10', position: 6 },
+      { caption: '選択行を削除', action: 'REMOVE_ROW', number: '6', position: 3 },
+    ];
+    f.aggregate.scripts = [
+      {
+        id: 'controls',
+        name: '',
+        event: 'BU',
+        phase: 'AS()',
+        attributes: {},
+        text: `instance.parmMap.put('DISABLED_BUTTON_LIST', ${f.header.id}_TITLE.value==='blocked' ? '4,9' : '');`,
+      },
+      {
+        id: 'delete-wait',
+        name: '',
+        event: 'BD',
+        phase: '',
+        attributes: {},
+        text: `var d=session.getOptionDialog();d.addOption('続行');
+        if(d.request('削除ルールの待機')!==0) ${f.header.id}_TITLE.setError('待機を取り消しました');`,
+      },
+    ];
+    f.aggregate.details[0]!.scripts = [
+      {
+        id: 'number-wait',
+        name: '',
+        event: 'BC',
+        phase: 'BR()',
+        attributes: {},
+        text: `${f.line.id}_TEXT.value='番号'+${f.line.id}_${f.number}.value;
+        var d=session.getOptionDialog();d.addOption('続行');d.request('採番ルールの待機');`,
+      },
+    ];
+    const root = newFunction('KeyboardDeleteRoot', f.header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'call',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.callFunction('${f.aggregate.id}');instance.returnMap.put('CHILD_CODE',instance.returnMap.get('RETURN_CODE'));`,
+      },
+    ];
+    f.document.functions.push(root);
+    const { base, project } = await install(page, f.definition);
+    expect(
+      (
+        await page.request.post(base + '/execute/HeaderEdit/records', {
+          data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    const state = await (
+      await page.request.post(base + '/execute/' + (nested ? root.id : f.aggregate.id) + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
+      })
+    ).json();
+    expect(state.status, state.error).toBe('waiting');
+    await page.goto('/#/projects/' + project.id + '/run');
+    const editor = nested
+      ? page.getByRole('dialog', { name: f.aggregate.name, exact: true })
+      : page.locator('.aggregate-editor');
+    const title = editor.getByLabel('見出し名', { exact: true });
+    const remove = editor.getByRole('button', { name: '見出し削除（定義操作）', exact: true });
+    const add = editor.getByRole('button', { name: '採番行追加（定義操作）', exact: true });
+    const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+    const nativeRemove = editor.getByRole('button', {
+      name: '選択行を削除（定義操作）',
+      exact: true,
+    });
+    await expect(nativeRemove).toBeDisabled();
+    await expect(nativeRemove).toHaveAttribute('aria-keyshortcuts', 'F6');
+    await expect(nativeRemove).not.toHaveAttribute('title', /未実装/); // Disabled only until a row is selected.
+    await expect(remove).toHaveAttribute('aria-keyshortcuts', 'F2 F9');
+    await expect(
+      editor.getByRole('button', { name: '旧削除（定義操作）', exact: true }),
+    ).toHaveCount(0);
+    await title.fill('blocked');
+    await title.press('Enter');
+    await expect(remove).toBeDisabled();
+    await expect(add).toBeDisabled();
+    await expect(title).toBeFocused();
+    let replies = 0;
+    const deleteSources: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/reply')) {
+        replies++;
+        const data = request.postDataJSON();
+        if (data.action === 'delete') deleteSources.push(data.source);
+      }
+    });
+    for (const key of ['F2', 'F9', 'F4']) await title.press(key);
+    expect(replies).toBe(0);
+    await expect(confirmation).toHaveCount(0);
+    const guarded = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+    const forged = await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+      data: {
+        stepId: guarded.pending.stepId,
+        action: 'delete',
+        aggregate: guarded.pending.dialog.input,
+        values: {},
+      },
+    });
+    expect(forged.status()).toBe(422);
+    expect(
+      (await (await page.request.get(base + '/execute/runs/' + state.id)).json()).pending.stepId,
+    ).toBe(guarded.pending.stepId);
+    await title.fill('allowed');
+    await title.press('Enter');
+    await expect(remove).toBeEnabled();
+    await add.focus();
+    await page.keyboard.press('F4');
+    const numberWait = page.getByRole('dialog', { name: '採番ルールの待機', exact: true });
+    await expect(numberWait).toBeVisible();
+    const beforeWait = replies;
+    await page.keyboard.press('F9');
+    expect(replies).toBe(beforeWait);
+    await page.keyboard.press('Enter');
+    const row = editor.getByRole('region', { name: '明細行 1', exact: true });
+    await expect(row.getByLabel('明細名', { exact: true })).toHaveValue('番号1');
+    await expect(add).toBeFocused();
+    // Header DELETE excludes pending new rows. Remove it without claiming native REMOVE_ROW.
+    await row.getByRole('button', { name: '行を削除', exact: true }).click();
+    await remove.focus();
+    for (const key of ['Shift+F9', 'Control+F9', 'Alt+F9', 'Meta+F9', 'F6'])
+      await page.keyboard.press(key);
+    await remove.evaluate((element) => {
+      for (const properties of [{ repeat: true }, { isComposing: true }])
+        element.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F9', bubbles: true, ...properties }),
+        );
+    });
+    await expect(confirmation).toHaveCount(0);
+    await page.keyboard.press('F2'); // Earlier Number dispatches the final Position's DELETE.
+    await expect(confirmation).toBeVisible();
+    await page.keyboard.press('F4');
+    await expect(numberWait).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(confirmation).toHaveCount(0);
+    await expect(remove).toBeFocused();
+    await remove.click(); // Pointer and shortcut take the same confirmation path.
+    await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('F9');
+    await page.reload(); // Recover the confirmation, not an actionable background editor.
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    const deleteWait = page.getByRole('dialog', { name: '削除ルールの待機', exact: true });
+    await expect(deleteWait).toBeVisible();
+    const beforeDeleteWait = replies;
+    await page.keyboard.press('F2');
+    expect(replies).toBe(beforeDeleteWait);
+    await page.keyboard.press('Escape');
+    await expect(title).toHaveAttribute('aria-invalid', 'true');
+    await expect(title).toBeFocused();
+    await expect(editor.locator('.notice[role="alert"]')).toContainText('待機を取り消しました');
+    // The nested owner holds its transaction; inspect its retained offer, not a competing CRUD read.
+    const refused = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+    expect(refused.pending.dialog.snapshot.header.values[f.header.id + '.TITLE']).toBe('allowed');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await editor.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
+    await remove.focus();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let deletes = 0;
+    await page.route('**/execute/runs/' + state.id + '/reply', async (route) => {
+      if (route.request().postDataJSON().action === 'delete') {
+        deletes++;
+        await held;
+      }
+      await route.continue();
+    });
+    await page.keyboard.press('F9');
+    await expect(remove).toBeDisabled();
+    await page.keyboard.press('F2');
+    await page.keyboard.press('Escape');
+    expect(deletes).toBe(1);
+    release();
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    await expect(deleteWait).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(editor).toHaveCount(0);
+    const completed = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+    expect(completed.status, completed.error).toBe('completed');
+    expect(nested ? completed.result.CHILD_CODE : completed.result.RETURN_CODE).toBe('30');
+    expect(deleteSources).toEqual(['3', '3', '3', '3']); // Click, aliases and reload all send the final slot.
+    expect(
+      (await (await page.request.get(base + '/execute/HeaderEdit/records')).json()).total,
+    ).toBe(0);
+    expect(
+      (
+        await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+          data: {
+            stepId: guarded.pending.stepId,
+            action: 'delete',
+            aggregate: guarded.pending.dialog.input,
+            values: {},
+          },
+        })
+      ).ok(),
+    ).toBe(false);
+  });
+
+for (const nested of [false, true])
+  test(`RV-R31-04 ${nested ? 'nested date-key' : 'ordinary composite-key'}: REMOVE_ROW selected target, slots, cancel/focus, BD veto and DB effects`, async ({
+    page,
+  }) => {
+    const f = aggregateNumberingDeleteFixture(nested);
+    f.aggregate.buttons = [
+      { caption: '保存', action: 'UPDATE', number: '7', position: 0 },
+      { caption: '行追加', action: 'ADD_ROW', number: '4', position: 1 },
+      { caption: '無効行削除', action: 'REMOVE_ROW', number: '3', position: 2 },
+      { caption: '旧行削除', action: 'REMOVE_ROW', number: '5', position: 3 },
+      { caption: '選択行削除', action: 'REMOVE_ROW', number: '6', position: 3 },
+      { caption: '終了', action: 'EXIT', number: '10', position: 6 },
+    ];
+    f.aggregate.scripts = [
+      {
+        id: 'controls',
+        name: '',
+        event: 'BU',
+        phase: 'AS()',
+        attributes: {},
+        text: `instance.parmMap.put('DISABLED_BUTTON_LIST', ${f.header.id}_TITLE.value==='blocked' ? '3,6' : '3');`,
+      },
+    ];
+    f.aggregate.details[0]!.scripts = [
+      {
+        id: 'protect',
+        name: '',
+        event: 'BD',
+        phase: 'BR()',
+        attributes: {},
+        text: `if(${f.line.id}_TEXT.value==='protected') ${f.line.id}_TEXT.setError('削除禁止の明細');`,
+      },
+    ];
+    const root = newFunction('KeyboardRemoveRoot', f.header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'call',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.callFunction('${f.aggregate.id}');instance.returnMap.put('CHILD_CODE',instance.returnMap.get('RETURN_CODE'));`,
+      },
+    ];
+    f.document.functions.push(root);
+    const { base, project } = await install(page, f.definition);
+    for (const key of [f.key, f.otherKey]) {
+      expect(
+        (
+          await page.request.post(base + '/execute/HeaderEdit/records', {
+            data: { definitionRevision: 1, values: { ...key, TITLE: 'before' } },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const text of ['first', 'protected'])
+        expect(
+          (
+            await page.request.post(base + '/execute/LineEdit/records', {
+              data: { definitionRevision: 1, values: { ...f.rowLinks(key), TEXT: text } },
+            })
+          ).ok(),
+        ).toBe(true);
+    }
+    const raw = () => {
+      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      try {
+        return {
+          rows: db
+            .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.line.id)))
+            .all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const before = raw();
+    const state = await (
+      await page.request.post(base + '/execute/' + (nested ? root.id : f.aggregate.id) + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: f.key },
+      })
+    ).json();
+    expect(state.status, state.error).toBe('waiting');
+    await page.goto('/#/projects/' + project.id + '/run');
+    const editor = nested
+      ? page.getByRole('dialog', { name: f.aggregate.name, exact: true })
+      : page.locator('.aggregate-editor');
+    const first = editor.getByRole('region', { name: '明細行 1', exact: true });
+    const second = editor.getByRole('region', { name: '明細行 2', exact: true });
+    const value = second.getByLabel('明細名', { exact: true });
+    const title = editor.getByLabel('見出し名', { exact: true });
+    const remove = editor.getByRole('button', { name: '選択行削除（定義操作）', exact: true });
+    const disabled = editor.getByRole('button', { name: '無効行削除（定義操作）', exact: true });
+    const confirmation = page.getByRole('dialog', { name: '明細行削除の確認', exact: true });
+    await expect(remove).toBeDisabled(); // No active detail, not an unavailable adapter.
+    await expect(
+      editor.getByRole('button', { name: '旧行削除（定義操作）', exact: true }),
+    ).toHaveCount(0);
+    await expect(remove).toHaveAttribute('aria-keyshortcuts', 'F5 F6');
+    await value.focus();
+    await expect(second).toHaveAttribute('aria-current', 'true');
+    await expect(remove).toBeEnabled();
+    await expect(disabled).toBeDisabled();
+    for (const key of ['F3', 'Shift+F6', 'Control+F6', 'Alt+F6', 'Meta+F6']) await value.press(key);
+    await value.evaluate((element) => {
+      for (const properties of [{ repeat: true }, { isComposing: true }])
+        element.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F6', bubbles: true, ...properties }),
+        );
+    });
+    await expect(confirmation).toHaveCount(0);
+    await value.press('F5'); // Earlier Number aliases the final REMOVE_ROW Position.
+    await expect(confirmation).toContainText('明細行 2');
+    await page.keyboard.press('Escape');
+    await expect(value).toBeFocused();
+    await expect(value).toHaveValue('protected');
+    expect(raw()).toEqual(before);
+    await remove.click(); // Top control retains the last row, not whichever button has focus.
+    await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
+    await expect(remove).toBeFocused();
+    expect(raw()).toEqual(before);
+    await title.fill('blocked');
+    await title.press('Enter');
+    await expect(remove).toBeDisabled();
+    await value.focus();
+    await value.press('F6');
+    await expect(confirmation).toHaveCount(0);
+    await expect(second.getByRole('button', { name: '行を削除', exact: true })).toBeDisabled();
+    const guarded = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+    const forged = {
+      ...guarded.pending.dialog.input,
+      rows: guarded.pending.dialog.input.rows.map((row: object, index: number) =>
+        index === 1 ? { ...row, operation: 'delete' } : row,
+      ),
+    };
+    expect(
+      (
+        await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+          data: { stepId: guarded.pending.stepId, action: 'check', aggregate: forged, values: {} },
+        })
+      ).status(),
+    ).toBe(422);
+    expect(
+      (await (await page.request.get(base + '/execute/runs/' + state.id)).json()).pending.stepId,
+    ).toBe(guarded.pending.stepId);
+    expect(raw()).toEqual(before);
+    await title.fill('allowed');
+    await title.press('Enter');
+    await expect(first.getByRole('button', { name: '行を削除', exact: true })).toBeEnabled();
+    await first.focus(); // A focusable row also selects a target when its fields are read-only.
+    await expect(first).toHaveAttribute('aria-current', 'true');
+    await remove.click();
+    await expect(confirmation).toContainText('明細行 1');
+    await page.keyboard.press('Escape');
+    await expect(remove).toBeFocused();
+    await value.focus();
+    await expect(remove).toBeEnabled();
+    await value.press('F6');
+    await expect(confirmation).toContainText('明細行 2');
+    await page.keyboard.press('F4');
+    await page.keyboard.press('F7'); // Confirmation owns the screen, no background add/save.
+    await expect(editor.getByRole('region')).toHaveCount(2);
+    await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
+    const undo = second.getByRole('button', { name: '削除を取り消す', exact: true });
+    await expect(undo).toBeFocused();
+    await expect(first.getByLabel('明細名', { exact: true })).toHaveValue('first');
+    expect(raw()).toEqual(before); // Staging is not a write engine.
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(editor.locator('.notice[role="alert"]')).toContainText('削除禁止の明細');
+    await expect(undo).toBeFocused();
+    expect(raw()).toEqual(before); // Existing detail BD veto protects rows, audit and versions.
+    await undo.click();
+    await expect(value).toHaveValue('protected');
+    await value.fill('allowed detail');
+    // A newly previewed row uses the same confirmation but is dropped, not queued for DB deletion.
+    await title.press('F4');
+    const fresh = editor.getByRole('region', { name: '明細行 3', exact: true });
+    const freshValue = fresh.getByLabel('明細名', { exact: true });
+    await expect(freshValue).toBeEnabled();
+    await freshValue.focus();
+    await expect(remove).toBeEnabled();
+    await page.keyboard.press('F6');
+    await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
+    await expect(editor.getByRole('region')).toHaveCount(2);
+    await expect(second.getByRole('button', { name: '行を削除', exact: true })).toBeFocused();
+    expect(raw()).toEqual(before);
+    await value.focus();
+    await remove.click();
+    await expect(confirmation).toContainText('明細行 2');
+    await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
+    await expect(undo).toBeFocused();
+    await page.keyboard.press('F7');
+    if (nested) await expect(editor).toHaveCount(0); // Native child SAVE returns 20 to the caller.
+    else await expect(editor.getByRole('region')).toHaveCount(1);
+    const saved = raw();
+    expect(saved.rows).toHaveLength(3);
+    const links = f.rowLinks(f.key);
+    const belongs = (row: Record<string, unknown>) =>
+      Object.entries(links).every(([key, value]) => row[key] === value);
+    expect(saved.rows.filter(belongs)).toHaveLength(1);
+    expect(saved.rows.filter(belongs)[0]![f.number]).toBe(1);
+    expect(saved.rows.filter((row) => !belongs(row))).toEqual(
+      before.rows.filter((row) => !belongs(row)),
+    );
+    expect(saved.history.filter((row) => row.operation === 'delete')).toHaveLength(1);
+    const completed = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+    expect(completed.status, completed.error).toBe('completed');
+    expect(nested ? completed.result.CHILD_CODE : completed.result.RETURN_CODE).toBe('20');
+    if (!nested) {
+      await page.keyboard.press('F10');
+      await expect(editor).toHaveCount(0);
+    }
   });
 
 async function reviewAggregate(

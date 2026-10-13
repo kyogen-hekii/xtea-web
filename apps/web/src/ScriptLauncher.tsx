@@ -424,11 +424,12 @@ export function ScriptLauncher({
                         values: {},
                       });
                   },
-                  delete: (aggregate) => {
+                  delete: (aggregate, source) => {
                     if (!busy)
                       void act('/runs/' + state!.id + '/reply', 'POST', {
                         stepId: pending.stepId,
                         action: 'delete',
+                        source,
                         aggregate,
                         values: {},
                       });

@@ -38,6 +38,26 @@ test('aggregate offers share exact comma-token numbered permissions for UI and s
   );
 });
 
+test('REMOVE_ROW exposes only final slots and the same exact restrictions as shared row removal', () => {
+  const { document, fn } = fixture();
+  fn.buttons.push({ action: 'REMOVE_ROW', caption: 'Final remove', number: '6', position: 2 });
+  expect(
+    aggregateButtons(document, fn).find((button) => button.action === 'REMOVE_ROW'),
+  ).toMatchObject({ id: '4', number: '6', enabled: true });
+  expect(aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: '9' }).remove).toBe(true);
+  expect(
+    aggregateButtons(document, fn, { DISABLED_BUTTON_LIST: '6' }).find(
+      (button) => button.id === '4',
+    )?.enabled,
+  ).toBe(false);
+  expect(aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: '6' }).remove).toBe(false);
+  fn.buttons.push({ action: 'EXIT', caption: 'Overwrite remove', number: '10', position: 2 });
+  expect(aggregateButtons(document, fn).some((button) => button.action === 'REMOVE_ROW')).toBe(
+    false,
+  );
+  expect(aggregateOperations(document, fn).remove).toBe(false);
+});
+
 test('DELETE requires an explicit, enabled final slot with exact Number restrictions', () => {
   const { document, fn } = fixture();
   expect(aggregateOperations(document, fn).delete).toBe(false);

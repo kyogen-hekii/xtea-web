@@ -5,9 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectStore } from './index';
 import { headerExecutionFixture } from '../../../tests/fixtures/header-execution';
-import { newFunction, type HeaderDialog, type AggregateDialog } from '@xtea/model';
+import {
+  newFunction,
+  type HeaderDialog,
+  type AggregateDialog,
+  type AggregateWrite,
+} from '@xtea/model';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
+import { aggregateNumberingDeleteFixture } from '../../../tests/fixtures/aggregate-numbering-delete';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
 
 test('forged disabled buttons/tabs are rejected before changes; fresh invocation resets controls', async () => {
   const f = headerExecutionFixture('KeyboardStorage');
@@ -192,6 +200,399 @@ test.each(['ordinary', 'retained'])(
       'owner',
     );
     expect(closed.result).toMatchObject({ RETURN_CODE: '21', RETURN_TO: 'MENU' });
+  },
+);
+
+test.each(['ordinary', 'retained'])(
+  'R22 %s: DELETE rejects disabled/overwritten/wrong slots and numbering entry before consuming a step',
+  async (mode) => {
+    const f = aggregateNumberingDeleteFixture(mode === 'retained');
+    f.aggregate.buttons = [
+      { caption: 'save', action: 'UPDATE', number: '7', position: 0 },
+      { caption: 'add', action: 'ADD_ROW', number: '4', position: 1 },
+      { caption: 'disabled delete', action: 'DELETE', number: '2', position: 2 },
+      { caption: 'overwritten delete', action: 'DELETE', number: '6', position: 5 },
+      { caption: 'exit', action: 'EXIT', number: '10', position: 5 },
+      { caption: 'enabled delete', action: 'DELETE', number: '9', position: 4 },
+    ];
+    f.aggregate.scripts = [
+      {
+        id: 'controls',
+        name: '',
+        event: 'BU',
+        phase: 'AS()',
+        attributes: {},
+        text: `if(${f.header.id}_TITLE.value==='blocked') instance.parmMap.put('DISABLED_BUTTON_LIST','2,4,9');`,
+      },
+    ];
+    const root = newFunction('KeyDeleteRoot', f.header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'call',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.callFunction('${f.aggregate.id}');`,
+      },
+    ];
+    f.document.functions.push(root);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-key-delete-')));
+    const id = store.create({ name: 'DELETE control slots' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, 'HeaderEdit', 'create', {
+      definitionRevision: 1,
+      values: { ...f.key, TITLE: 'before' },
+    });
+    const start = (disabled = '') =>
+      store.startExecution(
+        id,
+        mode === 'ordinary' ? f.aggregate.id : root.id,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: { ...f.key, DISABLED_BUTTON_LIST: disabled },
+        },
+        'owner',
+      );
+    let state = await start('2,4');
+    let dialog = state.pending!.dialog as AggregateDialog;
+    expect(dialog.operations!.delete).toBe(true); // An enabled *other* slot is insufficient for source 2.
+    const draft = () => ({
+      definitionRevision: 1,
+      key: f.key,
+      revision: dialog.snapshot.revision,
+      offerRevision: dialog.snapshot.offerRevision,
+      header: { ...f.key, TITLE: 'before' },
+      rows: [],
+    });
+    for (const source of ['2', '3', '4', '0', 'missing']) {
+      expect(() =>
+        store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            action: 'delete',
+            source,
+            aggregate: draft(),
+            values: {},
+          },
+          'owner',
+        ),
+      ).toThrow('DELETE');
+      expect(store.executionState(id, state.id, 'owner').pending!.stepId).toBe(
+        state.pending!.stepId,
+      );
+    }
+    expect(() =>
+      store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          action: 'aggregateRowPrepare',
+          values: {},
+          aggregate: draft(),
+          row: {
+            rowId: randomUUID(),
+            version: 1,
+            values: { ...f.rowLinks(f.key), TEXT: '' },
+            header: draft().header,
+            offerRevision: dialog.snapshot.offerRevision,
+          },
+        },
+        'owner',
+      ),
+    ).toThrow('ADD_ROW');
+    expect(store.executionState(id, state.id, 'owner').pending!.stepId).toBe(state.pending!.stepId);
+    // Restrictions reconciled on CHECK also reject the old unnumbered API before confirmation.
+    state = await store.replyExecution(
+      id,
+      state.id,
+      {
+        stepId: state.pending!.stepId,
+        cancel: false,
+        action: 'check',
+        values: {},
+        aggregate: { ...draft(), header: { ...f.key, TITLE: 'blocked' } },
+      },
+      'owner',
+    );
+    dialog = state.pending!.dialog as AggregateDialog;
+    expect(dialog.operations!.delete).toBe(false);
+    for (const source of [undefined, '5']) {
+      expect(() =>
+        store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            action: 'delete',
+            source,
+            aggregate: dialog.input!,
+            values: {},
+          },
+          'owner',
+        ),
+      ).toThrow('DELETE');
+      expect(store.executionState(id, state.id, 'owner').pending!.stepId).toBe(
+        state.pending!.stepId,
+      );
+    }
+    await store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: true, values: {} },
+      'owner',
+    );
+    // Fresh invocation does not inherit disabled state; explicit and legacy operation APIs agree.
+    for (const source of ['2', undefined]) {
+      state = await start();
+      dialog = state.pending!.dialog as AggregateDialog;
+      expect(dialog.buttons!.find((button) => button.id === '2')!.enabled).toBe(true);
+      state = await store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          action: 'delete',
+          source,
+          aggregate: draft(),
+          values: {},
+        },
+        'owner',
+      );
+      expect(state.pending!.dialog.kind).toBe('option');
+      state = await store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          choice: 1,
+          values: {},
+        },
+        'owner',
+      );
+      expect((state.pending!.dialog as AggregateDialog).message).toContain('取り消し');
+      await store.replyExecution(
+        id,
+        state.id,
+        { stepId: state.pending!.stepId, cancel: true, values: {} },
+        'owner',
+      );
+    }
+  },
+);
+
+test.each(['ordinary', 'retained'])(
+  'RV-R31-04 %s: REMOVE_ROW final slots guard shared replies, BD/AS veto and persistence',
+  async (mode) => {
+    const f = aggregateNumberingDeleteFixture(mode === 'retained');
+    f.aggregate.buttons = [
+      { caption: 'save', action: 'UPDATE', number: '7', position: 0 },
+      { caption: 'disabled remove', action: 'REMOVE_ROW', number: '3', position: 2 },
+      { caption: 'old remove', action: 'REMOVE_ROW', number: '5', position: 3 },
+      { caption: 'final remove', action: 'REMOVE_ROW', number: '6', position: 3 },
+      { caption: 'delete', action: 'DELETE', number: '9', position: 4 },
+    ];
+    f.aggregate.scripts = [
+      {
+        id: 'controls',
+        name: '',
+        event: 'BU',
+        phase: 'AS()',
+        attributes: {},
+        text: `if(${f.header.id}_TITLE.value==='blocked') instance.parmMap.put('DISABLED_BUTTON_LIST','3,6');`,
+      },
+      {
+        id: 'summary',
+        name: '',
+        event: 'BD',
+        phase: 'AS()',
+        attributes: {},
+        text: `if(${f.line.id}_${f.number}.value===2 && ${f.header.id}_TITLE.value==='summary') ${f.header.id}_TITLE.setError('selected summary veto');`,
+      },
+    ];
+    f.aggregate.details[0]!.scripts = [
+      {
+        id: 'protect',
+        name: '',
+        event: 'BD',
+        phase: 'BR()',
+        attributes: {},
+        text: `if(${f.line.id}_TEXT.value==='protected') ${f.line.id}_TEXT.setError('detail removal veto');`,
+      },
+    ];
+    const root = newFunction('KeyRemoveRoot', f.header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'call',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.callFunction('${f.aggregate.id}');`,
+      },
+    ];
+    f.document.functions.push(root);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-key-remove-')));
+    const id = store.create({ name: 'REMOVE_ROW shared persistence' }).id;
+    const apply = () => {
+      const revision = store.application(id).revision;
+      store.saveApplication(id, revision, f.definition);
+      store.applyApplication(id, revision + 1, f.document.id);
+    };
+    apply();
+    for (const key of [f.key, f.otherKey]) {
+      store.writeApplicationRecord(id, 'HeaderEdit', 'create', {
+        definitionRevision: 1,
+        values: { ...key, TITLE: 'before' },
+      });
+      for (const text of ['first', 'protected'])
+        store.writeApplicationRecord(id, 'LineEdit', 'create', {
+          definitionRevision: 1,
+          values: { ...f.rowLinks(key), TEXT: text },
+        });
+    }
+    const raw = () => {
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        return {
+          rows: f.document.tables.map((table) =>
+            db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table.id))).all(),
+          ),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const before = raw();
+    const start = (disabled: string) =>
+      store.startExecution(
+        id,
+        mode === 'ordinary' ? f.aggregate.id : root.id,
+        {
+          requestId: randomUUID(),
+          definitionRevision: store.application(id).activeRevision!,
+          parameters: { ...f.key, DISABLED_BUTTON_LIST: disabled },
+        },
+        'owner',
+      );
+    const reply = (state: Awaited<ReturnType<typeof start>>, payload: object) =>
+      store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          ...payload,
+        },
+        'owner',
+      );
+    const draft = (state: Awaited<ReturnType<typeof start>>): AggregateWrite => {
+      const dialog = state.pending!.dialog as AggregateDialog;
+      return {
+        definitionRevision: dialog.snapshot.definitionRevision,
+        key: f.key,
+        revision: dialog.snapshot.revision,
+        offerRevision: dialog.snapshot.offerRevision,
+        header: { ...f.key, TITLE: 'before' },
+        rows: dialog.snapshot.rows.map((row, index) => ({
+          operation: index === 1 ? ('delete' as const) : ('update' as const),
+          key: row.key,
+          revision: row.revision,
+          values: { TEXT: index === 1 ? 'protected' : 'first' },
+        })),
+      };
+    };
+    const assertDisabled = async (disabled: string) => {
+      const state = await start(disabled);
+      expect((state.pending!.dialog as AggregateDialog).operations!.remove).toBe(false);
+      for (const action of ['check', 'save', 'delete']) {
+        expect(() => reply(state, { action, aggregate: draft(state) })).toThrow('REMOVE_ROW');
+        expect(store.executionState(id, state.id, 'owner').pending!.stepId).toBe(
+          state.pending!.stepId,
+        );
+        expect(raw()).toEqual(before);
+      }
+      await reply(state, { cancel: true });
+    };
+    await assertDisabled('3,6');
+    f.aggregate.buttons.push({
+      caption: 'overwrite final',
+      action: 'EXIT',
+      number: '10',
+      position: 3,
+    });
+    apply();
+    await assertDisabled('3');
+    f.aggregate.buttons.pop();
+    apply();
+    let state = await start('3');
+    expect(
+      (state.pending!.dialog as AggregateDialog).buttons!.find((button) => button.id === '3'),
+    ).toMatchObject({ action: 'REMOVE_ROW', enabled: true });
+    const dynamic = draft(state);
+    dynamic.rows[1]!.operation = 'update';
+    dynamic.header.TITLE = 'blocked';
+    state = await reply(state, { action: 'check', aggregate: dynamic });
+    expect((state.pending!.dialog as AggregateDialog).operations!.remove).toBe(false);
+    const forged = {
+      ...(state.pending!.dialog as AggregateDialog).input!,
+      rows: draft(state).rows,
+    };
+    expect(() => reply(state, { action: 'save', aggregate: forged })).toThrow('REMOVE_ROW');
+    expect(store.executionState(id, state.id, 'owner').pending!.stepId).toBe(state.pending!.stepId);
+    expect(raw()).toEqual(before);
+    await reply(state, { cancel: true });
+    state = await start('3');
+    let input = draft(state);
+    state = await reply(state, { action: 'check', aggregate: input });
+    expect((state.pending!.dialog as AggregateDialog).message).toContain('detail removal veto');
+    expect(raw()).toEqual(before);
+    input = {
+      ...(state.pending!.dialog as AggregateDialog).input!,
+      header: { ...f.key, TITLE: 'summary' },
+      rows: input.rows.map((row, index) => ({
+        ...row,
+        values: { TEXT: index === 1 ? 'allowed' : 'first' },
+      })),
+    };
+    state = await reply(state, { action: 'check', aggregate: input });
+    expect((state.pending!.dialog as AggregateDialog).message).toContain('selected summary veto');
+    expect(raw()).toEqual(before);
+    input.header.TITLE = 'allowed';
+    state = await reply(state, { action: 'check', aggregate: input });
+    expect((state.pending!.dialog as AggregateDialog).message).toContain('まだ保存');
+    expect(raw()).toEqual(before);
+    state = await reply(state, {
+      action: 'save',
+      aggregate: (state.pending!.dialog as AggregateDialog).input!,
+    });
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.RETURN_CODE).toBe('20');
+    const saved = raw();
+    const links = f.rowLinks(f.key);
+    const belongs = (row: Record<string, unknown>) =>
+      Object.entries(links).every(([key, value]) => row[key] === value);
+    expect(saved.rows[1]!.filter(belongs)).toHaveLength(1);
+    expect(saved.rows[1]!.filter(belongs)[0]![f.number]).toBe(1);
+    expect(saved.rows[1]!.filter((row) => !belongs(row))).toEqual(
+      before.rows[1]!.filter((row) => !belongs(row)),
+    );
+    expect(saved.history.filter((row) => row.operation === 'delete')).toHaveLength(1);
   },
 );
 

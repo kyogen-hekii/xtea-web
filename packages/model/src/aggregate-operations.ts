@@ -15,7 +15,7 @@ export function aggregateButtons(
     const position = button.position ?? index;
     if (position < 0 || position > 6) continue;
     const supported =
-      ['UPDATE', 'CHECK', 'ADD_ROW', 'DELETE', 'EXIT'].includes(button.action) ||
+      ['UPDATE', 'CHECK', 'ADD_ROW', 'REMOVE_ROW', 'DELETE', 'EXIT'].includes(button.action) ||
       button.action.startsWith('CALL_TO_ADD') ||
       (button.action === 'ADD_SELECTED' && !!fn.addRowList);
     const reason = !supported
@@ -23,9 +23,7 @@ export function aggregateButtons(
         ? 'R32: Excel出力は未実装です。'
         : button.action === 'ADD_SELECTED'
           ? 'R21: 行追加候補の定義・実行ownerがありません。'
-          : button.action === 'DELETE' || button.action === 'REMOVE_ROW'
-            ? 'R22: 定義の削除操作は未実装です。'
-            : 'この定義操作の実行アダプターは未実装です。'
+          : 'この定義操作の実行アダプターは未実装です。'
       : disabled.has(button.number ?? '')
         ? 'このボタンは呼出元により無効化されています。'
         : '';

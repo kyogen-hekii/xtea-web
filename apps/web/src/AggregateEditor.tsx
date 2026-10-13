@@ -23,7 +23,7 @@ import {
   type AggregateAdditionState,
 } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
-import { Loading, Notice } from './components';
+import { Loading, Modal, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
@@ -31,6 +31,8 @@ import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-co
 import { AggregateRowAdditions } from './AggregateRowAdditions';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
+const rowSelectionKey = (row: DraftRow) =>
+  row.key ? JSON.stringify(Object.entries(row.key).sort(([a], [b]) => a.localeCompare(b))) : row.id;
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
   Object.fromEntries(
     table.fields
@@ -53,7 +55,7 @@ export function AggregateEditor({
     dialog: AggregateDialog;
     busy: boolean;
     submit: (input: AggregateWrite, check: boolean) => void;
-    delete: (input: AggregateWrite) => void;
+    delete: (input: AggregateWrite, button: string) => void;
     reload: () => void;
     close: (menu?: boolean) => void;
     addition: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
@@ -84,6 +86,10 @@ export function AggregateEditor({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [refresh, setRefresh] = useState(0);
+  // Like XF310's active cell row: focusing a definition button keeps the row selection.
+  const [activeRow, setActiveRow] = useState<string>();
+  const [removal, setRemoval] = useState<{ rowId: string; index: number; button: string }>();
+  const removalFocus = useRef<number | undefined>(undefined);
   const requestedChoices = useFieldChoices(id, fn.id, refresh, !retained && !adding);
   const choices = retained ? { value: retained.dialog.choices, error: '' } : requestedChoices;
   const root = useRef<HTMLDivElement>(null);
@@ -96,6 +102,18 @@ export function AggregateEditor({
     : {};
   const rememberFocus = useRuntimeScreenFocus(root, fn.id, controlBusy, snapshot?.offerRevision);
   const table = document.tables.find((item) => item.id === detail?.table);
+  const selectedRow = rows.find((row) => rowSelectionKey(row) === activeRow);
+  useLayoutEffect(() => {
+    if (removal || controlBusy || removalFocus.current === undefined || !root.current) return;
+    const sections = [...root.current.querySelectorAll<HTMLElement>('[data-aggregate-row]')];
+    const section = sections[Math.min(removalFocus.current, sections.length - 1)];
+    removalFocus.current = undefined;
+    (
+      section?.querySelector<HTMLElement>('[data-row-remove]:not(:disabled)') ??
+      section ??
+      root.current
+    ).focus({ preventScroll: true });
+  }, [rows, removal, controlBusy]);
   const route = api.api.projects[':id'].execute[':functionId'].aggregate;
   const previewRoute = route.row;
   const param = { id, functionId: fn.id };
@@ -430,6 +448,44 @@ export function AggregateEditor({
       setPreviewing((count) => count - 1);
     }
   }
+  /** Both per-row Web controls and definition REMOVE_ROW stage the same draft mutation.
+   * Existing CHECK/save/DELETE runs detail BD + header BD/AS and owns all persistence.
+   * Confirmation is definition-control UX; it never runs a second write engine. */
+  function toggleRemoval(row: DraftRow, index: number) {
+    if (
+      previewExecution.current ||
+      busy ||
+      (retained?.busy && !previewing) ||
+      adding ||
+      !snapshot ||
+      !operations.remove
+    )
+      return;
+    previewGeneration.current++;
+    rowPreviews.current.delete(row.id);
+    setRows((current) =>
+      row.operation === 'create'
+        ? current.filter((item) => item.id !== row.id)
+        : current.map((item) =>
+            item.id === row.id
+              ? { ...item, operation: row.operation === 'delete' ? 'update' : 'delete' }
+              : item,
+          ),
+    );
+    setActiveRow(row.operation === 'create' ? undefined : rowSelectionKey(row));
+    removalFocus.current = index;
+    setDirty(true);
+    setMessage('');
+  }
+  function requestRemoval(button: string) {
+    if (controlBusy || !operations.remove || !selectedRow || selectedRow.operation === 'delete')
+      return;
+    setRemoval({ rowId: selectedRow.id, index: rows.indexOf(selectedRow), button });
+  }
+  function cancelRemoval() {
+    setRemoval(undefined);
+    setMessage('明細行の削除を取り消しました。');
+  }
   function add() {
     if (!snapshot || !operations.add || previewExecution.current) return;
     const values = Object.fromEntries(
@@ -450,7 +506,9 @@ export function AggregateEditor({
       ref={root}
       className="aggregate-editor"
       tabIndex={-1}
-      onFocusCapture={rememberFocus}
+      onFocusCapture={(event) => {
+        if (!removal) rememberFocus(event);
+      }}
       onKeyDown={(event) => {
         // React portals bubble through this owner without belonging to its DOM screen.
         // Even ignored-input default suppression must not cancel a child form's Enter.
@@ -470,6 +528,38 @@ export function AggregateEditor({
       }}
     >
       <RuntimeHelp />
+      {removal && (
+        <Modal title="明細行削除の確認" onClose={cancelRemoval} busy={controlBusy}>
+          <p>明細行 {removal.index + 1} を保存前の明細から削除しますか？</p>
+          <p className="muted">確定前に入力確認・保存で削除ルールを検査します。</p>
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="button danger"
+              disabled={controlBusy}
+              onClick={() => {
+                const row = rows.find((row) => row.id === removal.rowId);
+                const button = retained?.dialog.buttons?.find(
+                  (button) => button.id === removal.button,
+                );
+                if (row && button?.enabled && button.action === 'REMOVE_ROW')
+                  toggleRemoval(row, rows.indexOf(row));
+                setRemoval(undefined);
+              }}
+            >
+              行を削除する
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={controlBusy}
+              onClick={cancelRemoval}
+            >
+              削除しない
+            </button>
+          </div>
+        </Modal>
+      )}
       {retained && (
         <div className="definition-tools" aria-label="XF310定義操作">
           <button
@@ -513,14 +603,17 @@ export function AggregateEditor({
                     controlBusy ||
                     !button.enabled ||
                     (button.action === 'ADD_ROW' &&
-                      (!operations.add || rows.length >= 1000 || missingKey.length > 0))
+                      (!operations.add || rows.length >= 1000 || missingKey.length > 0)) ||
+                    (button.action === 'REMOVE_ROW' &&
+                      (!operations.remove || !selectedRow || selectedRow.operation === 'delete'))
                   }
                   title={button.reason}
                   onClick={() => {
                     if (button.action === 'UPDATE') void save();
                     else if (button.action === 'CHECK') void save(true);
                     else if (button.action === 'ADD_ROW') add();
-                    else if (button.action === 'DELETE') retained.delete(input());
+                    else if (button.action === 'REMOVE_ROW') requestRemoval(button.id);
+                    else if (button.action === 'DELETE') retained.delete(input(), button.id);
                     else if (button.action === 'EXIT') retained.close();
                   }}
                 >
@@ -712,6 +805,16 @@ export function AggregateEditor({
                 <section
                   key={row.id}
                   aria-label={'明細行 ' + (index + 1)}
+                  data-aggregate-row
+                  tabIndex={0}
+                  aria-current={activeRow === rowSelectionKey(row) ? 'true' : undefined}
+                  onFocusCapture={(event) => {
+                    if (!controlBusy && event.currentTarget.contains(event.target as Node))
+                      setActiveRow(rowSelectionKey(row));
+                  }}
+                  onPointerDown={() => {
+                    if (!controlBusy) setActiveRow(rowSelectionKey(row));
+                  }}
                   className={
                     'aggregate-row ' + (row.operation === 'delete' ? 'pending-delete' : '')
                   }
@@ -728,26 +831,17 @@ export function AggregateEditor({
                     <button
                       type="button"
                       className="text-button danger"
+                      data-row-remove
+                      aria-invalid={
+                        row.operation === 'delete' &&
+                        Object.values(row.original?.fieldStates ?? {}).some(
+                          (state) => state.invalid,
+                        )
+                          ? true
+                          : undefined
+                      }
                       disabled={!operations.remove}
-                      onClick={() => {
-                        if (previewExecution.current) return;
-                        // Any membership change invalidates the whole in-flight offer.
-                        previewGeneration.current++;
-                        rowPreviews.current.delete(row.id);
-                        setRows((current) =>
-                          row.operation === 'create'
-                            ? current.filter((item) => item.id !== row.id)
-                            : current.map((item) =>
-                                item.id === row.id
-                                  ? {
-                                      ...row,
-                                      operation: row.operation === 'delete' ? 'update' : 'delete',
-                                    }
-                                  : item,
-                              ),
-                        );
-                        setDirty(true);
-                      }}
+                      onClick={() => toggleRemoval(row, index)}
                     >
                       {row.operation === 'delete' ? '削除を取り消す' : '行を削除'}
                     </button>

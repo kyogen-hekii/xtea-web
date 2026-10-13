@@ -939,8 +939,16 @@ export class ScriptExecution {
           remove: true,
           delete: false,
         };
-        if (!operations.delete && input.action === 'delete')
-          throw new StorageError('DELETE ボタンは無効です。', 422);
+        if (input.action === 'delete') {
+          // Number aliases dispatch the final Position slot. An explicit slot must
+          // be enabled itself, not merely share DELETE with another enabled slot.
+          const button = dialog.buttons?.find((button) => button.id === input.source);
+          if (
+            !operations.delete ||
+            (input.source !== undefined && (!button?.enabled || button.action !== 'DELETE'))
+          )
+            throw new StorageError('DELETE ボタンは無効です。', 422);
+        }
         if (!operations.save && (input.action ?? 'save') === 'save')
           throw new StorageError('UPDATE ボタンは無効です。', 422);
         if (!operations.check && input.action === 'check')

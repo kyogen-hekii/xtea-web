@@ -1,6 +1,23 @@
-# R31 implementation disposition — batch 4/4
+# R31 implementation disposition — batch 1013b4
 
-Resumed integrated work from `a103adc` (task clarification `26bdaca`). Previous disposition/review: [R31-f77f25b3](../review/reports/R31-f77f25b3.md). This resumption completes available XF110 R09–R11, retained XF310 R20 and available R21 CALL_TO_ADD control paths. No ledger, original source, argument-conversion, prompt-exchange or invocation-lifetime redesign changes.
+Resumed R22 integration `60d6376` from task clarification `75fd161`. Read the [previous accepted review](../review/reports/R31-476b56f8.md), [earlier review](../review/reports/R31-f77f25b3.md), [R22 evidence](R22-evidence.md) and pinned read-only Driver 1.3.34 `6c077773` source. No ledger, original-source, deployment, argument-conversion, prompt-exchange or invocation-lifetime redesign changes; no delegation or independent-review claim.
+
+## Current numbered criterion disposition
+
+| # | State | 1013b4 evidence |
+|---|---|---|
+| 1 | Implemented on available owners | Existing Number/Position dispatch covers header DELETE, pre-BC ADD_ROW and selected-row REMOVE_ROW. Ordinary composite-key and nested date-key browser cases prove final Position aliases for DELETE (F2/F9) and REMOVE_ROW (F5/F6), not visual positions. REMOVE_ROW clicks and keys use the same focused/selected detail and staged-removal helper. |
+| 2 | Implemented on available owners | DELETE preflight rejects explicit disabled, overwritten, unknown and non-DELETE slots even if another DELETE is enabled. REMOVE_ROW publishes enabled final slots; controls and per-row staging share the same aggregate removal permission. Storage/browser tests prove static/dynamic/overwritten-slot refusal of forged CHECK/save/DELETE removals before consuming the reply step, plus BD/AS veto and DB/audit/revision invariance. No XF310 disabled-tab contract is invented. |
+| 3 | Implemented on available owners | Existing focus hooks restore ADD_ROW/DELETE triggers after waits/cancel and prioritize invalid header fields after BD wait cancellation. REMOVE_ROW remembers row identity independently of definition-button focus, confirms the selected target, restores the opener on cancel, and focuses the row's undo control after staging or BD veto. Reload recovers DELETE confirmation; nested DELETE/SAVE return 30/20. Existing search/tab/prompt/child-close regressions remain. |
+| 4 | Implemented | New DELETE/numbering tests prove modifier/repeat/IME guards, child-only keys, pending duplicate suppression, independent Escape, confirmation/BD wait cancellation, stale reply refusal and narrow-layout usability. No other dialog's keyboard behavior changed. |
+| 5 | Implemented on available owners | `aggregate-operations.test.ts`, `application-keyboard-controls.test.ts` and `keyboard-controls.spec.ts` cover final REMOVE_ROW slots, ordinary/retained controls, selected targets, cancellation/focus, pending-new-row discard, existing BD/AS veto and successful single-row deletion in unrelated composite/date-key definitions. Previous DELETE/numbering regressions remain. The task gate JSON is the authoritative clean-tree test verdict (supplied with the worker SHA). |
+| 6 | Available resumption complete; named external dependencies retained | Header DELETE, pre-BC numbering and their nested waits are no longer blocked. XF110 R09–R11, XF310 R20 and available R21 CALL_TO_ADD remain implemented. Only the concrete external owners/adapters listed below remain unavailable. |
+
+Source anchors re-read for this resumption: `XF310:1248–1261` Number restrictions; `:1408–1472` Enter/F1/Escape and final Position dispatch; `:1876–1952` DELETE confirmation, detail queue then header BD/AD and commit; `:2020–2145` pre-BC numbering/addition; `:2161–2225` native selected-row REMOVE_ROW validation/confirmation; `:2240–2278` action dispatch. The Function310 help body remains absent from supplied source copies; its inventory entry is retained. Distribution GUI/keyboard comparison and Mac operation remain unverified, not implementation blockers.
+
+## Prior batch 4/4 evidence
+
+Resumed integrated work from `a103adc` (task clarification `26bdaca`). This earlier resumption completed available XF110 R09–R11, retained XF310 R20 and available R21 CALL_TO_ADD control paths; the evidence below remains applicable except for the superseded DELETE/numbering dependency.
 
 ## Source-backed criteria
 
@@ -27,10 +44,9 @@ Manual coverage remains indexed in `docs/inventory/manual-coverage.json`. Driver
 ## Concrete remaining dependencies
 
 1. **R15/R16 XF290, R23/R24 XF390**: no PDF owning screen/action engine is integrated. Existing unsupported-type diagnostics remain visible; keyboard controls cannot manufacture those owners.
-2. **R22 concrete native definition operations**: parent DELETE and native detail-numbering/AS operation adapters are not available. Definition DELETE/REMOVE_ROW are visibly unavailable with R22 reasons; existing generic aggregate row-delete UI and regression checks are not relabeled native definition-action completion.
-3. **R21 native ADD_SELECTED evidence**: the integrated generic AddRowList browser owner exists, but native selection-dialog/definition semantics remain an owning capability/evidence dependency. Available CALL_TO_ADD is completed here, not blocked.
-4. **R32 OUTPUT**: Excel output/download adapter is absent. Definition actions remain visible/disabled with R32 reasons.
-5. **S26/I07 local/relative help**: an authorized, scoped content/browser resolver is absent. Safe HTTP(S) selected-menu help works; no arbitrary local path is opened. Missing menu help is a visible diagnostic.
+2. **R21 native ADD_SELECTED evidence**: the integrated generic AddRowList browser owner exists, but native selection-dialog/definition semantics remain an owning capability/evidence dependency. Available CALL_TO_ADD is completed here, not blocked.
+3. **R32 OUTPUT**: Excel output/download adapter is absent. Definition actions remain visible/disabled with R32 reasons.
+4. **S26/I07 local/relative help**: an authorized, scoped content/browser resolver is absent. Safe HTTP(S) selected-menu help works; no arbitrary local path is opened. Missing menu help is a visible diagnostic.
 
 ## Review 1 corrections (RV-R31-01–03)
 
@@ -41,6 +57,15 @@ All blocking review findings are fixed, not parked. Implementation self-check fi
 - **RV-R31-03:** Inline focus restoration falls back from editable fields to enabled operations, then an in-screen focus target. AggregateEditor is focusable even without eligible descendants. Read-only opening/reload can receive its shortcuts.
 
 `tests/e2e/keyboard-controls.spec.ts` now includes the four baseline counterexamples; storage regression covers all-disabled, overwritten and individually disabled initial list operations plus enabled final-slot success. Model regression retains the ownerless slot and dependency reason. These are implementation self-checks, not a new independent review verdict.
+
+## RV-R31-04 remediation
+
+Independent review `../.orchestration/r31-1013b4-review1.md` targeted `d1677289e64cd565769846e486ba1b5bfecd262e`. It correctly rejected treating REMOVE_ROW control wiring as an external dependency. The former always-disabled expectation and blocker are removed; this is an implementation fix, not a relabeling. This section is the worker's self-check, not an independent re-review verdict.
+
+- Source `../.orchestration/sources/XF310.java:2161–2225,2265` uses the active detail row, detail BD and header BD/AS, confirmation/cancel, then a removed-row queue (current rows) or discard (pending rows). `aggregateButtons` now exposes supported final REMOVE_ROW slots with exact restrictions. `AggregateEditor` tracks the focused/selected row by stable key/new-row ID, keeping the selection when the user focuses a definition control. Keyboard aliases and clicks open a shared Modal confirmation for that target and call the same draft mutation as the per-row Web removal/undo controls. Focusable row sections also permit selecting read-only rows.
+- Confirmation cancellation changes neither draft membership nor DB effects and returns focus to the opener. Confirmed staging focuses the selected row's undo control; newly created rows are discarded and focus falls back to the nearest remaining row. A refused deleted row exposes an invalid undo control so the existing focus hooks lead the user back to the recoverable row rather than an unrelated header field. Shared shortcut guards exclude modifiers/repeat/IME and child/background dispatch.
+- Persistence is unchanged: `application-runtime.ts`'s common aggregate write steps retain detail BD and header BD/AS validation, veto accumulation and CHECK/save/DELETE ownership. Web removal remains staged/deferred, as documented in [R22 evidence](R22-evidence.md): it does not claim native Swing's immediate pre-confirmation script timing. The confirmation explicitly explains the deferred validation. This timing adaptation remains visible compatibility debt, not an excuse to disable the available definition control or a new implementation blocker.
+- `RV-R31-04` browser cases prove ordinary and nested Number/Position aliases, click/key success, row-1 versus row-2 selection, exact disabled slots, dynamic restrictions, guarded forged CHECK, cancel/opener focus, confirmation scope, BD refusal and correctable undo, new-row discard and successful single-row DB deletion without affecting the other parent. Storage cases additionally prove overwritten-slot restrictions, step-preserving CHECK/save/DELETE refusal, detail BD and selected-row header BD/AS vetoes, raw DB/audit/revision invariance and SAVE return 20. No alternate save engine, ledger edits, delegation or changes to other dialogs' keyboard behavior were introduced.
 
 ## Verification record
 
