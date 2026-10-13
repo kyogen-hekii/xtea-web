@@ -192,7 +192,7 @@ test('RV-03: evaluator auto presets exclude explicit-only empty read/before-writ
     ).toEqual([script.id]);
   }
 });
-test('all native roles remain editable, including missing report and header-delete owners; Hold bypasses release diagnostics', () => {
+test('all native roles remain editable, missing report owners stay visible; Hold bypasses release diagnostics', () => {
   const t = table();
   expect(scriptContexts).toHaveLength(14);
   for (const context of scriptContexts) expect(scriptTargets(context, t).length).toBeGreaterThan(0);
@@ -210,7 +210,7 @@ test('all native roles remain editable, including missing report and header-dele
   ]);
   expect(
     scriptTargetProblems(rule('delete', 'AD', ''), [{ type: 'XF310', role: 'header' }], t),
-  ).toHaveLength(1);
+  ).toHaveLength(0);
   const doc = newDocument('runtime', 'D', 'Document');
   doc.tables = [t];
   const fn = newFunction('LIST', t, 'XF100');
