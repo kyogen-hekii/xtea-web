@@ -179,6 +179,10 @@ export function recordInput(field: ModelField, item: ScreenField) {
           : '';
   return {
     kind,
+    // XF200_PromptCallField keeps the code but displays its KUBUN description;
+    // the prompt remains selectable even though direct text input is readonly.
+    promptCodeText:
+      kind === 'prompt' && !!optionArgument(field.attributes.TypeOptions ?? '', 'KUBUN'),
     types,
     options,
     rows: positive('ROWS', 2),

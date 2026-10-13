@@ -96,6 +96,25 @@ test('native special-input dispatch and layout options are generic, with unknown
   expect(rows.map((row) => row.map((field) => field.source))).toEqual([['A', 'B'], ['C']]);
 });
 
+test('RV-06 prompt KUBUN description dispatch is distinct from direct editability and ordinary static choices', () => {
+  const field = { ...newField('CODE', 'Code'), attributes: { TypeOptions: 'KUBUN(Any)' } };
+  expect(recordInput(field, { ...item, options: 'PROMPT_CALL(Child)' })).toMatchObject({
+    kind: 'prompt',
+    promptCodeText: true,
+  });
+  expect(recordInput(field, item)).toMatchObject({ kind: 'choice', promptCodeText: false });
+  expect(recordInput(field, { ...item, options: 'PROMPT_LIST' })).toMatchObject({
+    kind: 'list',
+    promptCodeText: false,
+  });
+  expect(
+    recordInput(
+      { ...field, attributes: { TypeOptions: 'VALUES(A;B)' } },
+      { ...item, options: 'PROMPT_CALL(Child)' },
+    ),
+  ).toMatchObject({ kind: 'prompt', promptCodeText: false });
+});
+
 test('supported FOR BIT DATA controls preserve Base64 scalars rather than requiring a file service', () => {
   for (const type of ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA']) {
     const field = {

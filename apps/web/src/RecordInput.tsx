@@ -38,7 +38,17 @@ export function RecordInput({
   const [focused, setFocused] = useState(false);
   const input = recordInput(field, item);
   const empty = (text: string) => (text === '' && field.nullable ? null : text);
-  if (choices)
+  if (input.promptCodeText)
+    return (
+      <input
+        {...props}
+        type="text"
+        readOnly
+        value={choices?.items.find((item) => item.value === value)?.label ?? (value ? 'N/A' : '')}
+      />
+    );
+  // PROMPT_CALL dispatch precedes static choices in the native component factory.
+  if (choices && input.kind !== 'prompt')
     return <ChoiceSelect {...props} choices={choices} value={value} onChange={onChange} />;
   if (input.kind === 'base64')
     return (

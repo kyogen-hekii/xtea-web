@@ -1,4 +1,4 @@
-import { newField, newTable, newFunction } from '@xtea/model';
+import { newField, newTable, newFunction, newDetail } from '@xtea/model';
 import { recordExecutionFixture } from './record-execution';
 
 export function recordControlsFixture(prefix = 'Controls') {
@@ -87,4 +87,58 @@ export function recordControlsFixture(prefix = 'Controls') {
     }
   `;
   return { ...model, catalog, catalogEdit, catalogList };
+}
+
+/** Retained invocation owners share the existing four-list XF200 exchange adapter. */
+export function addRecordControlPromptOwner(
+  model: ReturnType<typeof recordControlsFixture>,
+  type: 'XF110' | 'XF310',
+) {
+  const { catalog, table, form, document } = model;
+  table.scripts.find((script) => script.event === 'BU' && script.phase === 'BR()')!.text +=
+    `${table.id}_UNKNOWN.setVisible(false);${table.id}_LINK.setEnabled(false);${table.id}_LOCKED.setWarning('保持された警告');`;
+  const target = newFunction(catalog.id + '_' + type, catalog, type);
+  target.name = type + ' retained prompt';
+  target.attributes.InitialListing = 'T';
+  if (type === 'XF310') {
+    const detail = newTable(catalog.id + '_Details', '候補明細');
+    detail.fields = [
+      ...catalog.fields.slice(0, 2).map((field) => structuredClone(field)),
+      { ...newField('LINE', '行番号'), type: 'INTEGER', nullable: false },
+      newField('TEXT', '明細メモ'),
+    ];
+    detail.keys = [{ type: 'PK', fields: ['GROUP', 'CODE', 'LINE'] }];
+    detail.references = [
+      {
+        id: 'catalog',
+        target: catalog.id,
+        alias: 'catalog',
+        fields: ['GROUP', 'CODE'],
+        targetFields: ['GROUP', 'CODE'],
+        displayFields: ['LABEL'],
+        enforce: true,
+        attributes: {},
+      },
+    ];
+    document.tables.push(detail);
+    target.details = [newDetail('rows', catalog, detail)];
+  }
+  target.scripts = [
+    {
+      id: 'reply',
+      name: 'reply',
+      event: 'AR',
+      phase: type === 'XF110' ? 'AR()' : 'BR()',
+      attributes: {},
+      text: `var outcome=instance.parmMap.get('OUTCOME');
+      if(outcome!=='default') instance.returnMap.put('RETURN_CODE',outcome);
+      if(instance.parmMap.get('GROUP')!=='A' || instance.parmMap.get('CODE')!=='1') throw Error('ordered PUT lost');
+      instance.returnMap.put('VALUE','returned ${type}');instance.returnMap.put('EMPTY','');
+      instance.returnMap.put('NIL',null);instance.returnMap.put('CODE','1');`,
+    },
+  ];
+  document.functions.push(target);
+  const search = form.fields.find((item) => item.source.endsWith('.SEARCH'))!;
+  search.options = `PROMPT_CALL(${target.id}),PROMPT_CALL_TO_PUT(${table.id}.GROUP;${table.id}.CODE;${table.id}.SEARCH),PROMPT_CALL_TO_PUT_TO(GROUP;CODE;OUTCOME),PROMPT_CALL_TO_GET(VALUE;EMPTY;NIL;CODE),PROMPT_CALL_TO_GET_TO(${table.id}.SEARCH;${table.id}.PHONE;${table.id}.NOTE;${table.id}.CODE)`;
+  return target;
 }

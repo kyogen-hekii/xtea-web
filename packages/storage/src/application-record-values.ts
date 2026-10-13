@@ -68,17 +68,7 @@ export function normalizeFieldValue(
     value.replace(/^-/, '').length > field.size
   )
     fail(field.name + ': 入力桁数を超えています。', field.id);
-  const option = fieldOptionDefinition(field);
-  const booleanValue =
-    option?.kind === 'boolean' &&
-    value !== null &&
-    option.values.some((item) =>
-      field.type === 'CHAR' ? item.trimEnd() === value.trimEnd() : item === value,
-    );
-  if ((!field.nullable || isKey) && (value === null || (!value.trim() && !booleanValue)))
-    fail(field.name + 'を入力してください。', field.id);
-  if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
-    fail(field.name + ': 文字を確認してください。', field.id);
+  validateFieldInput(field, value, isKey);
   try {
     const padded = value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value;
     sqlValue(
@@ -96,6 +86,29 @@ export function normalizeFieldValue(
     if (error instanceof StorageError) fail(field.name + ': ' + error.message, field.id);
     throw error;
   }
+}
+
+/** XF200 screen constraints are independent of physical SQL projection/normalization.
+ * In particular, native virtual scalar types must not require an SQL storage adapter. */
+export function validateScreenFieldValue(field: ModelField, value: string | null) {
+  validateFieldInput(field, value);
+  if (field.type === 'CHAR' && value !== null && value.length > field.size)
+    fail(field.name + ': 入力桁数を超えています。', field.id);
+}
+
+/** Common required/valid-text checks; BOOLEAN false codes retain their empty-string semantics. */
+function validateFieldInput(field: ModelField, value: string | null, isKey = false) {
+  const option = fieldOptionDefinition(field);
+  const booleanValue =
+    option?.kind === 'boolean' &&
+    value !== null &&
+    option.values.some((item) =>
+      field.type === 'CHAR' ? item.trimEnd() === value.trimEnd() : item === value,
+    );
+  if ((!field.nullable || isKey) && (value === null || (!value.trim() && !booleanValue)))
+    fail(field.name + 'を入力してください。', field.id);
+  if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
+    fail(field.name + ': 文字を確認してください。', field.id);
 }
 
 export function validateUniqueKeys(

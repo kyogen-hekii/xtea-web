@@ -3,6 +3,7 @@ import {
   wire,
   normalized,
   normalizeFieldValue,
+  validateScreenFieldValue,
   boundValue,
   keyCondition,
   validateReferences,
@@ -1517,6 +1518,7 @@ export class RecordInvocation {
       const state = states[item.source.replace('.', '_')];
       const local = !resolved.reference && resolved.table.id === table.id;
       const detailNumber = local && recordAutoDetailField(table) === resolved.field.id;
+      const input = recordInput(resolved.field, item);
       const interactive =
         this.mode !== 'DISPLAY' &&
         recordFieldVisible(item) &&
@@ -1526,14 +1528,13 @@ export class RecordInvocation {
         !(
           this.mode === 'EDIT' &&
           ['T', 'true'].includes(resolved.field.attributes.NoUpdate ?? '') &&
-          !['list', 'prompt'].includes(recordInput(resolved.field, item).kind)
+          !['list', 'prompt'].includes(input.kind)
         ) &&
         !/(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
         !(
           local &&
           this.mode === 'EDIT' &&
-          ([...primaryKey(table), ...functionKeyFields(fn, table)].includes(resolved.field.id) ||
-            ['T', 'true'].includes(resolved.field.attributes.NoUpdate ?? ''))
+          [...primaryKey(table), ...functionKeyFields(fn, table)].includes(resolved.field.id)
         ) &&
         !(
           local &&
@@ -1544,16 +1545,15 @@ export class RecordInvocation {
       controls[item.source] = {
         editable:
           interactive &&
-          (local ||
-            (recordInput(resolved.field, item).kind === 'list' && !!choices[item.source])) &&
-          !resolved.field.virtual &&
-          recordInput(resolved.field, item).kind !== 'binary',
+          (local || (input.kind === 'list' && !!choices[item.source])) &&
+          !input.promptCodeText &&
+          input.kind !== 'binary',
         selectable:
           interactive &&
           (state?.enabled ?? true) &&
           (item.options.includes('PROMPT_CALL(') ||
             optionTokens(item.options).includes('PROMPT_LIST') ||
-            (local && !resolved.field.virtual)),
+            local),
         enabled: state?.enabled ?? true,
         visible: recordFieldVisible(item) && (state?.visible ?? true),
         warning: state?.warning || '',
@@ -1561,7 +1561,7 @@ export class RecordInvocation {
         invalid: state?.invalid ?? false,
         color: state?.color ?? 'black',
       };
-      const inputKind = recordInput(resolved.field, item).kind;
+      const inputKind = input.kind;
       if (!choices[item.source] && inputKind === 'mseq') {
         const first = document.attributes.VariantsTable
           ? Number(systemVariant(this.db, document, 'FIRST_MONTH')?.TXVALUE ?? 1)
@@ -1788,10 +1788,14 @@ export class RecordInvocation {
         // Returned values are server-observed. Hidden local fields can be explicit exchange
         // destinations, while visible disabled fields retain their protection.
         const control = offered.controls[name];
+        const item = fn.fields.find((f) => f.source === name);
+        // Direct-readonly KUBUN prompt text is not a rule/mode protection. Only
+        // an otherwise selectable destination may accept its server-owned code.
+        const codeTextExchange =
+          !!item && recordInput(resolved.field, item).promptCodeText && control?.selectable;
         if (
           control &&
-          (!control.enabled ||
-            (!control.editable && fn.fields.find((f) => f.source === name)!.visible))
+          (!control.enabled || (!control.editable && !codeTextExchange && item!.visible))
         )
           fail('変更できない項目です: ' + name);
       }
@@ -1856,6 +1860,17 @@ export class RecordInvocation {
       for (const field of table.fields) {
         const item = this.ctx.fn.fields.find((item) => item.source === table.id + '.' + field.id);
         if (!item) continue;
+        const control = offered.controls[item.source];
+        // XF200:1307–1312,3059–3133 checks editable, visible primary screen fields,
+        // including VIRTUAL, after BC/BU. Screen checks share required-value semantics
+        // but do not normalize SQL values or require a physical type adapter.
+        // Code-text prompts remain selectable inputs.
+        if (
+          control?.visible &&
+          control.enabled &&
+          (control.editable || (control.selectable && recordInput(field, item).promptCodeText))
+        )
+          validateScreenFieldValue(field, prepared.values[field.id] ?? null);
         const error = recordScalarError(field, item, prepared.values[field.id] ?? null);
         if (error) fail(error, table.id + '.' + field.id);
       }

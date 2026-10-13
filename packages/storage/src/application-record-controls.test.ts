@@ -10,8 +10,12 @@ import {
   type RecordDialog,
   type ExecutionReply,
 } from '@xtea/model';
-import { recordControlsFixture } from '../../../tests/fixtures/r14-record-controls';
+import {
+  recordControlsFixture,
+  addRecordControlPromptOwner,
+} from '../../../tests/fixtures/r14-record-controls';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
+import { recordControlReviewFixture } from '../../../tests/fixtures/r14-control-review';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -76,6 +80,383 @@ function setup(
     );
   return { ...model, store, id, start, reply };
 }
+
+function reviewSetup(
+  prefix: string,
+  configure?: (f: ReturnType<typeof recordControlReviewFixture>) => void,
+) {
+  const f = recordControlReviewFixture(prefix);
+  configure?.(f);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-r14-review-')));
+  const id = store.create({ name: prefix }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  for (const [code, label, order] of [
+    ['A', '受付', '1'],
+    ['B', '完了', '2'],
+  ])
+    store.writeApplicationRecord(id, f.codeEdit.id, 'create', {
+      definitionRevision: 1,
+      values: { IDUSERKUBUN: 'STATUS', KBUSERKUBUN: code!, TXUSERKUBUN: label!, SQLIST: order! },
+    });
+  store.writeApplicationRecord(id, f.seed.id, 'create', {
+    definitionRevision: 1,
+    values: f.seedValues,
+  });
+  const start = (parameters: Record<string, string> = { ID: 'A', INSTANCE_MODE: 'EDIT' }) =>
+    store.startExecution(
+      id,
+      f.form.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters },
+      'owner',
+    );
+  const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      'owner',
+    );
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  const rows = () =>
+    db
+      .prepare(
+        'SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id)) + ' ORDER BY ID',
+      )
+      .all();
+  return { ...f, store, id, start, reply, db, rows, s: f.table.id + '.' };
+}
+
+test('RV-04 NoUpdate prompt/list exceptions are editable while ordinary fields, keys and rule locks stay protected', async () => {
+  const f = reviewSetup('NoUpdatePrompt');
+  try {
+    let state = await f.start();
+    for (const id of ['CALL', 'LIST'])
+      expect(record(state).controls[f.s + id]).toMatchObject({ editable: true, selectable: true });
+    for (const id of ['ID', 'PLAIN', 'RULELOCK'])
+      expect(record(state).controls[f.s + id]!.editable).toBe(false);
+    expect(record(state).controls[f.s + 'DISABLED']!.enabled).toBe(false);
+    expect(() =>
+      f.reply(state, {
+        action: 'check',
+        values: { [f.s + 'CALL']: 'must not apply', [f.s + 'PLAIN']: 'forged' },
+      }),
+    ).toThrow('変更できない');
+    expect(record(f.store.executionState(f.id, state.id, 'owner')).values[f.s + 'CALL']).toBe(
+      'before',
+    );
+    state = await f.reply(state, {
+      action: 'recordTab',
+      source: 'helper',
+      values: { [f.s + 'CALL']: 'typed', [f.s + 'LIST']: 'two' },
+    });
+    state = await f.reply(state, { action: 'prompt', source: f.s + 'CALL' });
+    expect(state.pending!.dialog.kind).toBe('input');
+    state = await f.reply(state, { values: { '0': 'trusted' } });
+    expect(record(state).tab).toBe('helper');
+    expect(record(state).values[f.s + 'CALL']).toBe('trusted');
+    state = await f.reply(state, { action: 'save' });
+    expect(state.status, state.error).toBe('completed');
+    expect(f.rows()[0]).toMatchObject({
+      CALL: 'trusted'.padEnd(40),
+      LIST: 'two'.padEnd(40),
+      PLAIN: 'protected'.padEnd(40),
+    });
+  } finally {
+    f.db.close();
+  }
+});
+
+test('RV-05 virtual inputs retain identity/oldValue and feed BC/BU without becoming physical columns', async () => {
+  const f = reviewSetup('VirtualInput');
+  try {
+    let state = await f.start();
+    expect(record(state).controls[f.s + 'VINPUT']!.editable).toBe(true);
+    expect(record(state).controls[f.s + 'VLOCK']!.editable).toBe(false);
+    state = await f.reply(state, {
+      action: 'recordTab',
+      source: 'helper',
+      values: { [f.s + 'VINPUT']: 'draft helper' },
+    });
+    state = await f.reply(state, { action: 'prompt', source: f.s + 'CALL' });
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+    state = await f.reply(state, { cancel: true });
+    expect(record(state).values[f.s + 'VINPUT']).toBe('draft helper');
+    expect(() =>
+      f.reply(state, { action: 'check', values: { [f.s + 'VLOCK']: 'forged' } }),
+    ).toThrow('変更できない');
+    state = await f.reply(state, { action: 'check' });
+    expect(record(state).values[f.s + 'CALC']).toBe('calc:draft helper');
+    state = await f.reply(state, { action: 'save', values: { [f.s + 'VINPUT']: 'reject' } });
+    expect(record(state).message).toContain('入力補助を修正');
+    expect(record(f.store.executionState(f.id, state.id, 'owner')).values[f.s + 'VINPUT']).toBe(
+      'reject',
+    );
+    state = await f.reply(state, {
+      action: 'save',
+      values: { [f.s + 'VINPUT']: 'accepted helper' },
+    });
+    expect(state.status, state.error).toBe('completed');
+    expect(f.rows()[0]).toMatchObject({ CALC: 'calc:accepted helper'.padEnd(40) });
+    expect(
+      f.db
+        .prepare('PRAGMA table_info(' + quote(physicalTable(f.db, f.document.id, f.table.id)) + ')')
+        .all()
+        .map((column) => column.name),
+    ).not.toContain('VINPUT');
+    expect(f.rows()[0]).not.toHaveProperty('VLOCK');
+    state = await f.start();
+    expect(record(state).values[f.s + 'VINPUT']).toBe('initial helper');
+    await f.store.cancelExecution(f.id, state.id, 'owner');
+    state = await f.start({});
+    expect(record(state).mode).toBe('ADD');
+    state = await f.reply(state, {
+      action: 'save',
+      values: { [f.s + 'ID']: 'C', [f.s + 'VINPUT']: 'added helper' },
+    });
+    expect(state.status, state.error).toBe('completed');
+    expect(f.rows()[1]).toMatchObject({ CALC: 'calc:added helper'.padEnd(40) });
+  } finally {
+    f.db.close();
+  }
+});
+
+for (const mode of ['EDIT', 'ADD', 'COPY'] as const)
+  for (const action of ['check', 'save'] as const)
+    for (const invalid of [null, '', 'ABCDE'])
+      test(`RV-07 ${mode} ${action} rejects virtual required/CHAR-size input ${JSON.stringify(invalid)} without business changes`, async () => {
+        const f = reviewSetup('VirtualConstraints', (model) => {
+          model.table.scripts = []; // No rule may mask missing screen validation.
+          const helper = model.table.fields.find((field) => field.id === 'VINPUT')!;
+          helper.nullable = false;
+          helper.size = 4;
+        });
+        const snapshot = () => ({
+          rows: f.rows(),
+          versions: f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+          audit: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+        });
+        try {
+          const before = snapshot();
+          let state = await f.start(
+            mode === 'ADD' ? {} : mode === 'COPY' ? { ID: 'A' } : undefined,
+          );
+          if (mode === 'COPY') state = await f.reply(state, { action: 'copy' });
+          expect(record(state).mode).toBe(mode);
+          expect(record(state).controls[f.s + 'VINPUT']!.editable).toBe(true);
+          const input = {
+            [f.s + 'VINPUT']: invalid,
+            [f.s + 'CALC']: 'physical draft',
+            ...(mode !== 'EDIT' ? { [f.s + 'ID']: 'B' } : {}),
+          };
+          state = await f.reply(state, { action: 'recordTab', source: 'controls', values: input });
+          state = await f.reply(state, { action });
+          expect(record(state).messageKind).toBe('error');
+          expect(record(state).message).toContain('入力補助');
+          expect(record(state).tab).toBe(action === 'save' ? 'helper' : 'controls');
+          expect(record(state).values[f.s + 'VINPUT']).toBe(invalid);
+          expect(snapshot()).toEqual(before);
+          state = f.store.executionState(f.id, state.id, 'owner');
+          expect(record(state).values[f.s + 'CALC']).toBe('physical draft');
+          state = await f.reply(state, { action: 'check', values: { [f.s + 'VINPUT']: 'ABCD' } });
+          expect(record(state).messageKind).toBe('success');
+          expect(record(state).values[f.s + 'VINPUT']).toBe('ABCD'); // No SQL padding/normalization of the virtual draft.
+          expect(snapshot()).toEqual(before);
+          state = f.store.executionState(f.id, state.id, 'owner');
+          state = await f.reply(state, { action: 'save' });
+          expect(state.status, state.error).toBe('completed');
+          const after = snapshot();
+          expect(
+            after.rows.find((row) => String(row.ID).trimEnd() === (mode === 'EDIT' ? 'A' : 'B')),
+          ).toMatchObject({
+            CALC: 'physical draft'.padEnd(40),
+          });
+          expect(after.audit).toHaveLength(before.audit.length + 1);
+          expect(after.versions).not.toEqual(before.versions);
+          expect(
+            f.db
+              .prepare(
+                'PRAGMA table_info(' + quote(physicalTable(f.db, f.document.id, f.table.id)) + ')',
+              )
+              .all()
+              .map((column) => column.name),
+          ).not.toContain('VINPUT');
+          expect(after.rows.every((row) => !Object.hasOwn(row, 'VINPUT'))).toBe(true);
+          state = await f.start({ ID: mode === 'EDIT' ? 'A' : 'B', INSTANCE_MODE: 'EDIT' });
+          expect(record(state).values[f.s + 'VINPUT']).toBeNull();
+          expect(record(state).values[f.s + 'CALC']).toBe('physical draft');
+          await f.store.cancelExecution(f.id, state.id, 'owner');
+        } finally {
+          f.db.close();
+        }
+      });
+
+test('RV-07 validates final virtual rule values while ignoring hidden and rule-protected helpers and preserving short drafts', async () => {
+  const f = reviewSetup('VirtualFinal', (model) => {
+    model.table.scripts = [];
+    for (const id of ['VINPUT', 'VLOCK']) {
+      const field = model.table.fields.find((field) => field.id === id)!;
+      field.nullable = false;
+      field.size = 4;
+    }
+    model.form.fields.find((field) => field.source.endsWith('.VLOCK'))!.visible = false;
+    model.table.scripts.push({
+      id: 'validate-final',
+      name: '',
+      event: 'BU',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(${model.table.id}_CALC.value==='bad rule') ${model.table.id}_VINPUT.value='ABCDE';
+      if(${model.table.id}_CALC.value==='protected') ${model.table.id}_VINPUT.setEditable(false);`,
+    });
+  });
+  try {
+    let state = await f.start();
+    state = await f.reply(state, {
+      action: 'check',
+      values: { [f.s + 'VINPUT']: 'AB', [f.s + 'CALC']: 'bad rule' },
+    });
+    expect(record(state).messageKind).toBe('error');
+    expect(record(state).values[f.s + 'VINPUT']).toBe('ABCDE');
+    state = await f.reply(state, {
+      action: 'check',
+      values: { [f.s + 'VINPUT']: 'AB', [f.s + 'CALC']: 'corrected' },
+    });
+    expect(record(state).messageKind).toBe('success');
+    expect(record(state).values[f.s + 'VINPUT']).toBe('AB');
+    expect(record(state).values[f.s + 'VLOCK']).toBeNull();
+    state = await f.reply(state, {
+      action: 'check',
+      values: { [f.s + 'VINPUT']: null, [f.s + 'CALC']: 'protected' },
+    });
+    expect(record(state).messageKind).toBe('success');
+    expect(record(state).controls[f.s + 'VINPUT']!.editable).toBe(false);
+    expect(() =>
+      f.reply(state, { action: 'save', values: { [f.s + 'VINPUT']: 'forged' } }),
+    ).toThrow('変更できない');
+    state = await f.reply(state, { action: 'save' });
+    expect(state.status, state.error).toBe('completed');
+    expect(f.rows()[0]).toMatchObject({ CALC: 'protected'.padEnd(40) });
+  } finally {
+    f.db.close();
+  }
+});
+
+test('RV-07 virtual screen checks retain BOOLEAN empty false and native scalar types without SQL storage adapters', async () => {
+  const f = reviewSetup('VirtualScalars', (model) => {
+    model.table.scripts = [];
+    for (const field of [
+      {
+        ...newField('VNATIVE', '仮想数値'),
+        type: 'FLOAT',
+        size: 10,
+        attributes: { TypeOptions: 'VIRTUAL' },
+      },
+      {
+        ...newField('VBOOL', '仮想真偽'),
+        type: 'CHAR',
+        size: 1,
+        attributes: { TypeOptions: 'VIRTUAL,BOOLEAN(Y)' },
+      },
+    ]) {
+      model.table.fields.push({ ...field, virtual: true, nullable: false });
+      model.form.fields.push({
+        source: model.table.id + '.' + field.id,
+        visible: true,
+        caption: '',
+        options: '',
+        tab: 'helper',
+      });
+    }
+  });
+  try {
+    let state = await f.start();
+    state = await f.reply(state, {
+      action: 'check',
+      values: { [f.s + 'VNATIVE']: '1.5', [f.s + 'VBOOL']: '' },
+    });
+    expect(record(state).messageKind).toBe('success');
+    expect(record(state).values).toMatchObject({ [f.s + 'VNATIVE']: '1.5', [f.s + 'VBOOL']: '' });
+    state = await f.reply(state, { action: 'save', values: { [f.s + 'VBOOL']: null } });
+    expect(record(state).messageKind).toBe('error');
+    expect(record(state).message).toContain('仮想真偽');
+    state = await f.reply(state, { action: 'save', values: { [f.s + 'VBOOL']: '' } });
+    expect(state.status, state.error).toBe('completed');
+    for (const id of ['VNATIVE', 'VBOOL']) expect(f.rows()[0]).not.toHaveProperty(id);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('RV-06 KUBUN prompt rejects direct edits atomically but allows trusted GET to a selectable code-text destination', async () => {
+  const f = reviewSetup('KubunPrompt', (model) => {
+    model.form.fields.find((field) =>
+      field.source.endsWith('.CALL'),
+    )!.options = `PROMPT_CALL(${model.child.id}),PROMPT_CALL_TO_GET(VALUE;VALUE),PROMPT_CALL_TO_GET_TO(${model.table.id}.CALL;${model.table.id}.OTHER_CODE)`;
+  });
+  try {
+    let state = await f.start();
+    expect(record(state).controls[f.s + 'OTHER_CODE']).toMatchObject({
+      editable: false,
+      selectable: true,
+    });
+    expect(record(state).controls[f.s + 'KCODE']).toMatchObject({
+      editable: false,
+      selectable: true,
+    });
+    expect(() =>
+      f.reply(state, {
+        action: 'recordTab',
+        source: 'helper',
+        values: { [f.s + 'CALL']: 'must not apply', [f.s + 'KCODE']: 'B' },
+      }),
+    ).toThrow('変更できない');
+    expect(record(f.store.executionState(f.id, state.id, 'owner')).values[f.s + 'CALL']).toBe(
+      'before',
+    );
+    state = await f.reply(state, {
+      action: 'prompt',
+      source: f.s + 'KCODE',
+      values: { [f.s + 'KCODE']: 'A' },
+    });
+    state = await f.reply(state, { values: { '0': 'B' } });
+    expect(record(state).values[f.s + 'KCODE']).toBe('B');
+    expect(
+      record(state).choices[f.s + 'KCODE']!.items.find((item) => item.value === 'B')!.label,
+    ).toBe('完了');
+    // The target, not just the invoking field, may be a KUBUN code-text prompt.
+    state = await f.reply(state, { action: 'prompt', source: f.s + 'CALL' });
+    state = await f.reply(state, { values: { '0': 'B' } });
+    state = await f.reply(state, { action: 'save' });
+    expect(state.status, state.error).toBe('completed');
+    expect(f.rows()[0]).toMatchObject({ KCODE: 'B'.padEnd(40), OTHER_CODE: 'B'.padEnd(40) });
+  } finally {
+    f.db.close();
+  }
+});
+
+for (const target of ['ID', 'PLAIN', 'RULELOCK', 'DISABLED', 'KCODE'])
+  test(`RV-06 trusted GET still rejects protected ${target} without partial application`, async () => {
+    const f = reviewSetup('Guard' + target, (model) => {
+      const call = model.form.fields.find((field) => field.source.endsWith('.CALL'))!;
+      call.options = `PROMPT_CALL(${model.child.id}),PROMPT_CALL_TO_GET(VALUE;VALUE),PROMPT_CALL_TO_GET_TO(${model.table.id}.CALL;${model.table.id}.${target})`;
+      if (target === 'KCODE')
+        model.table.scripts[1]!.text += `${model.table.id}_KCODE.setEditable(false);`;
+    });
+    try {
+      let state = await f.start();
+      state = await f.reply(state, { action: 'prompt', source: f.s + 'CALL' });
+      state = await f.reply(state, { values: { '0': 'B' } });
+      expect(record(state).message).toContain('変更できない');
+      expect(record(state).values[f.s + 'CALL']).toBe('before');
+      expect(record(state).values[f.s + target]).toBe(
+        f.seedValues[target as keyof typeof f.seedValues],
+      );
+      await f.store.cancelExecution(f.id, state.id, 'owner');
+    } finally {
+      f.db.close();
+    }
+  });
 
 test('Web-created tabs, record lists and control states survive tabs, check/input waits, rejection and reload without replay', async () => {
   for (const prefix of ['Controls', 'Different']) {
@@ -312,21 +693,187 @@ test('dynamic panel visibility is retained across tabs/reload and protects hidde
   await f.store.cancelExecution(f.id, state.id, 'owner');
 });
 
-test('automatic detail-row fields are protected and generation is available in ADD', async () => {
+test('R13 shared detail numbering stays protected through XF200 COPY/ADD tabs, retry, check and reload', async () => {
   const f = setup('DetailNumber', (model) => {
     model.table.attributes.DetailRowNumberAuto = 'T';
     model.table.keys = [{ type: 'PK', fields: ['ID', 'TIME'] }];
+    model.table.fields.find((field) => field.id === 'TIME')!.attributes.TypeOptions = '';
   });
-  const state = await f.start({ TIME: '1' });
-  expect(record(state).controls[f.table.id + '.TIME']!.editable).toBe(false);
+  const s = f.table.id + '.';
+  let state = await f.start({ ID: 'A', TIME: '1' }, true);
+  expect(record(state).values[s + 'TIME']).toBe('1');
+  state = await f.reply(state, { action: 'copy' });
+  expect(record(state).mode).toBe('COPY');
+  expect(record(state).values[s + 'TIME']).toBeNull();
+  expect(record(state).controls[s + 'TIME']!.editable).toBe(false);
+  expect(record(state).controls[s + 'TIME']!.warning).toBe('');
   expect(() =>
-    f.reply(state, { action: 'check', values: { [f.table.id + '.TIME']: '931' } }),
+    f.reply(state, {
+      action: 'recordTab',
+      source: 'calendar',
+      values: { [s + 'TITLE']: 'forged draft', [s + 'TIME']: '999' },
+    }),
   ).toThrow('変更できない');
-  await f.store.cancelExecution(f.id, state.id, 'owner');
-  const add = await f.start({ ID: null }, true);
-  expect(record(add).controls[f.table.id + '.TIME']!.warning).toBe('');
-  await f.store.cancelExecution(f.id, add.id, 'owner');
+  expect(record(f.store.executionState(f.id, state.id, 'owner')).values[s + 'TITLE']).toBe(
+    'before',
+  );
+  state = await f.reply(state, {
+    action: 'recordTab',
+    source: 'calendar',
+    values: { [s + 'YM']: '202613' },
+  });
+  state = await f.reply(state, {
+    action: 'recordTab',
+    source: 'extra',
+    values: { [s + 'NOTE']: 'copy draft' },
+  });
+  state = await f.reply(state, { action: 'save' });
+  expect(record(state).tab).toBe('calendar');
+  expect(record(state).message).toContain('YYYYMM');
+  state = await f.reply(state, { action: 'check', values: { [s + 'YM']: '202612' } });
+  expect(record(state).messageKind).toBe('success');
+  expect(record(state).values[s + 'TIME']).toBeNull();
+  expect(record(f.store.executionState(f.id, state.id, 'owner')).values[s + 'NOTE']).toBe(
+    'copy draft',
+  );
+  state = await f.reply(state, { action: 'save' });
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'A', TIME: '2' });
+  state = await f.start({ ID: 'A' }, true);
+  expect(record(state).mode).toBe('ADD');
+  state = await f.reply(state, {
+    action: 'recordTab',
+    source: 'extra',
+    values: { [s + 'TITLE']: 'cancelled' },
+  });
+  state = await f.reply(state, { cancel: true });
+  expect(state.result).toMatchObject({ RETURN_CODE: '11' });
+  state = await f.start({ ID: 'A' }, true);
+  state = await f.reply(state, {
+    action: 'save',
+    values: { [s + 'TITLE']: 'added', [s + 'YM']: '202701' },
+  });
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', TIME: '3' });
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  try {
+    const rows = db
+      .prepare(
+        'SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id)) + ' ORDER BY TIME',
+      )
+      .all();
+    expect(rows.map((row) => row.TIME)).toEqual([1, 2, 3]);
+    expect(rows[0]).toMatchObject({ TITLE: 'before', YM: null });
+    expect(rows[1]).toMatchObject({ TITLE: 'before', YM: '202612', NOTE: 'copy draft' });
+    expect(rows[2]).toMatchObject({ TITLE: 'added', YM: '202701' });
+  } finally {
+    db.close();
+  }
 });
+
+for (const type of ['XF110', 'XF310'] as const)
+  test(`XF200 tabs and rule controls retain values/oldValue through ${type} default cancel, 99, 00 GET and validation retry`, async () => {
+    const f = setup(
+      'Record' + type,
+      (model) => {
+        addRecordControlPromptOwner(model, type);
+      },
+      {
+        CODE: '1',
+        PHONE: 'keep',
+        NOTE: 'null must not clear',
+        UNKNOWN: 'hidden retained',
+        SEARCH: 'default',
+      },
+    );
+    const s = f.table.id + '.';
+    let state = await f.start();
+    state = await f.reply(state, {
+      action: 'recordTab',
+      source: 'extra',
+      values: { [s + 'TITLE']: 'draft', [s + 'YM']: '202612' },
+    });
+    state = await f.reply(state, { action: 'check' });
+    expect(record(state).messageKind).toBe('success');
+    const trace = record(state).values[s + 'TRACE'];
+    const prompt = async (outcome: string) => {
+      state = await f.reply(state, {
+        action: 'prompt',
+        source: s + 'SEARCH',
+        values: { [s + 'SEARCH']: outcome },
+      });
+      expect(state.pending!.dialog.kind, state.error).toBe(
+        type === 'XF110' ? 'batch' : 'aggregate',
+      );
+      expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+      state = await f.reply(state, { cancel: true });
+      expect(record(state).tab).toBe('extra');
+      expect(record(state).values).toMatchObject({
+        [s + 'TITLE']: 'draft',
+        [s + 'YM']: '202612',
+        [s + 'TRACE']: trace,
+      });
+      expect(record(state).controls[s + 'LOCKED']!.editable).toBe(false);
+      expect(record(state).controls[s + 'LINK']!.enabled).toBe(false);
+      expect(record(state).controls[s + 'UNKNOWN']!.visible).toBe(false);
+      expect(record(state).values[s + 'UNKNOWN']).toBe('hidden retained');
+      expect(record(state).controls[s + 'LOCKED']!.warning).toBe('保持された警告');
+      for (const id of ['LINK', 'UNKNOWN'])
+        expect(() => f.reply(state, { action: 'check', values: { [s + id]: 'forged' } })).toThrow(
+          '変更できない',
+        );
+      expect(record(state).controls[s + 'STATE']).toMatchObject({ color: 'blue' });
+      expect(record(state).choices[s + 'STATE']!.items.map((item) => item.value)).toEqual([
+        'new',
+        'done',
+      ]);
+    };
+    await prompt('default'); // Both retained owners start with native cancellation code 21.
+    expect(record(state).values[s + 'SEARCH']).toBe('default');
+    await prompt('99');
+    expect(record(state).values[s + 'SEARCH']).toBe('99');
+    await prompt('10'); // XF200 GET is 00-only, unlike filter prompts.
+    expect(record(state).values[s + 'SEARCH']).toBe('10');
+    await prompt('00');
+    expect(record(state).values).toMatchObject({
+      [s + 'SEARCH']: 'returned ' + type,
+      [s + 'PHONE']: '',
+      [s + 'NOTE']: 'null must not clear',
+      [s + 'CODE']: '1',
+    });
+    expect(() => f.reply(state, { action: 'check', values: { [s + 'CODE']: 'forged' } })).toThrow(
+      '変更できない',
+    );
+    state = await f.reply(state, { action: 'save', values: { [s + 'TITLE']: 'reject' } });
+    expect(record(state).message).toContain('登録できません');
+    expect(record(f.store.executionState(f.id, state.id, 'owner')).values[s + 'SEARCH']).toBe(
+      'returned ' + type,
+    );
+    state = await f.reply(state, { action: 'save', values: { [s + 'TITLE']: 'accepted' } });
+    expect(state.status, state.error).toBe('completed'); // AU checks original oldValue and retained field identity.
+    expect(state.result).toMatchObject({ RETURN_CODE: '20' });
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      expect(
+        db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id))).get(),
+      ).toMatchObject({
+        TITLE: 'accepted',
+        SEARCH: ('returned ' + type).padEnd(30),
+        PHONE: ''.padEnd(30),
+        NOTE: 'null must not clear',
+        YM: '202612',
+      });
+      expect(
+        db
+          .prepare(
+            'SELECT * FROM ' +
+              quote(physicalTable(db, f.document.id, f.log.id)) +
+              " WHERE ID = 'READ'",
+          )
+          .all(),
+      ).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
 
 test('CAPTION resolves retained session attributes at field construction without altering the definition', async () => {
   const f = setup('Captions', (model) => {

@@ -1,7 +1,18 @@
 import { test, expect } from '@playwright/test';
-import { recordControlsFixture } from '../fixtures/r14-record-controls';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+import {
+  recordControlsFixture,
+  addRecordControlPromptOwner,
+} from '../fixtures/r14-record-controls';
+import { recordDetailFixture } from '../fixtures/record-detail-numbering';
+import { recordControlReviewFixture } from '../fixtures/r14-control-review';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
-import { newField } from '@xtea/model';
+import { newField, newFunction } from '@xtea/model';
 
 test('Web layout editing and retained tab/control flow includes dependent choices, scalar options, input and prompt waits, retry and reload', async ({
   page,
@@ -366,6 +377,552 @@ test('FOR BIT DATA Base64 inputs remain editable and use shared validation befor
   expect(saved.records[0].values).toMatchObject(
     Object.fromEntries(fields.map((field) => [f.table.id + '.' + field.id, field.value])),
   );
+});
+
+for (const type of ['XF110', 'XF310'] as const)
+  test(`XF200 retained ${type} prompt: cancellation, 00 exchange, tabs/control/draft preservation and retry/reload`, async ({
+    page,
+  }) => {
+    const f = recordControlsFixture('Browser' + type);
+    const target = addRecordControlPromptOwner(f, type);
+    const seed = newFunction(f.table.id + '_Seed', f.table, 'XF200');
+    f.document.functions.push(seed);
+    f.root.scripts[0]!.text += `var saved=instance.createTableOperator('Select','${f.table.id}');saved.addKeyValue('ID','A');saved.next();
+      ['SEARCH','NOTE','PHONE','YM','TITLE','CODE'].forEach(function(id){instance.returnMap.put('SAVED_'+id,saved.getValueOf(id));});`;
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: type + ' tab prompt' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/execute/' + f.catalogEdit.id + '/records', {
+          data: { definitionRevision: 1, values: { GROUP: 'A', CODE: '1', LABEL: 'candidate' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/execute/' + seed.id + '/records', {
+          data: {
+            definitionRevision: 1,
+            values: {
+              ID: 'A',
+              TITLE: 'before',
+              STATE: 'new',
+              GROUP: 'A',
+              CODE: '1',
+              PHONE: 'keep',
+              NOTE: 'initial note',
+            },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    const started = page.waitForResponse((response) =>
+      response.url().endsWith('/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const initial = await (await started).json();
+    const parent = page.getByRole('dialog', { name: f.form.name, exact: true });
+    await parent.getByRole('tab', { name: '日付と数値', exact: true }).click();
+    await parent.getByLabel('年月', { exact: true }).fill('2026-12');
+    await parent.getByRole('tab', { name: '連絡先', exact: true }).click();
+    await parent.getByLabel('複数行', { exact: true }).fill('draft survives null\nsecond line');
+    await parent.getByLabel('件名', { exact: true }).fill('draft');
+    await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+    const child = page.getByRole('dialog', { name: target.name, exact: true });
+    for (const outcome of ['default', '99', '10', '00']) {
+      await parent.getByLabel('検索入力', { exact: true }).fill(outcome);
+      await parent.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
+      await expect(child).toBeVisible();
+      await page.reload();
+      await expect(child).toBeVisible();
+      await child.getByRole('button', { name: '閉じる', exact: true }).click();
+      await expect(parent.getByRole('tab', { name: '連絡先', exact: true })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      await expect(parent.getByLabel('検索入力', { exact: true })).toHaveValue(
+        outcome === '00' ? 'returned ' + type : outcome,
+      );
+      await expect(parent.getByLabel('複数行', { exact: true })).toHaveValue(
+        'draft survives null\nsecond line',
+      );
+      await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('draft');
+      await expect(parent.getByLabel('リンク', { exact: true })).toBeDisabled();
+      await expect(parent.getByLabel('未知の入力', { exact: true })).toHaveCount(0);
+      await parent.getByRole('tab', { name: '状態と候補', exact: true }).click();
+      await expect(parent.getByText('保持された警告', { exact: true })).toBeVisible();
+      await expect(parent.getByLabel('ルール管理値', { exact: true })).toBeDisabled();
+      await expect(parent.getByLabel('状態', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
+      await expect(parent.getByLabel('状態', { exact: true }).locator('option')).toHaveText([
+        '選択してください',
+        'new',
+        'done',
+      ]);
+      await parent.getByRole('tab', { name: '連絡先', exact: true }).click();
+    }
+    await expect(parent.getByLabel('電話', { exact: true })).toHaveValue('');
+    await page.reload();
+    const state = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+    expect(state.pending.dialog.values[f.table.id + '.CODE']).toBe('1');
+    expect(
+      (
+        await page.request.post(base + '/execute/runs/' + initial.id + '/reply', {
+          data: {
+            stepId: state.pending.stepId,
+            action: 'check',
+            values: { [f.table.id + '.CODE']: 'forged' },
+          },
+        })
+      ).status(),
+    ).toBe(422);
+    await parent.getByLabel('件名', { exact: true }).fill('reject');
+    await parent.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(parent.getByRole('alert').first()).toContainText('登録できません');
+    await page.reload();
+    await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('reject');
+    await parent.getByLabel('件名', { exact: true }).fill('accepted');
+    await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await parent.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(parent).toHaveCount(0);
+    const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+    expect(saved.status, saved.error).toBe('completed');
+    expect(saved.result).toMatchObject({
+      SAVED_SEARCH: 'returned ' + type,
+      SAVED_PHONE: '',
+      SAVED_NOTE: 'draft survives null\nsecond line',
+      SAVED_YM: '202612',
+      SAVED_TITLE: 'accepted',
+      SAVED_CODE: '1',
+    });
+  });
+
+test('R13 shared numbering: XF200 COPY and repeated ADD retain tab scalar drafts through protected edits, error-tab validation, check and reload', async ({
+  page,
+}) => {
+  const f = recordDetailFixture('BrowserNumbers');
+  f.table.fields.push({
+    ...newField('YM', '年月'),
+    type: 'CHAR',
+    size: 6,
+    attributes: { TypeOptions: 'YMONTH' },
+  });
+  f.form.fields = newFunction(f.form.id, f.table, 'XF200').fields;
+  f.form.tabs = [
+    { id: 'number', caption: '採番と日付', attributes: {} },
+    { id: 'text', caption: 'メモ', attributes: {} },
+  ];
+  for (const field of f.form.fields) {
+    if (field.source.endsWith('.LINE') || field.source.endsWith('.YM')) field.tab = 'number';
+    if (field.source.endsWith('.LABEL')) field.tab = 'text';
+  }
+  const root = newFunction('NumberStart', f.table, 'XF000');
+  root.scripts = [
+    {
+      id: 'start',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.parmMap.put('ORG','O');instance.parmMap.put('GROUP','G');instance.parmMap.put('LINE','1');instance.callFunction('${f.form.id}');`,
+    },
+  ];
+  f.document.functions.unshift(root);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'タブと共有連番' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const GROUP of ['G', 'H'])
+    expect(
+      (
+        await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+          data: { definitionRevision: 1, values: { ORG: 'O', GROUP, LABEL: 'source' } },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + root.id + '/start'),
+  );
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const initial = await (await started).json();
+  const parent = page.getByRole('dialog', { name: f.form.name, exact: true });
+  await parent.getByRole('button', { name: '複写する', exact: true }).click();
+  await expect(parent.getByLabel('行番号', { exact: true })).toBeDisabled();
+  await expect(parent.getByLabel('行番号', { exact: true })).toHaveValue('');
+  await parent.getByRole('tab', { name: 'メモ', exact: true }).click();
+  await parent.getByLabel('名称', { exact: true }).fill('');
+  await parent.getByRole('tab', { name: '採番と日付', exact: true }).click();
+  await parent.getByLabel('年月', { exact: true }).fill('2027-02');
+  await parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(parent.getByRole('tab', { name: 'メモ', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(parent.getByRole('alert').first()).toContainText('名称');
+  await parent.getByLabel('名称', { exact: true }).fill('copied');
+  await parent.getByRole('tab', { name: '採番と日付', exact: true }).click();
+  await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await page.reload();
+  await expect(parent.getByLabel('行番号', { exact: true })).toHaveValue('');
+  await expect(parent.getByLabel('年月', { exact: true })).toHaveValue('2027-02');
+  const state = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+  expect(
+    (
+      await page.request.post(base + '/execute/runs/' + initial.id + '/reply', {
+        data: {
+          stepId: state.pending.stepId,
+          action: 'save',
+          values: { [f.table.id + '.LINE']: '99' },
+        },
+      })
+    ).status(),
+  ).toBe(422);
+  await parent.getByRole('button', { name: '保存する', exact: true }).click();
+  const repeat = page.getByRole('dialog', { name: '続けて登録', exact: true });
+  await repeat.getByRole('button', { name: '続けて登録', exact: true }).click();
+  await expect(parent.getByLabel('行番号', { exact: true })).toHaveValue('');
+  await expect(parent.getByLabel('年月', { exact: true })).toHaveValue('2027-02');
+  await parent.getByRole('tab', { name: 'メモ', exact: true }).click();
+  await expect(parent.getByLabel('名称', { exact: true })).toHaveValue('copied');
+  await parent.getByLabel('名称', { exact: true }).fill('repeated');
+  await parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await repeat.getByRole('button', { name: '終了する', exact: true }).click();
+  await expect(parent).toHaveCount(0);
+  const saved = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+  expect(saved.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: '3' });
+  const rows = (await (await page.request.get(base + '/execute/' + f.form.id + '/records')).json())
+    .records;
+  expect(
+    rows.map((row: { values: Record<string, string> }) => [
+      row.values[f.table.id + '.GROUP'],
+      row.values[f.table.id + '.LINE'],
+      row.values[f.table.id + '.LABEL'],
+      row.values[f.table.id + '.YM'],
+    ]),
+  ).toEqual([
+    ['G', '1', 'source', null],
+    ['G', '2', 'copied', '202702'],
+    ['G', '3', 'repeated', '202702'],
+    ['H', '1', 'source', null],
+  ]);
+});
+
+async function prepareReview(
+  page: import('@playwright/test').Page,
+  suffix: string,
+  configure?: (f: ReturnType<typeof recordControlReviewFixture>) => void,
+) {
+  const f = recordControlReviewFixture('BrowserReview' + suffix);
+  configure?.(f);
+  const root = newFunction(f.table.id + '_Start', f.table, 'XF000');
+  root.scripts = [
+    {
+      id: 'start',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.parmMap.put('ID','A');instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('${f.form.id}');
+      var saved=instance.createTableOperator('Select','${f.table.id}');saved.addKeyValue('ID','A');saved.next();
+      ['CALL','LIST','CALC','KCODE','OTHER_CODE','PLAIN'].forEach(function(id){instance.returnMap.put('SAVED_'+id,saved.getValueOf(id));});`,
+    },
+  ];
+  f.document.functions.unshift(root);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Review ' + suffix } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [code, label, order] of [
+    ['A', '受付', '1'],
+    ['B', '完了', '2'],
+  ]) {
+    const response = await page.request.post(base + '/execute/' + f.codeEdit.id + '/records', {
+      data: {
+        definitionRevision: 1,
+        values: { IDUSERKUBUN: 'STATUS', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+  const seeded = await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+    data: { definitionRevision: 1, values: f.seedValues },
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + root.id + '/start'),
+  );
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const state = await (await started).json();
+  const parent = page.getByRole('dialog', { name: f.form.name, exact: true });
+  const current = async () =>
+    await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+  const forged = async (values: Record<string, string>) => {
+    const latest = await current();
+    return page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+      data: { stepId: latest.pending.stepId, action: 'check', values },
+    });
+  };
+  return { ...f, base, projectId: project.id, parent, current, forged, s: f.table.id + '.' };
+}
+
+test('RV-04 browser/API: NoUpdate prompt and list remain available but normal/key/rule protected input cannot be forged', async ({
+  page,
+}) => {
+  const f = await prepareReview(page, 'NoUpdate');
+  await expect(f.parent.getByLabel('更新不可プロンプト', { exact: true })).toBeEnabled();
+  await expect(f.parent.getByLabel('更新不可リスト', { exact: true })).toBeEnabled();
+  for (const label of ['番号', '通常更新不可', 'ルール保護プロンプト', '無効プロンプト'])
+    await expect(f.parent.getByLabel(label, { exact: true })).toBeDisabled();
+  for (const label of ['番号', 'ルール保護プロンプト', '無効プロンプト'])
+    await expect(
+      f.parent.getByRole('button', { name: label + 'を検索して選択', exact: true }),
+    ).toBeDisabled();
+  for (const id of ['ID', 'PLAIN', 'RULELOCK', 'DISABLED'])
+    expect(
+      (await f.forged({ [f.s + 'CALL']: 'must not apply', [f.s + id]: 'forged' })).status(),
+    ).toBe(422);
+  expect((await f.current()).pending.dialog.values[f.s + 'CALL']).toBe('before');
+  await f.parent.getByLabel('更新不可プロンプト', { exact: true }).fill('typed');
+  await f.parent.getByLabel('更新不可リスト', { exact: true }).selectOption({ label: 'two' });
+  await f.parent
+    .getByRole('button', { name: '更新不可プロンプトを検索して選択', exact: true })
+    .click();
+  const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
+  await expect(child).toBeVisible();
+  await page.reload();
+  await child.getByLabel('返却値', { exact: true }).fill('trusted');
+  await child.getByRole('button', { name: '確定', exact: true }).click();
+  await expect(f.parent.getByLabel('更新不可プロンプト', { exact: true })).toHaveValue('trusted');
+  await page.reload();
+  await expect(
+    f.parent.getByLabel('更新不可リスト', { exact: true }).locator('option:checked'),
+  ).toHaveText('two');
+  await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(f.parent).toHaveCount(0);
+  expect((await f.current()).result).toMatchObject({
+    SAVED_CALL: 'trusted',
+    SAVED_LIST: 'two',
+    SAVED_PLAIN: 'protected',
+  });
+});
+
+test('RV-05 browser/API: editable virtual helper survives tabs/prompt/check/retry/reload and computes only physical output', async ({
+  page,
+}) => {
+  const f = await prepareReview(page, 'Virtual');
+  await f.parent.getByRole('tab', { name: '計算補助', exact: true }).click();
+  await expect(f.parent.getByLabel('入力補助', { exact: true })).toBeEnabled();
+  await expect(f.parent.getByLabel('仮想保護値', { exact: true })).toBeDisabled();
+  expect((await f.forged({ [f.s + 'VLOCK']: 'forged' })).status()).toBe(422);
+  await f.parent.getByLabel('入力補助', { exact: true }).fill('draft helper');
+  await f.parent.getByRole('tab', { name: '候補', exact: true }).click();
+  await f.parent
+    .getByRole('button', { name: '更新不可プロンプトを検索して選択', exact: true })
+    .click();
+  const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
+  await expect(child).toBeVisible();
+  await page.reload();
+  await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await f.parent.getByRole('tab', { name: '計算補助', exact: true }).click();
+  await expect(f.parent.getByLabel('入力補助', { exact: true })).toHaveValue('draft helper');
+  await f.parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await expect(f.parent.getByLabel('計算結果', { exact: true })).toHaveValue('calc:draft helper');
+  await f.parent.getByLabel('入力補助', { exact: true }).fill('reject');
+  await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(f.parent.getByRole('alert').first()).toContainText('入力補助を修正');
+  await page.reload();
+  await expect(f.parent.getByLabel('入力補助', { exact: true })).toHaveValue('reject');
+  await f.parent.getByLabel('入力補助', { exact: true }).fill('accepted helper');
+  await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(f.parent).toHaveCount(0);
+  expect((await f.current()).result).toMatchObject({ SAVED_CALC: 'calc:accepted helper' });
+});
+
+test('RV-07 browser/API: virtual required and CHAR-size failures retain drafts/error tabs on reload, then corrected check/save stays nonphysical', async ({
+  page,
+}) => {
+  const f = await prepareReview(page, 'VirtualConstraints', (model) => {
+    model.table.scripts = [];
+    const helper = model.table.fields.find((field) => field.id === 'VINPUT')!;
+    helper.nullable = false;
+    helper.size = 4;
+  });
+  const snapshot = () => {
+    // Runtime HTTP reads are denied while waiting; inspect committed data separately.
+    const db = openDatabase(join(resolve('.scratch/e2e-projects'), f.projectId, 'data.sqlite3'));
+    const physical = quote(physicalTable(db, f.document.id, f.table.id));
+    try {
+      return {
+        rows: db.prepare('SELECT * FROM ' + physical).all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+        audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+        columns: db
+          .prepare('PRAGMA table_info(' + physical + ')')
+          .all()
+          .map((column) => column.name),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const before = snapshot();
+  const replyResponse = (action: string) =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') && response.request().postDataJSON()?.action === action,
+    );
+  await f.parent.getByRole('tab', { name: '計算補助', exact: true }).click();
+  const helper = f.parent.getByLabel('入力補助', { exact: true });
+  await expect(helper).toBeEnabled();
+  await expect(helper).toHaveAttribute('required', '');
+  await f.parent.getByLabel('計算結果', { exact: true }).fill('physical draft');
+  for (const invalid of ['', 'ABCDE']) {
+    await helper.fill(invalid);
+    await f.parent.getByRole('tab', { name: '候補', exact: true }).click();
+    const checked = replyResponse('check');
+    await f.parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+    const rejected = await (await checked).json();
+    expect(rejected.status).toBe('waiting');
+    expect(rejected.pending.dialog.messageKind).toBe('error');
+    expect(rejected.pending.dialog.message).toContain('入力補助');
+    expect(rejected.pending.dialog.tab).toBe('controls');
+    expect(snapshot()).toEqual(before);
+    await page.reload();
+    await expect(helper).toHaveValue(invalid);
+    await expect(f.parent.getByLabel('計算結果', { exact: true })).toHaveValue('physical draft');
+    const saved = replyResponse('save');
+    await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
+    const retry = await (await saved).json();
+    expect(retry.status).toBe('waiting');
+    expect(retry.pending.dialog.tab).toBe('helper');
+    await expect(f.parent.getByRole('alert').first()).toContainText('入力補助');
+    await expect(helper).toBeVisible();
+    expect(snapshot()).toEqual(before);
+    await page.reload();
+    await expect(helper).toHaveValue(invalid);
+  }
+  // Direct HTTP null must be rejected as a correctable validation error, not accepted by noValidate.
+  const latest = await f.current();
+  const api = await page.request.post(f.base + '/execute/runs/' + latest.id + '/reply', {
+    data: { stepId: latest.pending.stepId, action: 'save', values: { [f.s + 'VINPUT']: null } },
+  });
+  expect(api.status()).toBe(200); // Retained screen validation returns another waiting offer.
+  const rejected = await api.json();
+  expect(rejected.status).toBe('waiting');
+  expect(rejected.pending.dialog.messageKind).toBe('error');
+  expect(rejected.pending.dialog.values[f.s + 'VINPUT']).toBeNull();
+  expect(snapshot()).toEqual(before);
+  await page.reload();
+  await expect(helper).toHaveValue('');
+  await helper.fill('AB');
+  const checked = replyResponse('check');
+  await f.parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+  expect((await (await checked).json()).pending.dialog.messageKind).toBe('success');
+  expect(snapshot()).toEqual(before);
+  await page.reload();
+  await expect(helper).toHaveValue('AB');
+  await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(f.parent).toHaveCount(0);
+  expect((await f.current()).result).toMatchObject({ SAVED_CALC: 'physical draft' });
+  const after = snapshot();
+  expect(after.versions).not.toEqual(before.versions);
+  expect(after.audit).toHaveLength(before.audit.length + 1);
+  expect(after.rows[0]).toMatchObject({ CALC: 'physical draft'.padEnd(40) });
+  expect(after.rows[0]).not.toHaveProperty('VINPUT');
+  expect(after.columns).not.toContain('VINPUT');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await f.parent.getByRole('tab', { name: '計算補助', exact: true }).click();
+  await expect(helper).toHaveValue('');
+  await expect(f.parent.getByLabel('計算結果', { exact: true })).toHaveValue('physical draft');
+  await f.parent.getByRole('button', { name: '閉じる', exact: true }).click();
+});
+
+test('RV-06 browser/API: KUBUN prompt displays readonly descriptions and exchanges codes only through trusted child GET', async ({
+  page,
+}) => {
+  const f = await prepareReview(page, 'Kubun');
+  // Test the non-NoUpdate sibling independently so RV-04 cannot mask direct-code acceptance.
+  expect((await f.forged({ [f.s + 'OTHER_CODE']: 'B' })).status()).toBe(422);
+  await expect(f.parent.getByRole('combobox', { name: '区分プロンプト', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(f.parent.getByLabel('区分プロンプト', { exact: true })).toHaveValue('受付');
+  await expect(f.parent.getByLabel('区分プロンプト', { exact: true })).toHaveAttribute(
+    'readonly',
+    '',
+  );
+  await expect(
+    f.parent.getByRole('button', { name: '区分プロンプトを検索して選択', exact: true }),
+  ).toBeEnabled();
+  for (const id of ['KCODE', 'OTHER_CODE'])
+    expect((await f.forged({ [f.s + 'CALL']: 'must not apply', [f.s + id]: 'B' })).status()).toBe(
+      422,
+    );
+  expect((await f.current()).pending.dialog.values[f.s + 'CALL']).toBe('before');
+  await f.parent.getByRole('button', { name: '区分プロンプトを検索して選択', exact: true }).click();
+  const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
+  await expect(child.getByLabel('返却値', { exact: true })).toHaveValue('B'); // PUT is code A, not its description.
+  await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(f.parent.getByLabel('区分プロンプト', { exact: true })).toHaveValue('受付');
+  for (const caption of ['区分プロンプト', '別の区分プロンプト']) {
+    await f.parent.getByRole('button', { name: caption + 'を検索して選択', exact: true }).click();
+    await page.reload();
+    await child.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(f.parent.getByLabel(caption, { exact: true })).toHaveValue('完了');
+  }
+  await page.reload();
+  expect((await f.current()).pending.dialog.values[f.s + 'KCODE']).toBe('B');
+  expect((await f.forged({ [f.s + 'KCODE']: '受付' })).status()).toBe(422);
+  await f.parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(f.parent).toHaveCount(0);
+  expect((await f.current()).result).toMatchObject({ SAVED_KCODE: 'B', SAVED_OTHER_CODE: 'B' });
 });
 
 test('native imported tab fields and unknown attributes survive editor changes, persistence and the same record UI', async ({
