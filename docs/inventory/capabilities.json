@@ -1128,7 +1128,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
-      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05、帳票での参照実行はR15/R16・R23/R24依存。利用可能な条件1–5は実装済み (docs/review/reports/E08-8bbe3d45.md)。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。", 
+      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05、帳票での参照実行はR15/R16・R23/R24依存。利用可能な条件1–5は実装済み (docs/review/reports/E08-8bbe3d45.md)。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -2067,7 +2067,7 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
-      "remaining": "条件6: missing-key入力とnative numeric boxingはU17依存で保留。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。", 
+      "remaining": "条件6: missing-key入力とnative numeric boxingはU17依存で保留。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Function300.HTML"
       ],
@@ -2394,10 +2394,10 @@
       ],
       "implementationEvidence": [
         "docs/review/reports/R28-216b54af.md",
-      "packages/storage/src/application-retained-prompt.test.ts",
-      "packages/storage/src/application-prompt-review.test.ts",
-      "packages/storage/src/application-aggregate-route-close.test.ts",
-      "docs/review/reports/R28-321c68f6.md",
+        "packages/storage/src/application-retained-prompt.test.ts",
+        "packages/storage/src/application-prompt-review.test.ts",
+        "packages/storage/src/application-aggregate-route-close.test.ts",
+        "docs/review/reports/R28-321c68f6.md",
         "packages/model/src/input-prompt.ts",
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-input-prompt.test.ts",
@@ -2428,17 +2428,17 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "利用可能な六型の通常起動・CALL・中断再開・共有取引・RETURN_TO・復元snapshot消費・BC取消終端を統合済み。残る依存: XF290 R15–R16、XF390 R23–R24のowner不在、R22の見出しDELETE/native BC前行番号付与、R21 native ADD_SELECTED原典不足。利用可能なSAVE時採番・AS・明細削除は阻害扱いしない。配布版全イベント/失敗系/Mac比較は未検証。",
+      "remaining": "Remaining implementation dependencies: XF290 R15/R16 and XF390 R23/R24 retained owners; R21 native ADD_SELECTED source evidence. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R29-03e3ec9b.md.",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
       ],
       "implementationEvidence": [
         "docs/review/reports/R29-163acd47.md",
-      "packages/storage/src/application-call-owner-lifetime.test.ts",
-      "packages/storage/src/application-aggregate-route-close.test.ts",
-      "apps/web/src/OrdinaryAggregateLauncher.tsx",
-      "docs/review/reports/R29-4794260a.md",
+        "packages/storage/src/application-call-owner-lifetime.test.ts",
+        "packages/storage/src/application-aggregate-route-close.test.ts",
+        "apps/web/src/OrdinaryAggregateLauncher.tsx",
+        "docs/review/reports/R29-4794260a.md",
         "docs/r29-call-lifetime-runtime.md",
         "packages/storage/src/application-call-lifetime.test.ts",
         "tests/e2e/call-lifetime.spec.ts",
@@ -2468,7 +2468,9 @@
         "packages/model/src/button-definitions.ts",
         "apps/web/src/ButtonEditor.tsx",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "docs/review/reports/R29-03e3ec9b.md",
+        "tests/fixtures/aggregate-call-lifetime.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2490,9 +2492,11 @@
           "packages/legacy-import/src/import.test.ts",
           "tests/e2e/buttons.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
-          "tests/e2e/header-execution.spec.ts"
+          "tests/e2e/header-execution.spec.ts",
+          "packages/storage/src/application-call-delete-lifetime.test.ts",
+          "tests/e2e/call-lifetime.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。 単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、共有確定、親rollback・再送・全体中止を照合。項目PROMPT_CALLを同じXF100呼出へ接続した。全イベント/型/数値オブジェクトの互換は未完了。 XF200ボタン35ケース比較。Number/Position/未知属性を取込・編集・実行へ接続し、旧版の省略メタデータを元XMLから読出。無効操作の返信を拒否。初回から適用する原版との差はADR 0005、他型/全ボタン経路は未完了。 2026-09-20: XF000と保持中XF200からXF300へ接続し、子画面から元のスタックへ戻す。XF200の項目オブジェクト/oldValue保持、ブラウザー再読込、明細ルール対話を試験。XF110/310と通常経路の完全統合は未了。"
+        "note": "Independent review docs/review/reports/R29-03e3ec9b.md; integration full gate .scratch/gate/f02a59345f91.json. RV05 rollback/99 continuation fixed; integrated complete R30 finalizer. Named dependencies and original comparison remain."
       },
       "compatibility": "unverified"
     },
@@ -2503,17 +2507,17 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
-      "remaining": "共有Map/予約引数と利用可能な六型・CALL_TO_ADDの契約を統合済み。取消API時のlive Map更新、最終Map型/コード検証、診断分離も統合。残る依存: XF290出力/FILE_NAME R15–R16、XF390 R23–R24、XF000タイマー/コンソール R02、XF310見出しDELETE→30 R22、native ADD_SELECTED原典 R21。配布版全型/失敗系/Mac比較は未検証。",
+      "remaining": "Remaining implementation dependencies: XF290 R15/R16 and XF390 R23/R24 output owners; R02 timer/console; R21 native ADD_SELECTED source evidence. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-8064f13b.md.",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
         "docs/review/reports/R30-528ebf0b.md",
-      "packages/storage/src/application-retained-argument-contracts.test.ts",
-      "packages/storage/src/application-argument-resume-review.test.ts",
-      "packages/storage/src/application-aggregate-route-close.test.ts",
-      "packages/storage/src/application-script-environment.ts",
-      "docs/review/reports/R30-074115da.md",
+        "packages/storage/src/application-retained-argument-contracts.test.ts",
+        "packages/storage/src/application-argument-resume-review.test.ts",
+        "packages/storage/src/application-aggregate-route-close.test.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "docs/review/reports/R30-074115da.md",
         "docs/argument-contracts-runtime.md",
         "packages/storage/src/application-map-environment.ts",
         "packages/storage/src/application-map-transfer.ts",
@@ -2548,7 +2552,12 @@
         "packages/model/src/button-definitions.ts",
         "apps/web/src/ButtonEditor.tsx",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "docs/review/reports/R30-8064f13b.md",
+        "docs/inventory/driver-argument-contract-reference.json",
+        "tests/fixtures/delete-arguments.ts",
+        "tests/fixtures/map-iteration-epoch.ts",
+        "tests/fixtures/return-map-identity.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2570,9 +2579,13 @@
           "packages/legacy-import/src/import.test.ts",
           "tests/e2e/buttons.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
-          "tests/e2e/header-execution.spec.ts"
+          "tests/e2e/header-execution.spec.ts",
+          "packages/storage/src/application-delete-argument-contracts.test.ts",
+          "packages/storage/src/application-map-iteration-epoch.test.ts",
+          "packages/storage/src/application-return-map-identity.test.ts",
+          "tests/e2e/argument-contracts.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消43成功/4停止。全型/全引数/全更新・原版GUI全比較ではない。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 XF100 RETURN_ROWSの原版6ケース比較とページ間選択/共有確定/画面保持/再返信を追加。全型/全経路のRETURN_TO・詳細付き一覧・NULL列の全型/Java数値文字列完全一致等は未完了。 原版16ケースでXF000/200のRETURN_TOとNULLボタン/共有確定を比較。3段呼出、MENU復帰、型付き空値、再送、親取消後の子確定保持を実装/検証。他型・ボタンCALL/多段プロンプト等は残る。 単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、共有確定、親rollback・再送・全体中止を照合。項目PROMPT_CALLを同じXF100呼出へ接続した。全イベント/型/数値オブジェクトの互換は未完了。 XF200ボタン35ケース比較。Number/Position/未知属性を取込・編集・実行へ接続し、旧版の省略メタデータを元XMLから読出。無効操作の返信を拒否。初回から適用する原版との差はADR 0005、他型/全ボタン経路は未完了。 2026-09-20: HEADER/CALLは引数コピー、ADDはMap変更を親へ反映。原版に追加した3ケースで追加/削除を比較。予約引数の消費、RETURN_TO自己/MENU/他宛の観測範囲を実装。全予約引数と全型のMap契約は未了。"
+        "note": "Independent review docs/review/reports/R30-8064f13b.md; integration full gate .scratch/gate/f02a59345f91.json. RV08 non-Map99, RV09 final snapshot, RV10 terminal FLOAT99, RV11 returned Map identity, RV12 structural epochs fixed. Named dependencies and original comparison remain."
       },
       "compatibility": "unverified"
     },
@@ -2591,11 +2604,11 @@
       ],
       "implementationEvidence": [
         "docs/review/reports/R31-476b56f8.md",
-      "apps/web/src/AggregateEditor.tsx",
-      "apps/web/src/AggregateRowAdditions.tsx",
-      "apps/web/src/ExecutionBatch.tsx",
-      "packages/model/src/aggregate-operations.ts",
-      "docs/review/reports/R31-f77f25b3.md",
+        "apps/web/src/AggregateEditor.tsx",
+        "apps/web/src/AggregateRowAdditions.tsx",
+        "apps/web/src/ExecutionBatch.tsx",
+        "packages/model/src/aggregate-operations.ts",
+        "docs/review/reports/R31-f77f25b3.md",
         "apps/web/src/runtime-controls.tsx",
         "packages/model/src/function-keys.ts",
         "apps/web/src/runtime-controls.test.tsx",
@@ -2670,7 +2683,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
-      "remaining": "未実装owner依存: XF290帳票イベント(R15/R16)、XF390帳票イベント(R23/R24)、XF310見出し削除BD/AD(R22)。XF110/XF310の利用可能経路は統合済み。原版全経路・版差・GUI/Mac/再起動比較は未検証。証拠: docs/review/reports/S02-a5e74fc7.md。",
+      "remaining": "Remaining implementation dependencies: XF290 R15/R16 and XF390 R23/R24 report event owners. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S02-276ec710.md.",
       "sources": [
         "driver/help/Table.HTML",
         "driver/help/Function110.HTML",
@@ -2697,7 +2710,8 @@
         "docs/record-rule-call-runtime.md",
         "packages/storage/src/application-rule-steps.ts",
         "docs/header-execution-runtime.md",
-        "docs/inventory/driver-header-execution-reference.md"
+        "docs/inventory/driver-header-execution-reference.md",
+        "docs/review/reports/S02-276ec710.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2713,9 +2727,13 @@
           "packages/storage/src/application-record-rule-call.test.ts",
           "tests/e2e/record-rule-call.spec.ts",
           "packages/storage/src/application-header-execution.test.ts",
-          "tests/e2e/header-execution.spec.ts"
+          "tests/e2e/header-execution.spec.ts",
+          "packages/storage/src/application-header-delete-events.test.ts",
+          "packages/storage/src/application-reference-check-events.test.ts",
+          "packages/storage/src/application-rule-events-review.test.ts",
+          "tests/e2e/rule-events.spec.ts"
         ],
-        "note": "通常単票と候補選択を同じ取引/保持する実行へ統合。未確定候補、取消/再読込/検索副作用のrollback、返却値の偽造/保護キー、参照表示からの選択、20桁小数を検証。原本47単票の起動/取消46成功/1停止。全型/全引数/全更新・原版GUI全比較ではない。 連続追加の入力/variant保持・各保存の確定・取消/再送、後続機能のキー/失敗/復帰、Editorでの保存/再読込を検証。連続追加の原版GUIと全型の呼出は未検証。 単票ルールのcallFunction/入力/選択肢待機と共有確定後の取消を検証。保存後ルールの確定でもDBと履歴を揃え、子による同じ行の変更は親の書込前に検出する。同期一覧/一括経路と原版GUI全比較は未完了。 2026-09-20: loadHeaderSteps/listRecordStepsを既存RuleStepsへ接続。見出しBR/AR・明細BR/ARでInputDialogと子呼出の後に継続する。AR明細行のoldValue/見出し束縛を試験。全イベント表と原版ログの照合は残る。"
+        "note": "Independent review docs/review/reports/S02-276ec710.md; integration full gate .scratch/gate/f02a59345f91.json. RV01 reference-miss retention; RV02 pre-BU/BC reference initialization fixed. Named dependencies and original comparison remain."
       },
       "compatibility": "unverified"
     },
@@ -2987,7 +3005,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
-      "remaining": "残る実装条件: I04/I05外部sub-DB接続・共有取引・復旧設計、XF290 R15/R16・XF390 R23/R24 report frame、XF310親削除R22所有runtime待ち。XF110/XF310共通対話の共有checkpoint・取消・再試行・session公開・同期guest確定禁止は統合済み。原版GUI/配布版/Mac/再起動復旧の比較は未検証。",
+      "remaining": "Remaining implementation dependencies: I04/I05 external subDB connection/shared transaction/recovery; XF290 R15/R16 and XF390 R23/R24 report owners. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S09-c62988c8.md.",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -3021,7 +3039,8 @@
         "docs/review/reports/S09-770cabc0.md",
         "docs/review/reports/S09-eb430b95.md",
         "packages/storage/src/application-transaction-preview.ts",
-        "packages/storage/src/application-frame-transactions.test.ts"
+        "packages/storage/src/application-frame-transactions.test.ts",
+        "docs/review/reports/S09-c62988c8.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3049,9 +3068,10 @@
           "packages/storage/src/application-nested-transactions.test.ts",
           "packages/storage/src/application-execution-quota.test.ts",
           "packages/storage/src/header-detail.test.ts",
-          "tests/e2e/nested-transactions.spec.ts"
+          "tests/e2e/nested-transactions.spec.ts",
+          "packages/storage/src/application-delete-transactions.test.ts"
         ],
-        "note": "独立レビュー docs/review/reports/S09-eb430b95.md、統合レビュー docs/review/reports/batch3-1b684d6e.md。full gate .scratch/gate/1b684d6e9291.json。別接続DB/履歴/revision/session、XF310子確定後取消、回復getterと同期guest確定禁止、訂正再試行を検査。既知外部依存と原版比較を残す。"
+        "note": "Independent review docs/review/reports/S09-c62988c8.md; integration full gate .scratch/gate/f02a59345f91.json. DELETE-01 shared header-BD veto rollback; DELETE-02 recovery exception masking fixed. NB-S09-01 record wording remains nonblocking. Named dependencies and original comparison remain."
       },
       "compatibility": "unverified"
     },
