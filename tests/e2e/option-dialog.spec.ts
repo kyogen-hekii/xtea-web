@@ -1,6 +1,17 @@
 import { expect, test } from '@playwright/test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
 import { optionOwnerFixture } from '../fixtures/option-owners';
+import {
+  optionDeleteFixture,
+  optionDeleteTitles,
+  type OptionDeleteMode,
+} from '../fixtures/option-delete';
+import { DatabaseSync } from 'node:sqlite';
+import { join, resolve } from 'node:path';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
 
 for (const [prefix, distinct] of [
   ['BrowserOptions', false],
@@ -374,3 +385,218 @@ for (const type of ['XF110', 'XF310'] as const)
         );
         expect(errors).toEqual([]);
       });
+
+const deleteCases: { mode: OptionDeleteMode; outcome: string; stop?: string }[] = [
+  { mode: 'direct', outcome: 'finish' },
+  { mode: 'child', outcome: 'decline', stop: 'Header BD after write' },
+  { mode: 'child', outcome: 'failure', stop: 'Header AD' },
+  { mode: 'child', outcome: 'cancel', stop: 'Header AD' },
+  { mode: 'checkpoint', outcome: 'cancel', stop: 'Header AD' },
+  { mode: 'atomicCheck', outcome: 'finish' },
+  { mode: 'atomicWrite', outcome: 'finish' },
+  { mode: 'atomicCheck', outcome: 'failure', stop: 'Header AD' },
+  { mode: 'atomicWrite', outcome: 'cancel', stop: 'Header AD' },
+  { mode: 'rollback', outcome: 'finish' },
+];
+for (const alternate of [false, true])
+  for (const { mode, outcome, stop } of deleteCases)
+    test(`native DELETE options ${alternate ? 'date schedule' : 'composite invoices'} ${mode} ${outcome}: restore and replay across BD/AD`, async ({
+      page,
+    }) => {
+      const f = optionDeleteFixture(alternate, mode);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: f.document.name } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const [fn, values] of [
+        ['HeaderEdit', { ...f.key, TITLE: 'original' }],
+        ['LineEdit', { ...f.rowLinks(f.key), TEXT: 'original line' }],
+      ] as const)
+        expect(
+          (
+            await page.request.post(base + '/execute/' + fn + '/records', {
+              data: { definitionRevision: 1, values },
+            })
+          ).ok(),
+        ).toBe(true);
+      const snapshot = () => {
+        const db = new DatabaseSync(
+          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+          { readOnly: true },
+        );
+        try {
+          return {
+            tables: f.document.tables.map((table) =>
+              db
+                .prepare(
+                  'SELECT * FROM ' +
+                    quote(physicalTable(db, f.document.id, table.id)) +
+                    ' ORDER BY rowid',
+                )
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      let baseline = snapshot();
+      const started = await (
+        await page.request.post(base + '/execute/' + f.startFunction.id + '/start', {
+          data: {
+            requestId: crypto.randomUUID(),
+            definitionRevision: 1,
+            parameters: { ...f.key, FAIL: outcome === 'failure' ? stop : '' },
+          },
+        })
+      ).json();
+      expect(started.status, started.error).toBe('waiting');
+      const replyURL = base + '/execute/runs/' + started.id + '/reply';
+      await page.goto('/#/projects/' + project.id + '/run');
+      const editor = page.locator('.aggregate-editor');
+      await editor
+        .getByRole('region', { name: '明細行 1', exact: true })
+        .getByRole('button', { name: '行を削除', exact: true })
+        .click();
+      await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: '見出し削除の確認', exact: true })
+        .getByRole('button', { name: '削除する', exact: true })
+        .click();
+      for (const title of optionDeleteTitles) {
+        const dialog = page.getByRole('dialog', { name: title, exact: true });
+        await expect(dialog).toBeVisible();
+        if (mode === 'checkpoint' && title === 'Header AD') {
+          const committed = snapshot();
+          expect(committed.tables).toMatchObject([
+            [],
+            [],
+            [{ ID: 11 }, { ID: 12 }, { ID: 20 }, { ID: 21 }, { ID: 90 }],
+          ]);
+          expect(committed.history.length - baseline.history.length).toBe(7);
+          expect(committed.versions.length - baseline.versions.length).toBe(5);
+          baseline = committed;
+        }
+        expect(snapshot()).toEqual(baseline);
+        const pending = (await (await page.request.get(base + '/execute')).json()).execution;
+        await page.reload();
+        const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
+        await expect(options).toHaveText(['Continue', 'Continue']);
+        await expect(options.nth(0)).toBeFocused();
+        await expect(options.nth(0)).toHaveAttribute('aria-pressed', 'true');
+        expect(
+          (await (await page.request.get(base + '/execute')).json()).execution.pending.stepId,
+        ).toBe(pending.pending.stepId);
+        for (const patch of [
+          { choice: 2 },
+          { choice: 1, values: { invented: 'x' } },
+          { choice: 1, stepId: crypto.randomUUID() },
+        ]) {
+          expect(
+            (
+              await page.request.post(replyURL, {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, ...patch },
+              })
+            ).ok(),
+          ).toBe(false);
+          expect(snapshot()).toEqual(baseline);
+        }
+        if (title === stop && outcome === 'cancel') {
+          expect(
+            (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
+          ).toBe(true);
+          expect(
+            (
+              await page.request.post(replyURL, {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, choice: 1 },
+              })
+            ).ok(),
+          ).toBe(false);
+          await page.reload();
+          break;
+        }
+        const responsePromise = page.waitForResponse(
+          (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+        );
+        if (title === stop && outcome === 'decline')
+          await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+        else {
+          await options.nth(0).press('ArrowDown');
+          await options.nth(1).press('Enter');
+        }
+        const response = await responsePromise;
+        expect(response.ok()).toBe(true);
+        const next = await response.json();
+        const answer = response.request().postDataJSON();
+        const replay = await page.request.post(replyURL, { data: answer });
+        expect(replay.ok()).toBe(true);
+        expect(await replay.json()).toEqual(next);
+        expect(
+          (
+            await page.request.post(replyURL, { data: { ...answer, cancel: false, choice: 0 } })
+          ).status(),
+        ).toBe(409);
+        if (title === stop) break;
+      }
+      const done = await (await page.request.get(base + '/execute/runs/' + started.id)).json();
+      if (outcome === 'finish' && mode !== 'rollback') {
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result).toMatchObject({
+          DETAIL_BD: 1,
+          DETAIL_AD: 1,
+          HEADER_BD: 1,
+          HEADER_AFTER: 1,
+          HEADER_AD: 1,
+        });
+        expect(done.commits).toBe(1);
+        if (mode === 'atomicCheck') expect(snapshot()).toEqual(baseline);
+        else {
+          const after = snapshot();
+          expect(after.tables.slice(0, 2)).toEqual([[], []]);
+          expect(after.tables[2]).toHaveLength(mode === 'direct' ? 4 : 5);
+          expect(after.history.length - baseline.history.length).toBe(mode === 'direct' ? 6 : 7);
+          expect(after.versions.length - baseline.versions.length).toBe(mode === 'direct' ? 4 : 5);
+        }
+      } else {
+        if (outcome !== 'cancel') {
+          expect(done.pending?.dialog.message ?? done.error).toContain(
+            mode === 'rollback'
+              ? 'explicit option rollback'
+              : outcome === 'decline'
+                ? 'option declined: ' + stop
+                : 'option failure: ' + stop,
+          );
+          if (done.status === 'waiting')
+            await page.request.delete(base + '/execute/runs/' + started.id, { data: {} });
+        }
+        expect(snapshot()).toEqual(baseline);
+      }
+      const attributes = (await (await page.request.get(base + '/execute')).json()).session
+        .attributes;
+      expect(attributes.OptionDelete).toBe(
+        mode === 'checkpoint' ||
+          (outcome === 'finish' && mode !== 'rollback' && mode !== 'atomicCheck')
+          ? 'pending'
+          : undefined,
+      );
+      expect(attributes.OptionDeleteLater).toBeUndefined();
+      expect(errors).toEqual([]);
+    });
