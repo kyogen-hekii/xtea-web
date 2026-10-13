@@ -5,8 +5,12 @@ import { beginNumberingPreview } from './numbering-journal';
  * getters evaluated while an async frame is reconciling failed work. */
 const previews = new WeakMap<DatabaseSync, number>();
 
+export function isTransactionCheckpointProhibited(db: DatabaseSync) {
+  return previews.has(db);
+}
+
 export function assertTransactionCheckpointAllowed(db: DatabaseSync) {
-  if (previews.get(db))
+  if (isTransactionCheckpointProhibited(db))
     throw new Error('入力確認中・失敗回復中は共有取引を確定できません。取消もできません。');
 }
 

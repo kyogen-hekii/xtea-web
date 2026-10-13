@@ -9,6 +9,7 @@ import {
   type RecordValues,
 } from './application';
 import type { ScriptParameters } from './execution';
+import { scriptValueSchema } from './script-json';
 import { javaDoubleString } from './header-controls';
 
 export type PromptCall = {
@@ -195,9 +196,18 @@ export function functionKeyFields(fn: Pick<ModelFunction, 'attributes'>, table: 
     : primaryKey(table);
 }
 
+/** Ordinary screen sources remain scalar. Only explicitly typed JSON candidate sources or
+ * destinations opt into the same validated JSON boundary used by retained invocation maps. */
+function promptTransferValue(value: unknown, structured: boolean): boolean {
+  return structured
+    ? scriptValueSchema.safeParse(value).success
+    : ['string', 'number', 'boolean'].includes(typeof value) || isLongTransfer(value);
+}
+
 export function promptParameters(
   call: PromptCall,
   read: (source: string) => unknown,
+  structuredSources?: ReadonlySet<string>,
 ): ScriptParameters {
   return Object.fromEntries(
     call.put.flatMap(({ from, to }) => {
@@ -205,7 +215,7 @@ export function promptParameters(
       if (value === undefined) throw new Error('送信する項目がありません: ' + from);
       // Prompt callers omit Java null, but never collapse numeric zero or empty text.
       if (value === null) return [];
-      if (!['string', 'number', 'boolean'].includes(typeof value) && !isLongTransfer(value))
+      if (!promptTransferValue(value, structuredSources?.has(from) ?? false))
         throw new Error('送信する項目の値を確認してください: ' + from);
       return [[to, value]];
     }),
@@ -346,6 +356,7 @@ export function promptReturnValues(
   call: PromptCall,
   returned: ScriptParameters,
   accepted: '00' | 'non99' = '00',
+  structuredDestinations?: ReadonlySet<string>,
 ): ScriptParameters {
   if (accepted === 'non99' && returned.RETURN_CODE == null)
     throw new Error('プロンプトの返信コードがありません。');
@@ -356,7 +367,7 @@ export function promptReturnValues(
       .filter(({ from }) => returned[from] != null)
       .map(({ from, to }) => {
         const value = returned[from];
-        if (!['string', 'number', 'boolean'].includes(typeof value) && !isLongTransfer(value))
+        if (!promptTransferValue(value, structuredDestinations?.has(to) ?? false))
           throw new Error('受け取る項目の値を確認してください: ' + from);
         return [to, value];
       }),

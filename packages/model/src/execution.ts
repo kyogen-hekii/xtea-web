@@ -13,8 +13,9 @@ import {
 import type { FieldChoiceMap } from './field-options';
 import type { XF100SelectionMode } from './prompt';
 import { aggregateAdditionSchema } from './detail-row-add-schema';
+import { scriptValueSchema } from './script-json';
 
-export const scriptParametersSchema = z.record(z.string().max(128), z.json());
+export const scriptParametersSchema = z.record(z.string().max(128), scriptValueSchema);
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
 export type ScriptParameters = Record<string, unknown>;
 export const startExecutionSchema = z

@@ -73,6 +73,7 @@ import { endTransaction } from './sqlite';
 import { numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
+  isTransactionCheckpointProhibited,
   beginTransactionPreview,
 } from './application-transaction-preview';
 import { CheckList } from './application-check-list';
@@ -3589,9 +3590,17 @@ export class ScriptExecution {
           if (this.state.logs.length > 200) this.state.logs.shift();
         }
         if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
-        // XF000.runScript/closeFunction: normal 99 rolls back shared pending work and returns a Map.
-        // A thrown child exception instead follows the failedChild/catch path, even when guest JS catches it.
-        if (raw.returnMap.RETURN_CODE === '99') this.rollback();
+        // XF000 normal 99 ordinarily rolls back shared pending work. Inside an atomic/preview
+        // owner, invokeFunction's existing boundary discards only this child's work and returns
+        // its Map (including RETURN_TO). This is automatic close, not an explicit checkpoint;
+        // guest commit/rollback still use the unchanged guards above.
+        if (
+          raw.returnMap.RETURN_CODE === '99' &&
+          !TableEvaluators.inOperation(this.db) &&
+          !this.previewDepth &&
+          !isTransactionCheckpointProhibited(this.db)
+        )
+          this.rollback();
         return {
           parameters: scriptParametersSchema.parse(raw.parameters),
           returnMap: scriptParametersSchema.parse(raw.returnMap),

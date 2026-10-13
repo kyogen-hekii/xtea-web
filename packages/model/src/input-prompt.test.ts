@@ -7,6 +7,7 @@ import {
   inputNumericText,
 } from './input-prompt';
 import { dialogFieldSchema } from './execution';
+import { promptParameters, promptReturnValues } from './prompt';
 
 const field = (
   key: string,
@@ -131,4 +132,148 @@ test('trusted InputDialog GET skips null, converts field types, permits hidden d
     applyInputPrompt(call, fields, { RETURN_CODE: '00', T: 'new', F: { invalid: true } }),
   ).toThrow('受け取る項目');
   expect(fields[0]!.value).toBe('original');
+});
+
+test.each([
+  ['9007199254740993', '9007199254740995', '9007199254740996'],
+  ['-9223372036854775808', '9223372036854775807', '9223372036854775806'],
+] as const)(
+  'RV-S23-03: validated Long GET matches exact Long/text candidates (%s → %s)',
+  (a, b, decoyText) => {
+    const first = { $xteaLong: a };
+    const second = { $xteaLong: b };
+    // The preceding decoy and B collapse to the same Number, but are distinct Longs.
+    const decoy = { $xteaLong: decoyText };
+    const trigger = field('trigger');
+    trigger.prompt = {
+      functionId: 'ExactChild',
+      sendFrom: 'choice',
+      sendTo: 'VALUE',
+      receiveFrom: 'VALUE',
+      receiveTo: 'choice',
+    };
+    for (const values of [
+      [first, decoy, second],
+      [a, decoyText, b],
+    ]) {
+      const list = {
+        ...field('choice', 'LISTBOX'),
+        value: values[0]!,
+        itemIndex: 0,
+        items: values.map((value, index) => ({ label: String(index), value })),
+      };
+      const call = inputPromptCall(trigger, [trigger, list]);
+      expect(inputPromptParameters(call, [trigger, list]).VALUE).toBe(values[0]);
+      for (const value of [structuredClone(second), b]) {
+        const mapped = applyInputPrompt(call, [trigger, list], {
+          RETURN_CODE: '00',
+          VALUE: value,
+        })[1]!;
+        expect(mapped.itemIndex).toBe(2);
+        expect(mapped.value).toBe(values[2]);
+        expect(inputPromptParameters(call, [trigger, mapped]).VALUE).toBe(values[2]);
+        expect(
+          applyInputPrompt(call, [trigger, mapped], { RETURN_CODE: '99', VALUE: first })[1],
+        ).toBe(mapped);
+        expect(
+          applyInputPrompt(call, [trigger, mapped], { RETURN_CODE: '00', VALUE: null })[1],
+        ).toBe(mapped);
+        expect(
+          applyInputPrompt(call, [trigger, mapped], {
+            RETURN_CODE: '00',
+            VALUE: { $xteaLong: '123' },
+          })[1]!.value,
+        ).toBe(values[2]);
+      }
+      expect(list.value).toBe(values[0]);
+      expect(list.itemIndex).toBe(0);
+    }
+    // Long remains a validated scalar transfer; arbitrary objects are not scalar values.
+    const call = inputPromptCall(trigger, [trigger, field('choice')]);
+    expect(
+      applyInputPrompt(call, [{ ...field('choice'), size: 20 }], {
+        RETURN_CODE: '00',
+        VALUE: second,
+      })[0]!.value,
+    ).toBe(b);
+    expect(() =>
+      applyInputPrompt(call, [field('choice')], {
+        RETURN_CODE: '00',
+        VALUE: { $xteaLong: '9223372036854775808' },
+      }),
+    ).toThrow('受け取る項目');
+  },
+);
+
+test('RV-S23-02: only typed LISTBOX candidates opt into validated JSON PUT/GET; scalar screen fields stay restricted', () => {
+  const first = { code: 7, parts: [false, 0, ''] };
+  const second = { code: 8, parts: [false, 0, ''] };
+  const list = {
+    ...field('choice', 'LISTBOX'),
+    value: first,
+    itemIndex: 0,
+    items: [
+      { label: 'First', value: first },
+      { label: 'Second', value: second },
+    ],
+  };
+  const call = {
+    functionId: 'Child',
+    put: [{ from: 'choice', to: 'VALUE' }],
+    get: [{ from: 'VALUE', to: 'choice' }],
+  };
+  expect(inputPromptParameters(call, [list])).toEqual({ VALUE: first, RETURN_TO: 'Child' });
+  const returned = { RETURN_CODE: '00', VALUE: { parts: [false, 0, ''], code: 8 } };
+  const mapped = applyInputPrompt(call, [list], returned)[0]!;
+  expect(mapped.value).toBe(second);
+  expect(mapped.itemIndex).toBe(1);
+  expect(applyInputPrompt(call, [mapped], { RETURN_CODE: '00', VALUE: null })[0]).toBe(mapped);
+  expect(applyInputPrompt(call, [mapped], { RETURN_CODE: '99', VALUE: first })[0]).toBe(mapped);
+  expect(
+    applyInputPrompt(call, [mapped], { RETURN_CODE: '00', VALUE: { code: 999 } })[0]!.value,
+  ).toBe(second);
+  // General record/filter transfer remains scalar, even when keys resemble dialog parm IDs.
+  expect(() => promptParameters(call, () => first)).toThrow('送信する項目');
+  expect(() => promptReturnValues(call, returned)).toThrow('受け取る項目');
+  expect(() => applyInputPrompt(call, [field('choice')], returned)).toThrow('受け取る項目');
+  for (const value of [
+    Infinity,
+    NaN,
+    { method: () => 1 },
+    { number: Infinity },
+    { value: undefined },
+  ]) {
+    expect(() => inputPromptParameters(call, [{ ...list, value }])).toThrow('送信する項目');
+    expect(() => applyInputPrompt(call, [list], { RETURN_CODE: '00', VALUE: value })).toThrow(
+      '受け取る項目',
+    );
+  }
+  expect(list.value).toBe(first);
+  expect(list.itemIndex).toBe(0);
+});
+
+test('RV-S23-02: JSON arrays and duplicate object candidates retain the selected index and original object', () => {
+  const first = [false, 0, { nested: '' }];
+  const duplicate = [false, 0, { nested: '' }];
+  const list = {
+    ...field('choice', 'LISTBOX'),
+    value: duplicate,
+    itemIndex: 1,
+    items: [
+      { label: 'First', value: first },
+      { label: 'Duplicate', value: duplicate },
+    ],
+  };
+  const call = {
+    functionId: 'Child',
+    put: [{ from: 'choice', to: 'VALUE' }],
+    get: [{ from: 'VALUE', to: 'choice' }],
+  };
+  expect(inputPromptParameters(call, [list]).VALUE).toBe(duplicate);
+  const mapped = applyInputPrompt(call, [list], {
+    RETURN_CODE: '10',
+    VALUE: structuredClone(first),
+  })[0]!;
+  expect(mapped.itemIndex).toBe(1);
+  expect(mapped.value).toBe(duplicate);
 });

@@ -105,10 +105,16 @@ export function inputPromptParameters(
   fields: ScriptDialogField[],
 ): ScriptParameters {
   return {
-    ...promptParameters(call, (id) => {
-      const field = fields.find((item) => item.parmID === id);
-      return field ? inputPromptValue(field) : undefined;
-    }),
+    ...promptParameters(
+      call,
+      (id) => {
+        const field = fields.find((item) => item.parmID === id);
+        return field ? inputPromptValue(field) : undefined;
+      },
+      new Set(
+        fields.filter((field) => field.type === 'LISTBOX').map((field) => field.parmID ?? ''),
+      ),
+    ),
     // Unlike record/filter callers this is the *child* ID (XFInputDialogField:439).
     RETURN_TO: call.functionId,
   };
@@ -121,18 +127,30 @@ export function applyInputPrompt(
   fields: ScriptDialogField[],
   returned: ScriptParameters,
 ): ScriptDialogField[] {
-  const mapped = promptReturnValues(call, returned, 'non99');
+  const mapped = promptReturnValues(
+    call,
+    returned,
+    'non99',
+    new Set(fields.filter((field) => field.type === 'LISTBOX').map((field) => field.parmID ?? '')),
+  );
   return fields.map((field) => {
     if (!field.parmID || !Object.hasOwn(mapped, field.parmID)) return field;
     let value = mapped[field.parmID];
-    if (isLongTransfer(value)) value = value.$xteaLong;
+    // LISTBOX must see the Long envelope, just like its retained candidate values.
+    // Only scalar setters unwrap it to exact text at their conversion boundary.
+    if (field.type !== 'LISTBOX' && isLongTransfer(value)) value = value.$xteaLong;
     const index =
       field.type === 'LISTBOX'
-        ? createInputFieldAdapters(inputNumericText).itemIndex(field, value)
+        ? createInputFieldAdapters(inputNumericText, isLongTransfer).itemIndex(field, value, true)
         : -1;
     return {
       ...field,
-      value: inputFieldSetValue(field, value),
+      value:
+        field.type === 'LISTBOX'
+          ? index < 0
+            ? field.value
+            : field.items[index]!.value
+          : inputFieldSetValue(field, value),
       ...(index < 0 ? {} : { itemIndex: index }),
     };
   });

@@ -1,8 +1,12 @@
 import type { ScriptDialogField } from './execution';
 import { inputNumericText } from './input-prompt';
+import { isLongTransfer } from './prompt';
 
 /** Self-contained factory installed in QuickJS; dependency injection survives bundler renaming. */
-export function createInputFieldAdapters(numericText: typeof inputNumericText) {
+export function createInputFieldAdapters(
+  numericText: typeof inputNumericText,
+  longTransfer: typeof isLongTransfer,
+) {
   function getStringNumber(value: unknown, decimal: number): string {
     const raw = String(value ?? '');
     let text = raw.replace(/[^0-9.-]/g, '');
@@ -29,9 +33,46 @@ export function createInputFieldAdapters(numericText: typeof inputNumericText) {
     }
     return text || (decimal ? '0.' + '0'.repeat(decimal) : '0');
   }
-  function itemIndex(field: ScriptDialogField, value: unknown): number {
+  function itemIndex(field: ScriptDialogField, value: unknown, jsonTransfer = false): number {
+    // Wire Longs have no native toString. Compare only validated envelopes by exact
+    // decimal text, also allowing native string candidates; never coerce via Number.
+    const text = (candidate: unknown) =>
+      jsonTransfer && longTransfer(candidate) ? candidate.$xteaLong : String(candidate);
+    if (jsonTransfer && longTransfer(value)) {
+      const selected = field.itemIndex ?? -1;
+      if (selected >= 0 && text(field.items[selected]?.value) === value.$xteaLong) return selected;
+      return field.items.findIndex((item) => text(item.value) === value.$xteaLong);
+    }
+    // A retained transfer contains JSON clones, not guest object references. Match its
+    // validated structure, independent of property order, then resolve to an original item.
+    // Preserve an already-selected duplicate. Ordinary guest setValue retains native matching.
+    if (jsonTransfer && value !== null && typeof value === 'object') {
+      const equal = (a: unknown, b: unknown): boolean => {
+        if (a === b) return true;
+        if (
+          !a ||
+          !b ||
+          typeof a !== 'object' ||
+          typeof b !== 'object' ||
+          Array.isArray(a) !== Array.isArray(b)
+        )
+          return false;
+        const keys = Object.keys(a);
+        return (
+          keys.length === Object.keys(b).length &&
+          keys.every(
+            (key) =>
+              Object.hasOwn(b, key) &&
+              equal((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+          )
+        );
+      };
+      const selected = field.itemIndex ?? -1;
+      if (selected >= 0 && equal(field.items[selected]?.value, value)) return selected;
+      return field.items.findIndex((item) => equal(item.value, value));
+    }
     return field.items.findIndex(
-      (item) => item.value === value || String(item.value) === String(value ?? ''),
+      (item) => item.value === value || text(item.value) === text(value ?? ''),
     );
   }
   /** Shared setValue adapter. Keep numbers as text until getValue. */
@@ -88,10 +129,10 @@ export function createInputFieldAdapters(numericText: typeof inputNumericText) {
 }
 
 export function inputFieldSetValue(field: ScriptDialogField, value: unknown): unknown {
-  return createInputFieldAdapters(inputNumericText).setValue(field, value);
+  return createInputFieldAdapters(inputNumericText, isLongTransfer).setValue(field, value);
 }
 export function inputFieldGetValue(field: ScriptDialogField): unknown {
-  return createInputFieldAdapters(inputNumericText).getValue(field);
+  return createInputFieldAdapters(inputNumericText, isLongTransfer).getValue(field);
 }
 
 /** Browser writes never get trusted setValue coercion/truncation. Cancel remains usable:

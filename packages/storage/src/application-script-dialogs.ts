@@ -1,11 +1,12 @@
-import { inputNumericText, createInputFieldAdapters } from '@xtea/model';
+import { inputNumericText, createInputFieldAdapters, isLongTransfer } from '@xtea/model';
 
 /** Runs only inside QuickJS. request() suspends the existing VM instead of replaying scripts. */
 export const scriptDialogEnvironment = `
 const inputNumericText = ${inputNumericText.toString()};
+const isLongTransfer = ${isLongTransfer.toString()};
 // TSX/esbuild keepNames may emit this helper inside serialized nested functions.
 const __name=(value)=>value;
-const {setValue:inputFieldSetValue,getValue:inputFieldGetValue,getStringNumber:inputFieldStringNumber,itemIndex:inputFieldItemIndex}=(${createInputFieldAdapters.toString()})(inputNumericText);
+const {setValue:inputFieldSetValue,getValue:inputFieldGetValue,getStringNumber:inputFieldStringNumber,itemIndex:inputFieldItemIndex}=(${createInputFieldAdapters.toString()})(inputNumericText,isLongTransfer);
 class OptionDialog {
   constructor() { this.options=[]; this.width=0; }
   clear() { this.options=[]; }
