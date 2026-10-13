@@ -3,6 +3,7 @@ import { checkListFixture } from '../fixtures/check-list';
 import { executionFixture } from '../fixtures/execution';
 import { headerRule, headerTabsFixture } from '../fixtures/header-tabs';
 import { retainedCheckListFixture } from '../fixtures/check-list-retained';
+import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check-list-delete';
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
@@ -323,6 +324,179 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await expect(page.getByRole('status')).toContainText('selection tests complete');
   });
 }
+
+for (const schedule of [false, true])
+  for (const outcome of ['save', 'decline', 'exception', 'checkpoint', 'rollback'] as const)
+    test(`XF310 DELETE checklist ${schedule ? 'date' : 'compound'} ${outcome}: BD/AD choices survive reload and shared transactions`, async ({
+      page,
+    }) => {
+      const f = deleteCheckListFixture(schedule);
+      f.root.scripts[0]!.text =
+        Object.entries(f.key)
+          .map(([key, value]) => `instance.parmMap.put('${key}',${JSON.stringify(value)});`)
+          .join('') +
+        (outcome === 'exception' || outcome === 'checkpoint'
+          ? "instance.parmMap.put('FAIL_AT','Header AD');"
+          : '') +
+        (outcome === 'checkpoint'
+          ? "instance.parmMap.put('BOUNDARY','commit');"
+          : outcome === 'rollback'
+            ? "instance.parmMap.put('BOUNDARY','rollback');"
+            : '') +
+        f.root.scripts[0]!.text;
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: 'Delete checklist ' + outcome } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const key of [f.key, f.otherKey]) {
+        expect(
+          (
+            await page.request.post(base + '/execute/HeaderEdit/records', {
+              data: { definitionRevision: 1, values: { ...key, TITLE: 'original' } },
+            })
+          ).ok(),
+        ).toBe(true);
+        for (const TEXT of ['one', 'two'])
+          expect(
+            (
+              await page.request.post(base + '/execute/LineEdit/records', {
+                data: { definitionRevision: 1, values: { ...f.rowLinks(key), TEXT } },
+              })
+            ).ok(),
+          ).toBe(true);
+      }
+      const observe = () => {
+        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        try {
+          return {
+            tables: f.document.tables.map((table) =>
+              db
+                .prepare(
+                  'SELECT * FROM ' +
+                    quoteIdentifier(physicalTable(db, f.document.id, table.id)) +
+                    ' ORDER BY rowid',
+                )
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const baseline = observe();
+      await page.goto('/#/projects/' + project.id + '/run');
+      await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
+      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
+      await expect(editor.getByRole('region', { name: /^明細行 / })).toHaveCount(2);
+      for (const region of await editor.getByRole('region', { name: /^明細行 / }).all())
+        await region.getByRole('button', { name: '行を削除', exact: true }).click();
+      const answer = async (
+        title: string,
+        expected: ReturnType<typeof observe>,
+        decline = false,
+      ) => {
+        let checklist = page.getByRole('dialog', { name: title, exact: true });
+        await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
+        await checklist.getByRole('checkbox', { name: 'Alpha' }).check();
+        await page.reload();
+        checklist = page.getByRole('dialog', { name: title, exact: true });
+        await expect(checklist.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
+        await expect(checklist.getByRole('status')).toContainText('2件を選択');
+        expect(observe()).toEqual(expected);
+        await checklist
+          .getByRole('button', { name: decline ? 'キャンセル' : '選択を確定', exact: true })
+          .click();
+      };
+      if (outcome === 'save') {
+        await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+        for (const title of deleteCheckListTitles.slice(0, 2)) await answer(title, baseline);
+        await expect(
+          editor.getByRole('button', { name: '削除を取り消す', exact: true }),
+        ).toHaveCount(2);
+        expect(observe()).toEqual(baseline);
+      }
+      await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+      const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+      await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
+      expect(observe()).toEqual(baseline);
+      await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+      await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+      for (const title of deleteCheckListTitles.slice(0, 6)) await answer(title, baseline);
+      if (outcome === 'rollback') {
+        await expect(editor.getByRole('alert')).toContainText('delete boundary rollback');
+        await page.reload();
+        expect(observe()).toEqual(baseline);
+        await expect(
+          editor.getByRole('button', { name: '削除を取り消す', exact: true }),
+        ).toHaveCount(2);
+        await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+        await expect(page.getByRole('status')).toContainText('delete checklist complete');
+        expect(observe()).toEqual(baseline);
+        expect(errors).toEqual([]);
+        return;
+      }
+      await expect(page.getByRole('dialog', { name: 'Header AD', exact: true })).toBeVisible();
+      const checkpoint = observe();
+      if (outcome === 'checkpoint') {
+        expect(checkpoint.tables[0]).toEqual(baseline.tables[0]);
+        expect(checkpoint.tables[1]).toHaveLength(2);
+        expect(checkpoint.tables[2]).toMatchObject([{ ID: 1, VALUE: 'pending' }]);
+        expect(checkpoint.history.length - baseline.history.length).toBe(3);
+        expect(
+          checkpoint.versions.filter(
+            (row) => !baseline.versions.some((prior) => prior.token === row.token),
+          ),
+        ).toHaveLength(3);
+      } else expect(checkpoint).toEqual(baseline);
+      await answer('Header AD', checkpoint, outcome === 'decline');
+      if (outcome === 'save') {
+        await expect(page.getByRole('status')).toContainText('delete checklist complete');
+        const after = observe();
+        expect(after.tables[0]).toHaveLength(1);
+        expect(after.tables[1]).toHaveLength(2);
+        expect(after.tables[2]).toHaveLength(1);
+        expect(after.history.length - baseline.history.length).toBe(4);
+        expect(
+          after.versions.filter(
+            (row) => !baseline.versions.some((prior) => prior.token === row.token),
+          ),
+        ).toHaveLength(4);
+        await page.reload();
+        expect(observe()).toEqual(after);
+      } else {
+        await expect(editor.getByRole('alert')).toContainText(
+          outcome === 'decline' ? 'delete checklist declined' : 'delete checklist exception',
+        );
+        await page.reload();
+        expect(observe()).toEqual(checkpoint);
+        await expect(
+          editor.getByRole('button', { name: '削除を取り消す', exact: true }),
+        ).toHaveCount(2);
+        await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+        await expect(page.getByRole('status')).toContainText('delete checklist complete');
+        expect(observe()).toEqual(checkpoint);
+      }
+      expect(errors).toEqual([]);
+    });
 
 for (const type of ['XF110', 'XF310'] as const) {
   test(`${type} common owner checklist before/after atomic writes restores choices, CHECK draft and saves once`, async ({

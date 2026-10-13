@@ -1,6 +1,6 @@
 # 複数チェック選択
 
-S24 の実装範囲（batch 1012b1 再開）: 保持する XF000 / XF100 / XF110 / XF200 / XF300（見出し・明細）/ XF310 のルールから `session.getCheckListDialog()` を開く。定義内のスクリプトで動作し、アプリケーションの名前や ID による本体分岐はない。`examples/check-list.json` はインポート用の例。
+S24 の実装範囲（batch 1013b4 再開）: 保持する XF000 / XF100 / XF110 / XF200 / XF300（見出し・明細）/ XF310 のルールから `session.getCheckListDialog()` を開く。定義内のスクリプトで動作し、アプリケーションの名前や ID による本体分岐はない。`examples/check-list.json` はインポート用の例。
 
 ## 公開 API と寿命
 
@@ -37,7 +37,9 @@ S08 の接続単位 `TableEvaluators` が原子更新の SAVEPOINT を保持し�
 
 `application-check-list-retained.test.ts` と `application-check-list-grouped.test.ts` は普通/共通子、前後の待機、候補、選択順、CHECK、取消、例外、共有確定/取消、restore/replay、履歴/版の不変性と一回だけの保存を試験する。専用 E2E は両保持 owner と入れ子の各待機で再読込し、未送信選択と編集 draft を維持する。
 
-残る外部 owner は XF290（R15/R16）、XF390（R23/R24）。XF310 の見出し一括削除経路は R22 の owner がなく、そこでの BD/AD 呼出元待機は未実装のまま（既存明細削除経路とは別）。これらは owner が共通 RuleControl を提供した後に証拠を追加する。XF110、保持 XF310、原子 Evaluator を現在の blocker として扱わない。
+R22 のネイティブ XF310 見出し DELETE owner も統合済み。削除確認後のキュー済み明細 BD/AD、見出し BD/AD と共通子のチェックリストは同じ保持 VM / RuleControl を使う。`application-check-list-delete.test.ts` は2つのキー構成で普通/共通子の CHECK・確認取消・選択順・restore/replay・一度だけの保存、全7待機地点の取消/全体中止/例外、明示 commit/rollback の境界を試験する。業務行・履歴・版トークンと Session 属性は未確定変更だけを戻し、明示 commit 済みの明細削除/副作用は後続 AD 失敗や親 rollback でも保持する。専用 E2E は両定義で各待機を再読込し、選択と削除 draft を維持して保存/取消/例外/commit/rollback を試験する。見出し DELETE は全表示行の自動 cascade ではなく削除キューを使う（R22 の source 契約）。
+
+残る外部 owner は XF290（R15/R16）、XF390（R23/R24）の保持レポート実行だけ。これらは owner が共通 RuleControl と取引スコープを提供した後に証拠を追加する。XF110、保持 XF310（見出し DELETE を含む）、原子 Evaluator を現在の blocker として扱わない。
 
 ## 証拠
 
