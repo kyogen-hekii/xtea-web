@@ -74,6 +74,154 @@ test('nested child commit survives parent browser cancel and reload; uncommitted
   expect(errors).toEqual([]);
 });
 
+test('XF310 nested DELETE child checkpoint survives late error, browser reload, stale retry, corrected deletion and parent cancel', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const prefix = 'DeleteBoundary';
+  const definition = headerDetailFixture(prefix);
+  const document = definition.documents[0]!;
+  const child = document.functions.find((fn) => fn.type === 'XF310')!;
+  child.buttons.push({ action: 'DELETE', caption: '見出しを削除' });
+  child.scripts.push({
+    id: 'delete-child',
+    name: '',
+    event: 'BD',
+    phase: '',
+    attributes: {},
+    text: `if(!instance.getVariant('once')){instance.setVariant('once',true);instance.callFunction('${prefix}_NOTE_EDIT');session.setAttribute('pending','discard');throw Error('after delete child checkpoint');}`,
+  });
+  document.functions
+    .find((fn) => fn.id === prefix + '_NOTE_EDIT')!
+    .scripts.push({
+      id: 'child-session',
+      name: '',
+      event: 'AC',
+      phase: '',
+      attributes: {},
+      text: "session.setAttribute('child','kept');",
+    });
+  const root = newFunction(prefix + '_Root', document.tables[0]!, 'XF000');
+  root.name = '削除取引の親';
+  root.table = '';
+  root.scripts = [
+    {
+      id: 'parent',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `var op=instance.createTableOperator('Insert','${prefix}_NOTE');op.setValueOf('DAY','2026-10-01');op.setValueOf('REF','A');op.setValueOf('TEXT','parent before child');op.execute();session.setAttribute('parent','kept');instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${child.id}');var later=instance.createTableOperator('Insert','${prefix}_NOTE');later.setValueOf('DAY','2026-10-03');later.setValueOf('REF','A');later.setValueOf('TEXT','discard parent');later.execute();session.setAttribute('pending','discard');var d=session.getOptionDialog();d.addOption('戻る');d.request('削除後の親');`,
+    },
+  ];
+  document.functions.push(root);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: prefix } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [fn, values] of [
+    [prefix + '_PROJECT_EDIT', { TENANT: '2026', CODE: 'A', TITLE: 'before' }],
+    [prefix + '_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  const observe = () => {
+    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    try {
+      return {
+        tables: document.tables.map((table) =>
+          db
+            .prepare(
+              'SELECT * FROM ' +
+                quoteIdentifier(physicalTable(db, document.id, table.id)) +
+                ' ORDER BY 1,2',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const attributes = async () =>
+    (await (await page.request.get(base + '/execute')).json()).session.attributes;
+  const before = observe();
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: new RegExp(root.name + '.*' + root.id) }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: child.name, exact: true });
+  await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+  const remove = async () => {
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: '見出し削除の確認', exact: true })
+      .getByRole('button', { name: '削除する', exact: true })
+      .click();
+  };
+  await remove();
+  const form = page.getByRole('dialog').filter({ has: page.getByLabel('日付', { exact: true }) });
+  await expect(form).toBeVisible();
+  expect(observe()).toEqual(before);
+  await page.reload();
+  await form.getByLabel('日付', { exact: true }).fill('2026-10-02');
+  await form.getByLabel('対象コード', { exact: true }).fill('A');
+  await form.getByLabel('メモ', { exact: true }).fill('saved child');
+  await form.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('after delete child checkpoint');
+  const checkpoint = observe();
+  expect(checkpoint.tables[0]).toEqual(before.tables[0]);
+  expect(checkpoint.tables[1]).toEqual([]);
+  expect(checkpoint.tables[2]).toMatchObject([
+    { TEXT: 'parent before child' },
+    { TEXT: 'saved child' },
+  ]);
+  expect(checkpoint.history.length).toBe(before.history.length + 3);
+  expect(checkpoint.versions.length).toBe(before.versions.length + 2);
+  expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept' });
+  expect((await attributes()).pending).toBeUndefined();
+  await page.reload();
+  await expect(editor.getByRole('alert')).toContainText('after delete child checkpoint');
+  await remove();
+  await expect(editor.getByRole('alert')).toContainText('別の画面');
+  expect(observe()).toEqual(checkpoint);
+  page.once('dialog', (dialog) => dialog.accept());
+  await editor.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
+  await expect(editor.getByRole('region')).toHaveCount(0);
+  await remove();
+  const parent = page.getByRole('dialog', { name: '削除後の親', exact: true });
+  await expect(parent).toBeVisible();
+  const deleted = observe();
+  expect(deleted.tables[0]).toEqual([]);
+  expect(deleted.tables[2]).toEqual(checkpoint.tables[2]);
+  expect(deleted.history.length).toBe(checkpoint.history.length + 1);
+  expect((await attributes()).pending).toBeUndefined();
+  await page.reload();
+  await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(parent).toHaveCount(0);
+  expect(observe()).toEqual(deleted);
+  expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept' });
+  expect((await attributes()).pending).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
 for (const type of ['XF110', 'XF310'] as const)
   test(`${type} nested CHECK/reload/save checkpoints before parent browser cancel`, async ({
     page,

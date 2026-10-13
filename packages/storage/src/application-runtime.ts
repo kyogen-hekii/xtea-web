@@ -4355,13 +4355,20 @@ export class AggregateFrame {
       ),
     };
   }
-  async deleteAsync(input: AggregateWrite) {
+  async deleteAsync(input: AggregateWrite, onHeaderVeto: () => void) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
     const accepted = structuredClone(this.accepted);
     let completed = false;
     try {
       await runRuleStepsAsync(this.rules, aggregateDeleteSteps(this.db, input, this, accepted));
       completed = true;
+    } catch (error) {
+      // The owning transaction must receive the native shared-rollback reason
+      // before recovery invokes guest serializers. A recovery exception can
+      // replace this veto, but must not erase its data-effect boundary or lose
+      // its own recoverable/fatal severity.
+      if (error instanceof AggregateDeleteVeto) onHeaderVeto();
+      throw error;
     } finally {
       const endRecoveryPreview = !completed ? beginTransactionPreview(this.db) : undefined;
       try {
@@ -5230,6 +5237,14 @@ function* aggregateWriteSteps(
   yield [headerTable, fn, header.values, 'AU', '', header.before?.values, afterContext.scope];
   return { key: savedHeader.key, updated: true as const };
 }
+/** Header BD field refusal has a shared Session rollback in XF310:1942–1946,
+ * unlike earlier row-removal validation or ordinary recoverable action failures. */
+export class AggregateDeleteVeto extends StorageError {
+  constructor(error: StorageError) {
+    super(error.message, error.status, error.field);
+  }
+}
+
 /** Native DELETE consumes only the removed-row queue (:1894), not an invented cascade.
  * Remaining/enforced references veto the header. Shared steps keep S09 checkpoints intact. */
 function* aggregateDeleteSteps(
@@ -5360,10 +5375,19 @@ function* aggregateDeleteSteps(
     localValues(headerTable, frame.snapshot.header.values),
     scope,
     undefined,
-    true,
+    false,
     undefined,
     true,
   ];
+  // Collect the actual header BD result first so only its field veto (not a
+  // script exception, reference guard or earlier detail refusal) requests the
+  // native shared rollback. The retained owner decides atomic/CHECK boundaries.
+  try {
+    rules.assertValid(scope, headerTable);
+  } catch (error) {
+    if (error instanceof StorageError && error.status === 422) throw new AggregateDeleteVeto(error);
+    throw error;
+  }
   validateReferences(db, document, headerTable, { ...scope, ...values });
   guardDelete(db, document, headerTable, values);
   const header: PreparedWrite = {

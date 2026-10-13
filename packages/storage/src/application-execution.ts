@@ -2251,7 +2251,19 @@ export class ScriptExecution {
               message = '削除を取り消しました。';
               continue;
             }
-            await frame.deleteAsync(reply.aggregate!);
+            await frame.deleteAsync(reply.aggregate!, () => {
+              if (
+                !this.stopped &&
+                !this.previewDepth &&
+                !TableEvaluators.inOperation(this.db) &&
+                !isTransactionCheckpointProhibited(this.db)
+              ) {
+                // XF310 header BD refusal rolls back the shared Session,
+                // including earlier pending parent writes, but keeps real child
+                // checkpoints. Rebase before any guest recovery can throw.
+                this.rollback();
+              }
+            });
           } else await frame.writeAsync(reply.aggregate!, check);
           if (closing) {
             const result = closedResult();
