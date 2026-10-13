@@ -5,13 +5,20 @@ import type { ModelScript } from '@xtea/model';
  * AC/AU/AD/empty are the native wildcard calls we dispatch; Web-authored
  * AR/empty and BC/BU/BD/empty are exact-phase compatibility extensions.
  * Never use a wildcard to replay already visited reference stages. */
-export function matchesRuleEvent(script: ModelScript, event: string, phase: string): boolean {
+export function matchesRuleEvent(
+  script: ModelScript,
+  event: string,
+  phase: string,
+  nativeWildcard = false,
+): boolean {
   return (
     script.attributes.Hold !== 'T' &&
     script.event
       .split(/[,;]/)
       .some((part) => event.split(/[,;]/).some((requested) => requested.trim() === part.trim())) &&
-    (!phase && (event === 'BR' || /^A[CDU]$/.test(event)) ? true : script.phase === phase)
+    (!phase && (nativeWildcard || event === 'BR' || /^A[CDU]$/.test(event))
+      ? true
+      : script.phase === phase)
   );
 }
 

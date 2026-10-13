@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { newDocument, newFunction, newTable } from './application';
-import { aggregateOperations } from './aggregate-operations';
+import { aggregateOperations, aggregateButtons } from './aggregate-operations';
 
 function fixture() {
   const document = newDocument('runtime', 'Offers', 'Offers');
@@ -21,12 +21,14 @@ test('aggregate offers share exact comma-token numbered permissions for UI and s
     add: true,
     remove: false,
     check: false,
+    delete: false,
   });
   expect(aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: ' 7,8' })).toEqual({
     save: true,
     add: false,
     remove: true,
     check: true,
+    delete: false,
   });
   expect(aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: { $xteaLong: '7' } }).save).toBe(
     false,
@@ -34,6 +36,18 @@ test('aggregate offers share exact comma-token numbered permissions for UI and s
   expect(() => aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: ['7'] })).toThrow(
     'DISABLED_BUTTON_LIST',
   );
+});
+
+test('DELETE requires an explicit, enabled final slot with exact Number restrictions', () => {
+  const { document, fn } = fixture();
+  expect(aggregateOperations(document, fn).delete).toBe(false);
+  fn.buttons.push({ action: 'DELETE', caption: 'Delete header', position: 4, number: '30' });
+  expect(aggregateOperations(document, fn).delete).toBe(true);
+  expect(aggregateButtons(document, fn).at(-1)).toMatchObject({ action: 'DELETE', enabled: true });
+  expect(aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: '3,30' }).delete).toBe(false);
+  expect(aggregateOperations(document, fn, { DISABLED_BUTTON_LIST: '3' }).delete).toBe(true);
+  fn.buttons.push({ action: 'EXIT', caption: 'Close', position: 4 });
+  expect(aggregateOperations(document, fn).delete).toBe(false);
 });
 
 test('aggregate numbered permissions use Position-resolved buttons, not shadowed definitions', () => {

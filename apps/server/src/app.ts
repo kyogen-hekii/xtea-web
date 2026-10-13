@@ -313,6 +313,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             values: recordValuesSchema,
             header: recordValuesSchema.optional(),
             offerRevision: z.string().length(64).optional(),
+            rows: aggregateWriteSchema.shape.rows.optional(),
           })
           .strict(),
       ),

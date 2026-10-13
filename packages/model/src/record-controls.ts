@@ -23,14 +23,17 @@ export function optionArgument(options: string, name: string): string | undefine
 export function recordFieldVisible(item: ScreenField) {
   return item.visible && !optionTokens(item.options).includes('HIDDEN');
 }
-/** XF200_PrimaryTable: only the final integer field of a compound PK can be automatic. */
+/** XF200_PrimaryTable / XF310_DetailTable: final integer compound-PK field. */
 export function recordAutoDetailField(table: ModelTable): string | undefined {
   const keys = primaryKey(table),
     last = keys.at(-1);
   return table.attributes.DetailRowNumberAuto === 'T' &&
     keys.length > 1 &&
     table.fields.some(
-      (field) => field.id === last && ['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type),
+      (field) =>
+        field.id === last &&
+        !field.virtual &&
+        ['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type),
     )
     ? last
     : undefined;

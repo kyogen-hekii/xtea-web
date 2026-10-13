@@ -784,6 +784,36 @@ export function DefinitionEditor({
               onChange={(filters) => replace({ ...fn, filters })}
               search
             />
+            {fn.type === 'XF310' && fn.details[0] && (
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  aria-label="明細行番号を自動採番する"
+                  checked={
+                    document.tables.find((table) => table.id === fn.details[0]!.table)?.attributes
+                      .DetailRowNumberAuto === 'T'
+                  }
+                  onChange={(event) =>
+                    onChange({
+                      ...document,
+                      tables: document.tables.map((table) =>
+                        table.id === fn.details[0]!.table
+                          ? {
+                              ...table,
+                              attributes: {
+                                ...table.attributes,
+                                DetailRowNumberAuto: event.target.checked ? 'T' : 'F',
+                              },
+                            }
+                          : table,
+                      ),
+                    })
+                  }
+                />
+                明細行番号を自動採番する
+                <small>明細テーブル共通。複合主キー末尾の整数を追加時、BCの前に設定します。</small>
+              </label>
+            )}
             {['XF300', 'XF310'].includes(fn.type) && (
               <DetailEditor
                 document={document}

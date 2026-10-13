@@ -838,6 +838,7 @@ export class ScriptExecution {
             'aggregateRowDiscard',
             'aggregateReload',
             'aggregateAddition',
+            'delete',
             'prompt',
           ].includes(input.action ?? 'save')
         )
@@ -905,7 +906,10 @@ export class ScriptExecution {
           check: true,
           add: true,
           remove: true,
+          delete: false,
         };
+        if (!operations.delete && input.action === 'delete')
+          throw new StorageError('DELETE ボタンは無効です。', 422);
         if (!operations.save && (input.action ?? 'save') === 'save')
           throw new StorageError('UPDATE ボタンは無効です。', 422);
         if (!operations.check && input.action === 'check')
@@ -2195,13 +2199,29 @@ export class ScriptExecution {
               row.values,
               row.header ?? draft?.header,
               offerRevision,
+              draft?.rows,
             );
             if (row.version > previousVersion) addition.observePreview(row.rowId, preview);
             finishAttempt(true);
             message = '';
             continue;
           }
-          await frame.writeAsync(reply.aggregate!, check);
+          const deleting = reply.action === 'delete';
+          if (deleting) {
+            const confirmation = await this.dialog({
+              kind: 'option',
+              title: '見出し削除の確認',
+              message: '削除予定の明細と見出しを削除しますか？残る参照がある場合は削除できません。',
+              options: ['削除する', '削除しない'],
+              fields: [],
+            });
+            if (confirmation.cancel || confirmation.choice !== 0) {
+              finishAttempt(true);
+              message = '削除を取り消しました。';
+              continue;
+            }
+            await frame.deleteAsync(reply.aggregate!);
+          } else await frame.writeAsync(reply.aggregate!, check);
           if (closing) {
             const result = closedResult();
             if (closeMessage) this.state.logs.push(closeMessage);
@@ -2214,7 +2234,7 @@ export class ScriptExecution {
             message = '入力内容を確認しました。まだ保存していません。';
             continue;
           }
-          const returned = { ...rules.returnMap(), RETURN_CODE: '20' };
+          const returned = { ...rules.returnMap(), RETURN_CODE: deleting ? '30' : '20' };
           const graph = rules.mapGraph();
           finishAttempt();
           // SAVE leaves the loop, so it also needs the post-reconciliation guard

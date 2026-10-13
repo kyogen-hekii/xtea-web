@@ -15,7 +15,7 @@ export function aggregateButtons(
     const position = button.position ?? index;
     if (position < 0 || position > 6) continue;
     const supported =
-      ['UPDATE', 'CHECK', 'ADD_ROW', 'EXIT'].includes(button.action) ||
+      ['UPDATE', 'CHECK', 'ADD_ROW', 'DELETE', 'EXIT'].includes(button.action) ||
       button.action.startsWith('CALL_TO_ADD') ||
       (button.action === 'ADD_SELECTED' && !!fn.addRowList);
     const reason = !supported
@@ -41,7 +41,13 @@ export function aggregateButtons(
   return [...slots].sort(([a], [b]) => a - b).map(([, button]) => button);
 }
 
-export type AggregateOperations = { save: boolean; check: boolean; add: boolean; remove: boolean };
+export type AggregateOperations = {
+  save: boolean;
+  check: boolean;
+  add: boolean;
+  remove: boolean;
+  delete: boolean;
+};
 
 /** XF310 numbered buttons: disabled tokens are exact, like StringTokenizer in the Driver. */
 export function aggregateOperations(
@@ -66,5 +72,6 @@ export function aggregateOperations(
     check: allowed('CHECK'),
     add: allowed('ADD_ROW'),
     remove: allowed('REMOVE_ROW'),
+    delete: definitions.some((button) => button.action === 'DELETE') && allowed('DELETE'),
   };
 }

@@ -7,6 +7,7 @@ import {
   applyFormPrompt,
   buttonDefinitions,
   aggregateOperations,
+  recordAutoDetailField,
   definitionButtonKeys,
   type AppAggregate,
   type AppRecord,
@@ -52,6 +53,7 @@ export function AggregateEditor({
     dialog: AggregateDialog;
     busy: boolean;
     submit: (input: AggregateWrite, check: boolean) => void;
+    delete: (input: AggregateWrite) => void;
     reload: () => void;
     close: (menu?: boolean) => void;
     addition: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
@@ -224,6 +226,7 @@ export function AggregateEditor({
   const missingKey = primaryKey(table).filter(
     (key) =>
       !linked.includes(key) &&
+      recordAutoDetailField(table) !== key &&
       !detail.columns.some((column) => column.source === table.id + '.' + key && column.visible),
   );
   function input(drafts = rows): AggregateWrite {
@@ -396,6 +399,7 @@ export function AggregateEditor({
             values,
             header: headerInput,
             offerRevision: snapshot.offerRevision,
+            rows: input(drafts).rows,
           },
         }),
       );
@@ -516,6 +520,7 @@ export function AggregateEditor({
                     if (button.action === 'UPDATE') void save();
                     else if (button.action === 'CHECK') void save(true);
                     else if (button.action === 'ADD_ROW') add();
+                    else if (button.action === 'DELETE') retained.delete(input());
                     else if (button.action === 'EXIT') retained.close();
                   }}
                 >
@@ -779,7 +784,14 @@ export function AggregateEditor({
                           (previewing > 0 || !!retained?.busy)
                         }
                         locked={
-                          row.operation === 'create' ? linked : [...linked, ...primaryKey(table!)]
+                          row.operation === 'create'
+                            ? [
+                                ...linked,
+                                ...(recordAutoDetailField(table!)
+                                  ? [recordAutoDetailField(table!)!]
+                                  : []),
+                              ]
+                            : [...linked, ...primaryKey(table!)]
                         }
                         onChange={(values) => {
                           if (previewExecution.current) return;

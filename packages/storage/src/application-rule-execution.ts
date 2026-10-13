@@ -78,6 +78,20 @@ export class RuleExecution {
   /** Physical row ownership survives header AS execution in a detail scope. */
   private scopeTables = new Map<number, ModelTable>();
   private headerScope?: RecordValues;
+  private activeDetailScope?: RecordValues;
+  private aggregateCandidateScopes = new Set<number>();
+  /** Query rows are not members of the XF310 grid, even if they use its detail table.
+   * Mark before BR/read-scope reuse; ownership follows the VM ID through transfers. */
+  setAggregateCandidateScope(scope: RecordValues) {
+    this.aggregateCandidateScopes.add(this.id(scope));
+  }
+  /** XF310 header DELETE does not reset detail fields when its removal queue is empty. */
+  aggregateDetailScope() {
+    return this.activeDetailScope;
+  }
+  beginAggregateRead() {
+    this.activeDetailScope = undefined;
+  }
   private retainedReadScopes?: Map<string, number>;
   private batchReadScopes = new Map<string, number>();
   private sharedLoaded = false;
@@ -365,6 +379,8 @@ export class RuleExecution {
     const id = this.id(before);
     this.ids.set(after, id);
     if (this.headerScope && this.id(this.headerScope) === id) this.headerScope = after;
+    if (this.activeDetailScope && this.id(this.activeDetailScope) === id)
+      this.activeDetailScope = after;
   }
 
   initialize(
@@ -410,7 +426,11 @@ export class RuleExecution {
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
     if (owner?.type === 'XF310') {
       this.scopeTables.set(scopeId, scopeTable);
-      if (scopeTable.id === owner.table) this.headerScope = scope;
+      if (!this.aggregateCandidateScopes.has(scopeId)) {
+        if (scopeTable.id === owner.table) this.headerScope = scope;
+        else if (owner.details.some((detail) => detail.table === scopeTable.id))
+          this.activeDetailScope = scope;
+      }
     }
     const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
     const entries = Object.fromEntries(
@@ -834,8 +854,9 @@ export class RuleExecution {
     scopeWrites?: RecordValues,
     checkErrors = true,
     readScope?: 'QUERY' | 'ROW',
+    nativeWildcard = false,
   ): RecordValues {
-    const scripts = this.scripts(table, fn, event, phase, readScope);
+    const scripts = this.scripts(table, fn, event, phase, readScope, nativeWildcard);
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
     this.run(scripts, event + '/' + phase);
@@ -853,12 +874,13 @@ export class RuleExecution {
     scopeWrites?: RecordValues,
     checkErrors = true,
     readScope?: 'QUERY' | 'ROW',
+    nativeWildcard = false,
   ): Promise<RecordValues> {
     if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.bind(table, values, scope, previous);
     for (const source of this.sources(
-      this.scripts(table, fn, event, phase, readScope),
+      this.scripts(table, fn, event, phase, readScope, nativeWildcard),
       event + '/' + phase,
     )) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -874,10 +896,11 @@ export class RuleExecution {
     event: string,
     phase: string,
     readScope?: 'QUERY' | 'ROW',
+    nativeWildcard = false,
   ) {
     return [...table.scripts, ...fn.scripts].filter(
       (script) =>
-        matchesRuleEvent(script, event, phase) &&
+        matchesRuleEvent(script, event, phase, nativeWildcard) &&
         (!readScope || (script.attributes.ReadScope === 'QUERY' ? 'QUERY' : 'ROW') === readScope),
     );
   }

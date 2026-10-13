@@ -789,6 +789,17 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       }
       if (document.kind === 'runtime' && !primaryKey(table).length)
         issue(table.id, '主キーを設定してください。');
+      if (table.attributes.DetailRowNumberAuto === 'T') {
+        const keys = primaryKey(table);
+        const last = table.fields.find((field) => field.id === keys.at(-1));
+        if (
+          keys.length < 2 ||
+          !last ||
+          last.virtual ||
+          !['INTEGER', 'SMALLINT', 'BIGINT'].includes(last.type)
+        )
+          issue(table.id, '明細内連番には複合主キーの末尾に物理整数項目が必要です。');
+      }
       for (const field of table.fields) {
         if (field.domainId !== undefined) {
           const matches =

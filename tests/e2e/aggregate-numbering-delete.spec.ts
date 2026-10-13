@@ -1,0 +1,327 @@
+import { test, expect } from '@playwright/test';
+import { newFunction } from '@xtea/model';
+import { aggregateCandidateDeleteFixture } from '../fixtures/aggregate-candidate-delete';
+import { join, resolve } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+import {
+  aggregateNumberingDeleteFixture,
+  aggregateNumberingDeleteXml,
+} from '../fixtures/aggregate-numbering-delete';
+
+for (const alternate of [false, true])
+  for (const nonempty of [false, true])
+    test(`RV05 browser ${alternate ? 'date/char routes' : 'composite/integer orders'}: candidate cancellation retains ${nonempty ? 'grid' : 'empty'} DELETE context`, async ({
+      page,
+    }) => {
+      const f = aggregateCandidateDeleteFixture(alternate);
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: f.document.name } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const create = async (table: string, values: object) => {
+        expect(
+          (
+            await page.request.post(base + '/execute/' + table + '_CRUD/records', {
+              data: { definitionRevision: 1, values },
+            })
+          ).ok(),
+        ).toBe(true);
+      };
+      await create(f.header.id, { ...f.key, TITLE: 'original header' });
+      await create(f.dictionary.id, { STATE: 'Y', DESCRIPTION: 'grid alias' });
+      for (const row of f.candidates) await create(f.source.id, row);
+      if (nonempty) for (const row of f.lines) await create(f.detail.id, row);
+      const raw = () => {
+        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        try {
+          return {
+            rows: f.document.tables.map((table) =>
+              db
+                .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table.id)))
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      await page.goto('/#/projects/' + project.id + '/run');
+      await page.getByRole('button', { name: /original header/ }).click();
+      const editor = page.locator('.aggregate-editor');
+      await expect(editor.getByRole('region')).toHaveCount(nonempty ? 2 : 0);
+      const before = raw();
+      await editor.getByRole('button', { name: '候補から行を追加', exact: true }).click();
+      const candidates = page.getByRole('dialog', { name: '行追加候補', exact: true });
+      await expect(candidates.getByRole('checkbox')).toHaveCount(3);
+      await candidates.getByRole('button', { name: '追加を取り消す', exact: true }).click();
+      await expect(candidates).toHaveCount(0);
+      expect(raw()).toEqual(before);
+      await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+      const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+      await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
+      await expect(editor.getByRole('alert')).toContainText('取り消し');
+      expect(raw()).toEqual(before);
+      await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+      const reply = (choice?: number) =>
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+            (choice === undefined || response.request().postDataJSON().choice === choice),
+        );
+      const deletionReply = reply(0);
+      await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+      let execution = await (await deletionReply).json();
+      if (nonempty) {
+        await expect(editor.getByRole('alert')).toContainText('参照され');
+        expect(raw()).toEqual(before);
+        const closed = reply();
+        await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+        execution = await (await closed).json();
+      }
+      await expect(editor).toHaveCount(0);
+      expect(execution.result.GRID_BD).toBe(true); // identity/value/oldValue/alias checks ran in header BD.
+      expect(execution.result.QUERY_RAN).toBe(true);
+      expect(execution.result.RETURN_CODE).toBe(nonempty ? '21' : '30');
+      const after = raw();
+      if (nonempty) expect(after).toEqual(before);
+      else {
+        expect(after.rows).toEqual(before.rows.map((rows, index) => (index === 0 ? [] : rows)));
+        expect(after.history.slice(0, -1)).toEqual(before.history);
+        expect(after.history.at(-1)).toMatchObject({ function_id: f.edit.id, operation: 'delete' });
+        expect(after.versions.filter((row) => row.table_id !== f.header.id)).toEqual(
+          before.versions.filter((row) => row.table_id !== f.header.id),
+        );
+        expect(after.versions).toHaveLength(before.versions.length);
+        expect(after.versions.filter((row) => row.table_id === f.header.id)).not.toEqual(
+          before.versions.filter((row) => row.table_id === f.header.id),
+        );
+      }
+    });
+
+for (const imported of [false, true]) {
+  test(`R22 ${imported ? 'native date-key schedule' : 'Web composite-key invoices'}: author/save/reload numbering, CHECK, save and header confirmation/cancel/delete`, async ({
+    page,
+  }) => {
+    const f = aggregateNumberingDeleteFixture(imported);
+    const create = imported
+      ? await page.request.post('/api/imports', {
+          data: {
+            name: 'Imported R22',
+            files: [
+              {
+                name: 'Calendar.xeaf',
+                base64: Buffer.from(aggregateNumberingDeleteXml()).toString('base64'),
+              },
+            ],
+          },
+        })
+      : await page.request.post('/api/projects', { data: { name: 'Web R22' } });
+    expect(create.ok()).toBe(true);
+    const { project } = await create.json();
+    const base = '/api/projects/' + project.id;
+    let application = await (await page.request.get(base + '/application')).json();
+    const definition = imported ? application.definition : f.definition;
+    const document = definition.documents[0];
+    const line = document.tables.find((item: { id: string }) => item.id === f.line.id);
+    line.attributes.DetailRowNumberAuto = 'F';
+    line.references[0].enforce = true;
+    const fn = document.functions.find((item: { id: string }) => item.id === 'Aggregate');
+    fn.details[0].scripts.push({
+      id: 'number-visible',
+      name: 'number-visible',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(${f.line.id}_TEXT.value==='') ${f.line.id}_TEXT.value='番号'+${f.line.id}_${f.number}.value;`,
+    });
+    fn.details[0].scripts.push({
+      id: 'protect-edited',
+      name: '',
+      event: 'BD',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(${f.line.id}_TEXT.value==='protected') ${f.line.id}_TEXT.setError('edited row protected');`,
+    });
+    fn.scripts.push({
+      id: 'clear-after-detail',
+      name: '',
+      event: 'BD',
+      phase: 'AS()',
+      attributes: {},
+      text: `${f.line.id}_TEXT.setError(false);`,
+    });
+    const child = newFunction('ReturnNumber', f.header, 'XF000');
+    child.scripts = [
+      {
+        id: 'return',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: "instance.returnMap.put('NATIVE','10');instance.returnMap.put('TEXT','external');instance.returnMap.put('RETURN_CODE','10');",
+      },
+    ];
+    document.functions.push(child);
+    fn.buttons.push({
+      caption: '番号を外部追加',
+      position: 3,
+      action: `CALL_TO_ADD(ReturnNumber) GET_FROM(NATIVE;TEXT) GET_TO(${f.line.id}.${f.number};${f.line.id}.TEXT)`,
+    });
+    fn.details[0].scripts.push({
+      id: 'mapped-number',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(${f.line.id}_TEXT.value==='external') { if(String(${f.line.id}_${f.number}.value)!=='10') throw Error('mapped number overwritten'); ${f.line.id}_TEXT.value='番号10'; }`,
+    });
+    const raw = () => {
+      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      try {
+        return {
+          header: db
+            .prepare('SELECT * FROM ' + quote(physicalTable(db, document.id, f.header.id)))
+            .all(),
+          rows: db
+            .prepare('SELECT * FROM ' + quote(physicalTable(db, document.id, f.line.id)))
+            .all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: application.revision, definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/editor');
+    await page.getByRole('button', { name: /Aggregate/ }).click();
+    await page.getByRole('checkbox', { name: '明細行番号を自動採番する', exact: true }).check();
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: /Aggregate/ }).click();
+    await expect(
+      page.getByRole('checkbox', { name: '明細行番号を自動採番する', exact: true }),
+    ).toBeChecked();
+    application = await (await page.request.get(base + '/application')).json();
+    const savedLine = application.definition.documents[0].tables.find(
+      (item: { id: string }) => item.id === f.line.id,
+    );
+    expect(savedLine.attributes).toMatchObject({
+      DetailRowNumberAuto: 'T',
+      RetainedUnknown: 'opaque',
+    });
+    const revision = application.revision;
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision, documentId: document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const key of [f.key, f.otherKey]) {
+      expect(
+        (
+          await page.request.post(base + '/execute/HeaderEdit/records', {
+            data: { definitionRevision: revision, values: { ...key, TITLE: 'original' } },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/execute/LineEdit/records', {
+            data: {
+              definitionRevision: revision,
+              values: { ...f.rowLinks(key), TEXT: 'original line' },
+            },
+          })
+        ).ok(),
+      ).toBe(true);
+    }
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.reload(); // API apply happened after this SPA's editor load.
+    await page.getByRole('button', { name: /採番と見出し削除.*Aggregate/ }).click();
+    const keyLabel = imported ? '2026-10-01 / original' : 'north / A / original';
+    await page.getByRole('button', { name: keyLabel, exact: true }).click();
+    const editor = page.locator('.aggregate-editor');
+    await editor.getByRole('button', { name: '行を追加', exact: true }).click();
+    const added = editor.getByRole('region', { name: '明細行 2', exact: true });
+    await expect(added.getByLabel('明細名', { exact: true })).toHaveValue('番号2');
+    await editor
+      .locator('.aggregate-header')
+      .getByLabel('見出し名', { exact: true })
+      .fill('saved header');
+    await added.getByLabel('明細名', { exact: true }).fill('saved line');
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('まだ保存');
+    await page.reload();
+    await expect(added.getByLabel('明細名', { exact: true })).toHaveValue('saved line');
+    await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    await expect(
+      editor.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+    ).toHaveValue('saved header');
+    await expect(editor.getByRole('region')).toHaveCount(2);
+    await editor.getByRole('button', { name: '番号を外部追加', exact: true }).click();
+    const external = editor.getByRole('region', { name: '明細行 3', exact: true });
+    await expect(external.getByLabel('明細名', { exact: true })).toHaveValue('番号10');
+    await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    await expect(external.getByLabel('明細名', { exact: true })).toHaveValue('番号10');
+    await expect.poll(() => raw().rows.some((row) => String(row[f.number]) === '10')).toBe(true);
+    const first = editor.getByRole('region', { name: '明細行 1', exact: true });
+    await first.getByLabel('明細名', { exact: true }).fill('protected');
+    for (const region of await editor.getByRole('region').all())
+      await region.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
+    await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('取り消し');
+    await expect(editor.getByRole('region')).toHaveCount(3);
+    const beforeRefusal = raw();
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('edited row protected');
+    expect(raw()).toEqual(beforeRefusal);
+    await first.getByRole('button', { name: '削除を取り消す', exact: true }).click();
+    await expect(first.getByLabel('明細名', { exact: true })).toHaveValue('protected');
+    await first.getByLabel('明細名', { exact: true }).fill('allowed');
+    await first.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
+    await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    const remaining = await (await page.request.get(base + '/execute/HeaderEdit/records')).json();
+    expect(remaining.total).toBe(1);
+    expect(remaining.records[0].key).toEqual(f.otherKey);
+    const remainingLines = await (
+      await page.request.get(base + '/execute/LineEdit/records')
+    ).json();
+    expect(remainingLines.total).toBe(1);
+    expect(remainingLines.records[0].key).toEqual({ ...f.rowLinks(f.otherKey), [f.number]: '1' });
+  });
+}

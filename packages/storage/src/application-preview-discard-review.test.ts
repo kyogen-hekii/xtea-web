@@ -504,7 +504,7 @@ for (const nested of [false, true])
     const guest = vi.spyOn(RuleExecution.prototype as unknown as { context(): unknown }, 'context');
     try {
       const original = raw();
-      const controls = { save: true, check: true, add: true, remove: false };
+      const controls = { save: true, check: true, add: true, remove: false, delete: false };
       const warning = () => dialog().snapshot.header.fieldStates![f.header.id + '.TITLE']!.warning;
       expect(dialog().operations).toEqual(controls);
       const initialWarning = 'parameter reads 1 parameter reads 2';
@@ -564,7 +564,13 @@ for (const nested of [false, true])
       enabled.rows[0]!.values.LABEL = 'enable';
       await reply({ action: 'check', aggregate: enabled });
       expect(dialog().message).toContain('まだ保存していません');
-      expect(dialog().operations).toEqual({ save: true, check: true, add: true, remove: true });
+      expect(dialog().operations).toEqual({
+        save: true,
+        check: true,
+        add: true,
+        remove: true,
+        delete: false,
+      });
       expect(warning()).toBe('parameter reads 5 parameter reads 6');
       expect(raw()).toEqual(original);
       const saved = await reply({ action: 'save', aggregate: dialog().input });

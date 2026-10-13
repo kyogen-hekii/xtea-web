@@ -63,7 +63,10 @@ test('aggregate final slots share exact disabled Numbers; unknown/dependent oper
   expect(buttons.map((button) => button.id)).toEqual(['2', '3', '4', '1', '5']);
   expect(buttons.find((button) => button.id === '1')?.enabled).toBe(false);
   expect(buttons.find((button) => button.id === '2')?.enabled).toBe(true); // Whitespace is not stripped.
-  expect(buttons.find((button) => button.id === '3')?.reason).toContain('R22');
+  expect(buttons.find((button) => button.id === '3')).toMatchObject({
+    action: 'DELETE',
+    enabled: true,
+  });
   expect(buttons.find((button) => button.id === '4')?.reason).toContain('R32');
   expect(buttons.find((button) => button.id === '5')?.reason).toContain('R21');
   expect(buttons.find((button) => button.id === '5')?.enabled).toBe(false);

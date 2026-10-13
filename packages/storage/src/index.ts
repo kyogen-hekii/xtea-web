@@ -809,6 +809,7 @@ export class ProjectStore {
       values: RecordValues;
       header?: RecordValues;
       offerRevision?: string;
+      rows?: AggregateWrite['rows'];
     },
     client?: string,
   ) {
@@ -828,6 +829,7 @@ export class ProjectStore {
       input.values,
       input.header,
       input.offerRevision,
+      input.rows,
     );
     if (input.version > previousVersion)
       aggregateRowAddition(entry.frame).observePreview(input.rowId, offer);
