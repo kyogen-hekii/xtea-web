@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   autoNumberId,
   primaryKey,
+  referenceDependencyFields,
   type ModelDocument,
   type ModelTable,
   type RecordValues,
@@ -207,7 +208,9 @@ export class TableEvaluators {
           alias: ref.alias || ref.target,
           targetName: target.name,
           targetFields: ref.targetFields.length ? ref.targetFields : primaryKey(target),
-          fieldDefinitions: ref.displayFields.map((id) => {
+          fieldDefinitions: [
+            ...new Set([...ref.displayFields, ...referenceDependencyFields(table, ref)]),
+          ].map((id) => {
             const field = target.fields.find((item) => item.id === id);
             if (!field) throw new Error('参照項目がありません: ' + id);
             return field;

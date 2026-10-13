@@ -13,6 +13,7 @@ export { LegacyImportError } from './xml';
 export { applicationFromLegacy } from './application';
 export {
   exportNativeDefinitionTree,
+  exportRuntimeReferenceXml,
   exportNativeDefinitionsXml,
   exportRuntimeRowAdditionXml,
 } from './native-export';

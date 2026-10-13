@@ -136,7 +136,8 @@ export const evaluatorEnvironment = `
           const field=Object.values(this.cells).find(field=>field.alias+'.'+field.definition.id===qualified);
           if (!field) throw new Error('参照キーがありません: '+source); return field;
         });
-        if (event!=='AR' && keys.some(field=>field.definition.nullable && field.isNull())) continue;
+        // Native isKeyNullable and isKeyNull are independent composite predicates.
+        if (event!=='AR' && keys.some(field=>field.definition.nullable) && keys.some(field=>field.isNull())) continue;
         this.event(event,'BR('+ref.alias+')');
         // BR(alias) may fill a missing key. Build the lookup from the post-event fields.
         const row=keys.every(field=>field.isNull()) ? null : this.request('reference',{index,values:this.values(true)});

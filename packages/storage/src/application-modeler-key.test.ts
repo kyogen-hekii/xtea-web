@@ -240,8 +240,9 @@ test('imported runtime keys apply without metadata and keep the primary key orde
   const id = store.importLegacy({ name: 'キーの実行取込', files: [runtimeXeaf()] }).id;
   const initial = store.application(id);
   const document = initial.definition.documents[0]!;
-  // 実行形式には構成メタデータが無いため、作らない。
-  expect(document.tables[0]!.keys).toEqual([
+  // Native runtime has no component metadata; E08 retains node identity for stable key edits/export.
+  expect(document.tables[0]!.keys.every((key) => !!key.id && !key.components)).toBe(true);
+  expect(document.tables[0]!.keys.map(({ type, fields }) => ({ type, fields }))).toEqual([
     { type: 'PK', fields: ['CDBUMON'] },
     { type: 'SK', fields: ['TXBUMON'] },
   ]);
@@ -260,10 +261,7 @@ test('imported runtime keys apply without metadata and keep the primary key orde
     }),
   ).toThrow();
   const reopened = new ProjectStore(store.root).application(id);
-  expect(reopened.definition.documents[0]!.tables[0]!.keys).toEqual([
-    { type: 'PK', fields: ['CDBUMON'] },
-    { type: 'SK', fields: ['TXBUMON'] },
-  ]);
+  expect(reopened.definition.documents[0]!.tables[0]!.keys).toEqual(document.tables[0]!.keys);
 });
 
 /** レビュー（RV-01）の反例に沿った設計定義。関係が子のSK（id=2）を参照している。 */
@@ -374,6 +372,7 @@ test('referenced-key save guard preserves membership while allowing legacy and m
 
 test('saving a membership change or removal of a known relationship-referenced key is rejected atomically (RV-01)', () => {
   const { store, id, definition } = saveDesignFixture('キー境界');
+  const before = store.application(id).definition;
   const changed = (fields: string[]) => {
     const next = structuredClone(definition);
     referencedChildKey(next).fields = fields;
@@ -407,7 +406,7 @@ test('saving a membership change or removal of a known relationship-referenced k
   // 拒否の後、版・下書き定義は一切変わらない（トランザクション全体が無効）。
   const after = store.application(id);
   expect(after.revision).toBe(1);
-  expect(after.definition).toEqual(definition);
+  expect(after.definition).toEqual(before);
 });
 
 test('save guard permits repair when the prior relationship endpoint has no uniquely resolved key', () => {
@@ -447,7 +446,10 @@ test('detaching or repointing the retained relationship in the same final defini
   expect(repointedFixture.store.saveApplication(repointedFixture.id, 1, repointed).revision).toBe(
     2,
   );
-  expect(repointedFixture.store.application(repointedFixture.id).definition).toEqual(repointed);
+  expect(repointedFixture.store.application(repointedFixture.id).definition).toEqual({
+    ...repointed,
+    referenceOrderVersion: 1,
+  });
 });
 
 test('metadata-only key edits leave schema, rows, audit and row versions untouched; only the intended XK DESC changes', () => {

@@ -1,5 +1,8 @@
 import {
   modelDocumentSchema,
+  referenceNativeAttributes,
+  referenceDependencyFields,
+  hydrateRuntimeKeyIdentities,
   optionTokens,
   hydrateSubsystemDocument,
   hydrateMenuDocument,
@@ -530,10 +533,9 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
     reconcile(node, new Set(oldKeys.map((child) => child.id)), keys);
     const oldReferences = node.children.filter((child) => child.name === 'Refer');
     const references = table.references.map((reference, index): XmlNode => {
-      const match =
-        oldReferences.find((child) => child.id === reference.id) ?? oldReferences[index];
+      const match = oldReferences.find((child) => child.id === reference.id);
       const child: XmlNode = match ?? {
-        id: `${node.id}:refer:${index}`,
+        id: reference.id,
         name: 'Refer',
         path: '',
         text: '',
@@ -542,8 +544,18 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
       };
       child.attributes = {
         ...child.attributes,
-        ...reference.attributes,
-        ToTable: reference.target,
+        ...referenceNativeAttributes(
+          {
+            ...reference,
+            displayFields: [
+              ...new Set([
+                ...reference.displayFields,
+                ...referenceDependencyFields(table, reference),
+              ]),
+            ],
+          },
+          index,
+        ),
       };
       return child;
     });
@@ -830,6 +842,89 @@ function serialize(node: XmlNode): string {
         .join('')
     : escapeText(node.text) + node.children.map(serialize).join('');
   return `<${node.name}${attributes}>${body}</${node.name}>`;
+}
+
+/** E08 feature-scoped export: canonical keys/references over immutable imported provenance. */
+export function exportRuntimeReferenceXml(input: ModelDocument): string {
+  const document = hydrateRuntimeKeyIdentities(modelDocumentSchema.parse(input));
+  if (document.kind !== 'runtime' || !document.sourceTree)
+    throw new Error('Runtime reference export requires imported native provenance');
+  const root = JSON.parse(document.sourceTree) as XmlNode;
+  for (const table of document.tables) {
+    const matches = root.children.filter(
+      (child) => child.name === 'Table' && child.id === table.sourceNodeId,
+    );
+    if (matches.length !== 1) throw new Error('Missing or ambiguous runtime Table provenance');
+    const node = matches[0]!;
+    const overlay = (kind: string, desired: XmlNode[]) =>
+      reconcile(
+        node,
+        new Set(node.children.filter((child) => child.name === kind).map((child) => child.id)),
+        desired,
+      );
+    const refs = node.children.filter((child) => child.name === 'Refer');
+    const used = new Set<string>();
+    overlay(
+      'Refer',
+      table.references.map((ref, index) => {
+        if (used.has(ref.id)) throw new Error('Duplicate reference identity');
+        used.add(ref.id);
+        return {
+          ...(refs.find((child) => child.id === ref.id) ?? {
+            id: ref.id,
+            name: 'Refer',
+            path: '',
+            text: '',
+            children: [],
+          }),
+          attributes: referenceNativeAttributes(
+            {
+              ...ref,
+              displayFields: [
+                ...new Set([...ref.displayFields, ...referenceDependencyFields(table, ref)]),
+              ],
+            },
+            index,
+          ),
+        };
+      }),
+    );
+    const keys = node.children.filter((child) => child.name === 'Key');
+    const usedKeys = new Set<string>();
+    overlay(
+      'Key',
+      table.keys.map((key, index) => {
+        // An identity-less key in an imported table may be an edited/ambiguous legacy key.
+        // Never replace its unknown child metadata with an empty new node or an old slot.
+        if (key.id === undefined && keys.length)
+          throw new Error(
+            'Missing or ambiguous runtime Key provenance; retain the canonical JSON or reimport before editing keys',
+          );
+        const id = key.id ?? `${node.id}:key:${index}`;
+        if (usedKeys.has(id)) throw new Error('Duplicate runtime Key identity');
+        usedKeys.add(id);
+        const matches = keys.filter((child) => child.id === id);
+        if (matches.length > 1) throw new Error('Missing or ambiguous runtime Key provenance');
+        const source = matches[0];
+        return {
+          ...(source ?? {
+            id,
+            name: 'Key',
+            path: '',
+            text: '',
+            children: [],
+          }),
+          attributes: {
+            ...source?.attributes,
+            ...key.attributes,
+            Type: key.type,
+            Fields: key.fields.join(';'),
+          },
+        };
+      }),
+    );
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(root);
 }
 
 /** Feature-scoped runtime overlay; unrelated native definitions and extension nodes stay immutable. */

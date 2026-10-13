@@ -11,6 +11,7 @@ import { filterOperandProblem } from './filter-operands';
 import { batchConfiguration } from './batch-grouping';
 import { rowAdditionProblems } from './detail-row-add';
 import { headerInitialReadCount } from './header-controls';
+import { referenceProblems } from './reference-editing';
 
 /**
  * すべての設計ID（テーブル・項目・キー・関係・キー構成要素のfield等）に共通の
@@ -382,6 +383,8 @@ export const modelDocumentSchema = z
 export const applicationSchema = z
   .object({
     formatVersion: z.literal(2),
+    /** Stored-definition migration contract; absent identifies pre-E08 reference ordering. */
+    referenceOrderVersion: z.literal(1).optional(),
     documents: z.array(modelDocumentSchema).max(50),
     mappings: z.array(
       z
@@ -837,22 +840,8 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           issue(table.id, error instanceof Error ? error.message : String(error));
         }
       }
-      for (const reference of table.references) {
-        const target = document.tables.find((item) => item.id === reference.target);
-        const targetFields = reference.targetFields.length
-          ? reference.targetFields
-          : target
-            ? primaryKey(target)
-            : [];
-        if (
-          !target ||
-          reference.fields.length !== targetFields.length ||
-          !reference.fields.length ||
-          reference.fields.some((field) => !sourceField(document, table, field)) ||
-          targetFields.some((field) => !target.fields.some((item) => item.id === field))
-        )
-          issue(table.id, '参照先・対応項目を確認してください: ' + reference.id);
-      }
+      for (const problem of referenceProblems(document, table))
+        issue(table.id, problem.path + ': ' + problem.message, problem.severity);
       // Import and Web editing share the same script diagnostics. Keep unknown
       // phases visible, but do not destroy archived/held original definitions.
       const diagnoseRules = (scripts: ModelScript[], target: string) => {

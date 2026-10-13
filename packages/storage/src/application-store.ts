@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import {
   applicationSchema,
+  nativeReferenceOrder,
+  hydrateRuntimeKeyIdentities,
   hydrateSubsystemDocument,
   hydrateMenuDocument,
   tableDependencies,
@@ -60,6 +62,21 @@ function hydrateRuleReadTargets(
   }
   return definition;
 }
+/** Read-through migration of pre-E08 stored imports: restore unique key provenance and
+ * native reference Order in editor AND active runtime without rewriting historical revisions,
+ * data, audit or optimistic tokens. Key recovery also covers previous order-only saves.
+ * Provenance selects only this migration, never application-specific runtime behavior. */
+function hydrateStoredReferences(definition: ApplicationDefinition): ApplicationDefinition {
+  definition.documents = definition.documents.map(hydrateRuntimeKeyIdentities);
+  if (definition.referenceOrderVersion !== undefined) return definition;
+  for (const document of definition.documents)
+    if (document.sourceTree)
+      for (const table of document.tables)
+        table.references = nativeReferenceOrder(table.references);
+  definition.referenceOrderVersion = 1;
+  return definition;
+}
+
 export function applicationState(
   db: DatabaseSync,
   initial: ApplicationDefinition,
@@ -85,7 +102,7 @@ export function applicationState(
     ...parsed,
     documents: parsed.documents.map((doc) => hydrateMenuDocument(hydrateSubsystemDocument(doc))),
   };
-  if (state) hydrateRuleReadTargets(definition);
+  if (state) hydrateRuleReadTargets(hydrateStoredReferences(definition));
   return {
     revision,
     definition,
@@ -165,6 +182,7 @@ export function saveApplication(
   const parsed = hydrateRuleReadTargets(
     {
       ...validated,
+      referenceOrderVersion: 1,
       documents: validated.documents.map((doc) =>
         hydrateMenuDocument(hydrateSubsystemDocument(doc)),
       ),
@@ -362,7 +380,7 @@ export function activeApplication(db: DatabaseSync): { document: ModelDocument; 
       ),
     ),
   );
-  const document = hydrateRuleReadTargets(definition).documents.find(
+  const document = hydrateRuleReadTargets(hydrateStoredReferences(definition)).documents.find(
     (item) => item.id === state.document,
   );
   if (!document) throw new StorageError('実行用の定義が見つかりません。', 500);

@@ -15,6 +15,9 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  referenceProblems,
+  referenceFetchedFields,
+  nativeReferenceOrder,
   scriptIdentifiers,
   autoNumberId,
   sourceField,
@@ -86,6 +89,7 @@ import { transaction } from './sqlite';
 import { compileQuery, type RuntimeQuery } from './application-query';
 import { selectEvaluated } from './application-evaluated-query';
 import { compileFixedWhere } from './application-fixed-where';
+import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
 import { beginTransactionPreview } from './application-transaction-preview';
@@ -109,6 +113,14 @@ function context(db: DatabaseSync, functionId: string) {
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
   if (table.attributes.ActiveWhere || table.attributes.RangeKey)
     fail('テーブルのActiveWhere・範囲キーはまだ実行できません。');
+  const referenceErrors = referenceProblems(active.document, table).filter(
+    (problem) => problem.severity === 'error',
+  );
+  if (referenceErrors.length) fail(referenceErrors.map((problem) => problem.message).join('\n'));
+  for (const ref of table.references) {
+    const target = active.document.tables.find((item) => item.id === ref.target)!;
+    compileReferencePredicate(db, target, ref);
+  }
   if (
     fn.fields
       .concat(fn.type === 'XF310' ? [] : fn.columns, fn.filters)
@@ -379,12 +391,7 @@ function* referenceSteps(
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
-    if (
-      target.attributes.ActiveWhere ||
-      target.attributes.RangeKey ||
-      reference.attributes.FixedWhere
-    )
-      fail('結合先の固定条件・範囲キーは未対応です: ' + reference.target);
+    const predicate = compileReferencePredicate(db, target, reference);
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
@@ -461,10 +468,11 @@ function* referenceSteps(
       'SELECT * FROM ' +
         quote(physicalTable(db, document.id, target.id)) +
         ' WHERE ' +
-        keys.map((id) => quote(id) + ' = ?').join(' AND '),
+        keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+        (predicate.sql ? ' AND ' + predicate.sql : ''),
     );
     statement.setReadBigInts(true);
-    const row = statement.get(...params);
+    const row = statement.get(...params, ...predicate.params);
     if (
       !row &&
       fn &&
@@ -477,8 +485,9 @@ function* referenceSteps(
       markMissingReference();
     // XF100 only loads reference columns when a row exists. A missing reference
     // keeps initialized values and assignments from BR(alias).
+    const fetched = new Set(referenceFetchedFields(document, table, reference));
     if (row || !['XF100', 'XF110', 'XF200'].includes(fn?.type ?? ''))
-      for (const field of target.fields.filter((field) => !field.virtual))
+      for (const field of target.fields.filter((field) => !field.virtual && fetched.has(field.id)))
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? wire(row[field.id], field.type === 'CHAR')
           : null;
@@ -3327,9 +3336,7 @@ function batchReferenceTable(document: ModelDocument, table: ModelTable, fn: Mod
       if (identifiers.has(binding)) required.add(alias + '.' + field.id);
     }
   }
-  const orderedReferences = [...table.references].sort(
-    (a, b) => Number(a.attributes.Order ?? 0) - Number(b.attributes.Order ?? 0),
-  );
+  const orderedReferences = nativeReferenceOrder(table.references);
   const active = new Set<string>();
   for (const reference of [...orderedReferences].reverse()) {
     if (

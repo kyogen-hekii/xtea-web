@@ -21,7 +21,7 @@ const orderButton = (
 
 async function saveDesign(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('設計を保存しました');
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
 }
 
 test('new model: moves fields up/down with boundary states and persists the order by ids', async ({
@@ -192,6 +192,9 @@ test('imported runtime definition: Order follows the array while unknown SortKey
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
+  const initialKeys = (
+    await (await page.request.get('/api/projects/' + projectId + '/application')).json()
+  ).definition.documents[0].tables[0].keys;
   // 取込元にサブシステム（基本管理）だけがあり、対象表は未所属のため、既定の絞り込みでは
   // 表示されない。UIのプルダウンを「すべてのアプリケーション」へ切り替えてから選ぶ。
   await page
@@ -242,8 +245,9 @@ test('imported runtime definition: Order follows the array while unknown SortKey
       ]),
     ),
   ).toEqual({ '1': 'KEEP-1', '11': 'KEEP-11', '2': 'KEEP-2' });
-  // 主キーの構成と構成順は変わらない。
-  expect(savedTable.keys).toEqual([{ type: 'PK', fields: ['1'] }]);
+  // 主キーの構成と構成順・E08出自identityは変わらない。
+  expect(savedTable.keys).toEqual(initialKeys);
+  expect(savedTable.keys).toEqual([{ id: expect.any(String), type: 'PK', fields: ['1'] }]);
   expect(errors).toEqual([]);
 });
 

@@ -1,4 +1,5 @@
 import { menuEntries } from './menu';
+import { referenceProblems } from './reference-editing';
 import { headerCallTarget, headerRowMode } from './header-controls';
 import { optionTokens } from './application';
 import { listLinkedCall } from './list-actions';
@@ -615,14 +616,23 @@ export function definitionInspection(document: ModelDocument): {
       const fileType = f.attributes.FileTypeField;
       if (fileType) field(t.id, fileType, loc, `fields[${f.id}].FileTypeField`);
     }
+    for (const problem of referenceProblems(document, t))
+      issue(
+        problem.severity === 'error' ? 'malformed' : 'advisory',
+        loc,
+        problem.path,
+        problem.message,
+      );
     for (const ref of t.references) {
       table(ref.target, loc, `references[${ref.id}].target`);
       ref.fields.forEach((id, i) => {
         const [prefix, key] = id.split('.');
         if (key) {
-          // WithKeyFields may use a join alias; only real table-qualified IDs are provable.
-          if (tables.has(prefix!))
-            field(prefix!, key, loc, `references[${ref.id}].fields[${i + 1}]`);
+          const owner =
+            prefix === t.id
+              ? t.id
+              : t.references.find((item) => (item.alias || item.target) === prefix)?.target;
+          if (owner) field(owner, key, loc, `references[${ref.id}].fields[${i + 1}]`);
         } else field(t.id, id, loc, `references[${ref.id}].fields[${i + 1}]`);
       });
       ref.targetFields.forEach((id, i) =>

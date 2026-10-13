@@ -91,8 +91,8 @@ export function compileQuery(
     if (!resolved) fail('検索・並べ替えに使える項目がありません: ' + source);
     const { reference: ref, table: target, field } = resolved;
     if (ref) {
-      if (target.attributes.ActiveWhere || target.attributes.RangeKey || ref.attributes.FixedWhere)
-        fail('結合先の固定条件・範囲キーは未対応です: ' + ref.target);
+      if (target.attributes.DB || target.attributes.RangeKey)
+        fail('結合先の外部DB・範囲キーは未対応です: ' + ref.target);
       const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
       if (
         !keys.length ||

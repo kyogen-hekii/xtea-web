@@ -74,6 +74,7 @@ import { ModelerDesignFunctions } from './ModelerDesignFunctions';
 import { ModelerTableUses } from './ModelerTableIO';
 import { ModelerRelationship } from './ModelerRelationship';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
+import { ReferenceEditor } from './ReferenceEditor';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { ModelerSearch } from './ModelerSearch';
 import { ModelerNameReplace } from './ModelerNameReplace';
@@ -2084,35 +2085,13 @@ function TableEditor({
         );
       })}
       <KeyEditor table={table} relationships={relationships} busy={busy} onChange={onChange} />
-      <h3>参照関係</h3>
-      {table.references.length ? (
-        table.references.map((ref) => (
-          <div className="reference-definition" key={ref.id}>
-            <strong>{ref.target}</strong>
-            <p>
-              <code>{ref.fields.join(', ')}</code> →{' '}
-              <code>{ref.targetFields.join(', ') || '主キー'}</code>
-            </p>
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={ref.enforce}
-                onChange={(event) =>
-                  onChange({
-                    ...table,
-                    references: table.references.map((item) =>
-                      item.id === ref.id ? { ...ref, enforce: event.target.checked } : item,
-                    ),
-                  })
-                }
-              />
-              参照中の削除を禁止
-            </label>
-          </div>
-        ))
-      ) : (
-        <p className="muted">図でキーから関連先へ線を引いて追加します。</p>
-      )}
+      <ReferenceEditor
+        key={JSON.stringify([externalRevision, document.id, table.id])}
+        document={document}
+        table={table}
+        busy={busy}
+        onChange={onChange}
+      />
       <h3>テーブルのルール</h3>
       <ScriptEditor
         scripts={table.scripts}

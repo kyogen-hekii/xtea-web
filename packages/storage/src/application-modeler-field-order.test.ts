@@ -267,10 +267,7 @@ test('imported runnable definitions keep native Order coherent across a reorder,
   // 部門コード（PK項目）を下へ移動しても、キー構成と値の対応は変わらない。
   const reordered = moveTableField(document.tables[0]!, 'CDBUMON', 'down', 'Order');
   expect(reordered.fields.map((field) => field.id)).toEqual(['TXBUMON', 'CDBUMON', 'NRKANRISYA']);
-  expect(reordered.keys).toEqual([
-    { type: 'PK', fields: ['CDBUMON'] },
-    { type: 'SK', fields: ['NRKANRISYA'] },
-  ]);
+  expect(reordered.keys).toEqual(document.tables[0]!.keys);
   expect(reordered.fields.map((field) => field.attributes.Order)).toEqual(['0010', '0020', '0030']);
   // 未知のSortKey（相手形式の保存属性）は並替で触れず、値と項目の対応も保つ。
   expect(reordered.fields.map((field) => field.attributes.SortKey)).toEqual([

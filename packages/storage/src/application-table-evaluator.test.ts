@@ -639,6 +639,85 @@ test('AR BR(alias) can populate an empty reference key before the lookup', () =>
   }
 });
 
+for (const [method, event] of [
+  ['insert', 'BC'],
+  ['update', 'BU'],
+  ['delete', 'BD'],
+] as const)
+  test(`RV-03: Evaluator ${event} skips before BR(alias) when nullable and null are different components`, () => {
+    const f = setup('CompositeNullable', '*NONE', (document, table) => {
+      table.fields.find((field) => field.id === 'LABEL')!.nullable = true;
+      const target = newTable('CompositeTarget', 'Composite target');
+      target.fields = [
+        { ...newField('TEXT', 'Text'), size: 60, nullable: false },
+        { ...newField('NUM', 'Number'), type: 'INTEGER', size: 8, nullable: false },
+        newField('NAME', 'Name'),
+      ];
+      target.keys = [{ type: 'PK', fields: ['TEXT', 'NUM'] }];
+      document.tables.push(target);
+      table.references.push({
+        id: 'composite',
+        alias: 'composite',
+        target: target.id,
+        fields: ['LABEL', 'QUANTITY'],
+        targetFields: ['TEXT', 'NUM'],
+        displayFields: ['NAME'],
+        enforce: false,
+        attributes: {},
+      });
+      table.scripts.push(
+        {
+          id: 'clear-component',
+          name: '',
+          event,
+          phase: 'BR()',
+          attributes: {},
+          text: 'CompositeNullable_QUANTITY.value=null;',
+        },
+        {
+          id: 'observe-reference',
+          name: '',
+          event,
+          phase: 'BR(composite)',
+          attributes: {},
+          text: "trace.push('reference side effect');CompositeNullable_LABEL.value='changed';",
+        },
+        {
+          id: 'observe-after',
+          name: '',
+          event,
+          phase: 'AR(composite)',
+          attributes: {},
+          text: "trace.push('reference after');",
+        },
+      );
+    });
+    try {
+      f.db
+        .prepare('INSERT INTO ' + f.physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)')
+        .run('A'.padEnd(8), 1, 'present');
+      const before = f.rows();
+      f.db.exec('BEGIN IMMEDIATE');
+      expect(
+        f.run(`
+        ${method === 'insert' ? '' : "ev.addKeyValue('ID','A');if(!ev.next())throw Error('missing current row');trace=[];"}
+        ev.setValueOf('$TABLE_ID','A');ev.setValueOf('$TABLE_LABEL','present');ev.setValueOf('$TABLE_QUANTITY',1);
+        const count=ev.${method}(true);
+        session.setAttribute('Result',JSON.stringify({count,trace,label:ev.getValueOf('$TABLE_LABEL'),error:ev.getFieldOf('$TABLE_LABEL').getError()}));
+      `),
+      ).toEqual({
+        count: 0,
+        trace: [event + '/BR()', event + '/AR()'],
+        label: 'present',
+        error: '',
+      });
+      expect(f.rows()).toEqual(before);
+    } finally {
+      if (f.db.isTransaction) f.db.exec('ROLLBACK');
+      f.db.close();
+    }
+  });
+
 test('nullable reference keys bypass lookup while required missing and optional missing use distinct paths', () => {
   const { db, rows, run, table } = setup('NullableLink', '*NONE', (document, table) => {
     table.fields.push({ ...newField('OWNER', '所有者'), type: 'CHAR', size: 8, nullable: true });

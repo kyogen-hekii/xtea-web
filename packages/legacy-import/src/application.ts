@@ -1,5 +1,6 @@
 import {
   applicationSchema,
+  nativeReferenceOrder,
   projectNativeDefinitions,
   editorSystemFromTree,
   decodeLegacyEol,
@@ -349,7 +350,11 @@ export function applicationFromLegacy(
               return {
                 type: key.type,
                 fields: key.fields,
-                ...(key.id !== undefined ? { id: key.id } : {}),
+                ...(document.kind === 'runtime'
+                  ? { id: keyNode.id }
+                  : key.id !== undefined
+                    ? { id: key.id }
+                    : {}),
                 ...(key.sortKey !== undefined ? { sortKey: key.sortKey } : {}),
                 ...(components && hasComponentMetadata ? { components } : {}),
                 ...(Object.keys(unknownKeyAttributes).length
@@ -357,7 +362,7 @@ export function applicationFromLegacy(
                   : {}),
               };
             }),
-            references: child(node, 'Refer').map((ref) => ({
+            references: nativeReferenceOrder(child(node, 'Refer')).map((ref) => ({
               id: ref.id,
               target: ref.attributes.ToTable ?? '',
               alias: ref.attributes.TableAlias ?? '',

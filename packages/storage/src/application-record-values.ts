@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  referenceFetchedFields,
   fieldOptionDefinition,
   sourceField,
   type ModelReference,
@@ -12,6 +13,7 @@ import {
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 import { sqlValue } from './legacy-data';
+import { compileReferencePredicate } from './application-reference-predicate';
 
 /** Shared value and referential checks for screen writes and script evaluators. */
 export function fail(message: string, field?: string): never {
@@ -256,6 +258,7 @@ export function validateReferences(
         );
       }
     }
+    const predicate = compileReferencePredicate(db, target, reference);
     if (
       reference.attributes.Optional !== 'T' &&
       !db
@@ -263,9 +266,10 @@ export function validateReferences(
           'SELECT 1 FROM ' +
             quote(physicalTable(db, document.id, target.id)) +
             ' WHERE ' +
-            targetKeys.map((id) => quote(id) + ' = ?').join(' AND '),
+            targetKeys.map((id) => quote(id) + ' = ?').join(' AND ') +
+            (predicate.sql ? ' AND ' + predicate.sql : ''),
         )
-        .get(...params)
+        .get(...params, ...predicate.params)
     )
       fail('参照先の' + target.name + 'が見つかりません。', reference.fields[0]);
   }
@@ -277,21 +281,59 @@ export function guardDelete(
   table: ModelTable,
   values: RecordValues,
 ) {
-  for (const from of document.tables)
-    for (const ref of from.references.filter((ref) => ref.enforce && ref.target === table.id)) {
-      const keys = ref.targetFields.length ? ref.targetFields : primaryKey(table);
-      const local = ref.fields.map((id) => (id.includes('.') ? id.slice(id.indexOf('.') + 1) : id));
-      const params = local.map((id, index) => boundValue(from, id, values[keys[index]!] ?? null));
-      if (
-        db
-          .prepare(
-            'SELECT 1 FROM ' +
-              quote(physicalTable(db, document.id, from.id)) +
-              ' WHERE ' +
-              local.map((id) => quote(id) + ' = ?').join(' AND '),
+  for (const from of document.tables) {
+    if (!from.references.some((ref) => ref.enforce && ref.target === table.id)) continue;
+    // Resolve the stored physical graph in reference order. A prior alias must never
+    // be mistaken for a same-named primary column, nor replay business scripts.
+    const statement = db.prepare('SELECT * FROM ' + quote(physicalTable(db, document.id, from.id)));
+    statement.setReadBigInts(true);
+    for (const record of statement.all()) {
+      const scope: RecordValues = Object.fromEntries(
+        from.fields
+          .filter((field) => !field.virtual)
+          .map((field) => [
+            from.id + '.' + field.id,
+            wire(record[field.id], field.type === 'CHAR'),
+          ]),
+      );
+      for (const ref of from.references) {
+        const target = document.tables.find((item) => item.id === ref.target);
+        if (!target) fail('参照先がありません: ' + ref.target);
+        const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
+        const sources = ref.fields.map((source) =>
+          source.includes('.') ? source : from.id + '.' + source,
+        );
+        const keyValues = sources.map((source) => scope[source] ?? null);
+        if (keyValues.some((value) => value === null || value === '')) continue;
+        const predicate = compileReferencePredicate(db, target, ref);
+        const params = keyValues.map((value, i) => boundValue(target, keys[i]!, value));
+        const select = db.prepare(
+          'SELECT * FROM ' +
+            quote(physicalTable(db, document.id, target.id)) +
+            ' WHERE ' +
+            keys.map((key) => quote(key) + ' = ?').join(' AND ') +
+            (predicate.sql ? ' AND ' + predicate.sql : ''),
+        );
+        select.setReadBigInts(true);
+        const row = select.get(...params, ...predicate.params);
+        if (!row) continue;
+        if (
+          ref.enforce &&
+          ref.target === table.id &&
+          keys.every(
+            (key, i) => String(params[i]) === String(boundValue(table, key, values[key] ?? null)),
           )
-          .get(...params)
-      )
-        throw new StorageError(from.name + 'から参照されているため削除できません。', 409);
+        )
+          throw new StorageError(from.name + 'から参照されているため削除できません。', 409);
+        const fetched = new Set(referenceFetchedFields(document, from, ref));
+        for (const field of target.fields.filter(
+          (field) => !field.virtual && fetched.has(field.id),
+        ))
+          scope[(ref.alias || ref.target) + '.' + field.id] = wire(
+            row[field.id],
+            field.type === 'CHAR',
+          );
+      }
     }
+  }
 }

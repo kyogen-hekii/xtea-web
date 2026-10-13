@@ -194,6 +194,68 @@ for (const prefix of ['Groups', 'Unrelated'])
     },
   );
 
+test('RV-02: batch Order 100 precedes 20 and activates a hidden prior-alias composite dependency', async () => {
+  const f = await setup('LexicalReferences', (f) => {
+    const first = {
+      ...f.header.references[0]!,
+      id: 'hidden',
+      alias: 'hidden',
+      displayFields: [],
+      attributes: { Order: '100', Optional: 'T' },
+    };
+    const second = {
+      ...first,
+      id: 'shown',
+      alias: 'shown',
+      fields: ['hidden.TENANT', 'hidden.CODE'],
+      displayFields: ['NAME'],
+      attributes: { Order: '20', Optional: 'T' },
+    };
+    f.header.references = [first, second];
+    f.batch.batchFields!.push({
+      source: 'shown.NAME',
+      caption: 'Shown',
+      options: '',
+      visible: true,
+    });
+    f.header.scripts = [
+      script('BC', 'BR()', `${f.header.id}_COMMENT.value='initialized';`),
+      script('BC', 'BR(hidden)', log('hiddenBR')),
+      script('BC', 'AR(hidden)', log('hiddenAR')),
+      script('BC', 'BR(shown)', log('shownBR')),
+      script(
+        'BC',
+        'AR(shown)',
+        log('shownAR') +
+          `instance.returnMap.put('NAMES',(instance.returnMap.get('NAMES')||'')+shown_NAME.value+',');`,
+      ),
+    ];
+  });
+  try {
+    f.db.exec('BEGIN IMMEDIATE');
+    for (const [code, name] of [
+      ['1', 'Alpha'],
+      ['2', 'Beta'],
+    ]) {
+      const selected = f.rows.filter(
+        (row) => row.values[f.table.id + '.GROUP']?.trimEnd() === code,
+      );
+      f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '', NAMES: '' });
+      await f.grouping.initialize(selected, f.rules);
+      expect(f.rules.returnMap().EVENTS).toBe('hiddenBR,hiddenAR,shownBR,shownAR,');
+      expect(f.rules.returnMap().NAMES).toBe(name + ',');
+      f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '', NAMES: '' });
+      await f.grouping.check(f.rules, selected);
+      expect(f.rules.returnMap().EVENTS).toBe('hiddenBR,hiddenAR,shownBR,shownAR,');
+      expect(f.rules.returnMap().NAMES).toBe(name + ',');
+    }
+    expect(f.headers()).toHaveLength(0);
+    expect(f.details().every((row) => row.BATCH_ID === null)).toBe(true);
+  } finally {
+    f.close();
+  }
+});
+
 test('lexical source order, composite breaks and empty grouping (one group) are stable and do not mutate rows', () => {
   const rows = [
     { values: { a: '2', b: 'A', id: 'x' } },

@@ -1,4 +1,5 @@
 import { ButtonEditor } from './ButtonEditor';
+import { ReferenceEditor } from './ReferenceEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useState } from 'react';
 import {
@@ -441,6 +442,38 @@ export function DefinitionEditor({
         onChange={onChange}
       />
       <DefinitionDiagnostics document={document} onNavigate={navigate} />
+      <details className="field-definition">
+        <summary>キー・参照を編集</summary>
+        <label>
+          編集するテーブル
+          <select
+            aria-label="キー・参照のテーブル"
+            value={tableId}
+            onChange={(event) => setTableId(event.target.value)}
+          >
+            {document.tables.map((table) => (
+              <option key={table.id} value={table.id}>
+                {table.name} ({table.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        {document.tables.find((table) => table.id === tableId) && (
+          <ReferenceEditor
+            key={JSON.stringify([externalRevision, document.id, tableId])}
+            document={document}
+            table={document.tables.find((table) => table.id === tableId)!}
+            keys={document.kind === 'runtime'}
+            busy={busy}
+            onChange={(updated) =>
+              onChange({
+                ...document,
+                tables: document.tables.map((table) => (table.id === updated.id ? updated : table)),
+              })
+            }
+          />
+        )}
+      </details>
       {inspectDocument && (
         <section
           id="definition-document-inspector"

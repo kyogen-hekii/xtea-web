@@ -111,8 +111,9 @@ test('runtime keys stay projection-only: token order fields without invented met
     ),
   );
   const table = definition.documents[0]!.tables[0]!;
-  // 実行形式のKeyはTypeとFieldsだけで表現される。id/sortKey/componentsは作らない。
-  expect(table.keys).toEqual([
+  // E08 retains source node IDs for stable editing, not native business IDs or component metadata.
+  expect(table.keys.every((key) => !!key.id && !key.sortKey && !key.components)).toBe(true);
+  expect(table.keys.map(({ type, fields }) => ({ type, fields }))).toEqual([
     { type: 'PK', fields: ['C1', 'C2'] },
     { type: 'SK', fields: ['C2'] },
   ]);

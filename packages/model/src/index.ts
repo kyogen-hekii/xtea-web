@@ -3,6 +3,7 @@ export * from './legacy';
 export * from './native-definitions';
 export * from './legacy-data';
 export * from './application';
+export * from './reference-editing';
 export * from './detail-row-add';
 export * from './detail-row-add-schema';
 export * from './menu';
