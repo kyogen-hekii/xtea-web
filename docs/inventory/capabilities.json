@@ -2596,13 +2596,14 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "定義したボタンと無効指定を全画面型で適用する",
-      "remaining": "XF110/保持XF310と利用可能なCALL_TO_ADD/Web候補の定義キー・無効操作・フォーカスを統合済み。残る依存: XF290 R15–R16、XF390 R23–R24、R22 native見出しDELETE/BC前行番号付与、R21 native ADD_SELECTED原典不足、Excel OUTPUT R32、許可済みローカル/相対help resolver S26/I07。利用可能なSAVE時採番・AS・明細削除は阻害扱いしない。原版キー操作/GUI/Mac比較は未検証。",
+      "remaining": "残る依存: XF290 R15–R16、XF390 R23–R24、R21 native ADD_SELECTED原典不足、Excel OUTPUT R32、許可済みローカル/相対help resolver S26/I07。R22見出しDELETE/BC前採番・REMOVE_ROW定義キー接続は統合済み。原版の確認前即時検査との差、キー操作/GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R31-7adffa90.md",
         "docs/review/reports/R31-476b56f8.md",
         "apps/web/src/AggregateEditor.tsx",
         "apps/web/src/AggregateRowAdditions.tsx",
@@ -3374,7 +3375,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "選択肢を組み立て同期的な結果と取消を返す",
-      "remaining": "未実装ownerに依存する対話: XF290 R15/R16、XF390 R23/R24、R22のXF310見出し一括削除。XF110バッチ/書込・保持XF310・原子Evaluator待機を含む利用可能なAPI/幅/取消/復元/replay/取引は統合済み。原版GUI/Mac比較は未検証。",
+      "remaining": "未実装ownerに依存する対話: XF290 R15/R16、XF390 R23/R24。R22見出しDELETE BD/ADを含む利用可能なAPI/幅/取消/復元/replay/取引は統合済み。原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3382,6 +3383,9 @@
         "packages/storage/src/application-script-dialogs.ts",
         "apps/web/src/ExecutionOption.tsx",
         "docs/option-dialog-runtime.md",
+        "docs/review/reports/S22-b9153d27.md",
+        "packages/storage/src/application-option-delete.test.ts",
+        "tests/fixtures/option-delete.ts",
         "docs/review/reports/S22-76cdd4c7.md",
         "docs/review/reports/S22-bb3f9a98.md",
         "packages/storage/src/application-option-owners.test.ts",
@@ -3419,7 +3423,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
-      "remaining": "ファイル/ディレクトリ選択は認可済みホストパス契約と共有chooser adapter（S26/I07）の製品判断待ち。XF290 R15/R16、XF390 R23/R24、R22のXF310見出し一括削除はowner待ち。XF110/保持XF310/原子Evaluator対話、正常99/MENU、Object/array/正確なLong候補PUT/GETを含む利用可能な基準は統合済み。原版GUI/Mac比較は未検証。",
+      "remaining": "ファイル/ディレクトリ選択は認可済みホストパス契約と共有chooser adapter（S26/I07）の製品判断待ち。XF290 R15/R16、XF390 R23/R24はowner待ち。R22見出しDELETE BD/ADの型付き入力・入れ子プロンプト・取引を含む利用可能な基準は統合済み。原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3428,6 +3432,9 @@
         "packages/model/src/input-field.ts",
         "apps/web/src/ExecutionInputDialog.tsx",
         "docs/tasks/S23-evidence.md",
+        "docs/review/reports/S23-cc08eec4.md",
+        "packages/storage/src/application-input-dialog-delete.test.ts",
+        "tests/fixtures/input-dialog-delete.ts",
         "docs/review/reports/S23-8db205ee.md",
         "docs/review/reports/S23-e22bee26.md",
         "packages/model/src/input-prompt.ts",
@@ -3465,7 +3472,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "複数選択・整列・初期選択と取消を扱う",
-      "remaining": "XF290 R15/R16、XF390 R23/R24、R22のXF310見出し一括削除の対話owner待ち。XF110 grouped/batch/write・保持XF310・原子Evaluatorを含む利用可能なAPI/200件超/順序/幅/取消/復元/replay/取引は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
+      "remaining": "XF290 R15/R16、XF390 R23/R24の対話owner待ち。R22見出しDELETE BD/ADを含む利用可能なAPI/200件超/順序/幅/取消/復元/replay/取引は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3477,6 +3484,9 @@
         "docs/inventory/driver-checklist-reference.md",
         "docs/inventory/driver-checklist-reference.json",
         "docs/tasks/S24-evidence.md",
+        "docs/review/reports/S24-c702dec5.md",
+        "packages/storage/src/application-check-list-delete.test.ts",
+        "tests/fixtures/check-list-delete.ts",
         "docs/review/reports/S24-09dfab64.md",
         "docs/review/reports/S24-e80b81a5.md",
         "packages/storage/src/application-check-list-grouped.test.ts",
