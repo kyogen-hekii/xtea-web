@@ -50,13 +50,14 @@ test('numbering settings persist and a form assigns numbers only when saved, inc
   await page.getByLabel('採番制御テーブル', { exact: true }).selectOption(model.numbers.id);
   await page.getByRole('link', { name: 'モデルを設計', exact: true }).click();
   await page
+    .locator('.modeler-workspace')
     .getByRole('button', { name: /記録/ })
     .last()
     .click();
   await page
-    .locator('details.field-definition')
+    .locator('.table-editor details.field-definition')
     .filter({ hasText: '番号' })
-    .locator('summary')
+    .locator(':scope > summary')
     .click();
   await page.getByLabel('ID の採番ID', { exact: true }).fill('PLAIN');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();

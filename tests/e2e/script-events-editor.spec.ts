@@ -98,7 +98,7 @@ test('new UI definition: add, edit and reorder unsaved same-event scripts; previ
     .first();
   await expect(phase.locator('ol > li')).toHaveText([/edited two|two/, /one/]);
   // Invalid JSON import does not replace unsaved code or order.
-  await page.locator('.file-label input').setInputFiles({
+  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
     name: 'invalid.json',
     mimeType: 'application/json',
     buffer: Buffer.from('{}'),
@@ -122,7 +122,7 @@ test('new UI definition: add, edit and reorder unsaved same-event scripts; previ
   await expect(reloaded.getByRole('textbox', { name: 'スクリプト', exact: true })).toHaveValue(
     "TABLE_1_FIELD_2.value+='|edited two'; // 日本語 😀",
   );
-  await page.locator('.file-label input').setInputFiles({
+  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
     name: 'exported.json',
     mimeType: 'application/json',
     buffer: Buffer.from(exported),
@@ -196,7 +196,7 @@ test('native table: string order, Hold retains exact attributes, release diagnos
   await page.getByRole('button', { name: '閉じる', exact: true }).last().click();
   await page.getByRole('link', { name: 'モデルを設計', exact: true }).click();
   await page.locator('.model-table-name').getByText('Rows', { exact: true }).click();
-  const conflict = page.locator('.script-definition').first();
+  const conflict = page.locator('.table-editor .script-definition').first();
   await conflict.locator('summary').click();
   await conflict
     .getByRole('textbox', { name: 'スクリプト', exact: true })

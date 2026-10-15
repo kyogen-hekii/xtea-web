@@ -53,7 +53,14 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
   const result: DefinitionNode[] = [];
   const add = (path: Path, kind: string, parent = '') => {
     const value = at(document, path) as NodeValue;
-    const title = String(value.name ?? value.caption ?? value.id ?? value.source ?? kind);
+    const title = String(
+      value.name ??
+        value.caption ??
+        (value.attributes as NodeValue | undefined)?.Value ??
+        value.id ??
+        value.source ??
+        kind,
+    );
     const label = `${parent}${kind}: ${title}`;
     result.push({ key: JSON.stringify(path), path, kind, label, value });
     return label + ' / ';
@@ -75,7 +82,10 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
                 'scripts',
                 'details',
                 'tabs',
-              ]
+                'phrases',
+              ].filter(
+                (child) => child !== 'columns' || !('type' in owner) || owner.type !== 'XF310',
+              )
             : collection === 'menus'
               ? ['options']
               : [];
@@ -88,7 +98,15 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
             : values.map((_value, index) => index);
         indices.forEach((index) => {
           const childPath = [...path, child, index];
-          const childParent = add(childPath, child, parent);
+          const childParent = add(
+            childPath,
+            child === 'phrases'
+              ? 'type' in owner && owner.type === 'XF390'
+                ? 'HeaderPhrase'
+                : 'Phrase'
+              : child,
+            parent,
+          );
           if (child === 'details') {
             for (const detailChild of ['columns', 'filters', 'buttons', 'scripts']) {
               const children = (at(document, childPath) as NodeValue)[detailChild];
@@ -99,6 +117,12 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
             }
           }
         });
+      }
+      if (collection === 'functions' && 'addRowList' in owner && owner.addRowList) {
+        for (const child of ['columns', 'filters', 'buttons'] as const)
+          owner.addRowList[child].forEach((_entry, index) =>
+            add([...path, 'addRowList', child, index], child, parent),
+          );
       }
     });
   }
@@ -112,6 +136,10 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
   if (root)
     walk(liveDefinitionSourceTree(document, root), (node) => {
       if (node.name === 'Function' && ['XF290', 'XF390'].includes(node.attributes.Type ?? '')) {
+        // Projected phrases are canonical, including explicit deletion ([]). Raw
+        // native operations are only for older/unprojected owners, never a second editor.
+        const projected = document.functions.find((fn) => fn.sourceNodeId === node.id);
+        if (projected?.phrases !== undefined) return;
         for (const phrase of [
           ...orderedPhrases(node, 'Phrase'),
           ...orderedPhrases(node, 'HeaderPhrase'),
@@ -130,6 +158,19 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
 }
 function check(document: ModelDocument, next: ModelDocument): ModelDocument {
   next = recordDeletedDefinitionSources(document, next);
+  for (const fn of next.functions) {
+    // XF310's root Column is an import twin, not another editable collection.
+    if (fn.type === 'XF310') fn.columns = fn.details[0]?.columns ?? [];
+    for (const phrase of fn.phrases ?? [])
+      assertNativeXmlTree({
+        id: phrase.id,
+        name: 'Phrase',
+        path: '',
+        text: '',
+        attributes: phrase.attributes,
+        children: [],
+      });
+  }
   modelDocumentSchema.parse(next);
   // Imported diagnostics remain visible; a bulk operation cannot introduce new errors.
   const errors = (doc: ModelDocument) =>
@@ -236,6 +277,7 @@ function sameIdentity(before: unknown, after: unknown, mixedContent = false): bo
     'sourceId',
     'templateSourceNodeId',
     'templateSourceId',
+    'editorIdentity',
     'nativeId',
   ])
     if (a[key] !== b[key]) return false;
@@ -301,7 +343,7 @@ function remapProvenance(value: unknown, ids: Map<string, string>, collection = 
       (key === 'sourceNodeId' ||
         key === 'tab' ||
         (key === 'id' &&
-          ['scripts', 'references', 'keys', 'details', 'tabs'].includes(collection))) &&
+          ['scripts', 'references', 'keys', 'details', 'tabs', 'phrases'].includes(collection))) &&
       ids.has(item)
     )
       (value as NodeValue)[key] = ids.get(item)!;
@@ -374,7 +416,7 @@ export function copyDefinitionNode(
     insert(root);
   }
   const freshOwned = (owner: NodeValue) => {
-    for (const collection of ['scripts', 'references', 'details', 'tabs']) {
+    for (const collection of ['scripts', 'references', 'details', 'tabs', 'phrases']) {
       const children = owner[collection];
       if (!Array.isArray(children)) continue;
       for (const child of children as NodeValue[]) {
@@ -385,7 +427,14 @@ export function copyDefinitionNode(
     }
   };
   if (['tables', 'functions'].includes(node.kind)) freshOwned(value);
-  remapProvenance(value, ids, node.kind);
+  remapProvenance(value, ids, node.path?.at(-2) === 'phrases' ? 'phrases' : node.kind);
+  if (node.kind === 'functions') value.editorIdentity = crypto.randomUUID();
+  if (
+    node.path?.at(-2) === 'phrases' &&
+    typeof value.id === 'string' &&
+    !ids.has(node.value.id as string)
+  )
+    value.id = crypto.randomUUID();
   const oldId = String(node.value.id ?? '');
   const hasBusinessId =
     (typeof value.id === 'string' &&

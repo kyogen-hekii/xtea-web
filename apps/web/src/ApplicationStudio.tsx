@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   applicationSchema,
   definitionHistory,
+  identifyDefinitionHistory,
   recordDefinition,
   recordDeletedDefinitionSources,
   travelDefinition,
@@ -25,6 +26,17 @@ import { EditorPreferencesPanel, RelatedDesignPanel } from './EditorLaunchTools'
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import type { ProjectSection } from './ProjectWorkspace';
 
+// Editor ownership metadata is additive bookkeeping, not a user-content change.
+// Undo to an older metadata-free savepoint must still be clean.
+function contentSnapshot(definition: ApplicationDefinition) {
+  return JSON.stringify({
+    ...definition,
+    documents: definition.documents.map((document) => ({
+      ...document,
+      functions: document.functions.map(({ editorIdentity: _identity, ...fn }) => fn),
+    })),
+  });
+}
 type Change = {
   table: string;
   name: string;
@@ -124,7 +136,7 @@ export function ApplicationStudio({
   const dirty =
     !!state &&
     !!draft &&
-    (importPending || JSON.stringify(state.definition) !== JSON.stringify(draft));
+    (importPending || contentSnapshot(state.definition) !== contentSnapshot(draft));
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (dirty) event.preventDefault();
@@ -147,8 +159,30 @@ export function ApplicationStudio({
   const selectionId = mode === 'editor' ? editorDocumentId : documentId;
   const document = draft?.documents.find((item) => item.id === selectionId);
   const editorDocument = draft?.documents.find((item) => item.id === editorDocumentId);
-  function updateDefinition(next: ApplicationDefinition) {
-    if (busy) return;
+  function updateDefinition(next: ApplicationDefinition, replay = false, baseline?: ModelDocument) {
+    const previous = draftRef.current;
+    if (!previous || busy || loadedProject.current !== project.id) return;
+    next = {
+      ...next,
+      documents: next.documents.map((value) => {
+        const before = previous.documents.find((item) => item.id === value.id);
+        if (!before || before === value) return value;
+        if (!replay) {
+          value = recordDeletedDefinitionSources(before, value);
+          let history = histories.current.get(value.id) ?? definitionHistory(before);
+          if (baseline?.id === value.id) history = identifyDefinitionHistory(history, baseline);
+          histories.current.set(
+            value.id,
+            recordDefinition(history, value, textTransaction.current),
+          );
+        }
+        journal.current.set(
+          value.id,
+          appendMaintenanceChanges(journal.current.get(value.id) ?? [], before, value),
+        );
+        return value;
+      }),
+    };
     draftRef.current = next;
     setDraft(next);
     setMessage('');
@@ -191,40 +225,18 @@ export function ApplicationStudio({
       if (loadedProject.current === project.id) setBusy(false);
     }
   }
-  function update(value: ModelDocument, replay = false) {
+  function update(value: ModelDocument, replay = false, baseline?: ModelDocument) {
     const previous = draftRef.current;
     if (!previous || busy || loadedProject.current !== project.id) return;
-    const before = previous.documents.find((item) => item.id === value.id);
-    if (!before) return;
-    if (!replay) {
-      // All owner editors (including plain collection edits) share this boundary.
-      // Prepare once before history, journal and draft see it; replay restores exact
-      // snapshots instead, so Undo cannot manufacture new deletion markers.
-      value = recordDeletedDefinitionSources(before, value);
-      histories.current.set(
-        value.id,
-        recordDefinition(
-          histories.current.get(value.id) ?? definitionHistory(before),
-          value,
-          textTransaction.current,
-        ),
-      );
-    }
-    journal.current.set(
-      value.id,
-      appendMaintenanceChanges(
-        journal.current.get(value.id) ?? [],
-        previous.documents.find((item) => item.id === value.id),
-        value,
-      ),
+    // Replay restores exact document snapshots, but keeps current application mappings.
+    updateDefinition(
+      {
+        ...previous,
+        documents: previous.documents.map((item) => (item.id === value.id ? value : item)),
+      },
+      replay,
+      baseline,
     );
-    const next = {
-      ...previous,
-      documents: previous.documents.map((item) => (item.id === value.id ? value : item)),
-    };
-    draftRef.current = next;
-    setDraft(next);
-    setMessage('');
   }
   function travel(direction: 'undo' | 'redo') {
     if (busy || !document) return;
@@ -532,7 +544,7 @@ export function ApplicationStudio({
         )}
       </div>
       <div hidden={mode !== 'modeler'}>
-        {document && mode !== 'editor' ? (
+        {document && mode === 'modeler' ? (
           <Modeler
             key={`${project.id}:${document.id}`}
             projectId={project.id}
@@ -585,9 +597,10 @@ export function ApplicationStudio({
               key={`${project.id}:${editorDocument.id}`}
               document={editorDocument}
               externalRevision={externalRevision}
+              visible={mode === 'editor'}
               maintenanceActions={journal.current.get(editorDocument.id) ?? []}
               busy={busy}
-              onChange={update}
+              onChange={(next, baseline) => update(next, false, baseline)}
             />
           </>
         ) : (

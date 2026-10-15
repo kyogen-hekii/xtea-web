@@ -198,7 +198,10 @@ export function DefinitionNodes({
                 const node = nodes.find((entry) => entry.key === key);
                 if (!node) throw new Error('ノードを再選択してください。');
                 const value = structuredClone(node.value);
-                if (bulkProperty === 'phraseValue' && node.nativeId)
+                if (
+                  bulkProperty === 'phraseValue' &&
+                  ['Phrase', 'HeaderPhrase'].includes(node.kind)
+                )
                   (value.attributes as Record<string, string>).Value = bulkValue;
                 else {
                   if (node.nativeId || typeof value[bulkProperty] !== 'string')

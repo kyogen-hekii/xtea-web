@@ -44,6 +44,7 @@ export function ExecutionOption({
               }}
               className="button secondary"
               aria-pressed={selected === index}
+              data-modal-initial-focus={selected === index ? '' : undefined}
               tabIndex={selected === index ? 0 : -1}
               disabled={busy}
               onFocus={() => setSelected(index)}
@@ -93,6 +94,7 @@ export function ExecutionOption({
         <div className="modal-actions">
           <button
             ref={cancelButton}
+            data-modal-initial-focus={!dialog.options.length ? '' : undefined}
             className="button subtle"
             disabled={busy}
             onClick={() => onReply(true)}

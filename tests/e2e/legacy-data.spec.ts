@@ -60,6 +60,6 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   expect(errors).toEqual([]);
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: '設計をアプリとして動かす', exact: true }),
+    page.getByRole('heading', { name: '有効な実行定義がありません', exact: true }),
   ).toBeVisible();
 });

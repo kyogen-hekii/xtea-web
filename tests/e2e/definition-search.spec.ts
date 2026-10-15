@@ -10,15 +10,19 @@ async function setup(page: Page) {
   await page.getByRole('button', { name: '一覧を作る' }).click();
 }
 async function search(page: Page, query: string) {
-  await page.getByLabel('実行定義本文を検索（読取のみ）').fill(query);
-}
-async function clickMatch(page: Page, attribute: string) {
   await page
-    .getByRole('list', { name: '実行定義本文の検索結果' })
-    .getByRole('button')
+    .getByRole('textbox', { name: '実行定義本文を検索（読取のみ）', exact: true })
+    .fill(query);
+}
+async function clickMatch(page: Page, attribute: string, inert = false) {
+  const match = page
+    .getByRole('list', { name: '実行定義本文の検索結果', includeHidden: inert })
+    .getByRole('button', { includeHidden: inert })
     .filter({ hasText: `· ${attribute} ·` })
-    .first()
-    .click();
+    .first();
+  // Saving now makes the retained Editor inert. A queued click must still be rejected.
+  if (inert) await match.dispatchEvent('click');
+  else await match.click();
 }
 async function selection(page: Page, label: string, text: string) {
   const control = page.getByLabel(label, { exact: true });
@@ -143,7 +147,7 @@ test('search clicks during a delayed save neither navigate nor drop the pending 
     await page.getByRole('button', { name: '設計を保存' }).click();
     await observed;
     await expect(page.getByRole('button', { name: '設計を保存' })).toBeDisabled();
-    await clickMatch(page, 'name');
+    await clickMatch(page, 'name', true);
     await page.waitForTimeout(120);
     await expect(name).not.toBeFocused();
     await expect(name).toHaveValue('待機中の検索');
@@ -256,7 +260,7 @@ test('runtime table rule is searchable in its existing Modeler editor', async ({
   await search(page, '東京');
   await clickMatch(page, 'text');
   await selection(page, 'スクリプト', '東京');
-  const event = page.getByLabel('ルールのイベント');
+  const event = page.getByLabel('ルールのイベント', { exact: true });
   await event.fill('');
   await page.waitForTimeout(120);
   await expect(event).toBeFocused();

@@ -44,19 +44,20 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
   await page.getByLabel('区分テーブル', { exact: true }).selectOption(model.variants.id);
   await page.getByRole('link', { name: 'モデルを設計', exact: true }).click();
   await page
+    .locator('.modeler-workspace')
     .getByRole('button', { name: /候補付きの記録/ })
     .last()
     .click();
   await page
-    .locator('details.field-definition')
+    .locator('.table-editor details.field-definition')
     .filter({ hasText: '状態' })
-    .locator('summary')
+    .locator(':scope > summary')
     .click();
   await page.getByLabel('STATE の区分ID', { exact: true }).fill('STATUS');
   await page
-    .locator('details.field-definition')
+    .locator('.table-editor details.field-definition')
     .filter({ hasText: '受付方法' })
-    .locator('summary')
+    .locator(':scope > summary')
     .click();
   await page
     .getByLabel('CHANNEL の固定候補（;区切り）', { exact: true })

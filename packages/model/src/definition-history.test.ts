@@ -1,6 +1,43 @@
 import { expect, test } from 'vitest';
-import { definitionHistory, recordDefinition, travelDefinition } from './definition-history';
-import { newDocument } from './application';
+import {
+  definitionHistory,
+  identifyDefinitionHistory,
+  recordDefinition,
+  travelDefinition,
+} from './definition-history';
+import { newDocument, newFunction, newTable } from './application';
+
+test('first Editor edit identifies older history snapshots before a colliding business-ID change', () => {
+  const document = newDocument('runtime', 'doc', 'initial');
+  document.functions = ['A', 'B'].map((id) => newFunction(id, newTable('T', 'Rows'), 'XF100'));
+  let history = recordDefinition(definitionHistory(document), {
+    ...document,
+    name: 'Modeler edit',
+  });
+  const baseline = {
+    ...history.present,
+    functions: history.present.functions.map((fn, index) => ({
+      ...fn,
+      editorIdentity: 'owner-' + index,
+    })),
+  };
+  const oldHistory = JSON.stringify(history);
+  history = identifyDefinitionHistory(history, baseline);
+  history = recordDefinition(history, {
+    ...baseline,
+    functions: baseline.functions.map((fn, index) => (index === 1 ? { ...fn, id: 'A' } : fn)),
+  });
+  history = travelDefinition(history, 'undo');
+  expect(history.present.functions.map((fn) => [fn.id, fn.editorIdentity])).toEqual([
+    ['A', 'owner-0'],
+    ['B', 'owner-1'],
+  ]);
+  history = travelDefinition(history, 'undo');
+  expect(history.present.name).toBe('initial');
+  expect(history.present.functions[1]!.editorIdentity).toBe('owner-1');
+  expect(document.functions[1]!.editorIdentity).toBeUndefined();
+  expect(oldHistory).not.toContain('editorIdentity');
+});
 
 test('focus transactions, undo/redo, branch invalidation, bounded snapshots and scope guard', () => {
   const document = newDocument('runtime', 'doc', 'initial');

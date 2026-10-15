@@ -37,10 +37,39 @@ export function liveDefinitionSourceTree(document: ModelDocument, root: XmlNode)
   for (const collection of collections)
     for (const owner of document[collection])
       if (owner.sourceNodeId) removed.delete(owner.sourceNodeId);
-  if (!removed.size) return root;
+  // E11 projects print phrases. Their canonical collection owns deletion and
+  // attributes; stale native FontID references must not survive in the live view.
+  // Retain every unknown descendant of a surviving phrase and never mutate provenance.
+  const children = root.children
+    .filter((child) => !removed.has(child.id))
+    .map((child) => {
+      const fn = document.functions.find((owner) => owner.sourceNodeId === child.id);
+      if (!fn || fn.phrases === undefined) return child;
+      const phrases = new Map(fn.phrases.map((phrase) => [phrase.sourceNodeId, phrase]));
+      const removedPhrases = new Set(
+        child.children
+          .filter((node) => ['Phrase', 'HeaderPhrase'].includes(node.name) && !phrases.has(node.id))
+          .map((node) => node.id),
+      );
+      return {
+        ...child,
+        children: child.children
+          .filter((node) => !removedPhrases.has(node.id))
+          .map((node) => {
+            const phrase = ['Phrase', 'HeaderPhrase'].includes(node.name)
+              ? phrases.get(node.id)
+              : undefined;
+            return phrase ? { ...node, attributes: { ...phrase.attributes } } : node;
+          }),
+        content: child.content?.filter(
+          (part) =>
+            typeof part === 'string' || !('nodeId' in part) || !removedPhrases.has(part.nodeId),
+        ),
+      };
+    });
   return {
     ...root,
-    children: root.children.filter((child) => !removed.has(child.id)),
+    children,
     content: root.content?.filter(
       (part) => typeof part === 'string' || !('nodeId' in part) || !removed.has(part.nodeId),
     ),

@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { Modal } from './components';
+import { ExecutionOption } from './ExecutionOption';
+import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeFocusProvider } from './runtime-controls';
 
 // jsdom has no native modal/visibility implementation. Keep the production focus
@@ -39,6 +41,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+test('an option first presented after identity suspension focuses its selected action, not Editor navigation or help', () => {
+  const screen = (suspended: boolean) => (
+    <RuntimeNavigationContext.Provider value={{ visible: true, suspended, edit: () => {} }}>
+      <ExecutionOption
+        dialog={{
+          kind: 'option',
+          title: 'Choice',
+          message: '',
+          options: ['Continue', 'Continue'],
+          fields: [],
+        }}
+        busy={false}
+        error=""
+        onReply={() => {}}
+      />
+    </RuntimeNavigationContext.Provider>
+  );
+  const view = render(screen(true));
+  view.rerender(screen(false));
+  const choices = view.getAllByRole('button', { name: 'Continue' });
+  expect(window.document.activeElement).toBe(choices[0]);
+  choices[1]!.focus();
+  view.rerender(screen(true));
+  view.rerender(screen(false));
+  expect(window.document.activeElement).toBe(choices[1]);
 });
 
 type State = {

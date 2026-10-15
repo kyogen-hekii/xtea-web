@@ -35,9 +35,9 @@ test('new model: creates an index key with order and direction, saves and reload
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.field-definition').nth(1).locator('summary').click();
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
-  await page.locator('.field-definition').nth(2).locator('summary').click();
+  await page.locator('.table-editor .field-definition').nth(2).locator('summary').click();
   await page.getByLabel('FIELD_3 の項目名', { exact: true }).fill('購入日');
 
   // テーブル作成でPKが自動追加され、一覧の先頭に来る（一覧順は"*TOP"で編集できない）。
@@ -268,9 +268,9 @@ test('referenced key: composition controls are disabled with the native reason w
   ).toHaveCount(0);
   // 項目編集側の迂回路も同じ根拠で塞がっている: 関係使用中のPKの主キーチェックと、
   // キーに含まれる項目の削除（原典S3858）はできない。無効でモデルも変わらない。
-  await page.locator('.field-definition').first().locator('summary').click();
+  await page.locator('.table-editor .field-definition').first().locator('summary').click();
   const pkFieldCheckbox = page
-    .locator('.field-definition')
+    .locator('.table-editor .field-definition')
     .first()
     .getByRole('checkbox', { name: '主キー' });
   await expect(pkFieldCheckbox).toBeDisabled();
@@ -279,7 +279,10 @@ test('referenced key: composition controls are disabled with the native reason w
     'テーブル関連をともなうため、キー定義は変更できません。関連を削除してから変更してください。',
   );
   await expect(
-    page.locator('.field-definition').first().getByRole('button', { name: '項目を削除' }),
+    page
+      .locator('.table-editor .field-definition')
+      .first()
+      .getByRole('button', { name: '項目を削除' }),
   ).toBeDisabled();
   // 保存境界: 原典に存在する構成ドラッグ並替は、関係を残したままでも保存できる。
   // fields/componentsを整列させた最終形をそのまま保持し、未知属性も書き換えない。
@@ -353,7 +356,7 @@ test('saving holds new key edits until the response arrives, and edits survive a
   await page.getByRole('button', { name: 'テーブルを追加', exact: true }).click();
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.field-definition').nth(1).locator('summary').click();
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
   await page.getByLabel('追加するキーの種類', { exact: true }).selectOption('XK');
   await page.getByRole('button', { name: 'キーを追加', exact: true }).click();

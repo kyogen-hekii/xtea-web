@@ -60,7 +60,7 @@ test('new design: graph drag, explicit keys, cancel and save/reload on narrow vi
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   for (let i = 0; i < 2; i++) {
     await page.getByRole('button', { name: 'テーブルを追加' }).click();
-    await page.locator('.field-definition summary').first().click();
+    await page.locator('.table-editor .field-definition > summary').first().click();
     await page.getByLabel('ID の共有データタイプ').selectOption('DOMAIN_1');
   }
   await page.getByRole('button', { name: 'Fit View' }).click();

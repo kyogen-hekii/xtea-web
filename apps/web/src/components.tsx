@@ -156,11 +156,16 @@ export function Modal({
     if (!previousBusy.current && !reset) return;
     previousBusy.current = false;
     const dialog = ref.current!;
-    const elements = focusable(dialog);
+    // Descendant/portal dialogs own focus once presented; a later ancestor layout
+    // effect must not redirect it to a background input or heading action.
+    if (!dialog.open || [...window.document.querySelectorAll('dialog[open]')].at(-1) !== dialog)
+      return;
+    const elements = focusable(dialog).filter((element) => element.closest('dialog') === dialog);
     const remembered = reset ? undefined : memory?.get(screen);
     const target =
       elements.find((element) => element.getAttribute('aria-invalid') === 'true') ??
       elements.find((element) => focusIdentity(element) === remembered) ??
+      elements.find((element) => element.hasAttribute('data-modal-initial-focus')) ??
       elements.find((element) => element.matches('input,select,textarea')) ??
       elements.find((element) => !element.closest('.modal-heading'));
     target?.focus({ preventScroll: true });

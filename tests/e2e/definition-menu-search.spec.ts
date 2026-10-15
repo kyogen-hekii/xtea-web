@@ -176,7 +176,12 @@ test('busy save discards menu search clicks and does not change the pending draf
   try {
     await page.getByRole('button', { name: '設計を保存' }).click();
     await observed;
-    await results(page).getByRole('button').first().click();
+    // Saving makes the Editor inert; dispatch the queued click to exercise its busy guard.
+    await page
+      .getByRole('list', { name: '実行定義本文の検索結果', includeHidden: true })
+      .getByRole('button', { includeHidden: true })
+      .first()
+      .dispatchEvent('click');
     await page.waitForTimeout(120);
     await expect(name).not.toBeFocused();
     await expect(name).toHaveValue('待機東京');

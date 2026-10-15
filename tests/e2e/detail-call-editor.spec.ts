@@ -408,7 +408,7 @@ test('re-importing the same definition discards a remembered call target', async
   // 同じ内容・同じIDの定義を再取込する。破棄した一時入力を復活させてはいけない。
   const saved = (await (await page.request.get(base + '/application')).json()).definition;
   page.once('dialog', (dialog) => dialog.accept());
-  await page.locator('input[type="file"]').setInputFiles({
+  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(saved)),
@@ -442,7 +442,7 @@ test('re-importing the same NONE definition discards an empty call edit', async 
 
   const saved = (await (await page.request.get(base + '/application')).json()).definition;
   page.once('dialog', (dialog) => dialog.accept());
-  await page.locator('input[type="file"]').setInputFiles({
+  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(saved)),

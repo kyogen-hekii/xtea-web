@@ -8,7 +8,7 @@ import { DefinitionPreview } from './DefinitionPreview';
 import { DefinitionNodes } from './DefinitionNodes';
 import { ReferenceEditor } from './ReferenceEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   newFunction,
   newTable,
@@ -52,6 +52,7 @@ import { ModelerMaintenance } from './ModelerMaintenance';
 export function DefinitionEditor({
   document,
   externalRevision,
+  visible = true,
   maintenanceActions,
   busy = false,
   onChange: onDocumentChange,
@@ -59,10 +60,11 @@ export function DefinitionEditor({
   document: ModelDocument;
   /** 読込・取込・文書切替など、編集以外で定義が置き換えられた回数。 */
   externalRevision: number;
+  visible?: boolean;
   maintenanceActions: readonly MaintenanceAction[];
   /** 保存・適用など、Studio全体の処理中。スクリプトの構文検査は待たせる。 */
   busy?: boolean;
-  onChange: (document: ModelDocument) => void;
+  onChange: (document: ModelDocument, baseline?: ModelDocument) => void;
 }) {
   const ownerKeys = useRef(new WeakMap<ModelFunction, string>());
   const ownerCounts = new Map<string, number>();
@@ -82,14 +84,27 @@ export function DefinitionEditor({
   }
   // Upgrade older Web owners on the first edit, without changing business IDs or provenance.
   function onChange(value: ModelDocument) {
-    onDocumentChange({
-      ...value,
-      functions: value.functions.map((item) => {
-        const editorIdentity = functionKey(item);
-        return item.editorIdentity === editorIdentity ? item : { ...item, editorIdentity };
-      }),
+    const functions = value.functions.map((item) => {
+      const editorIdentity = functionKey(item);
+      return item.editorIdentity === editorIdentity ? item : { ...item, editorIdentity };
     });
+    onDocumentChange(
+      functions.every((item, index) => item === value.functions[index])
+        ? value
+        : { ...value, functions },
+      nodeDocument,
+    );
   }
+  // Node commands deep-clone snapshots. Give older owners their current stable keys
+  // before cloning, without publishing a metadata-only edit or losing node selection.
+  const nodeDocument = useMemo(() => {
+    if (document.functions.every((item) => item.editorIdentity === functionKey(item)))
+      return document;
+    return {
+      ...document,
+      functions: document.functions.map((item) => ({ ...item, editorIdentity: functionKey(item) })),
+    };
+  }, [document]);
   const [selected, setSelected] = useState(() =>
     document.functions[0] ? functionKey(document.functions[0]) : '',
   );
@@ -197,10 +212,13 @@ export function DefinitionEditor({
     previousSelection.current.externalRevision !== externalRevision ||
     busy ||
     previousSelection.current.busy;
-  if (replacing && !fn && previousSelection.current.fn) {
-    const previousId = previousSelection.current.fn.id;
+  if (replacing && !fn) {
+    const previousId = previousSelection.current.fn?.id;
     const matches = document.functions.filter((item) => item.id === previousId);
-    if (matches.length === 1) fn = matches[0];
+    // Empty → restored history and unrelated imports have no former owner to rebind.
+    // Select the first owner only when the previous business ID is absent, never ambiguous.
+    fn =
+      matches.length === 1 ? matches[0] : matches.length === 0 ? document.functions[0] : undefined;
   }
   const resolvedSelection = fn ? functionKey(fn) : '';
   useEffect(() => {
@@ -475,7 +493,10 @@ export function DefinitionEditor({
     if (!table) return;
     let index = document.functions.length + 1;
     while (document.functions.some((item) => item.id === 'FUNCTION_' + index)) index++;
-    const created = newFunction('FUNCTION_' + index, table, type);
+    const created = {
+      ...newFunction('FUNCTION_' + index, table, type),
+      editorIdentity: crypto.randomUUID(),
+    };
     onChange({ ...document, functions: [...document.functions, created] });
     setSelected(functionKey(created));
   }
@@ -545,7 +566,7 @@ export function DefinitionEditor({
         </div>
       </details>
       <DefinitionBookmarks
-        key={externalRevision}
+        key={`${externalRevision}:${visible}`}
         documentId={document.id}
         ownerIds={document.functions.map((item) => item.id)}
         selectedId={fn?.id ?? ''}
@@ -587,7 +608,7 @@ export function DefinitionEditor({
         onChange={onChange}
       />
       <DefinitionNodes
-        document={document}
+        document={nodeDocument}
         externalRevision={externalRevision}
         busy={busy}
         onChange={onChange}

@@ -90,7 +90,14 @@ test('imported definitions use generic forms, reference selection, copying, conf
     .fill('組織名');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '部門一覧', exact: true })).toBeVisible();
+  // Driver now retains the selected form across editing; choose the active list explicitly.
+  await page
+    .locator('.runner-layout .function-browser')
+    .getByRole('button', { name: /AF010.*XF100/ })
+    .click();
+  const oldList = page.getByRole('dialog', { name: '部門一覧', exact: true });
+  await expect(oldList.getByRole('heading', { name: '部門一覧', exact: true })).toBeVisible();
+  await oldList.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();

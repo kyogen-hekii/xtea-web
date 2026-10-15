@@ -28,10 +28,10 @@ test('new design shares one domain across tables, previews/cancels, commits atom
   await page.getByRole('button', { name: '変更を確定' }).click();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
-  await page.locator('.field-definition summary').first().click();
+  await page.locator('.table-editor .field-definition > summary').first().click();
   await page.getByLabel('ID の共有データタイプ').selectOption('DOMAIN_1');
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
-  await page.locator('.field-definition summary').first().click();
+  await page.locator('.table-editor .field-definition > summary').first().click();
   await page.getByLabel('ID の共有データタイプ').selectOption('DOMAIN_1');
   await open(page);
   await page.getByRole('button', { name: /共通文字列 \(DOMAIN_1\)/ }).click();

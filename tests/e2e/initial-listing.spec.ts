@@ -51,6 +51,8 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   await expect(page.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
   await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'read' })).toBeVisible();
+  // Navigation retains a running selection now; finish it before saving/applying definitions.
+  await page.getByRole('dialog').getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await page.goto('/#/projects/' + project.id + '/editor');
   await page.getByRole('button', { name: new RegExp(f.selection.id) }).click();
   await page.getByLabel('起動時に一覧表示する', { exact: true }).check();

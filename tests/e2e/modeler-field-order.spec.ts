@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
  * sleepやforceは使わない。
  */
 const summaryNames = (page: import('@playwright/test').Page) =>
-  page.locator('.field-definition > summary > strong');
+  page.locator('.table-editor .field-definition > summary > strong');
 
 const orderButton = (
   page: import('@playwright/test').Page,
@@ -37,9 +37,9 @@ test('new model: moves fields up/down with boundary states and persists the orde
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.field-definition').nth(1).locator('summary').click();
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
-  await page.locator('.field-definition').nth(2).locator('summary').click();
+  await page.locator('.table-editor .field-definition').nth(2).locator('summary').click();
   await page.getByLabel('FIELD_3 の項目名', { exact: true }).fill('購入日');
 
   await expect(summaryNames(page)).toHaveText(['識別子', '品名', '購入日']);

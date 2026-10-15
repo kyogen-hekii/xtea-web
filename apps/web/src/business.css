@@ -725,6 +725,10 @@
   gap: 1rem;
 }
 .function-prompt .modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: white;
   flex-wrap: wrap;
   align-items: center;
 }

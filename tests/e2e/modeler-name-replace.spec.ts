@@ -20,7 +20,7 @@ test('new design: preview, cancel, edit/stale rejection, confirm and save/reload
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
   const name = page.getByLabel('テーブル名');
   await name.fill('東京東京');
-  await page.locator('.field-definition').first().locator('summary').click();
+  await page.locator('.table-editor .field-definition').first().locator('summary').click();
   await page.getByLabel('ID の項目名').fill('東京');
   await page.locator('.table-editor textarea').fill('東京の説明');
   await expect(
