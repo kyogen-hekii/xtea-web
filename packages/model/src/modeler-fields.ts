@@ -6,6 +6,7 @@ import {
   type ModelTable,
 } from './application';
 import { domainChangeIssues } from './modeler-domains';
+import { relationshipWriteProblems } from './modeler-relationship-diagnostics';
 import { fieldDeleteBlock } from './modeler-key';
 import {
   isNativeXmlText,
@@ -280,18 +281,19 @@ export function fieldWriteProblems(
   // Relationship-definition validation belongs to its editor. Initial content can contain
   // visible unknown relationships; field edits must not introduce new correspondence errors.
   if (checkDomains && previous) {
+    // Relationship repair continuity is structural and per member, not a comparison of
+    // aggregate display text. Use exactly the same boundary as project persistence.
+    problems.push(...relationshipWriteProblems(previous, next));
+    const otherErrors = (doc: ModelDocument) =>
+      domainChangeIssues(doc).filter(
+        (issue) => issue.severity === 'error' && issue.constraint?.kind !== 'relationship',
+      );
     const before = new Set(
-      previous
-        ? domainChangeIssues(previous)
-            .filter((issue) => issue.severity === 'error')
-            .map((issue) => issue.target + ':' + issue.message)
-        : [],
+      otherErrors(previous).map((issue) => issue.target + ':' + issue.message),
     );
     problems.push(
-      ...domainChangeIssues(next)
-        .filter(
-          (issue) => issue.severity === 'error' && !before.has(issue.target + ':' + issue.message),
-        )
+      ...otherErrors(next)
+        .filter((issue) => !before.has(issue.target + ':' + issue.message))
         .map((issue) => issue.target + ': ' + issue.message),
     );
   }

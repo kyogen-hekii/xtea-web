@@ -229,13 +229,31 @@
 }
 .modeler-relation-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .modeler-relation-form label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
+}
+.modeler-relation-form textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 70px;
+  resize: vertical;
+}
+.modeler-relation-form p,
+.modeler-relation-form small,
+.modeler-relation-form li {
+  overflow-wrap: anywhere;
+}
+.modeler-relation-form .form-actions {
+  flex-wrap: wrap;
 }
 .modeler-relation-form select {
   width: 100%;

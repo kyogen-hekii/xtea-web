@@ -119,99 +119,11 @@ export function domainChangeIssues(document: ModelDocument): DefinitionIssue[] {
           );
       });
     }
-  for (const relation of document.relationships) {
-    const from = document.tables.filter((t) => t.id === relation.from);
-    const to = document.tables.filter((t) => t.id === relation.to);
-    if (from.length !== 1 || to.length !== 1) {
-      issue(relation.id, '関連の端点テーブルが欠落または重複しています。');
-      continue;
-    }
-    const a = from[0]!.keys.filter((k) => k.id === relation.attributes.TableKey1ID);
-    const b = to[0]!.keys.filter((k) => k.id === relation.attributes.TableKey2ID);
-    if (
-      !relation.attributes.TableKey1ID ||
-      !relation.attributes.TableKey2ID ||
-      a.length !== 1 ||
-      b.length !== 1
-    ) {
-      issue(relation.id, '関連の端点キーIDが欠落または重複しています。キーを確認してください。');
-      continue;
-    }
-    const pairs = relation.mapping?.pairs;
-    const sourceFields = a[0]!.fields.map((id) => from[0]!.fields.filter((f) => f.id === id));
-    const targetFields = b[0]!.fields.map((id) => to[0]!.fields.filter((f) => f.id === id));
-    if (sourceFields.some((m) => m.length !== 1) || targetFields.some((m) => m.length !== 1)) {
-      issue(relation.id, '関連キーの項目が欠落または重複しています。');
-      continue;
-    }
-    const source = sourceFields.map((m) => m[0]!);
-    const target = targetFields.map((m) => m[0]!);
-    // Native dialog: SUBTYPE has equal PK/SK keys; FAMILY has a strict PK/SK superset;
-    // REFFER has an exactly matching FK (DialogAddRelationshipOnDatamodel.java 547–560).
-    const validShape =
-      ['PK', 'SK'].includes(a[0]!.type) &&
-      (relation.type === 'REFFER'
-        ? b[0]!.type === 'FK' && target.length === source.length
-        : relation.type === 'SUBTYPE'
-          ? ['PK', 'SK'].includes(b[0]!.type) && target.length === source.length
-          : relation.type === 'FAMILY' &&
-            ['PK', 'SK'].includes(b[0]!.type) &&
-            target.length > source.length);
-    if (
-      !validShape ||
-      !source.length ||
-      new Set(source.map((f) => f.id)).size !== source.length ||
-      new Set(target.map((f) => f.id)).size !== target.length
-    )
-      issue(
-        relation.id,
-        `関連 ${relation.type}: 起点PK/SKと関連先キーの種別・項目数・重複を確認してください（参照FK/派生は完全一致、親子は上位集合）。`,
-      );
-    const sourceDomains = source.map((f) => f.domainId);
-    const targetDomains = target.map((f) => f.domainId);
-    if (
-      sourceDomains.some((id) => !id) ||
-      targetDomains.some((id) => !id) ||
-      new Set(sourceDomains).size !== source.length ||
-      new Set(targetDomains).size !== target.length
-    )
-      issue(relation.id, '関連キーのデータタイプIDが未設定または重複しています。対応が曖昧です。');
-    if (
-      pairs &&
-      (pairs.length !== source.length ||
-        new Set(pairs.map((p) => p.from)).size !== pairs.length ||
-        new Set(pairs.map((p) => p.to)).size !== pairs.length ||
-        source.some((f) => !pairs.some((p) => p.from === f.id)) ||
-        pairs.some(
-          (p) =>
-            !source.some((f) => f.id === p.from && f.domainId === p.domainId) ||
-            !target.some((f) => f.id === p.to && f.domainId === p.domainId),
-        ))
-    ) {
-      issue(
-        relation.id,
-        '関連の保存済み項目対応がキー・データタイプと一致しません。手動で確認してください。',
-      );
-      continue;
-    }
-    for (const f of source) {
-      if (
-        !f.domainId ||
-        (document.domains?.entries.filter((d) => d.id === f.domainId).length ?? 0) !== 1
-      ) {
-        issue(relation.id, `関連項目 ${f.id}: データタイプIDが欠落または重複しています。`);
-        continue;
-      }
-      const matches = target.filter((t) => t.domainId === f.domainId);
-      if (matches.length !== 1 || source.filter((s) => s.domainId === f.domainId).length !== 1) {
-        issue(
-          relation.id,
-          `関連項目 ${f.id}: データタイプID ${f.domainId} の対応が欠落または曖昧です。`,
-        );
-      } else if (!physical(f, matches[0]!))
-        issue(relation.id, `関連項目 ${f.id} → ${matches[0]!.id}: 型・桁・小数が一致しません。`);
-    }
-  }
+  // validateApplication already includes shared relationship diagnostics. Keep the legacy
+  // preview-only warning for unclassified/table-only content, without inventing endpoint IDs.
+  for (const relation of document.relationships)
+    if (!['FAMILY', 'REFFER', 'SUBTYPE'].includes(relation.type))
+      issue(relation.id, '関連の未対応種別・端点キーを確認してください。');
   return issues;
 }
 

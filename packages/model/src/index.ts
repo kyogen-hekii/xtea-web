@@ -62,6 +62,8 @@ export * from './definition-history';
 export { recordDeletedDefinitionSources } from './definition-source';
 export * from './definition-nodes';
 export * from './model-relations';
+export * from './modeler-relationship-conditions';
+export * from './modeler-relationship-diagnostics';
 
 export const projectIdSchema = z.uuid();
 export const projectInputSchema = z.object({

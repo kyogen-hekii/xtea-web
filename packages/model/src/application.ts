@@ -6,6 +6,7 @@ import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
 import { keyDefinitionProblems, keyRelationshipProblems } from './modeler-key';
+import { relationshipDefinitionProblems } from './modeler-relationship-diagnostics';
 import { editorSystemSchema } from './editor-system';
 import { launchFunction } from './editor-launch';
 import { menuEntries, safeMenuHelpUrl } from './menu';
@@ -594,6 +595,8 @@ export type DefinitionIssue = {
   target: string;
   severity: 'error' | 'warning';
   message: string;
+  /** Structured defect identity for lossless incremental relationship repair, never UI prose. */
+  constraint?: { kind: 'relationship'; identity: string[] };
 };
 export type ApplicationState = {
   revision: number;
@@ -1079,6 +1082,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
     }
     for (const problem of keyRelationshipProblems(document))
       issue(problem.target, problem.message, problem.severity);
+    issues.push(...relationshipDefinitionProblems(document));
     for (const relation of document.relationships)
       if (
         ![relation.from, relation.to].every((id) =>

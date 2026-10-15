@@ -187,7 +187,7 @@ test('field-created domain previews final FK assignment and blocks invalid relat
   const preview = page.getByRole('dialog', { name: 'データタイプ変更の確認' });
   await expect(preview).toContainText('1 項目: A.X');
   await expect(preview).toContainText('R:');
-  await expect(preview).toContainText('対応が欠落または曖昧');
+  await expect(preview).toContainText('対応が曖昧');
   await expect(preview).toContainText('参照が解決できません: M → MISSING');
   await expect(preview).toContainText('項目数'); // strict FK cannot have an extra endpoint
   await expect(page.getByRole('button', { name: '変更を確定' })).toBeDisabled();
