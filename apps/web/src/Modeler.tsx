@@ -59,6 +59,11 @@ import {
   MIN_DIAGRAM_WIDTH,
   MAX_DIAGRAM_WIDTH,
   relationLabel,
+  modelRelationIdentity,
+  modelRelationDiagnostics,
+  modelRelationTerminals,
+  modelRelationEndpointLabel,
+  type ModelRelation,
   resolveModelerSearchMatch,
   resolveDefinitionSearchMatch,
   definitionSearchKey,
@@ -82,6 +87,8 @@ import { ModelerRoles } from './ModelerRoles';
 import { ModelerDesignFunctions } from './ModelerDesignFunctions';
 import { ModelerTableUses } from './ModelerTableIO';
 import { ModelerRelationship } from './ModelerRelationship';
+import { ModelerRelationEdge } from './ModelerRelationEdge';
+import { ModelerRelationDetails } from './ModelerRelationDetails';
 import { ModelerRuntimeReference } from './ModelerRuntimeReference';
 import { ReferenceEditor } from './ReferenceEditor';
 import { DefinitionBookmarks } from './DefinitionBookmarks';
@@ -167,6 +174,9 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
   );
 }
 const nodeTypes = { table: RelationTable };
+const edgeTypes = { relationship: ModelerRelationEdge };
+const terminalSide = (index: number) =>
+  index >= 23 ? Position.Top : index >= 18 ? Position.Left : Position.Bottom;
 
 function DiagramWidthEditor({
   width,
@@ -350,6 +360,11 @@ export function Modeler({
   const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
+  const [editingRelation, setEditingRelation] = useState<ModelRelation>();
+  const [selectedRelationIdentity, setSelectedRelationIdentity] = useState('');
+  const activeRelation = document.relationships.find(
+    (item) => modelRelationIdentity(item) === selectedRelationIdentity,
+  );
   const [selectedTables, setSelectedTables] = useState<string[]>([]);
   const [selectedRelations, setSelectedRelations] = useState<string[]>([]);
   const [endpointDraft, setEndpointDraft] = useState<Record<string, number>>({});
@@ -367,6 +382,8 @@ export function Modeler({
     setEndpointDraft({});
     setTransientPositions({});
     setDiagramUndo(undefined);
+    setSelectedRelationIdentity('');
+    setEditingRelation(undefined);
   }, [document.id, group]);
   // Global replay/revert must not leave stale drag buffers or a second inverse snapshot.
   useEffect(() => {
@@ -374,6 +391,7 @@ export function Modeler({
     setTransientPositions({});
     setDiagramUndo(undefined);
     setConnecting(undefined);
+    setEditingRelation(undefined);
     setSelectedTables((ids) =>
       ids.filter((id) => document.tables.some((table) => table.id === id)),
     );
@@ -429,11 +447,33 @@ export function Modeler({
     () =>
       (document.kind === 'design'
         ? document.relationships.map((relation) => ({
-            id: relation.id,
+            id:
+              document.relationships.filter((item) => item.id === relation.id).length === 1
+                ? relation.id
+                : modelRelationIdentity(relation),
             source: relation.from,
             target: relation.to,
             label: relationLabel(relation.type),
-            data: { kind: 'relationship' },
+            type: 'relationship',
+            data: {
+              kind: 'relationship',
+              ...modelRelationTerminals(document, relation),
+              diagnostics: modelRelationDiagnostics(document, relation),
+              sourceLabel: modelRelationEndpointLabel(document, relation, 'source'),
+              targetLabel: modelRelationEndpointLabel(document, relation, 'target'),
+              ...(diagram
+                ? {
+                    sourcePosition: terminalSide(
+                      effectiveDiagramTerminals(diagram, relation.id, relation.from, relation.to)
+                        .sourceIndex,
+                    ),
+                    targetPosition: terminalSide(
+                      effectiveDiagramTerminals(diagram, relation.id, relation.from, relation.to)
+                        .targetIndex,
+                    ),
+                  }
+                : {}),
+            },
             selected: selectedRelations.includes(relation.id),
             ...(diagram
               ? {
@@ -448,6 +488,7 @@ export function Modeler({
               source: reference.target,
               target: table.id,
               label: reference.enforce ? '参照・削除制約' : '参照',
+              type: 'smoothstep',
               data: { kind: 'reference' },
             })),
           )
@@ -462,7 +503,6 @@ export function Modeler({
         )
         .map((edge) => ({
           ...edge,
-          type: 'smoothstep',
           style: { stroke: '#398d86', strokeWidth: 1.5 },
         })),
     [document, tables, selectedRelations, diagram],
@@ -883,6 +923,49 @@ export function Modeler({
           }}
         />
       )}
+      {document.kind === 'design' && (
+        <div className="modeler-tools">
+          <label>
+            関連定義を選ぶ
+            <select
+              aria-label="関連定義を選ぶ"
+              value={activeRelation ? selectedRelationIdentity : ''}
+              disabled={busy}
+              onChange={(event) => {
+                setSelectedRelationIdentity(event.target.value);
+                const relation = document.relationships.find(
+                  (item) => modelRelationIdentity(item) === event.target.value,
+                );
+                setSelectedRelations(relation ? [relation.id] : []);
+              }}
+            >
+              <option value="">関連を選択</option>
+              {document.relationships.map((relation) => (
+                <option
+                  key={modelRelationIdentity(relation)}
+                  value={modelRelationIdentity(relation)}
+                >
+                  {relationLabel(relation.type)} · {relation.from} → {relation.to} ({relation.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          {document.relationships.some(
+            (relation) => modelRelationDiagnostics(document, relation).length > 0,
+          ) && (
+            <details>
+              <summary>関連の診断（元定義は保持）</summary>
+              {document.relationships.flatMap((relation) =>
+                modelRelationDiagnostics(document, relation).map((message) => (
+                  <p key={modelRelationIdentity(relation) + message}>
+                    {relation.id}: {message}
+                  </p>
+                )),
+              )}
+            </details>
+          )}
+        </div>
+      )}
       {diagram && diagramMetadataDiagnostics(diagram).length > 0 && (
         <div role="status" className="muted">
           読み込んだ図の配置メタデータが不正です (表示には安全な初期値を使用):{' '}
@@ -896,6 +979,7 @@ export function Modeler({
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             fitView
             minZoom={0.12}
             maxZoom={1.7}
@@ -922,12 +1006,17 @@ export function Modeler({
             }}
             onEdgeClick={(event, edge) => {
               if (busy) return;
+              const relation = document.relationships.find(
+                (item) => modelRelationIdentity(item) === edge.id || item.id === edge.id,
+              );
+              if (relation) setSelectedRelationIdentity(modelRelationIdentity(relation));
+              const relationId = relation?.id ?? edge.id;
               setSelectedRelations((previous) =>
                 event.shiftKey
-                  ? previous.includes(edge.id)
-                    ? previous.filter((id) => id !== edge.id)
-                    : [...previous, edge.id]
-                  : [edge.id],
+                  ? previous.includes(relationId)
+                    ? previous.filter((id) => id !== relationId)
+                    : [...previous, relationId]
+                  : [relationId],
               );
             }}
             onNodesChange={(changes) => {
@@ -985,6 +1074,16 @@ export function Modeler({
           )}
         </div>
         <aside className="modeler-inspector">
+          {document.kind === 'design' && activeRelation && (
+            <ModelerRelationDetails
+              key={modelRelationIdentity(activeRelation)}
+              document={document}
+              relation={activeRelation}
+              busy={busy}
+              onChange={onChange}
+              onEdit={setEditingRelation}
+            />
+          )}
           {diagram &&
             selectedRelations.length === 1 &&
             (() => {
@@ -1169,6 +1268,17 @@ export function Modeler({
           )}
         </aside>
       </div>
+      {editingRelation && document.kind === 'design' && (
+        <ModelerRelationship
+          document={document}
+          relation={editingRelation}
+          from={editingRelation.from}
+          to={editingRelation.to}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setEditingRelation(undefined)}
+        />
+      )}
       {connecting &&
         (document.kind === 'design' ? (
           <ModelerRelationship
@@ -1181,7 +1291,8 @@ export function Modeler({
                 (relation) => !document.relationships.some((current) => current.id === relation.id),
               );
               if (created && diagram) {
-                // Native creation makes a SubsystemRelationship in the active diagram only.
+                // Web/M12 policy: show the new relation in the active diagram only.
+                // Native Modeler.java 26027–26031 instead visits every eligible Subsystem.
                 onChange(setDiagramRelation(next, diagram.id, created.id, { visible: true }));
               } else onChange(next);
             }}

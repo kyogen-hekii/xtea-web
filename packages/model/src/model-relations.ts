@@ -1,8 +1,15 @@
 import { primaryKey, type ModelDocument, type ModelKey, type ModelTable } from './application';
+import type { XmlNode } from './legacy';
 
 export type RelationType = 'SUBTYPE' | 'FAMILY' | 'REFFER';
 export type RelationPair = { from: string; to: string; domainId: string };
-export type RelationResult = { type?: RelationType; pairs: RelationPair[]; diagnostics: string[] };
+export type ModelRelation = ModelDocument['relationships'][number];
+export type RelationResult = {
+  type?: RelationType;
+  endpoints?: { from: string; fromKey: string; to: string; toKey: string };
+  pairs: RelationPair[];
+  diagnostics: string[];
+};
 
 /** Classify selected existing keys only. Never infer identity from names or physical SQL types. */
 export function classifyModelRelation(
@@ -14,21 +21,36 @@ export function classifyModelRelation(
 ): RelationResult {
   const fail = (message: string): RelationResult => ({ pairs: [], diagnostics: [message] });
   if (document.kind !== 'design') return fail('設計モデルの関連だけ作成できます。');
+  if (!fromTableId || !toTableId) return fail('関連の端点テーブルIDが未設定です。');
   if (fromTableId === toTableId) return fail('同じテーブルを関連付けることはできません。');
   const sourceTables = document.tables.filter((table) => table.id === fromTableId);
   const targetTables = document.tables.filter((table) => table.id === toTableId);
   if (sourceTables.length !== 1 || targetTables.length !== 1)
     return fail('関連の端点テーブルが見つからないか、一意ではありません。');
-  const from = sourceTables[0]!;
-  const to = targetTables[0]!;
+  let from = sourceTables[0]!;
+  let to = targetTables[0]!;
   const sourceKeys = from.keys.filter((key) => key.id === fromKeyId);
   const targetKeys = to.keys.filter((key) => key.id === toKeyId);
   if (sourceKeys.length !== 1 || targetKeys.length !== 1 || !fromKeyId || !toKeyId)
     return fail('端点キーIDが見つからないか、一意ではありません。');
-  const source = sourceKeys[0]!;
-  const target = targetKeys[0]!;
-  if (!['PK', 'SK'].includes(source.type) || !['PK', 'SK', 'FK'].includes(target.type))
-    return fail('起点はPK/SK、関連先はPK/SK/FKを選択してください（XKは不可）。');
+  let source = sourceKeys[0]!;
+  let target = targetKeys[0]!;
+  if (
+    !['PK', 'SK', 'FK'].includes(source.type) ||
+    !['PK', 'SK', 'FK'].includes(target.type) ||
+    (source.type === 'FK' && target.type === 'FK')
+  )
+    return fail('PK/SK同士、またはPK/SKとFKを選択してください（XK・FK同士は不可）。');
+  // Native Table1 is the referenced/less-specific key, regardless of drag direction.
+  if (
+    source.type === 'FK' ||
+    (target.type !== 'FK' && source.fields.length > target.fields.length)
+  ) {
+    [from, to] = [to, from];
+    [source, target] = [target, source];
+    [fromTableId, toTableId] = [toTableId, fromTableId];
+    [fromKeyId, toKeyId] = [toKeyId, fromKeyId];
+  }
   const domains = document.domains?.entries ?? [];
   function mapped(
     table: ModelTable,
@@ -75,6 +97,7 @@ export function classifyModelRelation(
     return fail('この端点キーの関連は既に存在します。');
   return {
     type,
+    endpoints: { from: fromTableId, fromKey: fromKeyId, to: toTableId, toKey: toKeyId },
     pairs: [...a.fields].map(([domainId, field]) => ({
       from: field,
       to: b.fields.get(domainId)!,
@@ -94,8 +117,8 @@ export function addModelRelation(
   id: string,
 ): ModelDocument {
   const result = classifyModelRelation(document, from, fromKey, to, toKey);
-  if (!result.type) throw new Error(result.diagnostics.join(' '));
-  if (document.relationships.some((relation) => relation.id === id))
+  if (!result.type || !result.endpoints) throw new Error(result.diagnostics.join(' '));
+  if (!id.trim() || document.relationships.some((relation) => relation.id === id))
     throw new Error('関連IDが重複しています。');
   return {
     ...document,
@@ -103,13 +126,370 @@ export function addModelRelation(
       ...document.relationships,
       {
         id,
-        from,
-        to,
+        from: result.endpoints.from,
+        to: result.endpoints.to,
         type: result.type,
-        attributes: { TableKey1ID: fromKey, TableKey2ID: toKey, ExistWhen1: '', ExistWhen2: '' },
+        attributes: {
+          TableKey1ID: result.endpoints.fromKey,
+          TableKey2ID: result.endpoints.toKey,
+          ExistWhen1: '',
+          ExistWhen2: '',
+        },
         mapping: { format: 1 as const, pairs: result.pairs },
       },
     ],
+  };
+}
+
+export function modelRelationIdentity(relation: ModelRelation): string {
+  return relation.sourceNodeId ? `source:${relation.sourceNodeId}` : `web:${relation.id}`;
+}
+
+function exactRelation(document: ModelDocument, previous: ModelRelation): ModelRelation {
+  const matches = document.relationships.filter(
+    (relation) => modelRelationIdentity(relation) === modelRelationIdentity(previous),
+  );
+  if (
+    document.kind !== 'design' ||
+    matches.length !== 1 ||
+    JSON.stringify(matches[0]) !== JSON.stringify(previous)
+  )
+    throw new Error('関連が変更済み、欠落、または識別情報が重複しています。選択し直してください。');
+  return matches[0]!;
+}
+
+/** Explicit endpoint edits alone may reclassify a relationship. Keep native spelling and all
+ * unmanaged attributes on every other path; conditions are owned by the condition editor. */
+export function updateModelRelation(
+  document: ModelDocument,
+  previous: ModelRelation,
+  from: string,
+  fromKey: string,
+  to: string,
+  toKey: string,
+): ModelDocument {
+  const current = exactRelation(document, previous);
+  const result = classifyModelRelation(
+    { ...document, relationships: document.relationships.filter((item) => item !== current) },
+    from,
+    fromKey,
+    to,
+    toKey,
+  );
+  if (!result.type || !result.endpoints) throw new Error(result.diagnostics.join(' '));
+  const endpoints = result.endpoints;
+  const reverse = current.from === endpoints.to && current.to === endpoints.from;
+  const next: ModelRelation = {
+    ...current,
+    from: endpoints.from,
+    to: endpoints.to,
+    type: result.type,
+    attributes: {
+      ...current.attributes,
+      Table1ID: endpoints.from,
+      Table2ID: endpoints.to,
+      TableKey1ID: endpoints.fromKey,
+      TableKey2ID: endpoints.toKey,
+      ...(reverse
+        ? {
+            ExistWhen1: current.attributes.ExistWhen2 ?? '',
+            ExistWhen2: current.attributes.ExistWhen1 ?? '',
+          }
+        : {}),
+    },
+    mapping: { format: 1, pairs: result.pairs },
+  };
+  return {
+    ...document,
+    relationships: document.relationships.map((item) => (item === current ? next : item)),
+  };
+}
+
+export function removeModelRelation(
+  document: ModelDocument,
+  previous: ModelRelation,
+): ModelDocument {
+  const current = exactRelation(document, previous);
+  const remaining = document.relationships.filter((item) => item !== current);
+  return {
+    ...document,
+    relationships: remaining,
+    // A duplicate imported business ID can still be owned by another native relationship.
+    diagrams: remaining.some((item) => item.id === current.id)
+      ? document.diagrams
+      : document.diagrams.map((diagram) => ({
+          ...diagram,
+          relations: diagram.relations.filter((item) => item.relationship !== current.id),
+        })),
+  };
+}
+
+/** Read-only semantic/mapping diagnostics. Never normalize or reclassify imported definitions.
+ * Physical type checks and condition syntax deliberately remain separate (M11). */
+export function modelRelationDiagnostics(
+  document: ModelDocument,
+  relation: ModelRelation,
+): string[] {
+  if (document.kind !== 'design') return [];
+  const diagnostics: string[] = [];
+  if (document.relationships.filter((item) => item.id === relation.id).length !== 1)
+    diagnostics.push('関連IDが重複しています。図の関連指定が曖昧です。');
+  if (!['SUBTYPE', 'FAMILY', 'REFFER'].includes(relation.type))
+    diagnostics.push(`未対応の関連種別を保持中です: ${relation.type}`);
+  const owners = document.relationships.filter(
+    (item) => modelRelationIdentity(item) === modelRelationIdentity(relation),
+  );
+  if (owners.length > 1) diagnostics.push('関連の識別情報が重複しています。');
+  const result = classifyModelRelation(
+    {
+      ...document,
+      // Exclude exactly one resolved owner, never all aliases of an ambiguous identity.
+      relationships:
+        owners.length === 1
+          ? document.relationships.filter((item) => item !== owners[0])
+          : document.relationships,
+    },
+    relation.from,
+    relation.attributes.TableKey1ID ?? '',
+    relation.to,
+    relation.attributes.TableKey2ID ?? '',
+  );
+  diagnostics.push(...result.diagnostics);
+  if (
+    result.type &&
+    (result.type !== relation.type ||
+      result.endpoints?.from !== relation.from ||
+      result.endpoints?.to !== relation.to)
+  )
+    diagnostics.push(
+      '保存された関連種別・方向が端点キーの意味と一致しません。定義を保持しています。',
+    );
+  if (relation.mapping && result.type) {
+    const pairKey = (pair: RelationPair) => JSON.stringify([pair.from, pair.to, pair.domainId]);
+    const expected =
+      result.endpoints?.from === relation.from
+        ? result.pairs
+        : result.pairs.map((pair) => ({ ...pair, from: pair.to, to: pair.from }));
+    const actual = relation.mapping.pairs.map(pairKey).sort();
+    if (JSON.stringify(actual) !== JSON.stringify(expected.map(pairKey).sort()))
+      diagnostics.push(
+        '保存済み項目対応が端点キー・データタイプと一致しません。再選択してください。',
+      );
+  }
+  return diagnostics;
+}
+
+/** A Web JSON transfer carries the original tree, not a trusted semantic baseline. Resolve only
+ * unique native root owners; canonical IDs/endpoints may have been edited since the XML import. */
+function transferredRelationOwners(document: ModelDocument): Set<string> {
+  const none = new Set<string>();
+  if (!document.sourceTree) return none;
+  try {
+    const root = JSON.parse(document.sourceTree) as XmlNode | null;
+    const pending = [root];
+    const ids = new Set<string>();
+    const duplicates = new Set<string>();
+    while (pending.length) {
+      const node = pending.pop();
+      if (
+        !node ||
+        typeof node.id !== 'string' ||
+        !node.id ||
+        typeof node.name !== 'string' ||
+        typeof node.path !== 'string' ||
+        typeof node.text !== 'string' ||
+        !node.attributes ||
+        typeof node.attributes !== 'object' ||
+        Array.isArray(node.attributes) ||
+        Object.values(node.attributes).some((value) => typeof value !== 'string') ||
+        !Array.isArray(node.children)
+      )
+        return none;
+      if (ids.has(node.id)) duplicates.add(node.id);
+      ids.add(node.id);
+      for (const child of node.children) pending.push(child);
+    }
+    if (root?.name !== 'System') return none;
+    const deleted = new Set(document.deletedDefinitionSources?.ownerIds ?? []);
+    return new Set(
+      root.children
+        .filter(
+          (node) =>
+            node.name === 'Relationship' && !duplicates.has(node.id) && !deleted.has(node.id),
+        )
+        .map((node) => node.id),
+    );
+  } catch {
+    return none;
+  }
+}
+
+/** Save boundary: inherited defects remain visible, but cannot be copied to new/changed relations
+ * or introduced by endpoint/domain edits. Runtime references are a different definition model. */
+export function modelRelationWriteProblems(
+  previous: ModelDocument | undefined,
+  next: ModelDocument,
+): string[] {
+  if (next.kind !== 'design') return [];
+  const transferredOwners = previous ? new Set<string>() : transferredRelationOwners(next);
+  return next.relationships.flatMap((relation) => {
+    // Only the trusted XML import establishes a semantic baseline. New Web JSON documents
+    // may bind real native owners, but never skip diagnostics via provenance/missing mappings.
+    const candidates =
+      previous?.relationships.filter(
+        (item) => modelRelationIdentity(item) === modelRelationIdentity(relation),
+      ) ?? [];
+    const old = candidates.length === 1 ? candidates[0] : undefined;
+    const provenanceProblems = [
+      ...(next.relationships.filter(
+        (item) => modelRelationIdentity(item) === modelRelationIdentity(relation),
+      ).length !== 1
+        ? ['関連の識別情報が重複しています。']
+        : []),
+      ...((relation.sourceNodeId && !old && !transferredOwners.has(relation.sourceNodeId)) ||
+      (!relation.sourceNodeId &&
+        previous?.relationships.some((item) => item.sourceNodeId && item.id === relation.id))
+        ? ['元定義の関連識別情報は追加・変更・削除できません。']
+        : []),
+    ];
+    const semantic = (item: ModelRelation) =>
+      JSON.stringify([
+        item.id,
+        item.type,
+        item.from,
+        item.to,
+        item.attributes.TableKey1ID,
+        item.attributes.TableKey2ID,
+        item.mapping,
+      ]);
+    const dependency = (doc: ModelDocument, item: ModelRelation) =>
+      JSON.stringify(
+        [
+          [item.from, item.attributes.TableKey1ID],
+          [item.to, item.attributes.TableKey2ID],
+        ].map(([tableId, keyId]) =>
+          doc.tables
+            .filter((table) => table.id === tableId)
+            .map((table) =>
+              table.keys
+                .filter((key) => key.id === keyId)
+                .map((key) => [
+                  key.type,
+                  [...key.fields]
+                    .sort()
+                    .map((id) => [
+                      id,
+                      table.fields
+                        .filter((field) => field.id === id)
+                        .map((field) => [
+                          field.domainId,
+                          doc.domains?.entries.filter((domain) => domain.id === field.domainId)
+                            .length,
+                        ]),
+                    ]),
+                ]),
+            ),
+        ),
+      );
+    const unchanged =
+      old &&
+      previous &&
+      semantic(old) === semantic(relation) &&
+      dependency(previous, old) === dependency(next, relation);
+    const before = unchanged ? modelRelationDiagnostics(previous, old) : [];
+    const removedAttributes = old
+      ? Object.keys(old.attributes).filter(
+          (key) =>
+            !Object.hasOwn(relation.attributes, key) &&
+            ![
+              'ID',
+              'Type',
+              'Table1ID',
+              'Table2ID',
+              'TableKey1ID',
+              'TableKey2ID',
+              'ExistWhen1',
+              'ExistWhen2',
+            ].includes(key),
+        )
+      : [];
+    return [
+      ...provenanceProblems,
+      ...modelRelationDiagnostics(next, relation).filter((message) => !before.includes(message)),
+      ...removedAttributes.map((key) => `保持済みの未知属性は削除できません: ${key}`),
+    ].map((message) => `関連 ${relation.id}: ${message}`);
+  });
+}
+
+/** Names are presentation only. Resolve scoped IDs before composing the native key tooltip. */
+export function modelRelationEndpointLabel(
+  document: ModelDocument,
+  relation: ModelRelation,
+  side: 'source' | 'target',
+): string {
+  const tableId = side === 'source' ? relation.from : relation.to;
+  const keyId = relation.attributes[side === 'source' ? 'TableKey1ID' : 'TableKey2ID'];
+  const tables = document.tables.filter((item) => item.id === tableId);
+  const table = tables.length === 1 ? tables[0] : undefined;
+  const keys = table?.keys.filter((item) => item.id === keyId && !!keyId) ?? [];
+  const key = keys.length === 1 ? keys[0] : undefined;
+  const fields =
+    key?.fields
+      .map((id) => {
+        const matches = table!.fields.filter((field) => field.id === id);
+        return matches.length === 1 ? matches[0]!.name || id : `${id} (?)`;
+      })
+      .join(', ') ?? '?';
+  const condition = relation.attributes[side === 'source' ? 'ExistWhen1' : 'ExistWhen2'];
+  return `${table?.name || tableId || '?'} [${key?.type ?? '?'}] #${keyId || '?'} (${fields})${condition ? ` ; ${condition}` : ''}`;
+}
+
+export type RelationTerminal = {
+  shape: 'one' | 'many' | 'broken' | 'unknown';
+  cardinality: string;
+};
+/** Modeler 1.4.49 Modeler.java 16504–16530, 16717–16930. Conditions affect the opposite
+ * key's terminal; FAMILY target is identifying-many, REFFER target is broken/non-identifying. */
+export function modelRelationTerminals(
+  document: ModelDocument,
+  relation: ModelRelation,
+): { source: RelationTerminal; target: RelationTerminal } {
+  if (modelRelationDiagnostics(document, relation).length)
+    return {
+      source: { shape: 'unknown', cardinality: '?' },
+      target: { shape: 'unknown', cardinality: '?' },
+    };
+  const optional = (tableId: string, keyId: string | undefined, condition: string | undefined) => {
+    const table = document.tables.find((item) => item.id === tableId)!;
+    const key = table.keys.find((item) => item.id === keyId)!;
+    return (
+      !!condition || key.fields.some((id) => table.fields.find((item) => item.id === id)!.nullable)
+    );
+  };
+  return {
+    source: {
+      shape: 'one',
+      cardinality: optional(
+        relation.to,
+        relation.attributes.TableKey2ID,
+        relation.attributes.ExistWhen1,
+      )
+        ? '0..1'
+        : '1',
+    },
+    target:
+      relation.type === 'SUBTYPE'
+        ? {
+            shape: 'one',
+            cardinality: optional(
+              relation.from,
+              relation.attributes.TableKey1ID,
+              relation.attributes.ExistWhen2,
+            )
+              ? '0..1'
+              : '1',
+          }
+        : { shape: relation.type === 'FAMILY' ? 'many' : 'broken', cardinality: '多' },
   };
 }
 

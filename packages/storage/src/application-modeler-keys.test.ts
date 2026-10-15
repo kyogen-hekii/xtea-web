@@ -14,8 +14,20 @@ import { openDatabase } from './sqlite';
 
 function fixture(): ApplicationDefinition {
   const doc = newDocument('design', 'D', 'Keys');
+  doc.domains = {
+    format: 1,
+    entries: ['a', 'b', 'c'].map((id) => ({
+      id,
+      name: id,
+      type: 'VARCHAR',
+      size: 100,
+      scale: 0,
+      sqlExpression: '',
+      attributes: {},
+    })),
+  };
   const a = newTable('A', 'A');
-  a.fields = ['a', 'b', 'c'].map((id) => newField(id, id));
+  a.fields = ['a', 'b', 'c'].map((id) => ({ ...newField(id, id), domainId: id }));
   a.keys = [
     { type: 'PK', id: '1', sortKey: '', fields: ['a'] },
     {
@@ -335,6 +347,8 @@ test('relationship-used reorder persists without metadata loss and valid endpoin
     new ProjectStore(store.root).application(id).definition.documents[0]!.tables[0]!.keys,
   ).toEqual(doc.tables[0]!.keys);
   doc.relationships[0]!.attributes.TableKey1ID = '1';
+  // Repointing to the smaller PK requires the explicit FAMILY meaning as well.
+  doc.relationships[0]!.type = 'FAMILY';
   doc.tables[0]!.keys = doc.tables[0]!.keys.filter((key) => key.id !== '2');
   expect(store.saveApplication(id, 2, definition).revision).toBe(3);
 });

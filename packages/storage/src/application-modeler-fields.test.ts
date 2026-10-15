@@ -204,7 +204,7 @@ test.each([
   },
 );
 
-test('initial Web field domain dimensions are validated while unknown relationship content stays visible', () => {
+test('initial Web field dimensions and unmapped relationships are validated independently', () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-fields-initial-')));
   const id = store.create({ name: 'Initial fields' }).id;
   const doc = newDocument('design', 'D', 'Design');
@@ -232,21 +232,27 @@ test('initial Web field domain dimensions are validated while unknown relationsh
   expect(() => store.saveApplication(id, 0, definition)).toThrow('データタイプ参照');
   expect(store.application(id).revision).toBe(0);
   table.fields[0]!.size = 10;
-  const saved = store.saveApplication(id, 0, definition);
-  expect(saved.definition.documents[0]!.relationships).toEqual(doc.relationships);
+  expect(() => store.saveApplication(id, 0, definition)).toThrow('関連');
+  expect(store.application(id).revision).toBe(0);
   expect(
-    domainChangeIssues(saved.definition.documents[0]!).some(
+    domainChangeIssues(doc).some(
       (issue) => issue.target === 'legacy' && issue.severity === 'error',
     ),
   ).toBe(true);
+  doc.relationships = [];
+  const saved = store.saveApplication(id, 0, definition);
+  expect(saved.definition.documents[0]!.tables[0]!.fields[0]!.size).toBe(10);
 });
 
 test('direct domain assignment rejects a logical relationship mismatch; shared propagation saves as one revision', () => {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-fields-domain-')));
-  const id = store.create({ name: 'Domains' }).id;
-  const doc = imported(
-    '<System Name="Related"><DataType ID="D1" Name="One" BasicType="String" Length="10" Decimal="0"/><DataType ID="D2" Name="Two" BasicType="String" Length="10" Decimal="0"/><Table ID="A" Name="A"><TableField ID="X" Name="X" DataTypeID="D1"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="B"><TableField ID="Y" Name="Y" DataTypeID="D1"/><TableKey ID="2" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="2"/></System>',
-  );
+  const xml =
+    '<System Name="Related"><DataType ID="D1" Name="One" BasicType="String" Length="10" Decimal="0"/><DataType ID="D2" Name="Two" BasicType="String" Length="10" Decimal="0"/><Table ID="A" Name="A"><TableField ID="X" Name="X" DataTypeID="D1"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="B"><TableField ID="Y" Name="Y" DataTypeID="D1"/><TableKey ID="2" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="2"/></System>';
+  const id = store.importLegacy({
+    name: 'Domains',
+    files: [{ name: 'domains.xead', base64: Buffer.from(xml).toString('base64') }],
+  }).id;
+  const doc = store.application(id).definition.documents[0]!;
   const first = store.saveApplication(id, 0, { formatVersion: 2, documents: [doc], mappings: [] });
   const invalid = assignFieldDomain(doc, 'B', 'Y', 'D2');
   expect(() =>

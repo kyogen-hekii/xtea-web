@@ -14,6 +14,7 @@ import {
   fieldWriteProblems,
   keyDefinitionProblems,
   keyRelationshipProblems,
+  modelRelationWriteProblems,
   validateApplication,
   launchFunction,
   primaryKey,
@@ -218,6 +219,10 @@ export function saveApplication(
     for (const document of parsed.documents)
       problems.push(
         ...fieldWriteProblems(
+          current.definition.documents.find((old) => old.id === document.id),
+          document,
+        ),
+        ...modelRelationWriteProblems(
           current.definition.documents.find((old) => old.id === document.id),
           document,
         ),

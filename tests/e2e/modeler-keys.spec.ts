@@ -198,6 +198,13 @@ test('API key constraints reject bypasses atomically and permit valid endpoint r
   const repaired = structuredClone(before.definition);
   repaired.documents[0].relationships[0].attributes.TableKey1ID = '1';
   repaired.documents[0].tables[0].keys.splice(1, 1);
+  // A smaller source key changes the meaning to FAMILY; do not silently reclassify SUBTYPE.
+  const staleType = await page.request.put(api, {
+    data: { revision: before.revision, definition: repaired },
+  });
+  expect(staleType.status()).toBe(422);
+  expect(await (await page.request.get(api)).json()).toEqual(before);
+  repaired.documents[0].relationships[0].type = 'FAMILY';
   const accepted = await page.request.put(api, {
     data: { revision: before.revision, definition: repaired },
   });

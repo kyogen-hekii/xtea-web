@@ -102,10 +102,13 @@ test('save boundary refuses direct deletion of referenced or data-bound tables w
 test('release native relationship, save, then remove or rename its former table without stale native references', () => {
   const directory = mkdtempSync(join(tmpdir(), 'xtea-tables-release-'));
   const store = new ProjectStore(directory);
-  const project = store.create({ name: 'released reference' });
-  const doc = imported(
-    '<System Name="Release"><Table ID="A" Name="First"/><Table ID="B" Name="Second"/><Relationship ID="R" Table1ID="A" Table2ID="B" Type="FAMILY"/></System>',
-  );
+  const xml =
+    '<System Name="Release"><Table ID="A" Name="First"/><Table ID="B" Name="Second"/><Relationship ID="R" Table1ID="A" Table2ID="B" Type="FAMILY"/></System>';
+  const project = store.importLegacy({
+    name: 'released reference',
+    files: [{ name: 'release.xead', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const doc = store.application(project.id).definition.documents[0]!;
   const first = store.saveApplication(project.id, 0, {
     formatVersion: 2,
     mappings: [],

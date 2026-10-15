@@ -287,8 +287,9 @@ export const modelDocumentSchema = z
           /** Stable native node identity, independent of duplicate/missing business IDs. */
           sourceNodeId: z.string().max(256).optional(),
           type: z.string().max(128),
-          from: id,
-          to: id,
+          /** Incomplete native endpoints remain editable/diagnosable, never invented. */
+          from: id.or(z.literal('')),
+          to: id.or(z.literal('')),
           attributes,
           /** Optional Web-created domain correspondence; legacy source attributes remain untouched. */
           mapping: z

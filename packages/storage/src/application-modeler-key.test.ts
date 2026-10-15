@@ -268,17 +268,41 @@ test('imported runtime keys apply without metadata and keep the primary key orde
 /** レビュー（RV-01）の反例に沿った設計定義。関係が子のSK（id=2）を参照している。 */
 function designFixture(): ApplicationDefinition {
   const document = newDocument('design', 'KEY_DESIGN', 'キー境界の設計');
+  // Relationship repairs must be semantically valid too, not merely point at existing keys.
+  document.domains = {
+    format: 1,
+    entries: [
+      {
+        id: 'identity',
+        name: 'Identity',
+        type: 'VARCHAR',
+        size: 10,
+        scale: 0,
+        sqlExpression: '',
+        attributes: {},
+      },
+      {
+        id: 'part',
+        name: 'Part',
+        type: 'VARCHAR',
+        size: 100,
+        scale: 0,
+        sqlExpression: '',
+        attributes: {},
+      },
+    ],
+  };
   const parent = newTable('P', '親');
   parent.fields = [
-    { ...newField('ID', '識別子'), nullable: false, size: 10 },
+    { ...newField('ID', '識別子'), nullable: false, size: 10, domainId: 'identity' },
     newField('P1', '親項目'),
   ];
   parent.keys = [{ type: 'PK', fields: ['ID'], id: '1', sortKey: '' }];
   const child = newTable('C', '子');
   child.fields = [
-    { ...newField('ID', '識別子'), nullable: false, size: 10 },
-    newField('C1', '子項目1'),
-    newField('C2', '子項目2'),
+    { ...newField('ID', '識別子'), nullable: false, size: 10, domainId: 'identity' },
+    { ...newField('C1', '子項目1'), size: 10, domainId: 'identity' },
+    { ...newField('C2', '子項目2'), domainId: 'part' },
   ];
   child.keys = [
     { type: 'PK', fields: ['ID'], id: '1', sortKey: '' },
@@ -454,6 +478,8 @@ test('detaching or repointing the retained relationship in the same final defini
   const repointedFixture = saveDesignFixture('キー関係の付替');
   const repointed = structuredClone(repointedFixture.definition);
   repointed.documents[0]!.relationships[0]!.attributes.TableKey2ID = '1';
+  // The new key is equal to the parent, no longer a strict superset.
+  repointed.documents[0]!.relationships[0]!.type = 'SUBTYPE';
   referencedChildKey(repointed).fields = ['ID'];
   expect(repointedFixture.store.saveApplication(repointedFixture.id, 1, repointed).revision).toBe(
     2,

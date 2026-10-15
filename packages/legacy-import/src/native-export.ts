@@ -647,17 +647,25 @@ function overlayRelationships(document: ModelDocument, root: XmlNode) {
     };
     if (!source && root.children.some((child) => child.id === node.id))
       throw new Error('Native Relationship identity collision');
-    node.attributes = {
-      ...node.attributes,
-      ...relation.attributes,
+    const before = { ...node.attributes };
+    node.attributes = { ...before, ...relation.attributes };
+    const bindings = {
       ID:
-        source && !source.attributes.ID && relation.id === `native:${source.id}`
-          ? (source.attributes.ID ?? '')
+        source && !before.ID && relation.id === `native:${source.id}`
+          ? (before.ID ?? '')
           : relation.id,
       Type: relation.type,
       Table1ID: relation.from,
       Table2ID: relation.to,
     };
+    for (const [key, value] of Object.entries(bindings))
+      if (
+        !source ||
+        Object.hasOwn(before, key) ||
+        Object.hasOwn(relation.attributes, key) ||
+        value !== (before[key] ?? '')
+      )
+        node.attributes[key] = value;
     return node;
   });
   reconcile(root, new Set(originals.map((node) => node.id)), desired);
