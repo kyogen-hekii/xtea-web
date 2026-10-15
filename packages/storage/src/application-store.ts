@@ -189,6 +189,7 @@ export function saveApplication(
   initial: ApplicationDefinition,
   expected: number,
   definition: ApplicationDefinition,
+  persistRelated?: () => void,
 ): ApplicationState {
   const validated = applicationSchema.parse(definition);
   const parsed = hydrateRuleReadTargets(
@@ -267,6 +268,7 @@ export function saveApplication(
     db.prepare(
       'INSERT INTO xtea_application VALUES (1, ?, NULL, NULL) ON CONFLICT(id) DO UPDATE SET draft=excluded.draft',
     ).run(revision);
+    persistRelated?.();
     return applicationState(db, initial);
   });
 }

@@ -1,0 +1,50 @@
+.project-assets {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--border, #d6dce0);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-assets summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.project-assets fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin: 1rem 0;
+  min-width: 0;
+}
+.project-assets label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-width: 100%;
+  flex: 1 1 220px;
+}
+.project-assets input,
+.project-assets textarea,
+.project-assets select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.project-assets input[type='file'] {
+  overflow: hidden;
+}
+.project-assets li {
+  margin: 0.8rem 0;
+}
+.project-assets pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.project-assets button {
+  white-space: normal;
+}
+.project-assets output {
+  flex-basis: 100%;
+}

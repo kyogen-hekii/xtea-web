@@ -13,6 +13,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
   contentPath,
+  assetIdentity,
+  resolveAsset,
+  assetDiagnostics,
+  portableAssetsSchema,
+  type ProjectAsset,
+  type PortableAssets,
   projectSchema,
   projectInputSchema,
   definitionSchema,
@@ -72,6 +78,14 @@ import { evaluateLoginScript } from './application-rules';
 import { ScriptExecution } from './application-execution';
 import { CheckList } from './application-check-list';
 import { aggregateRowAddition } from './application-row-addition';
+import {
+  assetInventory,
+  readAssets,
+  writeAsset,
+  deleteAsset,
+  replaceAssets,
+  migrateAssets,
+} from './project-assets';
 
 export { backupDatabase } from './sqlite';
 
@@ -178,12 +192,15 @@ export class ProjectStore {
       throw new StorageError('コンテンツのサイズまたは形式が不正です', 422);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     try {
-      db.exec(
-        'CREATE TABLE IF NOT EXISTS xtea_content (path TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL) STRICT',
-      );
-      db.prepare(
-        'INSERT INTO xtea_content (path,mime,bytes) VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET mime=excluded.mime,bytes=excluded.bytes',
-      ).run(path, mime, bytes);
+      const current = readAssets(db);
+      writeAsset(db, current.revision, {
+        path,
+        name: path.split('/').at(-1)!,
+        kind: mime.startsWith('image/') ? 'image' : 'attachment',
+        mime,
+        base64,
+        metadata: current.assets.find((asset) => asset.path === path)?.metadata ?? {},
+      });
     } finally {
       db.close();
     }
@@ -195,19 +212,62 @@ export class ProjectStore {
     if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     try {
-      const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_content'").get();
-      const row = table
-        ? db.prepare('SELECT mime,bytes FROM xtea_content WHERE path=?').get(path)
-        : undefined;
+      const row = readAssets(db).assets.find((asset) => asset.path === path);
       if (!row) throw new StorageError('関連付けられたコンテンツが見つかりません', 404);
-      return {
-        path,
-        mime: String(row.mime),
-        base64: Buffer.from(row.bytes as Uint8Array).toString('base64'),
-      };
+      return { path, mime: row.mime, base64: row.base64 };
     } finally {
       db.close();
     }
+  }
+
+  assets(id: string) {
+    return this.withApplication(id, (db, initial) => {
+      const inventory = assetInventory(db);
+      const state = applicationState(db, initial);
+      return {
+        ...inventory,
+        definitionRevision: state.revision,
+        diagnostics: assetDiagnostics(state.definition, inventory.assets),
+      };
+    });
+  }
+  putAsset(id: string, revision: number, asset: ProjectAsset) {
+    return this.withApplication(id, (db) => writeAsset(db, revision, asset));
+  }
+  removeAsset(id: string, revision: number, path: string) {
+    if (assetIdentity(path) !== path) throw new StorageError('安全でないパスです', 422);
+    return this.withApplication(id, (db) => deleteAsset(db, revision, path));
+  }
+  resolveProjectAsset(id: string, reference: string, folder = '') {
+    return this.withApplication(id, (db) => resolveAsset(reference, readAssets(db).assets, folder));
+  }
+  projectAsset(id: string, path: string) {
+    return this.withApplication(id, (db) => {
+      const assets = readAssets(db).assets;
+      const resolved = resolveAsset(path, assets);
+      if (resolved.status !== 'resolved')
+        throw new StorageError(resolved.reason, resolved.status === 'missing' ? 404 : 422);
+      return assets.find((asset) => asset.path === resolved.path)!;
+    });
+  }
+  exportAssets(id: string): PortableAssets {
+    return this.withApplication(id, (db, initial) => ({
+      format: 'xtea-project-assets',
+      version: 1,
+      definition: { ...applicationState(db, initial).definition, referenceOrderVersion: 1 },
+      assets: readAssets(db).assets,
+    }));
+  }
+  importAssets(id: string, revision: number, definitionRevision: number, input: PortableAssets) {
+    const bundle = portableAssetsSchema.safeParse(input);
+    if (!bundle.success) throw new StorageError('対応していない可搬パッケージです', 422);
+    return this.withApplication(id, (db, initial) => {
+      migrateAssets(db);
+      const state = saveApplication(db, initial, definitionRevision, bundle.data.definition, () =>
+        replaceAssets(db, revision, bundle.data.assets, true),
+      );
+      return { revision: state.revision, assets: assetInventory(db) };
+    });
   }
 
   private directory(id: string): string {

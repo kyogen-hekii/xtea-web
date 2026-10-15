@@ -3,6 +3,7 @@ import type { Project } from '@xtea/model';
 import { api, readResponse, errorMessage } from './api';
 import { Icon, Notice, Loading } from './components';
 import { ApplicationStudio } from './ApplicationStudio';
+import { ProjectAssets } from './ProjectAssets';
 
 export type ProjectSection =
   | 'modeler'
@@ -56,6 +57,7 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
             </span>
           </div>
           <ApplicationStudio project={project} section={section} />
+          <ProjectAssets id={project.id} />
         </>
       )}
     </div>

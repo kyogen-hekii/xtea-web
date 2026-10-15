@@ -8,6 +8,8 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import {
   projectInputSchema,
+  ASSET_BODY_LIMIT,
+  PORTABLE_CHUNK_BODY_LIMIT,
   contentPath,
   legacyImportInputSchema,
   LEGACY_BODY_LIMIT,
@@ -26,6 +28,7 @@ import {
   executionReplySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
+import { projectAssetRoutes } from './project-assets';
 import {
   ProjectStore,
   StorageError,
@@ -108,21 +111,34 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     maxSize: SCRIPT_SYNTAX_BODY_LIMIT,
     onError: (c) => c.json({ error: 'スクリプトが大きすぎて構文検査できません。' }, 413),
   });
+  const assetLimit = bodyLimit({
+    maxSize: ASSET_BODY_LIMIT,
+    onError: (c) => c.json({ error: 'ファイル入力は48MB以内です。' }, 413),
+  });
+  const portableChunkLimit = bodyLimit({
+    maxSize: PORTABLE_CHUNK_BODY_LIMIT,
+    onError: (c) => c.json({ error: '取込チャンクは2MB以内です。' }, 413),
+  });
   app.use('/api/*', (c, next) =>
-    (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
-    (c.req.path === '/api/imports' && c.req.method === 'POST') ||
-    (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
-      ? importLimit(c, next)
-      : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
-        ? dataLimit(c, next)
-        : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate(?:\/check)?$/.test(c.req.path) &&
-              ['PUT', 'POST'].includes(c.req.method)) ||
-            (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/reply$/.test(c.req.path) &&
-              c.req.method === 'POST')
-          ? aggregateLimit(c, next)
-          : c.req.path === '/api/script-syntax' && c.req.method === 'POST'
-            ? syntaxLimit(c, next)
-            : standardLimit(c, next),
+    /^\/api\/projects\/[^/]+\/assets\/portable\/transfers\/[^/]+$/.test(c.req.path) &&
+    c.req.method === 'PUT'
+      ? portableChunkLimit(c, next)
+      : /^\/api\/projects\/[^/]+\/assets(?:\/portable)?$/.test(c.req.path) && c.req.method === 'PUT'
+        ? assetLimit(c, next)
+        : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
+            (c.req.path === '/api/imports' && c.req.method === 'POST') ||
+            (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT')
+          ? importLimit(c, next)
+          : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
+            ? dataLimit(c, next)
+            : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate(?:\/check)?$/.test(c.req.path) &&
+                  ['PUT', 'POST'].includes(c.req.method)) ||
+                (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/reply$/.test(c.req.path) &&
+                  c.req.method === 'POST')
+              ? aggregateLimit(c, next)
+              : c.req.path === '/api/script-syntax' && c.req.method === 'POST'
+                ? syntaxLimit(c, next)
+                : standardLimit(c, next),
   );
   app.onError((error, c) => {
     if (error instanceof LegacyImportError) return c.json({ error: error.message }, 422);
@@ -163,7 +179,9 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       );
     },
   );
-  // The merged value carries the sub-app's route type, so AppType exposes it to the web client.
+  // Assets have a separate typed client to keep Hono's combined route type bounded.
+  app.route('/', projectAssetRoutes(store));
+  // The merged value exposes the syntax route on the main web client.
   const appWithSyntax = app.route('/', scriptSyntaxApp);
   return appWithSyntax
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))

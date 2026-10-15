@@ -1,0 +1,201 @@
+import { expect, test } from 'vitest';
+import { assetPath, assetIdentity, resolveAsset, assetDiagnostics } from './project-assets';
+import { applicationSchema, newDocument, modelFunctionSchema } from './application';
+
+test('CURRENT and both native separators refer to project namespace, never cwd', () => {
+  expect(assetPath('logo.png', '<CURRENT>\\images')).toBe('images/logo.png');
+  expect(assetPath('.\\logo.png', 'images')).toBe('images/logo.png');
+  expect(assetPath('<CURRENT>/files/a.txt', 'images')).toBe('files/a.txt');
+  expect(assetPath('photo.png')).toBe('photo.png');
+  for (const path of [
+    '../x',
+    'a/../x',
+    'a/../../x',
+    '/x',
+    '//server/x',
+    '\\\\server\\x',
+    'C:\\x',
+    'file:///x',
+    'https://x',
+    '%2e%2e/x',
+    '%252fetc',
+    'a\u0000b',
+    'CON',
+    'a.',
+    'a ',
+    'x/<CURRENT>/a',
+    '<CURRENT>images/x',
+    'bad\ud800name',
+  ])
+    expect(assetPath(path), path).toBeUndefined();
+  expect(assetPath('x', 'https://host/images')).toBeUndefined();
+});
+test('missing and duplicate/case/Unicode ambiguity are explicit', () => {
+  expect(resolveAsset('x', []).status).toBe('missing');
+  expect(resolveAsset('x', [{ path: 'x' }])).toEqual({ status: 'resolved', path: 'x' });
+  expect(resolveAsset('x', [{ path: 'X' }]).status).toBe('ambiguous');
+  expect(resolveAsset('x', [{ path: 'x' }, { path: 'X' }]).status).toBe('ambiguous');
+  expect(resolveAsset('é', [{ path: 'é' }, { path: 'e\u0301' }]).status).toBe('ambiguous');
+  expect(resolveAsset('https://host/x', []).status).toBe('blocked');
+});
+test('legacy canonical identities are inert and only resolve against the supplied inventory (RV-I07-05)', () => {
+  for (const path of [
+    'con.html',
+    'aux/files/prn.txt',
+    'files/trailing ',
+    'files/<old>.html',
+    '<CURRENT>/literal.html',
+    '<CURRENT>literal.txt',
+  ]) {
+    expect(assetIdentity(path), path).toBe(path);
+    expect(assetPath(path), path).not.toBe(path);
+    expect(resolveAsset(path, [{ path }]), path).toEqual({ status: 'resolved', path });
+    expect(resolveAsset(path, []).status, path).not.toBe('resolved');
+  }
+  const assets = [{ path: 'aux/files/prn.txt' }];
+  expect(resolveAsset('.\\prn.txt', assets, '<CURRENT>\\aux\\files')).toEqual({
+    status: 'resolved',
+    path: assets[0]!.path,
+  });
+  expect(resolveAsset('<CURRENT>\\aux\\files\\prn.txt', assets, 'ignored')).toEqual({
+    status: 'resolved',
+    path: assets[0]!.path,
+  });
+  expect(resolveAsset('con.html', [{ path: 'CON.html' }]).status).toBe('ambiguous');
+  expect(resolveAsset('con.html', [{ path: 'con.html' }, { path: 'CON.html' }]).status).toBe(
+    'ambiguous',
+  );
+  for (const path of [
+    '../con.html',
+    'a/../con.html',
+    '/con.html',
+    'C:\\con.html',
+    '\\\\host\\con.html',
+    'https://host/con.html',
+    '%2e%2e/con.html',
+    'bad\u0000name',
+    'bad\ud800name',
+  ]) {
+    expect(assetIdentity(path), path).toBeUndefined();
+    // Even a malicious inventory cannot turn an unsafe reference into a read.
+    expect(resolveAsset(path, [{ path }]).status, path).toBe('blocked');
+  }
+});
+
+test.each(['XF290', 'XF390'])(
+  'legacy %s phrases use the effective editor fallback, explicit deletion wins (RV-I07-03)',
+  (type) => {
+    const doc = newDocument('runtime', 'legacy', 'Legacy');
+    doc.functions = [
+      modelFunctionSchema.parse({
+        id: 'PRINT',
+        name: 'Print',
+        type,
+        table: '',
+        group: '',
+        description: '',
+        columns: [],
+        fields: [],
+        filters: [],
+        buttons: [],
+        scripts: [],
+        attributes: {},
+      }),
+    ];
+    doc.sourceTree = JSON.stringify({
+      id: 'root',
+      name: 'System',
+      attributes: {},
+      children: [
+        {
+          id: 'fn',
+          name: 'Function',
+          attributes: { ID: 'PRINT' },
+          children: [
+            {
+              id: 'phrase',
+              name: type === 'XF290' ? 'Phrase' : 'HeaderPhrase',
+              attributes: { Value: '&Image(missing.png;0;0;1;1)' },
+              children: [],
+              text: '',
+            },
+          ],
+          text: '',
+        },
+      ],
+      text: '',
+    });
+    const definition = applicationSchema.parse({
+      formatVersion: 2,
+      documents: [doc],
+      mappings: [],
+    });
+    expect(
+      assetDiagnostics(definition, []).some(
+        (entry) => entry.reference === 'missing.png' && entry.status === 'missing',
+      ),
+    ).toBe(true);
+    definition.documents[0]!.functions[0]!.phrases = [];
+    expect(
+      assetDiagnostics(definition, []).some((entry) => entry.reference === 'missing.png'),
+    ).toBe(false);
+  },
+);
+test('image phrase token boundaries trim like XF290:615-624 / XF390:1127-1136 (RV-I07-04)', () => {
+  const doc = newDocument('runtime', 'R', 'Runtime');
+  doc.attributes.ImageFileFolder = 'images';
+  doc.attributes.Phrase = '&Image( logo.png ;0;0;20;20)&Image(\u00a0logo.png\u00a0;0;0;1;1)';
+  const result = assetDiagnostics({ formatVersion: 2, documents: [doc], mappings: [] }, [
+    { path: 'images/logo.png' },
+    { path: 'images/\u00a0logo.png\u00a0' },
+  ]);
+  expect(result).toContainEqual(
+    expect.objectContaining({ reference: 'logo.png', status: 'resolved' }),
+  );
+  expect(result).toContainEqual(
+    expect.objectContaining({ reference: '\u00a0logo.png\u00a0', status: 'resolved' }),
+  );
+  // Ordinary paths are not phrase tokens: do not silently strip significant spaces.
+  expect(resolveAsset('logo.png ', [{ path: 'images/logo.png' }], 'images').status).toBe('blocked');
+});
+
+test('font definitions and report image references are inspected without claiming rendering', () => {
+  const doc = newDocument('runtime', 'runtime', 'Runtime');
+  doc.attributes.ImageFileFolder = '<CURRENT>\\images';
+  doc.editorSystem = {
+    format: 1,
+    subDBs: [],
+    printFonts: [
+      {
+        id: 'font',
+        attributes: {
+          ID: 'Body',
+          FontName: 'Original',
+          PDFFontName: 'fonts/body.ttf',
+          PDFEncoding: 'Identity-H',
+          Future: 'keep',
+        },
+      },
+    ],
+  };
+  doc.attributes.FuturePhrase = '&Image(logo.png;0;0;20;20)&DataSourceImage(T.PHOTO;0;0;1;1)';
+  const definition = applicationSchema.parse({ formatVersion: 2, documents: [doc], mappings: [] });
+  const before = structuredClone(definition);
+  const result = assetDiagnostics(definition, [
+    { path: 'images/logo.png' },
+    { path: 'fonts/body.ttf' },
+  ]);
+  expect(
+    result.some((entry) => entry.reference === 'logo.png' && entry.status === 'resolved'),
+  ).toBe(true);
+  expect(
+    result.some((entry) => entry.reference === 'fonts/body.ttf' && entry.status === 'resolved'),
+  ).toBe(true);
+  expect(
+    result.some(
+      (entry) => entry.status === 'unsupported' && entry.reference.includes('Identity-H'),
+    ),
+  ).toBe(true);
+  expect(result.some((entry) => entry.status === 'dynamic')).toBe(true);
+  expect(definition).toEqual(before);
+});
