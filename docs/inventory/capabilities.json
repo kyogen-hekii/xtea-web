@@ -283,22 +283,15 @@
       "id": "M10",
       "area": "Modeler",
       "title": "渡辺式：親子・派生・参照関係",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "名前や並びでなくキーとドメインの対応で関係を判定・描画する",
-      "remaining": "渡辺式の判定規則と原版比較。現在は基本的な関係図",
-      "sources": [
-        "modeler/help/Table.HTML",
-        "modeler/help/TableKey.HTML"
-      ],
-      "implementationEvidence": [
-        "apps/web/src/Modeler.tsx"
-      ],
+      "remaining": "原版1.4.50との分類・方向・複合キー・異常系・描画の実測比較、Windows/Mac比較は未検証。全実装基準は統合済み。",
+      "sources": ["modeler/help/Table.HTML", "modeler/help/TableKey.HTML"],
+      "implementationEvidence": ["apps/web/src/Modeler.tsx", "apps/web/src/ModelerRelationEdge.tsx", "packages/model/src/model-relations.ts", "docs/review/reports/M10-a6f8368b.md"],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": [
-          "packages/storage/src/application.test.ts"
-        ],
+        "relatedTests": ["packages/model/src/model-relations.test.ts", "packages/storage/src/model-relations.test.ts", "packages/legacy-import/src/model-relations.test.ts", "tests/e2e/modeler-relations.spec.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -307,17 +300,15 @@
       "id": "M11",
       "area": "Modeler",
       "title": "条件付き存在・関係の型整合検査",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P10",
       "acceptance": "任意の参照・派生を表現し不一致を警告、DDLへ正しく反映する",
-      "remaining": "条件付き関係の意味と検査",
-      "sources": [
-        "modeler/help/Table.HTML"
-      ],
-      "implementationEvidence": [],
+      "remaining": "両端点の存在条件・NULL可・段階的修復・DDL除外の原版比較とWindows/Mac検証は未完了。",
+      "sources": ["modeler/help/Table.HTML"],
+      "implementationEvidence": ["packages/model/src/modeler-relationship-conditions.ts", "packages/model/src/modeler-relationship-diagnostics.ts", "apps/web/src/ModelerRelationshipConditions.tsx", "docs/review/reports/M11-456df705.md"],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": ["packages/model/src/modeler-relationship-conditions.test.ts", "packages/model/src/modeler-ddl.test.ts", "packages/storage/src/application-modeler-conditions.test.ts", "tests/e2e/modeler-conditions.spec.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -865,18 +856,15 @@
       "id": "M35",
       "area": "Modeler",
       "title": "DDL生成",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P12",
       "acceptance": "型・別名・キー・参照制約と設定をCREATE文へ変換する",
-      "remaining": "DDL生成・条件付き参照の除外",
-      "sources": [
-        "modeler/help/MainMenu.HTML",
-        "modeler/help/System.HTML"
-      ],
-      "implementationEvidence": [],
+      "remaining": "原版1.4.50の全設定・型・キー・条件付き参照・異常系の出力比較とWindows/Mac検証は未完了。X-TEA SQLテンプレートとして出力し、SQLite実行を意味しない。",
+      "sources": ["modeler/help/MainMenu.HTML", "modeler/help/System.HTML"],
+      "implementationEvidence": ["packages/model/src/modeler-ddl.ts", "apps/web/src/ModelerDdl.tsx", "docs/inventory/modeler-ddl-reference.md", "docs/review/reports/M35-ce738dbf.md"],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": ["packages/model/src/modeler-ddl.test.ts", "packages/storage/src/application-modeler-ddl.test.ts", "tests/e2e/modeler-ddl.spec.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -3828,19 +3816,15 @@
       "id": "I07",
       "area": "入出力・連携",
       "title": "画像・フォント・添付・相対パス",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P12",
       "acceptance": "定義と共に資産を移動し参照を維持する",
-      "remaining": "資産取り込み・フォント・CURRENT",
-      "sources": [
-        "driver/help/System.HTML",
-        "driver/help/Function290.HTML",
-        "driver/help/Function390.HTML"
-      ],
-      "implementationEvidence": [],
+      "remaining": "R15/R16/R23/R24の帳票実行所有者が未実装のため、共有CURRENT/相対パスresolver・同一project bytes・PrintFont設定を実行中接続へ組み込む基準3と消費経路試験の基準5がblocked。資産管理・移行・可搬化・診断は統合済み。原版PDF/font encodingおよびMac比較は未検証。",
+      "sources": ["driver/help/System.HTML", "driver/help/Function290.HTML", "driver/help/Function390.HTML"],
+      "implementationEvidence": ["packages/model/src/project-assets.ts", "packages/storage/src/project-assets.ts", "apps/server/src/project-assets.ts", "apps/web/src/ProjectAssets.tsx", "docs/review/reports/I07-db0bea7b.md"],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
+        "status": "partial-tests",
+        "relatedTests": ["packages/model/src/project-assets.test.ts", "packages/storage/src/project-assets.test.ts", "apps/server/src/project-assets-review.test.ts", "apps/server/src/project-assets-relations.test.ts", "tests/e2e/project-assets.spec.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"

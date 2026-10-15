@@ -1,0 +1,9 @@
+# I07 — available asset platform integrated; report consumers blocked
+
+- Worktree `i07-1015b3`; worker `01a14089-c713-7600-968e-34635dbece5a`; independent reviewer `01a140aa-f015-756e-b87a-12b6fdbb777c`.
+- Reviewed `db0bea7b2996be57219b2f5e5dd5d836b91d4262`; integration `1bd3e03`, cross-feature restore fix `974f376537c34d3c05ecdff28c0b19c32306afcf`.
+- Checklist `docs/tasks/I07.md`: 1 asset persistence/portable roundtrip implemented; 2 safe CURRENT/relative resolver implemented; 3 metadata/reference diagnostics implemented, report-runtime consumption blocked; 4 UI/API/migration implemented; 5 unit/import/storage/API/browser tests integrated, report consumer tests blocked.
+- RV-I07-01–05 fixed: inherited quotas and safe progressive cleanup, bounded chunk portability, effective legacy phrases, native token trimming, legacy legal identity management. Integration RV-INT-01 fixed: explicit portable restore can recover deleted valid native owners; ordinary PUT, semantic checks, ownership uniqueness and atomic CAS remain enforced.
+- Evidence: `.scratch/gate/db0bea7b2996.json`; full `.scratch/gate/974f376537c3.json` (3042 unit passed, 1 skipped; 651 E2E passed). Independent final integration reviewer `01a14107-c35d-7364-b673-31ffcf18d2be`: no blockers.
+- Raw reports: worktree-root `.orchestration/1015b3-I07-review3.md`, `1015b3-integration-review2.md`.
+- Ledger remains **partial**, compatibility **unverified**. External dependency: R15/R16/R23/R24 report owners must consume shared resolver/project bytes and print-font metadata through their active runtime connection. Recommended: connect the adapter while implementing those owners; do not use a second filesystem/path implementation. No fixable finding parked. Native PDF/font-encoding equivalence and macOS operation are not claimed.
