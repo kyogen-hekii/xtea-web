@@ -102,6 +102,12 @@ export function DefinitionEditor({
   const [creationType, setCreationType] = useState<string>('XF000');
   const [previewOwner, setPreviewOwner] = useState('');
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
+  // This editor stays mounted during Modeler/runtime navigation. A table may have
+  // been added or removed there; retain a valid selection, otherwise repair it.
+  useEffect(() => {
+    if (!document.tables.some((table) => table.id === tableId))
+      setTableId(document.tables[0]?.id ?? '');
+  }, [document.tables, tableId]);
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [inspectDocument, setInspectDocument] = useState(false);
   const [query, setQuery] = useState('');

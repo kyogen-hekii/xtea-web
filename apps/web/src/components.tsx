@@ -1,4 +1,14 @@
-import { useLayoutEffect, useRef, useId, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useId,
+  useMemo,
+  type ReactNode,
+} from 'react';
+import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import {
   acceptsRuntimeKey,
   focusable,
@@ -47,6 +57,11 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: num
     </svg>
   );
 }
+// React runs descendant layout effects first, including through portals. Opening
+// the ancestor chain first keeps a restored child above its parent in the top layer.
+type ModalPresentation = { show: () => boolean; pending: Set<() => boolean> };
+const ModalParentContext = createContext<ModalPresentation | undefined>(undefined);
+
 export function Modal({
   title,
   onClose,
@@ -72,7 +87,39 @@ export function Modal({
   height?: number;
   children: ReactNode;
 }) {
+  const navigation = useContext(RuntimeNavigationContext);
+  // showModal escapes ancestor inertness. Close its top-layer presentation while
+  // identity checks are pending/failed, but retain all child input/component state.
+  const visible = (navigation?.visible ?? true) && !navigation?.suspended;
   const ref = useRef<HTMLDialogElement>(null);
+  const parent = useContext(ModalParentContext);
+  const opener = useRef<Element | null>(null);
+  const presented = useRef(false);
+  const pending = useRef(new Set<() => boolean>());
+  const show = useCallback((): boolean => {
+    const dialog = ref.current;
+    if (!visible || !dialog) return false;
+    if (parent && !parent.show()) {
+      // On simultaneous mount the ancestor's host ref is not attached yet.
+      // Its layout effect will open this child after opening its own dialog.
+      parent.pending.add(show);
+      return false;
+    }
+    if (!dialog.open) {
+      // Suspension is not a new invocation. Keep the original opener so cancelling
+      // a restored confirmation returns to its input, not the Editor navigation link.
+      if (!presented.current) {
+        opener.current = window.document.activeElement;
+        presented.current = true;
+      }
+      dialog.showModal();
+    }
+    const children = [...pending.current];
+    pending.current.clear();
+    for (const child of children) child();
+    return true;
+  }, [visible, parent]);
+  const presentation = useMemo(() => ({ show, pending: pending.current }), [show]);
   const titleId = useId();
   const memory = useRuntimeFocus();
   const screen = focusKey ?? title;
@@ -81,20 +128,26 @@ export function Modal({
   const previousFocusKey = useRef(focusResetKey);
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    const opener = window.document.activeElement;
-    dialog.showModal();
-    ready.current = true;
+    show();
+    ready.current = visible;
     return () => {
       ready.current = false;
+      parent?.pending.delete(show);
       dialog.close();
-      if (opener instanceof HTMLElement && opener.isConnected && !opener.matches(':disabled'))
-        opener.focus({ preventScroll: true });
+      const target = opener.current;
+      if (
+        visible &&
+        target instanceof HTMLElement &&
+        target.isConnected &&
+        !target.matches(':disabled')
+      )
+        target.focus({ preventScroll: true });
     };
-  }, []);
+  }, [visible, show, parent]);
   // Opening/restoring focus is part of making the controls ready. A passive
   // effect can run after the user focuses an enabled field and redirect input.
   useLayoutEffect(() => {
-    if (busy) {
+    if (busy || !visible) {
       previousBusy.current = true;
       return;
     }
@@ -111,11 +164,12 @@ export function Modal({
       elements.find((element) => element.matches('input,select,textarea')) ??
       elements.find((element) => !element.closest('.modal-heading'));
     target?.focus({ preventScroll: true });
-  }, [busy, memory, screen, focusResetKey]);
+  }, [busy, memory, screen, focusResetKey, visible]);
   return (
     <dialog
       ref={ref}
       className="modal"
+      inert={!visible}
       style={{
         width:
           width === undefined
@@ -132,6 +186,7 @@ export function Modal({
           memory?.set(screen, focusIdentity(event.target));
       }}
       onKeyDown={(event) => {
+        if (!visible) return;
         runtimeKeyDown(event, buttonKeys, busy);
         if (event.key !== 'Escape') return;
         // Native dialog cancel does not expose modifiers, repeat or composition.
@@ -150,16 +205,21 @@ export function Modal({
       }}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) (onEscape ?? onClose)();
+        if (visible && !busy) (onEscape ?? onClose)();
       }}
     >
       <div className="modal-heading">
         <h2 id={titleId}>{title}</h2>
+        {navigation?.edit && (
+          <button className="text-button" onClick={navigation.edit}>
+            入力を保持して編集へ
+          </button>
+        )}
         <button className="icon-button" aria-label="閉じる" disabled={busy} onClick={onClose}>
           <Icon name="close" />
         </button>
       </div>
-      {children}
+      <ModalParentContext.Provider value={presentation}>{children}</ModalParentContext.Provider>
     </dialog>
   );
 }

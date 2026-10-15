@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Request } from '@playwright/test';
 import { buttonsFixture } from '../fixtures/buttons';
 import { headerExecutionFixture } from '../fixtures/header-execution';
 import { promptFixture } from '../fixtures/prompt';
@@ -723,7 +723,12 @@ for (const nested of [false, true])
         event: 'execute',
         phase: '',
         attributes: {},
-        text: `instance.callFunction('${f.aggregate.id}');instance.returnMap.put('CHILD_CODE',instance.returnMap.get('RETURN_CODE'));`,
+        text: `var pending=instance.createTableOperator('Update','${f.header.id}');
+          ${Object.entries(f.otherKey)
+            .map(([key, value]) => `pending.addKeyValue('${key}','${value}');`)
+            .join('')}
+          pending.setValueOf('TITLE','retained transaction');pending.execute();
+          instance.callFunction('${f.aggregate.id}');instance.returnMap.put('CHILD_CODE',instance.returnMap.get('RETURN_CODE'));`,
       },
     ];
     f.document.functions.push(root);
@@ -749,6 +754,9 @@ for (const nested of [false, true])
       const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
       try {
         return {
+          headers: db
+            .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.header.id)))
+            .all(),
           rows: db
             .prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.line.id)))
             .all(),
@@ -794,11 +802,75 @@ for (const nested of [false, true])
         );
     });
     await expect(confirmation).toHaveCount(0);
+    if (nested) await title.fill('unsent header before Editor');
     await value.press('F5'); // Earlier Number aliases the final REMOVE_ROW Position.
     await expect(confirmation).toContainText('明細行 2');
+    if (nested) {
+      // RV-E22-04: restoring child-first layout effects must not promote the
+      // aggregate over its still-mounted REMOVE_ROW confirmation.
+      const mutations: string[] = [];
+      const recordMutation = (request: Request) => {
+        if (request.url().includes('/execute/') && request.method() !== 'GET')
+          mutations.push(request.url());
+      };
+      page.on('request', recordMutation);
+      await confirmation.getByRole('button', { name: '入力を保持して編集へ', exact: true }).click();
+      await expect(page.getByLabel('Driver起動機能', { exact: true })).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      // Retaining studio navigation is safe, but actually leaving still warns.
+      const warning = page.waitForEvent('dialog');
+      const leave = page.getByRole('link', { name: 'プロジェクト一覧', exact: true }).click();
+      const discard = await warning;
+      expect(discard.message()).toBe('保存していない一括編集があります。破棄して移動しますか？');
+      await discard.dismiss();
+      await leave;
+      await expect(page).toHaveURL(/\/editor$/);
+      await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
+      await expect(confirmation).toBeVisible();
+      const confirm = confirmation.getByRole('button', { name: '行を削除する', exact: true });
+      expect(
+        await confirm.evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          return (
+            document
+              .elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+              ?.closest('dialog') === button.closest('dialog')
+          );
+        }),
+      ).toBe(true);
+      await expect
+        .poll(() =>
+          confirmation.evaluate((dialog) => dialog === document.activeElement?.closest('dialog')),
+        )
+        .toBe(true);
+      await page.keyboard.press('F4');
+      await page.keyboard.press('F7'); // Background ADD/SAVE must still be inert.
+      const retained = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+      expect(retained).toMatchObject({
+        id: state.id,
+        status: 'waiting',
+        commits: 0,
+        pending: { stepId: state.pending.stepId },
+      });
+      expect(raw()).toEqual(before);
+      expect(mutations).toEqual([]);
+      page.off('request', recordMutation);
+    }
     await page.keyboard.press('Escape');
+    await expect(confirmation).toHaveCount(0);
     await expect(value).toBeFocused();
     await expect(value).toHaveValue('protected');
+    if (nested) {
+      await expect(title).toHaveValue('unsent header before Editor');
+      await expect(editor.getByRole('region')).toHaveCount(2);
+      const retained = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
+      expect(retained).toMatchObject({
+        id: state.id,
+        status: 'waiting',
+        commits: 0,
+        pending: { stepId: state.pending.stepId },
+      });
+    }
     expect(raw()).toEqual(before);
     await remove.click(); // Top control retains the last row, not whichever button has focus.
     await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
@@ -888,6 +960,12 @@ for (const nested of [false, true])
       before.rows.filter((row) => !belongs(row)),
     );
     expect(saved.history.filter((row) => row.operation === 'delete')).toHaveLength(1);
+    if (nested)
+      expect(
+        saved.headers.find((row) =>
+          Object.entries(f.otherKey).every(([key, value]) => row[key] === value),
+        )!.TITLE,
+      ).toBe('retained transaction'); // The pre-navigation write commits only with explicit SAVE.
     const completed = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(nested ? completed.result.CHILD_CODE : completed.result.RETURN_CODE).toBe('20');

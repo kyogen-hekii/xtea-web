@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   primaryKey,
   autoNumberId,
@@ -35,6 +35,7 @@ import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-controls';
 import { AggregateRowAdditions } from './AggregateRowAdditions';
 import './record-controls.css';
+import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const rowSelectionKey = (row: DraftRow) =>
@@ -74,6 +75,7 @@ export function AggregateEditor({
     ) => Promise<AggregateDialog | undefined>;
   };
 }) {
+  const navigation = useContext(RuntimeNavigationContext);
   const [snapshot, setSnapshot] = useState<AppAggregate | undefined>(retained?.dialog.snapshot);
   const [header, setHeader] = useState<RecordValues>({});
   const [rows, setRows] = useState<DraftRow[]>([]);
@@ -225,7 +227,24 @@ export function AggregateEditor({
       event.returnValue = '';
     };
     const navigate = (event: MouseEvent) => {
+      // The studio keeps this draft mounted while editing/designing. Its local
+      // controls and retaining routes are safe; leaving the project is still guarded.
       const target = event.target instanceof Element ? event.target.closest('a,button') : null;
+      if (navigation) {
+        if (
+          target instanceof HTMLAnchorElement &&
+          ['modeler', 'editor', 'run'].some(
+            (section) => target.getAttribute('href') === '#/projects/' + id + '/' + section,
+          )
+        )
+          return;
+        if (
+          (navigation.visible === false || navigation.suspended) &&
+          target instanceof HTMLButtonElement &&
+          root.current?.closest('.application-studio')?.contains(target)
+        )
+          return;
+      }
       if (
         target &&
         !target.closest('dialog')?.querySelector('[data-runtime-prompt]') &&
@@ -243,7 +262,7 @@ export function AggregateEditor({
       window.removeEventListener('beforeunload', unload);
       window.document.removeEventListener('click', navigate, true);
     };
-  }, [dirty]);
+  }, [dirty, id, navigation]);
   if (!table || !detail) return <Notice>一括編集には明細テーブルを1つ定義してください。</Notice>;
   const mapping = detailKeyMapping(headerTable, table, detail);
   const linked = mapping.map((pair) => pair.detail);

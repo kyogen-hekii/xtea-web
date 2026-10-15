@@ -6,6 +6,7 @@ import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
 import { editorSystemSchema } from './editor-system';
+import { launchFunction } from './editor-launch';
 import { menuEntries, safeMenuHelpUrl } from './menu';
 import { recordInput } from './record-controls';
 import { filterOperandProblem } from './filter-operands';
@@ -768,6 +769,10 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       message: string,
       severity: DefinitionIssue['severity'] = 'error',
     ) => issues.push({ document: document.id, target, severity, message });
+    if (definition.documents.filter((item) => item.id === document.id).length !== 1)
+      issue(document.id, '文書IDが重複しています。');
+    const launch = document.kind === 'runtime' ? launchFunction(document) : undefined;
+    if (launch?.error) issue('WebStartFunction', launch.error);
     for (const value of duplicate(document.tables.map((item) => item.id)))
       issue(value, 'テーブルIDが重複しています。');
     for (const value of duplicate(document.functions.map((item) => item.id)))

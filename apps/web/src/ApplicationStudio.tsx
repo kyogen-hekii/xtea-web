@@ -21,6 +21,8 @@ import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
 import { ApplicationRunner } from './ApplicationRunner';
 import { LegacyWorkspace } from './LegacyWorkspace';
+import { EditorPreferencesPanel, RelatedDesignPanel } from './EditorLaunchTools';
+import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import type { ProjectSection } from './ProjectWorkspace';
 
 type Change = {
@@ -48,6 +50,11 @@ export function ApplicationStudio({
   const histories = useRef(new Map<string, DefinitionHistory>());
   const textTransaction = useRef<string | undefined>(undefined);
   const [documentId, setDocumentId] = useState('');
+  const [editorDocumentId, setEditorDocumentId] = useState('');
+  const [hasRun, setHasRun] = useState(section === 'run' || section === 'data');
+  const [hasEditor, setHasEditor] = useState(section === 'editor' || section === 'designer');
+  const [launching, setLaunching] = useState(false);
+  const [launchedDocumentId, setLaunchedDocumentId] = useState('');
   // 読込・取込・文書切替など、下書きがユーザー編集以外で置き換えられた回数。
   // 定義編集UIはこの値の変化で、編集中の一時状態を保存済みの値で初期化し直す。
   const [externalRevision, setExternalRevision] = useState(0);
@@ -68,6 +75,16 @@ export function ApplicationStudio({
           : section === 'migration'
             ? 'migration'
             : 'modeler';
+  useEffect(() => {
+    if (mode === 'run') {
+      setHasRun(true);
+      setLaunching(false);
+    }
+    if (mode === 'editor') {
+      setHasEditor(true);
+      if (editorDocumentId) setDocumentId(editorDocumentId);
+    }
+  }, [mode]);
   useEffect(() => {
     let active = true;
     loadedProject.current = '';
@@ -92,6 +109,9 @@ export function ApplicationStudio({
         histories.current.clear();
         setDraft(data.definition);
         setDocumentId(data.definition.documents[0]?.id ?? '');
+        setEditorDocumentId(
+          data.definition.documents.find((doc) => doc.kind === 'runtime')?.id ?? '',
+        );
         noteExternalChange();
       })
       .catch((error) => {
@@ -124,7 +144,19 @@ export function ApplicationStudio({
       window.document.removeEventListener('click', leave, true);
     };
   }, [dirty]);
-  const document = draft?.documents.find((item) => item.id === documentId);
+  const selectionId = mode === 'editor' ? editorDocumentId : documentId;
+  const document = draft?.documents.find((item) => item.id === selectionId);
+  const editorDocument = draft?.documents.find((item) => item.id === editorDocumentId);
+  function updateDefinition(next: ApplicationDefinition) {
+    if (busy) return;
+    draftRef.current = next;
+    setDraft(next);
+    setMessage('');
+  }
+  function returnToEditing() {
+    setDocumentId(editorDocumentId);
+    window.location.hash = '#/projects/' + project.id + '/editor';
+  }
   async function save() {
     if (!draft || !state || loadedProject.current !== project.id) return;
     setBusy(true);
@@ -217,6 +249,7 @@ export function ApplicationStudio({
     draftRef.current = next;
     setDraft(next);
     setDocumentId(created.id);
+    if (kind === 'runtime' || mode === 'editor') setEditorDocumentId(created.id);
     noteExternalChange();
   }
   async function previewApply() {
@@ -241,6 +274,7 @@ export function ApplicationStudio({
   }
   async function apply() {
     if (!document || !state) return;
+    setLaunching(true);
     setBusy(true);
     setError('');
     try {
@@ -250,11 +284,13 @@ export function ApplicationStudio({
           json: { revision: state.revision, documentId: document.id },
         }),
       );
-      setState(result);
+      // Applying changes the active pointer, not the saved draft or local editor buffers.
+      setState({ ...result, definition: state.definition });
       setPlan(undefined);
       setMessage('バックアップを作成して、保存した定義を実行に適用しました。');
       window.location.hash = '#/projects/' + project.id + '/run';
     } catch (error) {
+      setLaunching(false);
       setError(errorMessage(error));
     } finally {
       setBusy(false);
@@ -297,6 +333,7 @@ export function ApplicationStudio({
       // the savepoint; content equality still makes ordinary undo/redo savepoints clean.
       setImportPending(true);
       setDocumentId(imported.documents[0]?.id ?? '');
+      setEditorDocumentId(imported.documents.find((doc) => doc.kind === 'runtime')?.id ?? '');
       noteExternalChange();
       setMessage('定義を読み込みました。保存前に内容を確認できます。');
     } catch (error) {
@@ -328,7 +365,7 @@ export function ApplicationStudio({
   });
   if (!state || !draft || loadedProject.current !== project.id)
     return error ? <Notice>{error}</Notice> : <Loading />;
-  const issues = validateApplication(draft).filter((issue) => issue.document === documentId);
+  const issues = validateApplication(draft).filter((issue) => issue.document === selectionId);
   const base = '#/projects/' + project.id;
   return (
     <div
@@ -375,149 +412,211 @@ export function ApplicationStudio({
           {message}
         </p>
       )}
-      {(mode === 'modeler' || mode === 'editor') && (
-        <>
-          <div className="definition-bar">
+      <p className="muted">
+        起動は適用済み定義のみです。下書きは自動適用しません。設計・実行間の移動は編集中の入力と実行待ちを保持し、確定・取消しません。実行の取消は実行画面で行ってください。
+      </p>
+      <EditorPreferencesPanel />
+      <RelatedDesignPanel
+        definition={draft}
+        runtimeDocumentId={
+          mode === 'run' ? launchedDocumentId || state.activeDocument || '' : editorDocumentId
+        }
+        busy={busy}
+        onChange={updateDefinition}
+        onOpen={(design) => {
+          // Re-resolve against the current draft; missing mappings never fall back to names.
+          if (!draft.documents.includes(design)) return;
+          setDocumentId(design.id);
+          window.location.hash = base + '/modeler';
+        }}
+      />
+      <div hidden={mode !== 'modeler' && mode !== 'editor'}>
+        <div className="definition-bar">
+          <label>
+            編集中の定義
+            <select
+              aria-label="編集中の定義"
+              value={selectionId}
+              onChange={(event) => {
+                setDocumentId(event.target.value);
+                if (mode === 'editor') setEditorDocumentId(event.target.value);
+                textTransaction.current = undefined;
+                noteExternalChange();
+              }}
+            >
+              {draft.documents.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} / {item.kind === 'design' ? '設計モデル' : '実行定義'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="pill neutral">
+            {dirty ? '未保存の変更あり' : '保存版 ' + state.revision}
+          </span>
+          <div className="heading-actions">
+            <button
+              className="button secondary"
+              aria-keyshortcuts="Control+Z Meta+Z"
+              disabled={busy || !histories.current.get(selectionId)?.past.length}
+              onClick={() => travel('undo')}
+            >
+              定義を元に戻す
+            </button>
+            <button
+              className="button secondary"
+              aria-keyshortcuts="Control+Y Meta+Shift+Z"
+              disabled={busy || !histories.current.get(selectionId)?.future.length}
+              onClick={() => travel('redo')}
+            >
+              定義をやり直す
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy || (!dirty && state.revision > 0)}
+              onClick={() => {
+                void save();
+              }}
+            >
+              設計を保存
+            </button>
+            <button
+              className="button primary"
+              disabled={busy || document?.kind !== 'runtime'}
+              onClick={() => {
+                void previewApply();
+              }}
+            >
+              <Icon name="arrow" />
+              実行に適用
+            </button>
+          </div>
+        </div>
+        <div className="definition-tools">
+          <button className="text-button" onClick={() => addDocument('design')}>
+            設計モデルを追加
+          </button>
+          <button className="text-button" onClick={() => addDocument('runtime')}>
+            実行定義を追加
+          </button>
+          <button className="text-button" onClick={download}>
+            定義をエクスポート
+          </button>
+          <label className="text-button file-label">
+            Web定義をインポート
+            <input
+              type="file"
+              accept=".json"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void importDefinition(file);
+                event.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+        <p className="muted">
+          履歴は定義ごとに直近100操作まで、この画面を開いている間だけ保持します。保存しても取消可能です。再読込・別プロジェクト・ファイル取込で履歴を初期化します。文字入力中のCtrl/Cmd+Zはブラウザーの操作です。
+        </p>
+        {issues.length > 0 && (
+          <details className="definition-issues">
+            <summary>定義の確認事項 {issues.length}件</summary>
+            <ul>
+              {issues.map((issue, index) => (
+                <li key={index}>
+                  <code>{issue.target}</code> {issue.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+      <div hidden={mode !== 'modeler'}>
+        {document && mode !== 'editor' ? (
+          <Modeler
+            key={`${project.id}:${document.id}`}
+            projectId={project.id}
+            document={document}
+            maintenanceActions={journal.current.get(document.id) ?? []}
+            externalRevision={externalRevision}
+            onChange={update}
+            busy={busy}
+          />
+        ) : (
+          <h2>定義を追加して始めましょう</h2>
+        )}
+      </div>
+      <div hidden={mode !== 'editor'} inert={mode !== 'editor' || busy || !!plan || launching}>
+        {hasEditor && editorDocument?.kind === 'runtime' ? (
+          <>
             <label>
-              編集中の定義
+              Driver起動機能（空欄は通常起動）
               <select
-                aria-label="編集中の定義"
-                value={documentId}
-                onChange={(event) => {
-                  setDocumentId(event.target.value);
-                  textTransaction.current = undefined;
-                  noteExternalChange();
-                }}
+                aria-label="Driver起動機能"
+                value={editorDocument.attributes.WebStartFunction ?? ''}
+                disabled={busy}
+                onChange={(event) =>
+                  update({
+                    ...editorDocument,
+                    attributes: {
+                      ...editorDocument.attributes,
+                      WebStartFunction: event.target.value,
+                    },
+                  })
+                }
               >
-                {draft.documents.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} / {item.kind === 'design' ? '設計モデル' : '実行定義'}
+                <option value="">通常起動</option>
+                {editorDocument.attributes.WebStartFunction &&
+                  !editorDocument.functions.some(
+                    (fn) => fn.id === editorDocument.attributes.WebStartFunction,
+                  ) && (
+                    <option value={editorDocument.attributes.WebStartFunction}>
+                      {editorDocument.attributes.WebStartFunction}（定義なし）
+                    </option>
+                  )}
+                {editorDocument.functions.map((fn) => (
+                  <option key={fn.id} value={fn.id}>
+                    {fn.id} / {fn.name}
                   </option>
                 ))}
               </select>
             </label>
-            <span className="pill neutral">
-              {dirty ? '未保存の変更あり' : '保存版 ' + state.revision}
-            </span>
-            <div className="heading-actions">
-              <button
-                className="button secondary"
-                aria-keyshortcuts="Control+Z Meta+Z"
-                disabled={busy || !histories.current.get(documentId)?.past.length}
-                onClick={() => travel('undo')}
-              >
-                定義を元に戻す
-              </button>
-              <button
-                className="button secondary"
-                aria-keyshortcuts="Control+Y Meta+Shift+Z"
-                disabled={busy || !histories.current.get(documentId)?.future.length}
-                onClick={() => travel('redo')}
-              >
-                定義をやり直す
-              </button>
-              <button
-                className="button secondary"
-                disabled={busy || (!dirty && state.revision > 0)}
-                onClick={() => {
-                  void save();
-                }}
-              >
-                設計を保存
-              </button>
-              <button
-                className="button primary"
-                disabled={busy || document?.kind !== 'runtime'}
-                onClick={() => {
-                  void previewApply();
-                }}
-              >
-                <Icon name="arrow" />
-                実行に適用
-              </button>
-            </div>
-          </div>
-          <div className="definition-tools">
-            <button className="text-button" onClick={() => addDocument('design')}>
-              設計モデルを追加
-            </button>
-            <button className="text-button" onClick={() => addDocument('runtime')}>
+            <DefinitionEditor
+              key={`${project.id}:${editorDocument.id}`}
+              document={editorDocument}
+              externalRevision={externalRevision}
+              maintenanceActions={journal.current.get(editorDocument.id) ?? []}
+              busy={busy}
+              onChange={update}
+            />
+          </>
+        ) : (
+          <div className="empty-state">
+            <h2>設計モデルを選択しています</h2>
+            <p>画面を作るには、上の選択欄で実行定義を選んでください。</p>
+            <button className="button secondary" onClick={() => addDocument('runtime')}>
               実行定義を追加
             </button>
-            <button className="text-button" onClick={download}>
-              定義をエクスポート
-            </button>
-            <label className="text-button file-label">
-              Web定義をインポート
-              <input
-                type="file"
-                accept=".json"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void importDefinition(file);
-                  event.target.value = '';
-                }}
-              />
-            </label>
           </div>
-          <p className="muted">
-            履歴は定義ごとに直近100操作まで、この画面を開いている間だけ保持します。保存しても取消可能です。再読込・別プロジェクト・ファイル取込で履歴を初期化します。文字入力中のCtrl/Cmd+Zはブラウザーの操作です。
-          </p>
-          {issues.length > 0 && (
-            <details className="definition-issues">
-              <summary>定義の確認事項 {issues.length}件</summary>
-              <ul>
-                {issues.map((issue, index) => (
-                  <li key={index}>
-                    <code>{issue.target}</code> {issue.message}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {document ? (
-            mode === 'modeler' ? (
-              <Modeler
-                key={`${project.id}:${document.id}`}
-                projectId={project.id}
-                document={document}
-                maintenanceActions={journal.current.get(document.id) ?? []}
-                externalRevision={externalRevision}
-                onChange={update}
-                busy={busy}
-              />
-            ) : document.kind === 'runtime' ? (
-              <DefinitionEditor
-                key={`${project.id}:${document.id}`}
-                document={document}
-                externalRevision={externalRevision}
-                maintenanceActions={journal.current.get(document.id) ?? []}
-                busy={busy}
-                onChange={update}
-              />
-            ) : (
-              <div className="empty-state">
-                <h2>設計モデルを選択しています</h2>
-                <p>画面を作るには、上の選択欄で実行定義を選んでください。</p>
-                <button className="button secondary" onClick={() => addDocument('runtime')}>
-                  実行定義を追加
-                </button>
-              </div>
-            )
-          ) : (
-            <div className="empty-state">
-              <h2>定義を追加して始めましょう</h2>
-            </div>
-          )}
-        </>
-      )}
-      {mode === 'run' && (
-        <ApplicationRunner
-          key={state.activeRevision}
-          id={project.id}
-          activeRevision={state.activeRevision}
-        />
-      )}
+        )}
+      </div>
+      <div hidden={mode !== 'run'}>
+        {hasRun && (
+          <RuntimeNavigationContext.Provider
+            value={{ visible: mode === 'run', edit: returnToEditing }}
+          >
+            <ApplicationRunner
+              key={state.activeRevision}
+              id={project.id}
+              activeRevision={state.activeRevision}
+              draftRevision={state.revision}
+              dirty={dirty}
+              onEdit={returnToEditing}
+              onLaunch={setLaunchedDocumentId}
+            />
+          </RuntimeNavigationContext.Provider>
+        )}
+      </div>
       {(mode === 'source' || mode === 'migration') && (
         <LegacyWorkspace
           key={mode}

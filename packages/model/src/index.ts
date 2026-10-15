@@ -15,6 +15,7 @@ export * from './filter-time';
 export * from './prompt-list';
 export * from './system-content';
 export * from './editor-system';
+export * from './editor-launch';
 export * from './model-maintenance';
 export * from './maintenance-summary';
 export * from './modeler-field-order';

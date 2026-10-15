@@ -19,6 +19,10 @@ test('creates a model, designs screens, applies it and edits real data through t
   await page.getByRole('button', { name: '入力画面を作る', exact: true }).click();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  // Retained Editor/runtime trees share function labels. Wait for the applied
+  // runtime's identity check, rather than latching onto a departing Editor node.
+  await expect(page.getByTestId('launch-identity')).toBeVisible();
+  await expect(page.locator('.runner-layout')).not.toHaveAttribute('inert', '');
   // The generated XF100 has no DetailFunction: CRUD belongs to the generated XF200.
   await page.getByRole('button', { name: /FUNCTION_2.*XF200/ }).click();
   await page.getByRole('button', { name: '新規登録', exact: true }).click();

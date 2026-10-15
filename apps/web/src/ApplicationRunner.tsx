@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import {
   fieldChoiceLabel,
+  launchFunction,
   menuEntries,
   listChildMessage,
   safeMenuHelpUrl,
@@ -29,9 +31,17 @@ import { RuntimeHelpContext } from './runtime-controls';
 export function ApplicationRunner({
   id,
   activeRevision,
+  draftRevision,
+  dirty = false,
+  onEdit,
+  onLaunch,
 }: {
   id: string;
   activeRevision: number | null;
+  draftRevision?: number;
+  dirty?: boolean;
+  onEdit?: () => void;
+  onLaunch?: (documentId: string) => void;
 }) {
   const [active, setActive] = useState<{
     document: ModelDocument;
@@ -39,10 +49,23 @@ export function ApplicationRunner({
     session: { id: string; startedAt: string };
     execution?: ExecutionState;
   }>();
+  const navigation = useContext(RuntimeNavigationContext);
+  const [identityCheck, setIdentityCheck] = useState<
+    'checking' | 'ready' | 'changed' | 'unavailable'
+  >('checking');
+  const [checkRevision, setCheckRevision] = useState(0);
+  const stale = {
+    checking: '有効版を確認しています。',
+    ready: '',
+    changed: '有効版が変更されています。古い画面では操作できません。実行を読み直してください。',
+    unavailable: '有効版を確認できません。入力を保持したまま再確認してください。',
+  }[identityCheck];
   const [sessionRefresh, setSessionRefresh] = useState(0);
   const [ended, setEnded] = useState(false);
   const [functionId, setFunctionId] = useState('');
   const [chosenFunction, setChosenFunction] = useState(false);
+  // A configured FUNCTION invocation is distinct from selecting an ordinary menu entry.
+  const [startupFunctionId, setStartupFunctionId] = useState('');
   const [parameters, setParameters] = useState<RecordValues>();
   const [history, setHistory] = useState<{ id: string; key?: RecordValues }[]>([]);
   function consumeRecovery() {
@@ -52,6 +75,7 @@ export function ApplicationRunner({
   }
   function navigate(next: string, key?: RecordValues) {
     consumeRecovery();
+    setStartupFunctionId('');
     setHistory([...history, { id: functionId, key: parameters }]);
     setFunctionId(next);
     setChosenFunction(true);
@@ -59,6 +83,7 @@ export function ApplicationRunner({
   }
   function back() {
     consumeRecovery();
+    setStartupFunctionId('');
     const previous = history.at(-1);
     if (previous) {
       setFunctionId(previous.id);
@@ -80,14 +105,21 @@ export function ApplicationRunner({
       .then(readResponse)
       .then((result) => {
         if (live) {
+          const launch = launchFunction(result.document);
+          if (launch.error) {
+            setError(launch.error);
+            return;
+          }
           setActive(result);
+          onLaunch?.(result.document.id);
           setFunctionId(
             result.execution?.aggregateOwner?.functionId ??
               result.execution?.functionId ??
-              result.document.functions[0]?.id ??
+              (launch.id || result.document.functions[0]?.id) ??
               '',
           );
-          setChosenFunction(false);
+          setChosenFunction(!!launch.id && !result.execution);
+          setStartupFunctionId(result.execution ? '' : launch.id);
         }
       })
       .catch((error) => {
@@ -97,12 +129,45 @@ export function ApplicationRunner({
       live = false;
     };
   }, [id, activeRevision, sessionRefresh, ended]);
+  useEffect(() => {
+    if (!active) return;
+    if (navigation?.visible === false) {
+      setIdentityCheck('checking');
+      return;
+    }
+    let live = true;
+    setIdentityCheck('checking');
+    void api.api.projects[':id'].application
+      .$get({ param: { id } })
+      .then(readResponse)
+      .then((state) => {
+        if (live)
+          setIdentityCheck(
+            state.activeRevision !== active.revision || state.activeDocument !== active.document.id
+              ? 'changed'
+              : 'ready',
+          );
+      })
+      .catch(() => {
+        if (live) setIdentityCheck('unavailable');
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, active, navigation?.visible, checkRevision]);
   if (!activeRevision)
     return (
       <div className="empty-state">
         <Icon name="monitor" size={36} />
-        <h2>設計をアプリとして動かす</h2>
-        <p>実行定義にテーブルと機能を作成し、「実行に適用」を選ぶとここから使えます。</p>
+        <h2>有効な実行定義がありません</h2>
+        <p>
+          実行定義にテーブルと機能を作成し、「実行に適用」を選ぶとここから使えます。下書きは自動適用しません。
+        </p>
+        {onEdit && (
+          <button className="button secondary" onClick={onEdit}>
+            編集へ戻る
+          </button>
+        )}
         <a className="button primary" href={'#/projects/' + id + '/modeler'}>
           モデルを設計する
         </a>
@@ -121,6 +186,11 @@ export function ApplicationRunner({
     return (
       <>
         <Notice>{error}</Notice>
+        {onEdit && (
+          <button className="button secondary" onClick={onEdit}>
+            編集へ戻る
+          </button>
+        )}
         <button className="button subtle" onClick={() => setSessionRefresh((value) => value + 1)}>
           起動を再試行
         </button>
@@ -142,36 +212,86 @@ export function ApplicationRunner({
       }}
     >
       <section>
-        {active.document.attributes.UserTable && (
-          <p className="runtime-scope-note">
-            個人用の実行セッションです。元の利用者認証・ユーザー属性はまだ利用できません。
-          </p>
-        )}
-        <div className="studio-toolbar">
-          <div>
-            <p className="eyebrow">DRIVER</p>
-            <h2>{active.document.name}</h2>
+        {stale && (
+          <div role="alert">
+            <p>{stale}</p>
+            {identityCheck === 'changed' ? (
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setIdentityCheck('checking');
+                  setSessionRefresh((value) => value + 1);
+                }}
+              >
+                実行を読み直す
+              </button>
+            ) : (
+              <button
+                className="button secondary"
+                disabled={identityCheck === 'checking'}
+                onClick={() => {
+                  // Recheck only metadata: never remount/recover the retained invocation or reset its inputs.
+                  setIdentityCheck('checking');
+                  setCheckRevision((value) => value + 1);
+                }}
+              >
+                有効版を再確認
+              </button>
+            )}
+            {onEdit && (
+              <button className="button secondary" onClick={onEdit}>
+                編集へ戻る
+              </button>
+            )}
           </div>
-          <span className="pill neutral">実行版 {active.revision}</span>
-          <button
-            className="button subtle"
-            onClick={() => {
-              void api.api.projects[':id'].execute.session
-                .$delete({ param: { id }, json: {} })
-                .then(readResponse)
-                .then(() => {
-                  setActive(undefined);
-                  setEnded(true);
-                  setHistory([]);
-                  setParameters(undefined);
-                })
-                .catch((error) => setError(errorMessage(error)));
-            }}
-          >
-            セッションを終了
-          </button>
+        )}
+        <div inert={!!stale}>
+          {active.document.attributes.UserTable && (
+            <p className="runtime-scope-note">
+              個人用の実行セッションです。元の利用者認証・ユーザー属性はまだ利用できません。
+            </p>
+          )}
+          <div className="studio-toolbar">
+            <div>
+              <p className="eyebrow">DRIVER</p>
+              <h2>{active.document.name}</h2>
+            </div>
+            <span className="pill neutral">実行版 {active.revision}</span>
+            <p data-testid="launch-identity">
+              実行文書: <code>{active.document.id}</code> / {active.document.name} / 有効版{' '}
+              {active.revision}
+            </p>
+            {(dirty || draftRevision !== active.revision) && (
+              <p role="status">
+                下書き（保存版 {draftRevision ?? '不明'}
+                {dirty ? '・未保存変更あり' : ''}）とは異なります。下書きは実行していません。
+              </p>
+            )}
+            {onEdit && (
+              <button className="button secondary" onClick={onEdit}>
+                入力を保持して編集へ
+              </button>
+            )}
+            <button
+              className="button subtle"
+              onClick={() => {
+                void api.api.projects[':id'].execute.session
+                  .$delete({ param: { id }, json: {} })
+                  .then(readResponse)
+                  .then(() => {
+                    setActive(undefined);
+                    setEnded(true);
+                    setHistory([]);
+                    setParameters(undefined);
+                  })
+                  .catch((error) => setError(errorMessage(error)));
+              }}
+            >
+              セッションを終了
+            </button>
+          </div>
         </div>
-        <div className="runner-layout">
+        <div className="runner-layout" inert={!!stale}>
           <aside className="function-browser">
             <select
               aria-label="実行メニュー"
@@ -218,6 +338,7 @@ export function ApplicationRunner({
                 onClick={() => {
                   if (!item) return;
                   consumeRecovery();
+                  setStartupFunctionId('');
                   setFunctionId(item.id);
                   setChosenFunction(true);
                   setParameters(undefined);
@@ -251,7 +372,8 @@ export function ApplicationRunner({
                   fn={fn}
                   headerKey={active.execution.aggregateOwner.key}
                 />
-              ) : fn.type === 'XF000' ||
+              ) : startupFunctionId === fn.id ||
+                fn.type === 'XF000' ||
                 fn.type === 'XF100' ||
                 fn.type === 'XF110' ||
                 (fn.type !== 'XF310' && active.execution?.functionId === fn.id) ? (
@@ -263,7 +385,7 @@ export function ApplicationRunner({
                   definitionRevision={active.revision}
                   parameters={parameters}
                   autoStart={
-                    ['XF100', 'XF110'].includes(fn.type) &&
+                    (startupFunctionId === fn.id || ['XF100', 'XF110'].includes(fn.type)) &&
                     chosenFunction &&
                     active.execution?.functionId !== fn.id
                   }
@@ -331,7 +453,11 @@ export function ApplicationRunner({
     <RuntimeHelpContext.Provider
       value={menu ? { name: menu.name, url: menu.helpUrl ?? '' } : undefined}
     >
-      {content}
+      <RuntimeNavigationContext.Provider
+        value={{ ...navigation, visible: navigation?.visible ?? true, suspended: !!stale }}
+      >
+        {content}
+      </RuntimeNavigationContext.Provider>
     </RuntimeHelpContext.Provider>
   );
 }

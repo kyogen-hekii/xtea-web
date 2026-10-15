@@ -10,6 +10,7 @@ import {
   hydrateMenuDocument,
   tableDependencies,
   validateApplication,
+  launchFunction,
   primaryKey,
   dataColumnSchema,
   type ApplicationDefinition,
@@ -384,6 +385,10 @@ export function activeApplication(db: DatabaseSync): { document: ModelDocument; 
     (item) => item.id === state.document,
   );
   if (!document) throw new StorageError('実行用の定義が見つかりません。', 500);
+  if (definition.documents.filter((item) => item.id === document.id).length !== 1)
+    throw new StorageError('文書IDが重複しています。編集に戻って修正・適用してください。', 422);
+  const launch = launchFunction(document);
+  if (launch.error) throw new StorageError(launch.error, 422);
   return { document, revision: Number(state.active) };
 }
 export type SchemaChange = {
@@ -525,6 +530,10 @@ export function applyApplication(
   const document = state.definition.documents.find((item) => item.id === documentId);
   if (!document || document.kind !== 'runtime')
     throw new StorageError('実行用の定義を選択してください。', 422);
+  if (state.definition.documents.filter((item) => item.id === documentId).length !== 1)
+    throw new StorageError('文書IDが重複しています。', 422);
+  const launch = launchFunction(document);
+  if (launch.error) throw new StorageError(launch.error, 422);
   const errors = state.issues.filter(
     (issue) => issue.document === documentId && issue.severity === 'error',
   );

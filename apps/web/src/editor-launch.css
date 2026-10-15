@@ -1,0 +1,14 @@
+.application-studio {
+  font-family: var(--editor-MainFont, 'Segoe UI'), sans-serif;
+  font-size: calc(var(--editor-MainFontSize, 16) * 1px);
+}
+.application-studio :is(.script-definition, .system-script-definition) .code-editor {
+  font-family: var(--editor-ScriptFont, Consolas), monospace;
+  font-size: calc(var(--editor-ScriptFontSize, 14) * 1px);
+  background: var(--editor-ScriptBackground, #fff);
+  color: var(--editor-ScriptForeground, #172b3a);
+  caret-color: var(--editor-ScriptCaret, #172b3a);
+}
+.application-studio code {
+  overflow-wrap: anywhere;
+}
