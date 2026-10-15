@@ -11,6 +11,7 @@ import {
 import { decodeXml, parseXml, LegacyImportError } from './xml';
 export { LegacyImportError } from './xml';
 export { applicationFromLegacy } from './application';
+export { exportRuntimeFunctionsXml } from './function-export';
 export {
   exportNativeDefinitionTree,
   exportRuntimeReferenceXml,

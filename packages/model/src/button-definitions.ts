@@ -36,10 +36,8 @@ export function buttonDefinitions(
       node = node?.children?.find(
         (node) => node.name === 'Detail' && node.id === fn.details[detailIndex]!.id,
       );
-    const originals =
-      node?.children
-        ?.filter((node) => node.name === 'Button')
-        .sort((a, b) => Number(a.attributes.Order ?? 0) - Number(b.attributes.Order ?? 0)) ?? [];
+    // Native Button setup consumes DOM order, not the Order attribute.
+    const originals = node?.children?.filter((node) => node.name === 'Button') ?? [];
     return buttons.map((button, index) => {
       if (button.attributes || button.number !== undefined || button.position !== undefined)
         return button;

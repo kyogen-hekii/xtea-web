@@ -1022,6 +1022,11 @@ export function exportRuntimeRowAdditionXml(input: ModelDocument): string {
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(root);
 }
 
+/** Shared serializer for feature-scoped overlays; does not mutate the tree. */
+export function serializeNativeTree(root: XmlNode): string {
+  return serialize(root);
+}
+
 export function exportNativeDefinitionsXml(document: ModelDocument): string {
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n' + serialize(exportNativeDefinitionTree(document))

@@ -132,10 +132,16 @@ test('native XF310 Column twin projections survive selected/direct edits and sav
         (row) => JSON.stringify(row.path) === JSON.stringify(path),
       );
       const replaced = applyDefinitionScan(initial, preview)!;
-      expect(columns(replaced)).toEqual([
-        { source: 'P.ID', caption: '大阪', options: 'CAPTION(大阪),HIDDEN', visible: false },
-        { source: 'P.ID', caption: '大阪', options: 'CAPTION(大阪),HIDDEN', visible: false },
-      ]);
+      expect(columns(replaced)).toEqual(
+        columns(initial).map((column) => ({
+          ...column,
+          caption: '大阪',
+          options: 'CAPTION(大阪),HIDDEN',
+          visible: false,
+        })),
+      );
+      expect(columns(replaced)[0].sourceNodeId).toBe(columns(initial)[0].sourceNodeId);
+      expect(columns(replaced)[0].attributes).toEqual(columns(initial)[0].attributes);
       const saved = modelDocumentSchema.parse(JSON.parse(JSON.stringify(replaced)));
       expect(columns(saved)).toEqual(columns(replaced));
       expect(saved.sourceTree).toBe(initial.sourceTree);

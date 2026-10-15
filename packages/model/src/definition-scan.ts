@@ -1,6 +1,7 @@
 import {
   modelDocumentSchema,
   optionTokens,
+  screenFieldWithOptions,
   validateApplication,
   type ModelDocument,
 } from './application';
@@ -139,10 +140,17 @@ export function definitionScanEntries(doc: ModelDocument, scope: ScanScope = 'al
       'InitialMsg',
       'BatchRecordFunctionMsg',
     ];
-    attr(fn, p, owner, keys, 'function');
-    // XF000 Script is represented by a script object on import; raw attribute stays provenance.
-    if (fn.type === 'XF000' && !fn.scripts.some((s) => s.event === 'execute'))
-      attr(fn, p, owner, ['Script'], 'function');
+    attr(
+      fn,
+      p,
+      owner,
+      keys.filter(
+        (key) => !(fn.type === 'XF310' && !fn.details.length && key === 'DetailFixedWhere'),
+      ),
+      'function',
+    );
+    // Script is a mandatory canonical collection on import; an empty collection is
+    // an explicit deletion, not permission to offer the provenance snapshot as an editable rule.
     scripts(fn.scripts, [...p, 'scripts'], owner, 'function');
     const screens = (
       value:
@@ -366,10 +374,7 @@ function synchronizeNative(
       }
       if (fieldProperty === 'options') {
         if (/CAPTION\(/.test(text) && !/CAPTION\([^()]*\)/.test(text)) return false;
-        const caption = /CAPTION\(([^()]*)\)/.exec(text);
-        if (caption) field.caption = caption[1]!;
-        else if (/CAPTION\(/.test(before)) field.caption = '';
-        field.visible = !optionTokens(text).includes('HIDDEN');
+        Object.assign(field, screenFieldWithOptions({ ...field, options: before }, text));
       }
       // XF310's imported Column nodes are projected twice, into root columns and the
       // synthetic detail. Link only an unchanged same-position/same-content pair from

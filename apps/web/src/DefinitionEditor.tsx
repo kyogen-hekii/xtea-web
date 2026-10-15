@@ -1,9 +1,19 @@
 import { ButtonEditor } from './ButtonEditor';
+import {
+  FunctionAttributeEditor,
+  FunctionAttributeControl,
+  PhraseEditor,
+} from './FunctionAttributeEditor';
 import { ReferenceEditor } from './ReferenceEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   newFunction,
+  newTable,
+  functionTypes,
+  functionAttributeMatrix,
+  editFunctionAttribute,
+  functionDefinitionProblems,
   batchFields,
   menuEntries,
   editableMenuEntries,
@@ -16,7 +26,7 @@ import {
   primaryKey,
   functionFixedWhere,
   optionTokens,
-  optionArgument,
+  screenFieldWithOptions,
   type MaintenanceAction,
   type ModelDocument,
   type ModelFunction,
@@ -42,7 +52,7 @@ export function DefinitionEditor({
   externalRevision,
   maintenanceActions,
   busy = false,
-  onChange,
+  onChange: onDocumentChange,
 }: {
   document: ModelDocument;
   /** 読込・取込・文書切替など、編集以外で定義が置き換えられた回数。 */
@@ -52,7 +62,42 @@ export function DefinitionEditor({
   busy?: boolean;
   onChange: (document: ModelDocument) => void;
 }) {
-  const [selected, setSelected] = useState(document.functions[0]?.id ?? '');
+  const ownerKeys = useRef(new WeakMap<ModelFunction, string>());
+  const ownerCounts = new Map<string, number>();
+  for (const item of document.functions) {
+    const key = item.editorIdentity ?? item.sourceNodeId;
+    if (key) ownerCounts.set(key, (ownerCounts.get(key) ?? 0) + 1);
+  }
+  function functionKey(item: ModelFunction): string {
+    const identity = item.editorIdentity ?? item.sourceNodeId;
+    if (identity && (ownerCounts.get(identity) ?? 0) <= 1) return identity;
+    let key = ownerKeys.current.get(item);
+    if (!key) {
+      key = crypto.randomUUID();
+      ownerKeys.current.set(item, key);
+    }
+    return key;
+  }
+  // Upgrade older Web owners on the first edit, without changing business IDs or provenance.
+  function onChange(value: ModelDocument) {
+    onDocumentChange({
+      ...value,
+      functions: value.functions.map((item) => {
+        const editorIdentity = functionKey(item);
+        return item.editorIdentity === editorIdentity ? item : { ...item, editorIdentity };
+      }),
+    });
+  }
+  const [selected, setSelected] = useState(() =>
+    document.functions[0] ? functionKey(document.functions[0]) : '',
+  );
+  function selectFunctionId(id: string) {
+    const matches = document.functions.filter((item) => item.id === id);
+    // Business-ID-only navigation must not guess between colliding draft owners.
+    if (matches.length === 1) setSelected(functionKey(matches[0]!));
+    else if (!id) setSelected('');
+  }
+  const [creationType, setCreationType] = useState<string>('XF000');
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [inspectDocument, setInspectDocument] = useState(false);
@@ -116,7 +161,7 @@ export function DefinitionEditor({
       );
       return;
     }
-    setSelected(
+    selectFunctionId(
       owner.kind === 'menu'
         ? ''
         : owner.kind === 'function'
@@ -128,7 +173,31 @@ export function DefinitionEditor({
               : (owner.functionId ?? owner.parentId),
     );
   }
-  const fn = document.functions.find((item) => item.id === selected);
+  const previousSelection = useRef<{ externalRevision: number; busy: boolean; fn?: ModelFunction }>(
+    {
+      externalRevision,
+      busy,
+    },
+  );
+  let fn = document.functions.find((item) => functionKey(item) === selected);
+  // An external import or save response may contain older JSON with no owner metadata.
+  // Resolve before rendering to keep the existing ScriptEditor mounted, while its
+  // externalRevision invalidates async checks/completions. Never guess between
+  // colliding owners or fall back to business IDs during ordinary edits.
+  const replacing =
+    previousSelection.current.externalRevision !== externalRevision ||
+    busy ||
+    previousSelection.current.busy;
+  if (replacing && !fn && previousSelection.current.fn) {
+    const previousId = previousSelection.current.fn.id;
+    const matches = document.functions.filter((item) => item.id === previousId);
+    if (matches.length === 1) fn = matches[0];
+  }
+  const resolvedSelection = fn ? functionKey(fn) : '';
+  useEffect(() => {
+    if (replacing && selected !== resolvedSelection) setSelected(resolvedSelection);
+    previousSelection.current = { externalRevision, busy, fn };
+  }, [externalRevision, busy, fn, selected, resolvedSelection, replacing]);
   const menus = document.menus;
   const inspectedTable = document.tables.find((table) => table.id === inspectedTableId);
   let retainedNative: XmlNode[] = [];
@@ -148,7 +217,7 @@ export function DefinitionEditor({
       if (matches.length === 1)
         retainedNative = matches[0]!.children.filter(
           (child) =>
-            child.name === 'BatchField' ||
+            (fn.batchFields === undefined && child.name === 'BatchField') ||
             (fn.type === 'XF390' && fn.details.length === 0 && child.name === 'Detail'),
         );
     } catch {
@@ -164,10 +233,51 @@ export function DefinitionEditor({
       )
     )
       return;
-    if (location.kind === 'function' && /(?:buttons|columns|fields|filters)\[\d+\]/.test(path)) {
+    if (location.kind === 'function')
+      window.setTimeout(() => {
+        const panel = window.document.getElementById('definition-function-editor');
+        const phrase = /^phrases\[\d+\]/.exec(path)?.[0];
+        const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
+        const leaf = path.split('.').at(-1);
+        const detailPanel = detailId
+          ? [...(panel?.querySelectorAll<HTMLElement>('[data-detail-id]') ?? [])].find(
+              (node) => node.dataset.detailId === detailId,
+            )
+          : undefined;
+        const controls = [
+          ...((detailPanel ?? panel)?.querySelectorAll<HTMLElement>('[aria-label]') ?? []),
+        ];
+        const phrasePanel = phrase
+          ? [...(panel?.querySelectorAll<HTMLElement>('[data-function-path]') ?? [])].find(
+              (node) => node.dataset.functionPath === phrase,
+            )
+          : undefined;
+        const control = phrasePanel
+          ? ([...phrasePanel.querySelectorAll<HTMLElement>('[aria-label]')].find((node) =>
+              node.getAttribute('aria-label')?.endsWith(` ${leaf}`),
+            ) ?? phrasePanel.querySelector<HTMLElement>('input,select,textarea'))
+          : controls.find(
+              (node) =>
+                node.getAttribute('aria-label') ===
+                (detailId ? `明細属性 ${leaf}` : `機能属性 ${path}`),
+            );
+        const destination =
+          control ??
+          (/^(columns|fields|filters|buttons|batchFields|tabs|phrases|details|addRowList)$/.test(
+            path,
+          )
+            ? panel
+            : undefined);
+        destination?.focus();
+        destination?.scrollIntoView({ block: 'nearest' });
+      }, 60);
+    if (
+      location.kind === 'function' &&
+      /(?:buttons|columns|fields|filters|batchFields)\[\d+\]/.test(path)
+    ) {
       window.setTimeout(() => {
         const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
-        const list = /(buttons|columns|fields|filters)\[(\d+)\]/.exec(path);
+        const list = /(buttons|columns|fields|filters|batchFields)\[(\d+)\]/.exec(path);
         const panel = detailId
           ? [...window.document.querySelectorAll<HTMLElement>('.detail-editor-panel')].find(
               (node) => node.dataset.detailId === detailId,
@@ -184,6 +294,7 @@ export function DefinitionEditor({
               columns: '一覧の表示項目',
               fields: '入力・詳細の項目',
               filters: '検索項目',
+              batchFields: 'バッチ項目',
             };
         const section = [...(panel?.querySelectorAll<HTMLElement>('.screen-fields') ?? [])].find(
           (node) => node.getAttribute('aria-label') === labels[list?.[1] ?? ''],
@@ -280,7 +391,7 @@ export function DefinitionEditor({
       );
     } else if (location.kind === 'function') {
       setQuery('');
-      setSelected(location.id);
+      selectFunctionId(location.id);
       requestAnimationFrame(() =>
         globalThis.document
           .getElementById('definition-function-editor')
@@ -322,17 +433,21 @@ export function DefinitionEditor({
   function replace(value: ModelFunction) {
     onChange({
       ...document,
-      functions: document.functions.map((item) => (item.id === value.id ? value : item)),
+      functions: document.functions.map((item) =>
+        item === fn ? { ...value, editorIdentity: functionKey(item) } : item,
+      ),
     });
   }
   function add(type: string) {
-    const table = document.tables.find((item) => item.id === tableId);
+    const table =
+      document.tables.find((item) => item.id === tableId) ??
+      (type === 'XF000' ? newTable('', '処理') : undefined);
     if (!table) return;
     let index = document.functions.length + 1;
     while (document.functions.some((item) => item.id === 'FUNCTION_' + index)) index++;
     const created = newFunction('FUNCTION_' + index, table, type);
     onChange({ ...document, functions: [...document.functions, created] });
-    setSelected(created.id);
+    setSelected(functionKey(created));
   }
   return (
     <section>
@@ -403,12 +518,12 @@ export function DefinitionEditor({
         key={externalRevision}
         documentId={document.id}
         ownerIds={document.functions.map((item) => item.id)}
-        selectedId={selected}
+        selectedId={fn?.id ?? ''}
         busy={busy}
         kind="実行定義の機能"
         onSelect={(id) => {
           setQuery('');
-          setSelected(id);
+          selectFunctionId(id);
         }}
         focusEditor={() =>
           window.document.querySelector('#definition-function-editor input[aria-label="機能名"]')
@@ -425,7 +540,7 @@ export function DefinitionEditor({
         busy={busy}
         onNavigate={(owner) => {
           setBookmarkOwner(owner);
-          if (owner.startsWith('function:')) setSelected(owner.slice(9).split('/')[0]!);
+          if (owner.startsWith('function:')) selectFunctionId(owner.slice(9).split('/')[0]!);
         }}
       />
       <DefinitionScan
@@ -516,7 +631,7 @@ export function DefinitionEditor({
         document={document}
         busy={busy}
         onChange={onChange}
-        onNavigate={(id) => setSelected(id)}
+        onNavigate={(id) => selectFunctionId(id)}
       />
       <div className="editor-create">
         <select
@@ -532,6 +647,25 @@ export function DefinitionEditor({
             </option>
           ))}
         </select>
+        <label>
+          追加する機能タイプ
+          <select
+            aria-label="追加する機能タイプ"
+            value={creationType}
+            onChange={(event) => setCreationType(event.target.value)}
+          >
+            {functionTypes.map((type) => (
+              <option key={type}>{type}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="button secondary"
+          disabled={creationType !== 'XF000' && !tableId}
+          onClick={() => add(creationType)}
+        >
+          機能を追加
+        </button>
         <button className="button secondary" onClick={() => add('XF100')} disabled={!tableId}>
           <Icon name="plus" />
           一覧を作る
@@ -558,9 +692,9 @@ export function DefinitionEditor({
             )
             .map((item) => (
               <button
-                key={item.id}
-                className={selected === item.id ? 'selected' : ''}
-                onClick={() => setSelected(item.id)}
+                key={functionKey(item)}
+                className={selected === functionKey(item) ? 'selected' : ''}
+                onClick={() => setSelected(functionKey(item))}
               >
                 <strong>{item.name}</strong>
                 <span>
@@ -571,7 +705,13 @@ export function DefinitionEditor({
             ))}
         </aside>
         {fn ? (
-          <div className="function-editor" id="definition-function-editor">
+          <fieldset
+            disabled={busy}
+            className="function-editor"
+            id="definition-function-editor"
+            tabIndex={-1}
+          >
+            <legend>機能定義</legend>
             <div className="two-inputs">
               <label>
                 機能名
@@ -588,6 +728,7 @@ export function DefinitionEditor({
               <label>
                 機能タイプ
                 <select
+                  aria-label="機能タイプ"
                   value={fn.type}
                   onChange={(event) => replace({ ...fn, type: event.target.value })}
                 >
@@ -599,6 +740,53 @@ export function DefinitionEditor({
                 </select>
               </label>
             </div>
+            <FunctionAttributeEditor fn={fn} onChange={replace} />
+            {functionDefinitionProblems(document, fn).length > 0 && (
+              <section aria-label="不正な定義の修正">
+                <h3>不正な定義の修正</h3>
+                {functionDefinitionProblems(document, fn).map((problem, index) => (
+                  <p key={index}>
+                    {problem.path}: {problem.message}
+                  </p>
+                ))}
+                {(
+                  [
+                    'columns',
+                    'fields',
+                    'filters',
+                    'buttons',
+                    'batchFields',
+                    'tabs',
+                    'phrases',
+                    'details',
+                  ] as const
+                )
+                  .filter((key) =>
+                    functionDefinitionProblems(document, fn).some(
+                      (problem) => problem.path === key,
+                    ),
+                  )
+                  .map((key) => (
+                    <button type="button" key={key} onClick={() => replace({ ...fn, [key]: [] })}>
+                      {key} の不正な子要素を削除
+                    </button>
+                  ))}
+                {fn.addRowList && fn.type !== 'XF310' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { addRowList: _list, ...rest } = fn;
+                      replace(rest);
+                    }}
+                  >
+                    行追加候補を削除
+                  </button>
+                )}
+              </section>
+            )}
+            {['XF290', 'XF390'].includes(fn.type) && (
+              <PhraseEditor document={document} fn={fn} onChange={replace} />
+            )}
             <p className="muted">
               <code>{fn.id}</code> /{' '}
               {document.tables.find((table) => table.id === fn.table)?.name ?? fn.table}
@@ -725,24 +913,28 @@ export function DefinitionEditor({
                 </label>
               </section>
             )}
-            {!['XF300', 'XF310'].includes(fn.type) && (
+            {(['XF100', 'XF110', 'XF390'].includes(fn.type) ||
+              (!['XF300', 'XF310'].includes(fn.type) && fn.columns.length > 0)) && (
               <FieldList
                 title="一覧の表示項目"
                 document={document}
                 fn={fn}
                 fields={fn.columns}
+                fnTable={fn.type === 'XF390' ? fn.attributes.DetailTable : undefined}
                 onChange={(columns) => replace({ ...fn, columns })}
               />
             )}
             {fn.type === 'XF200' && <RecordLayoutEditor fn={fn} onChange={replace} />}
-            <FieldList
-              title="入力・詳細の項目"
-              recordLayout={fn.type === 'XF200'}
-              document={document}
-              fn={fn}
-              fields={fn.fields}
-              onChange={(fields) => replace({ ...fn, fields })}
-            />
+            {(['XF200', 'XF300', 'XF310'].includes(fn.type) || fn.fields.length > 0) && (
+              <FieldList
+                title="入力・詳細の項目"
+                recordLayout={fn.type === 'XF200'}
+                document={document}
+                fn={fn}
+                fields={fn.fields}
+                onChange={(fields) => replace({ ...fn, fields })}
+              />
+            )}
             {fn.type === 'XF110' && (
               <section aria-label="バッチ定義" className="detail-editor-panel">
                 <h3>バッチレコード</h3>
@@ -798,25 +990,25 @@ export function DefinitionEditor({
                 <small>
                   グループ項目はセミコロン区切りで同じ順に対応します。生成キーは明細テーブルの参照定義から設定します。
                 </small>
-                {fn.attributes.BatchTable && (
-                  <FieldList
-                    title="バッチ項目"
-                    document={document}
-                    fn={{ ...fn, table: fn.attributes.BatchTable }}
-                    fields={batchFields(document, fn)}
-                    onChange={(batchFields) => replace({ ...fn, batchFields })}
-                  />
-                )}
+                <FieldList
+                  title="バッチ項目"
+                  document={document}
+                  fn={{ ...fn, table: fn.attributes.BatchTable || fn.table }}
+                  fields={batchFields(document, fn)}
+                  onChange={(batchFields) => replace({ ...fn, batchFields })}
+                />
               </section>
             )}
-            <FieldList
-              title="検索項目"
-              document={document}
-              fn={fn}
-              fields={fn.filters}
-              onChange={(filters) => replace({ ...fn, filters })}
-              search
-            />
+            {(['XF100', 'XF110'].includes(fn.type) || fn.filters.length > 0) && (
+              <FieldList
+                title="検索項目"
+                document={document}
+                fn={fn}
+                fields={fn.filters}
+                onChange={(filters) => replace({ ...fn, filters })}
+                search
+              />
+            )}
             {fn.type === 'XF310' && fn.details[0] && (
               <label className="check-label">
                 <input
@@ -950,12 +1142,14 @@ export function DefinitionEditor({
                 </p>
               </>
             )}
-            <ButtonEditor
-              title="操作と呼び出し"
-              functionType={fn.type}
-              buttons={buttonDefinitions(document, fn)}
-              onChange={(buttons) => replace({ ...fn, buttons })}
-            />
+            {(['XF100', 'XF110', 'XF200', 'XF310'].includes(fn.type) || fn.buttons.length > 0) && (
+              <ButtonEditor
+                title="操作と呼び出し"
+                functionType={fn.type}
+                buttons={buttonDefinitions(document, fn)}
+                onChange={(buttons) => replace({ ...fn, buttons })}
+              />
+            )}
             <h3>メニューへの登録</h3>
             {menus.map((menu, menuIndex) => (
               <label key={menu.sourceNodeId ?? `menu:${menuIndex}`} className="check-label">
@@ -999,6 +1193,7 @@ export function DefinitionEditor({
             <h3>機能のルール</h3>
             <ScriptEditor
               scripts={fn.scripts}
+              ownerFunction={fn}
               document={document}
               scope={document.tables.find((table) => table.id === fn.table)}
               searchOwner={{ parent: 'function', parentId: fn.id }}
@@ -1026,17 +1221,17 @@ export function DefinitionEditor({
             <button
               className="text-button danger"
               onClick={() => {
-                if (window.confirm('この機能定義を削除しますか？'))
-                  onChange({
-                    ...document,
-                    functions: document.functions.filter((item) => item.id !== fn.id),
-                    // Keep dangling menu references visible for diagnosis rather than erasing them.
-                  });
+                if (window.confirm('この機能定義を削除しますか？')) {
+                  const remaining = document.functions.filter((item) => item !== fn);
+                  onChange({ ...document, functions: remaining });
+                  setSelected(remaining[0] ? functionKey(remaining[0]) : '');
+                  // Keep dangling menu references visible for diagnosis rather than erasing them.
+                }
               }}
             >
               機能を削除
             </button>
-          </div>
+          </fieldset>
         ) : (
           <div className="inspector-empty">
             <Icon name="monitor" size={32} />
@@ -1084,7 +1279,9 @@ function DetailEditor({
           aria-label="見出しの検索キー"
           placeholder={primaryKey(header).join(';')}
           value={fn.headerKeys.join(';')}
-          onChange={(event) => onChange({ ...fn, headerKeys: list(event.target.value) })}
+          onChange={(event) =>
+            onChange(editFunctionAttribute(fn, 'HeaderKeyFields', event.target.value))
+          }
         />
       </label>
       <label>
@@ -1150,7 +1347,17 @@ function DetailEditor({
                   value={detail.table}
                   onChange={(event) => {
                     const target = document.tables.find((table) => table.id === event.target.value);
-                    if (target) change(newDetail(detail.id, header, target));
+                    if (target)
+                      change({
+                        ...newDetail(detail.id, header, target),
+                        sourceNodeId: detail.sourceNodeId,
+                        attributes: Object.fromEntries(
+                          Object.entries(detail.attributes).filter(
+                            ([name]) =>
+                              !(functionAttributeMatrix[`${fn.type}/Detail`] ?? []).includes(name),
+                          ),
+                        ),
+                      });
                   }}
                 >
                   {document.tables.map((table) => (
@@ -1172,7 +1379,9 @@ function DetailEditor({
                   placeholder={primaryKey(header).join(';')}
                   value={detail.headerFields.join(';')}
                   onChange={(event) =>
-                    change({ ...detail, headerFields: list(event.target.value) })
+                    fn.type === 'XF310'
+                      ? onChange(editFunctionAttribute(fn, 'HeaderKeyFields', event.target.value))
+                      : change({ ...detail, headerFields: list(event.target.value) })
                   }
                 />
               </label>
@@ -1217,6 +1426,24 @@ function DetailEditor({
                 </select>
               </label>
             )}
+            <section aria-label="型別の明細属性">
+              {(functionAttributeMatrix[`${fn.type}/Detail`] ?? [])
+                .filter(
+                  (name) =>
+                    !['Caption', 'Order', 'Table', 'KeyFields', 'HeaderKeyFields'].includes(name),
+                )
+                .map((name) => (
+                  <FunctionAttributeControl
+                    key={name}
+                    name={name}
+                    label={`明細属性 ${name}`}
+                    value={detail.attributes[name] ?? ''}
+                    onChange={(value) =>
+                      change({ ...detail, attributes: { ...detail.attributes, [name]: value } })
+                    }
+                  />
+                ))}
+            </section>
             <label>
               明細の並び順
               <input
@@ -1301,21 +1528,26 @@ function DetailEditor({
               fields={detail.columns}
               onChange={(columns) => change({ ...detail, columns })}
             />
-            <FieldList
-              title="明細の検索項目"
-              document={document}
-              fn={{ ...fn, table: detail.table }}
-              fields={detail.filters}
-              onChange={(filters) => change({ ...detail, filters })}
-              search
-            />
-            <ButtonEditor
-              title="明細の操作と呼び出し"
-              buttons={buttonDefinitions(document, fn, index)}
-              onChange={(buttons) => change({ ...detail, buttons })}
-            />
+            {(fn.type !== 'XF390' || detail.filters.length > 0) && (
+              <FieldList
+                title="明細の検索項目"
+                document={document}
+                fn={{ ...fn, table: detail.table }}
+                fields={detail.filters}
+                onChange={(filters) => change({ ...detail, filters })}
+                search
+              />
+            )}
+            {(fn.type !== 'XF390' || detail.buttons.length > 0) && (
+              <ButtonEditor
+                title="明細の操作と呼び出し"
+                buttons={buttonDefinitions(document, fn, index)}
+                onChange={(buttons) => change({ ...detail, buttons })}
+              />
+            )}
             <ScriptEditor
               scripts={detail.scripts}
+              ownerFunction={fn}
               document={document}
               scope={table}
               searchOwner={{ parent: 'detail', parentId: detail.id, functionId: fn.id }}
@@ -1330,6 +1562,18 @@ function DetailEditor({
             />
             <div className="definition-tools">
               <button
+                type="button"
+                className="button secondary small"
+                disabled={index === fn.details.length - 1}
+                onClick={() => {
+                  const details = [...fn.details];
+                  [details[index], details[index + 1]] = [details[index + 1]!, details[index]!];
+                  onChange({ ...fn, details });
+                }}
+              >
+                タブを後へ
+              </button>
+              <button
                 className="button secondary small"
                 disabled={!index}
                 onClick={() => {
@@ -1343,7 +1587,11 @@ function DetailEditor({
               <button
                 className="text-button danger"
                 onClick={() =>
-                  onChange({ ...fn, details: fn.details.filter((_, i) => i !== index) })
+                  onChange({
+                    ...fn,
+                    details: fn.details.filter((_, i) => i !== index),
+                    ...(fn.type === 'XF310' ? { columns: [] } : {}),
+                  })
                 }
               >
                 明細を削除
@@ -1359,7 +1607,7 @@ function DetailEditor({
       <select
         aria-label="明細テーブルを追加"
         value=""
-        disabled={fn.details.length >= (fn.type === 'XF310' ? 1 : 20)}
+        disabled={fn.details.length >= (fn.type === 'XF310' ? 1 : fn.type === 'XF390' ? 10 : 20)}
         onChange={(event) => {
           const table = document.tables.find((table) => table.id === event.target.value);
           if (table)
@@ -1529,6 +1777,7 @@ function FieldList({
   onChange,
   search = false,
   recordLayout = false,
+  fnTable,
 }: {
   title: string;
   document: ModelDocument;
@@ -1537,8 +1786,9 @@ function FieldList({
   onChange: (fields: ScreenField[]) => void;
   search?: boolean;
   recordLayout?: boolean;
+  fnTable?: string;
 }) {
-  const table = document.tables.find((table) => table.id === fn.table);
+  const table = document.tables.find((table) => table.id === (fnTable ?? fn.table));
   const options = table
     ? [
         ...table.fields.map((field) => ({ source: table.id + '.' + field.id, name: field.name })),
@@ -1575,16 +1825,10 @@ function FieldList({
                     ? {
                         ...field,
                         visible: event.target.checked,
-                        ...(recordLayout
-                          ? {
-                              options: [
-                                ...optionTokens(field.options).filter(
-                                  (option) => option !== 'HIDDEN',
-                                ),
-                                ...(event.target.checked ? [] : ['HIDDEN']),
-                              ].join(','),
-                            }
-                          : {}),
+                        options: [
+                          ...optionTokens(field.options).filter((option) => option !== 'HIDDEN'),
+                          ...(event.target.checked ? [] : ['HIDDEN']),
+                        ].join(','),
                       }
                     : item,
                 ),
@@ -1592,6 +1836,20 @@ function FieldList({
             }
           />
           <div>
+            <label>
+              参照項目
+              <input
+                aria-label={`項目 ${index + 1} DataSource`}
+                value={field.source}
+                onChange={(event) =>
+                  onChange(
+                    fields.map((item, i) =>
+                      i === index ? { ...item, source: event.target.value } : item,
+                    ),
+                  )
+                }
+              />
+            </label>
             <strong>
               {options.find((item) => item.source === field.source)?.name ?? field.source}
             </strong>
@@ -1603,24 +1861,33 @@ function FieldList({
               onChange={(event) =>
                 onChange(
                   fields.map((item, i) =>
-                    i === index
-                      ? {
-                          ...field,
-                          options: event.target.value,
-                          ...(recordLayout
-                            ? {
-                                visible: !optionTokens(event.target.value).includes('HIDDEN'),
-                                caption:
-                                  optionArgument(event.target.value, 'CAPTION') ?? field.caption,
-                              }
-                            : {}),
-                        }
-                      : item,
+                    i === index ? screenFieldWithOptions(field, event.target.value) : item,
                   ),
                 )
               }
             />
           </div>
+          {fn.type === 'XF390' && (
+            <div>
+              {['Width', 'Alignment'].map((name) => (
+                <FunctionAttributeControl
+                  key={name}
+                  name={name}
+                  label={`項目 ${index + 1} ${name}`}
+                  value={field.attributes?.[name] ?? ''}
+                  onChange={(value) =>
+                    onChange(
+                      fields.map((item, i) =>
+                        i === index
+                          ? { ...item, attributes: { ...item.attributes, [name]: value } }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+              ))}
+            </div>
+          )}
           {recordLayout && (
             <select
               aria-label={field.source + ' の配置先'}

@@ -12,6 +12,7 @@ import {
   type ScriptTarget,
   type DefinitionSearchOwner,
   type ModelDocument,
+  type ModelFunction,
   type ModelScript,
   type ModelTable,
 } from '@xtea/model';
@@ -38,6 +39,7 @@ export function ScriptEditor({
   syntax,
   searchOwner,
   document,
+  ownerFunction,
   scope,
 }: {
   scripts: ModelScript[];
@@ -49,11 +51,14 @@ export function ScriptEditor({
   searchOwner?: { parent: 'function' | 'detail' | 'table'; parentId: string; functionId?: string };
   syntax?: Context;
   document?: ModelDocument;
+  /** Exact editor owner; editable business IDs may collide in an invalid draft. */
+  ownerFunction?: ModelFunction;
   scope?: ModelTable;
 }) {
-  const fn = document?.functions.find(
+  const candidates = document?.functions.filter(
     (item) => item.id === (searchOwner?.functionId ?? searchOwner?.parentId),
   );
+  const fn = ownerFunction ?? (candidates?.length === 1 ? candidates[0] : undefined);
   const fixedContext =
     fn && searchOwner?.parent !== 'table'
       ? scriptContext(fn.type, searchOwner?.parent === 'detail')

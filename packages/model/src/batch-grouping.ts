@@ -37,8 +37,13 @@ export function batchFields(document: ModelDocument, fn: ModelFunction): ScreenF
   if (owners.length !== 1) return [];
   return owners[0]!.children
     .filter((node) => node.name === 'BatchField')
-    .sort((a, b) => Number(a.attributes.Order ?? 0) - Number(b.attributes.Order ?? 0))
+    .sort((a, b) => {
+      const left = a.attributes.Order ?? '';
+      const right = b.attributes.Order ?? '';
+      return left < right ? -1 : left > right ? 1 : 0;
+    })
     .map((node) => ({
+      sourceNodeId: node.id,
       source: node.attributes.DataSource ?? '',
       caption: /CAPTION\(([^)]*)\)/.exec(node.attributes.FieldOptions ?? '')?.[1] ?? '',
       options: node.attributes.FieldOptions ?? '',

@@ -25,8 +25,6 @@ const list = (value = '') =>
     .split(/[;,]/)
     .map((part) => part.trim())
     .filter(Boolean);
-const ordered = (nodes: XmlNode[]) =>
-  [...nodes].sort((a, b) => Number(a.attributes.Order ?? 0) - Number(b.attributes.Order ?? 0));
 /**
  * 旧Modeler/Driverは項目一覧をTableField@SortKey（設計）・Field@Order（実行）の
  * 属性文字列昇順（XeadNode.compareToと同じコード単位比較）で表示する。要素の物理順は
@@ -58,27 +56,20 @@ function scripts(node: XmlNode | undefined): ModelScript[] {
   }));
 }
 function fields(node: XmlNode | undefined, kind: string): ScreenField[] {
-  return (
-    ['Field', 'TabField'].includes(kind)
-      ? recordOrdered(child(node, kind))
-      : ordered(child(node, kind))
-  ).map((item) => ({
-    ...(['AddRowListColumn', 'AddRowListFilter'].includes(kind) ? { sourceNodeId: item.id } : {}),
+  return recordOrdered(child(node, kind)).map((item) => ({
+    sourceNodeId: item.id,
     source: item.attributes.DataSource ?? '',
     caption: /CAPTION\(([^)]*)\)/.exec(item.attributes.FieldOptions ?? '')?.[1] ?? '',
     options: item.attributes.FieldOptions ?? '',
     visible: !list(item.attributes.FieldOptions).includes('HIDDEN'),
-    ...(['Field', 'TabField', 'AddRowListColumn', 'AddRowListFilter'].includes(kind) ||
-    node?.attributes.Type === 'XF110'
-      ? { attributes: { ...item.attributes } }
-      : {}),
+    attributes: { ...item.attributes },
   }));
 }
 function buttons(node: XmlNode | undefined, kind = 'Button') {
-  return ordered(child(node, kind)).map((button) => ({
-    ...(kind === 'AddRowListButton' || node?.attributes.Type === 'XF310'
-      ? { sourceNodeId: button.id }
-      : {}),
+  // XF100.setupFunctionKeysAndButtons (944–979): buttons are consumed in DOM
+  // order, unlike fields/scripts. Order is not a Button ordering contract.
+  return child(node, kind).map((button) => ({
+    sourceNodeId: button.id,
     caption: button.attributes.Caption ?? '',
     action: button.attributes.Action ?? '',
     ...(button.attributes.Number === undefined ? {} : { number: button.attributes.Number }),
@@ -148,6 +139,7 @@ export function applicationFromLegacy(
         kind: document.kind,
         name: document.systemName,
         sourceHash: document.sha256,
+        ...(document.kind === 'runtime' ? { functionDefinitionIdentityVersion: 1 as const } : {}),
         sourceTree: tree ? JSON.stringify(tree) : '',
         ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
         editorSystem: editorSystemFromTree(tree),
@@ -421,8 +413,9 @@ export function applicationFromLegacy(
                 }
               : {}),
             details: ['XF300', 'XF390'].includes(fn.type)
-              ? ordered(child(node, 'Detail')).map((detail) => ({
+              ? recordOrdered(child(node, 'Detail')).map((detail) => ({
                   id: detail.id,
+                  sourceNodeId: detail.id,
                   name: detail.attributes.Caption ?? '',
                   table: detail.attributes.Table ?? '',
                   headerFields: list(detail.attributes.HeaderKeyFields),
@@ -458,6 +451,17 @@ export function applicationFromLegacy(
               document.kind === 'design' ? decodeLegacyEol(fn.description) : fn.description,
             columns: fields(node, 'Column'),
             ...(fn.type === 'XF110' ? { batchFields: fields(node, 'BatchField') } : {}),
+            ...(['XF290', 'XF390'].includes(fn.type)
+              ? {
+                  phrases: recordOrdered(
+                    child(node, fn.type === 'XF290' ? 'Phrase' : 'HeaderPhrase'),
+                  ).map((phrase) => ({
+                    id: phrase.id,
+                    sourceNodeId: phrase.id,
+                    attributes: { ...phrase.attributes },
+                  })),
+                }
+              : {}),
             fields: [
               ...fields(node, 'Field'),
               ...(fn.type === 'XF200'
@@ -470,6 +474,7 @@ export function applicationFromLegacy(
               ? {
                   tabs: recordOrdered(child(node, 'Tab')).map((tab) => ({
                     id: tab.id,
+                    sourceNodeId: tab.id,
                     caption: tab.attributes.Caption ?? '',
                     attributes: { ...tab.attributes },
                   })),

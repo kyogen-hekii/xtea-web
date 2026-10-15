@@ -75,6 +75,32 @@ export function ButtonEditor({
           </div>
           <button
             type="button"
+            className="button secondary small"
+            aria-label={`ボタン ${index + 1} を上へ`}
+            disabled={!index}
+            onClick={() => {
+              const next = [...buttons];
+              [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
+              onChange(next);
+            }}
+          >
+            上へ
+          </button>
+          <button
+            type="button"
+            className="button secondary small"
+            aria-label={`ボタン ${index + 1} を下へ`}
+            disabled={index === buttons.length - 1}
+            onClick={() => {
+              const next = [...buttons];
+              [next[index], next[index + 1]] = [next[index + 1]!, next[index]!];
+              onChange(next);
+            }}
+          >
+            下へ
+          </button>
+          <button
+            type="button"
             className="text-button danger"
             onClick={() => onChange(buttons.filter((_, i) => i !== index))}
           >

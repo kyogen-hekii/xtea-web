@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { functionDefinitionProblems } from './function-definitions';
 import { nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import type { PromptListMap } from './prompt-list';
@@ -180,6 +181,8 @@ export type ModelButton = z.infer<typeof modelButtonSchema>;
 export const modelFunctionSchema = z
   .object({
     id,
+    /** Stable editor owner, independent of editable business IDs; optional for older saves. */
+    editorIdentity: z.string().max(256).optional(),
     /** Stable provenance for unprojected native child definitions (never an application ID). */
     sourceNodeId: z.string().max(256).optional(),
     name: z.string().max(240),
@@ -207,6 +210,7 @@ export const modelFunctionSchema = z
         z
           .object({
             id,
+            sourceNodeId: z.string().max(256).optional(),
             name: z.string().max(240),
             table: id,
             headerFields: z.array(id),
@@ -226,8 +230,22 @@ export const modelFunctionSchema = z
     fields: z.array(screenFieldSchema),
     /** XF110 BatchField projections; optional for pre-R11 documents. */
     batchFields: z.array(screenFieldSchema).max(2000).optional(),
+    /** XF290 Phrase / XF390 HeaderPhrase, fully editable independently of runtime availability. */
+    phrases: z
+      .array(z.object({ id, sourceNodeId: z.string().max(256).optional(), attributes }).strict())
+      .max(2000)
+      .optional(),
     tabs: z
-      .array(z.object({ id, caption: z.string().max(240), attributes }).strict())
+      .array(
+        z
+          .object({
+            id,
+            sourceNodeId: z.string().max(256).optional(),
+            caption: z.string().max(240),
+            attributes,
+          })
+          .strict(),
+      )
       .max(100)
       .optional(),
     filters: z.array(screenFieldSchema),
@@ -242,6 +260,8 @@ export const modelDocumentSchema = z
     kind: z.enum(['design', 'runtime']),
     name: z.string().max(240),
     sourceHash: z.string().max(64),
+    /** E11: projected runtime child provenance, distinct from business IDs and immutable source. */
+    functionDefinitionIdentityVersion: z.literal(1).optional(),
     tables: z.array(modelTableSchema).max(2000),
     /** Optional for earlier saves and runtime-only documents. */
     domains: z
@@ -442,6 +462,26 @@ export function optionTokens(options: string): string[] {
   tokens.push(options.slice(start).trim());
   return tokens.filter(Boolean);
 }
+/** Keep FieldOptions and its canonical CAPTION/HIDDEN projections coherent for every owner. */
+export function screenFieldWithOptions(field: ScreenField, options: string): ScreenField {
+  const tokens = optionTokens(options);
+  const caption = tokens.find((token) => token.startsWith('CAPTION(') && token.endsWith(')'));
+  // Removing a CAPTION clears its unchanged projection, not a separately authored canonical label.
+  const previousCaption = optionTokens(field.options).find(
+    (token) => token.startsWith('CAPTION(') && token.endsWith(')'),
+  );
+  return {
+    ...field,
+    options,
+    caption:
+      caption !== undefined
+        ? caption.slice(8, -1)
+        : previousCaption !== undefined && field.caption === previousCaption.slice(8, -1)
+          ? ''
+          : field.caption,
+    visible: !tokens.includes('HIDDEN'),
+  };
+}
 /** XF100.java execute(): absent editable visible filters always list; otherwise only T opts in. */
 export function xf100ListsOnOpen(fn: ModelFunction): boolean {
   return (
@@ -594,6 +634,7 @@ export function newDocument(
     editorSystem: { format: 1, subDBs: [], printFonts: [] },
     nativeDefinitions: { format: 1, entries: [] },
     sourceHash: '',
+    functionDefinitionIdentityVersion: 1,
     tables: [],
     domains: { format: 1, entries: [] },
     functions: [],
@@ -853,6 +894,8 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
     }
     for (const fn of document.functions) {
       if (document.kind === 'design') continue;
+      for (const problem of functionDefinitionProblems(document, fn))
+        issue(fn.id + '/' + problem.path, problem.message);
       const table = document.tables.find((item) => item.id === fn.table);
       if (fn.type !== 'XF000' && !table) issue(fn.id, '使用テーブルがありません。');
       const checkTargets = (
@@ -943,7 +986,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       if (table)
         for (const field of [
           ...fn.fields,
-          ...(fn.type === 'XF310' ? [] : fn.columns),
+          ...(['XF310', 'XF390'].includes(fn.type) ? [] : fn.columns),
           ...fn.filters,
         ])
           if (!sourceField(document, table, field.source))
@@ -954,7 +997,13 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           const problem = field && filterOperandProblem(field, filter.options);
           if (problem) issue(fn.id, problem);
         }
-      if (table && ['XF300', 'XF310'].includes(fn.type)) {
+      if (fn.type === 'XF390' && fn.columns.length) {
+        const detailTable = document.tables.find((item) => item.id === fn.attributes.DetailTable);
+        for (const field of fn.columns)
+          if (!detailTable || !sourceField(document, detailTable, field.source))
+            issue(fn.id, '帳票明細の参照項目がありません: ' + field.source);
+      }
+      if (table && ['XF300', 'XF310', 'XF390'].includes(fn.type)) {
         for (const key of fn.headerKeys)
           if (!table.fields.some((field) => field.id === key && !field.virtual))
             issue(fn.id, '見出しキーがありません: ' + key);
