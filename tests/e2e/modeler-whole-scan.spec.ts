@@ -9,6 +9,59 @@ async function create(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: '設計モデルを追加' }).click();
 }
 
+test('sibling editor open/close and history replay retain exactly one live whole-scan UI', async ({
+  page,
+}) => {
+  await create(page);
+  await page.getByRole('button', { name: 'システム定義', exact: true }).click();
+  await page.getByLabel('システムの説明').fill('scan baseline');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
+  // DOM counts include any orphaned/hidden scan, not only the currently accessible one.
+  const scan = page.locator('section[aria-label="設計全体のスキャンと置換"]');
+  const query = page.getByLabel('全体スキャンの検索文字列', { exact: true });
+  const assertSingleScan = async (text: string) => {
+    await expect(scan).toHaveCount(1);
+    await expect(query).toHaveCount(1);
+    await query.fill(text);
+    await expect(
+      page.getByRole('list', { name: '全体スキャン結果' }).getByRole('button'),
+    ).toHaveCount(1);
+  };
+  const browseSiblings = async (text: string) => {
+    await assertSingleScan(text);
+    for (const label of [
+      'システム定義',
+      '共有データタイプ',
+      '分類辞書',
+      '職種別担当業務',
+      '設計機能',
+    ]) {
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await expect(scan).toHaveCount(1);
+      await page.getByRole('button', { name: '閉じる', exact: true }).click();
+      await expect(scan).toHaveCount(1);
+      // Merely browsing a sibling must not replace the scan's in-progress query.
+      await expect(query).toHaveValue(text);
+    }
+    await assertSingleScan(text);
+  };
+  await browseSiblings('scan baseline');
+  await browseSiblings('scan baseline');
+  await page.getByRole('button', { name: 'システム定義', exact: true }).click();
+  await page.getByLabel('システムの説明').fill('scan changed');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await browseSiblings('scan changed');
+  await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();
+  await browseSiblings('scan baseline');
+  await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
+  await browseSiblings('scan changed');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '保存版に復帰', exact: true }).click();
+  await browseSiblings('scan baseline');
+});
+
 test('design-only: select literal repeated matches, preview, cancel, apply, save and reload; bookmarks on term', async ({
   page,
 }) => {

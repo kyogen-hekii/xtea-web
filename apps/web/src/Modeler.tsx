@@ -811,7 +811,7 @@ export function Modeler({
         </label>
       </div>
       <DefinitionBookmarks
-        key={externalRevision}
+        key={`table-bookmarks:${document.id}:${externalRevision}`}
         documentId={document.id}
         ownerIds={document.tables.map((table) => table.id)}
         selectedId={selected}
@@ -828,7 +828,7 @@ export function Modeler({
       />
       <ModelerSearch document={document} onNavigate={navigate} />
       <ModelerWholeScan
-        key={`${document.id}:${externalRevision}`}
+        key={`whole-scan:${document.id}:${externalRevision}`}
         document={document}
         busy={!!busy}
         externalRevision={externalRevision}
@@ -1199,7 +1199,7 @@ export function Modeler({
         ))}
       {rolesOpen && (
         <ModelerRoles
-          key={`${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}
+          key={`roles:${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}
           document={document}
           busy={busy}
           initialSelection={roleTarget}
@@ -1221,7 +1221,7 @@ export function Modeler({
       {designFunctionsOpen && (
         <ModelerDesignFunctions
           projectId={projectId}
-          key={`${document.id}:${externalRevision}:${functionTarget ?? ''}`}
+          key={`design-functions:${document.id}:${externalRevision}:${functionTarget ?? ''}`}
           document={document}
           initialIndex={functionTarget}
           initialIOId={ioTarget}
@@ -1247,7 +1247,7 @@ export function Modeler({
       )}
       {classificationsOpen && (
         <ModelerClassifications
-          key={`${document.id}:${externalRevision}`}
+          key={`classifications:${document.id}:${externalRevision}`}
           document={document}
           busy={busy}
           onChange={onChange}
@@ -1272,7 +1272,7 @@ export function Modeler({
       )}
       {domainsOpen && (
         <ModelerDomains
-          key={`${document.id}:${externalRevision}`}
+          key={`domains:${document.id}:${externalRevision}`}
           document={document}
           onChange={onChange}
           onClose={() => {
@@ -1300,7 +1300,7 @@ export function Modeler({
       )}
       {systemOpen && (
         <SystemEditor
-          key={`${document.id}:${externalRevision}`}
+          key={`system:${document.id}:${externalRevision}`}
           document={document}
           externalRevision={externalRevision}
           maintenanceActions={maintenanceActions}
