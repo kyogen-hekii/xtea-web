@@ -37,6 +37,9 @@ import {
   addTableKey,
   addKeyComponent,
   removeKeyComponent,
+  removeTableKey,
+  keyDeleteBlock,
+  moveKeyComponent,
   setPrimaryKeyFields,
   toggleKeyComponentDirection,
   semicolonTokens,
@@ -2213,7 +2216,17 @@ function KeyEditor({
         const block = keyCompositionBlock(relationships, table.id, key);
         const components: ModelKeyComponent[] =
           key.components ?? key.fields.map((field) => ({ field }));
-        const candidates = table.fields.filter((field) => !key.fields.includes(field.id));
+        const candidates = table.fields.filter(
+          (field) =>
+            !key.fields.includes(field.id) &&
+            table.fields.filter((item) => item.id === field.id).length === 1,
+        );
+        const deleteBlock = keyDeleteBlock(relationships, table.id, key);
+        const reorderable =
+          new Set(key.fields).size === key.fields.length &&
+          key.fields.every((id) => table.fields.filter((field) => field.id === id).length === 1) &&
+          components.length === key.fields.length &&
+          components.every((c, i) => c.field === key.fields[i]);
         return (
           <details className="key-definition" key={table.keys.indexOf(key)} open>
             <summary>
@@ -2254,6 +2267,16 @@ function KeyEditor({
                   }
                 />
               </label>
+              <button
+                type="button"
+                className="text-button danger"
+                aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + ' を削除'}
+                disabled={busy || !!deleteBlock}
+                title={deleteBlock ?? 'キー定義を削除します。'}
+                onClick={() => onChange(removeTableKey(relationships, table, key))}
+              >
+                キーを削除
+              </button>
               {block && <p className="key-warning">{block}</p>}
               <ol className="key-components">
                 {components.map((component, index) => {
@@ -2271,13 +2294,35 @@ function KeyEditor({
                           ? '未知値(' + component.ascDesc + ')'
                           : '-';
                   return (
-                    <li key={component.field}>
+                    <li key={component.field + ':' + index}>
                       <span className="key-component-no">{index + 1}</span>
                       <span className="key-component-name">
                         {field?.name ?? component.field}
                         <code>{field?.type ?? ''}</code>
                       </span>
                       <span className="key-component-direction">{directionLabel}</span>
+                      {([-1, 1] as const).map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          className="order-button"
+                          aria-label={
+                            component.field + (delta < 0 ? ' をキー内で上へ' : ' をキー内で下へ')
+                          }
+                          disabled={
+                            busy ||
+                            !reorderable ||
+                            index + delta < 0 ||
+                            index + delta >= key.fields.length
+                          }
+                          title="同じ構成項目の順序だけを変更します。構成順は10刻みで再採番します。"
+                          onClick={() =>
+                            onChange(moveKeyComponent(table, key, index, index + delta))
+                          }
+                        >
+                          {delta < 0 ? '↑' : '↓'}
+                        </button>
+                      ))}
                       <button
                         type="button"
                         className="order-button"

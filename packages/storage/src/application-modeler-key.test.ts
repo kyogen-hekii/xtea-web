@@ -8,6 +8,7 @@ import {
   newField,
   newFunction,
   newTable,
+  moveKeyComponent,
   validateApplication,
   type ApplicationDefinition,
 } from '@xtea/model';
@@ -415,7 +416,13 @@ test('save guard permits repair when the prior relationship endpoint has no uniq
   missing.documents[0]!.tables[1]!.keys = childKeys(missing).filter((key) => key.id !== '11');
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-key-repair-')));
   const id = store.create({ name: '欠落キーの修復' }).id;
-  store.saveApplication(id, 0, missing);
+  // Seed a pre-existing malformed revision, not a new invalid editing PUT.
+  store.saveApplication(id, 0, designFixture());
+  const missingDb = openDatabase(join(store.root, id, 'data.sqlite3'));
+  missingDb
+    .prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1')
+    .run(JSON.stringify(missing));
+  missingDb.close();
   expect(store.saveApplication(id, 1, designFixture()).revision).toBe(2);
   expect(referencedChildKey(store.application(id).definition).fields).toEqual(['C1', 'C2']);
 
@@ -425,7 +432,12 @@ test('save guard permits repair when the prior relationship endpoint has no uniq
   childKeys(ambiguous).push({ type: 'SK', fields: ['ID'], id: '11', sortKey: '020' });
   const store2 = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-key-repair-')));
   const id2 = store2.create({ name: '曖昧キーの修復' }).id;
-  store2.saveApplication(id2, 0, ambiguous);
+  store2.saveApplication(id2, 0, designFixture());
+  const ambiguousDb = openDatabase(join(store2.root, id2, 'data.sqlite3'));
+  ambiguousDb
+    .prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1')
+    .run(JSON.stringify(ambiguous));
+  ambiguousDb.close();
   expect(store2.saveApplication(id2, 1, designFixture()).revision).toBe(2);
   expect(
     childKeys(store2.application(id2).definition).filter((key) => key.id === '11'),
@@ -542,6 +554,7 @@ test('metadata-only key edits leave schema, rows, audit and row versions untouch
   const metadataOnly = structuredClone(definition);
   const metadataChild = metadataOnly.documents[0]!.tables[1]!;
   metadataChild.keys[2]!.sortKey = '950';
+  metadataChild.keys[2]!.id = 'replacement-web-identity'; // Identity metadata must NOT change SQLite index identity.
   metadataChild.keys[2]!.attributes = { Custom: '索引外の記述' };
   metadataChild.keys[2]!.components![0]!.attributes = { Hint: '構成の記述' };
   const originalExec = DatabaseSync.prototype.exec;
@@ -658,6 +671,51 @@ test('metadata-only key edits leave schema, rows, audit and row versions untouch
     expect(rowsOf(dbSk)).toEqual(before.data);
   } finally {
     dbSk.close();
+  }
+});
+
+test('reordering an XK applies column order and aligned DESC without changing business rows', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-key-reorder-')));
+  const id = store.create({ name: 'Composite index order' }).id;
+  const definition = runnableFixture('Move');
+  const doc = definition.documents[0]!;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  store.writeApplicationRecord(id, 'Move_FORM', 'create', {
+    definitionRevision: 1,
+    values: { ID: 'P', LABEL: 'Parent' },
+  });
+  store.writeApplicationRecord(id, 'Move_ITEM', 'create', {
+    definitionRevision: 1,
+    values: { REF: 'P', SEQ: '1', AMOUNT: '42', MEMO: 'Row' },
+  });
+  const physical = physicalName(store, id, doc.tables[1]!.id);
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  const rows = db.prepare('SELECT * FROM "' + physical + '"').all();
+  const history = db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all();
+  db.close();
+  const child = doc.tables[1]!;
+  doc.tables[1] = moveKeyComponent(child, child.keys[2]!, 1, 0);
+  store.saveApplication(id, 1, definition);
+  store.applyApplication(id, 2, doc.id);
+  const after = openDatabase(join(store.root, id, 'data.sqlite3'));
+  try {
+    const indexes = after
+      .prepare("SELECT name, sql FROM sqlite_schema WHERE type='index' AND tbl_name=?")
+      .all(physical);
+    const index = indexes.find((row) => String(row.sql).includes('AMOUNT'))!;
+    const columns = after
+      .prepare('PRAGMA index_xinfo("' + index.name + '")')
+      .all()
+      .filter((column) => column.key === 1);
+    expect(columns.map((column) => [column.name, column.desc])).toEqual([
+      ['SEQ', 0],
+      ['AMOUNT', 1],
+    ]);
+    expect(after.prepare('SELECT * FROM "' + physical + '"').all()).toEqual(rows);
+    expect(after.prepare('SELECT * FROM xtea_app_history ORDER BY id').all()).toEqual(history);
+  } finally {
+    after.close();
   }
 });
 

@@ -5,6 +5,7 @@ import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
+import { keyDefinitionProblems, keyRelationshipProblems } from './modeler-key';
 import { editorSystemSchema } from './editor-system';
 import { launchFunction } from './editor-launch';
 import { menuEntries, safeMenuHelpUrl } from './menu';
@@ -792,6 +793,8 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         for (const field of key.fields)
           if (!table.fields.some((item) => item.id === field))
             issue(table.id, 'キー項目がありません: ' + field);
+      for (const problem of keyDefinitionProblems(table).filter((p) => p.severity === 'warning'))
+        issue(table.id, problem.message, problem.severity);
       // 原典はテーブルに1つのPKだけを許す（新規テーブルに自動追加され、追加後は種別変更も
       // もう1つのPK追加もできない。TableKey.HTML L46とModeler.java 20504-20544）。
       if (table.keys.filter((key) => key.type === 'PK').length > 1)
@@ -1073,6 +1076,8 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
         }
       }
     }
+    for (const problem of keyRelationshipProblems(document))
+      issue(problem.target, problem.message, problem.severity);
     for (const relation of document.relationships)
       if (
         ![relation.from, relation.to].every((id) =>

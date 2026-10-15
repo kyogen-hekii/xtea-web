@@ -175,7 +175,7 @@ function withKey(table: ModelTable, key: ModelKey, next: ModelKey): ModelTable {
  * "*none"相当。PKの追加要求・未知の種別では元のテーブルをそのまま返す。
  */
 export function addTableKey(table: ModelTable, type: string): ModelTable {
-  if (!(type in NEW_KEY_LIST_ORDER)) return table;
+  if (!Object.hasOwn(NEW_KEY_LIST_ORDER, type)) return table;
   const id = nextNativeKeyId(table);
   if (id === undefined) return table;
   const key: ModelKey = {
@@ -211,8 +211,7 @@ export function addKeyComponent(
 ): ModelTable {
   if (!table.keys.includes(key)) return table;
   if (keyCompositionBlock(relationships, table.id, key)) return table;
-  if (!table.fields.some((field) => field.id === fieldId)) return table;
-  if (key.fields.includes(fieldId)) return table;
+  if (keyComponentAddBlock(table, key, fieldId)) return table;
   const existing = key.components ?? [];
   const existingEntries: ModelKeyComponent[] = existing.length
     ? existing
@@ -306,6 +305,11 @@ export function toggleKeyComponentDirection(
   // キー種別の条件を持たない。どのキー種別でも、現在"A"なら"D"へ、"D"なら"A"へ
   // 切り替える。属性が無い場合やA/D以外の値は原典でも変化しないため、何もせず
   // 元のテーブルを返す（未知の値を勝手に正規化しない）。
+  if (
+    key.fields.filter((id) => id === fieldId).length !== 1 ||
+    key.components?.filter((item) => item.field === fieldId).length !== 1
+  )
+    return table;
   const component = key.components?.find((item) => item.field === fieldId);
   const current = component?.ascDesc;
   if (current !== 'A' && current !== 'D') return table;
@@ -336,8 +340,8 @@ export function fieldDeleteBlock(table: ModelTable, fieldId: string): string | u
  * 構成変更が不可のため（S5586と同じ規則。keyCompositionBlock）、この変換は何も
  * せず元のテーブルをそのまま返す。それ以外では、既存のPKキーオブジェクトの
  * メタデータ（id/sortKey/attributes）と他キーを保ったまま、fieldsだけを入れ替え、
- * componentsを整列させ直す（外れた構成要素は除去、加わった項目は{field}だけの
- * 要素として追加。昇降・採番はこの経路では導入しない）。
+ * componentsを整列させ直す。追加・除去はキー編集と同じ共有変換を使い、メタデータを
+ * 持つキーの新構成項目には原典のSortKeyを振る。旧metadata-freeキーには導入しない。
  * PKが無いテーブルでは原典の自動追加相当（一覧順=""）で新設する。IDは既存キーと
  * 重複しない未使用の数値（原典の新規追加と同じ最大+1。キーが無い新規テーブルなら"1"。
  * schemaの文字数上限で最大+1を表現できないときは、未使用の最短の正準ID。それも
@@ -349,6 +353,12 @@ export function setPrimaryKeyFields(
   table: ModelTable,
   fields: string[],
 ): ModelTable {
+  if (
+    table.keys.filter((key) => key.type === 'PK').length > 1 ||
+    new Set(fields).size !== fields.length ||
+    fields.some((id) => table.fields.filter((field) => field.id === id).length !== 1)
+  )
+    return table;
   const current = table.keys.find((key) => key.type === 'PK');
   if (!current) {
     // 原典の自動追加相当（一覧順=""）。IDは既存キーと重複しない未使用の数値
@@ -361,14 +371,268 @@ export function setPrimaryKeyFields(
     };
   }
   if (keyCompositionBlock(relationships, table.id, current)) return table;
-  const components = fields.map((field) => {
-    const existing = (current.components ?? []).find((component) => component.field === field);
-    return existing ?? { field };
+  // Checkbox edits are membership edits too: use the SAME native add/remove paths.
+  // Appending a metadata-free component to a metadata-rich PK used to give it no SortKey;
+  // native export/reimport then sorted it BEFORE the old components and changed the PK order.
+  let next = table;
+  for (const id of current.fields.filter((id) => !fields.includes(id)))
+    next = removeKeyComponent(relationships, next, next.keys[table.keys.indexOf(current)]!, id);
+  for (const id of fields.filter((id) => !current.fields.includes(id)))
+    next = addKeyComponent(relationships, next, next.keys[table.keys.indexOf(current)]!, id);
+  const key = next.keys[table.keys.indexOf(current)]!;
+  if (key.fields.every((id, index) => id === fields[index])) return next;
+  // Explicit order-only calls use the same all-row renumbering as native drag reorder.
+  for (const [index, id] of fields.entries()) {
+    const item = next.keys[table.keys.indexOf(current)]!;
+    next = moveKeyComponent(next, item, item.fields.indexOf(id), index);
+  }
+  return next;
+}
+
+/** S5595: membership must resolve once in the owning table. Exposed for accessible UI reasons. */
+export function keyComponentAddBlock(
+  table: ModelTable,
+  key: ModelKey,
+  fieldId: string,
+): string | undefined {
+  if (key.fields.includes(fieldId)) return 'この項目は既にキーに含まれています。';
+  if (table.fields.filter((field) => field.id === fieldId).length !== 1)
+    return '項目IDが見つからないか、一意ではありません。';
+  if (
+    key.components &&
+    (key.components.length !== key.fields.length ||
+      key.components.some((c, i) => c.field !== key.fields[i]))
+  )
+    return 'キー構成メタデータの対応を修復してから追加してください。';
+  return undefined;
+}
+
+/** deleteNode(TableKey), Modeler.java 21011-21047: PK and referenced keys cannot be deleted. */
+export function keyDeleteBlock(
+  relationships: ModelDocument['relationships'],
+  tableId: string,
+  key: ModelKey,
+): string | undefined {
+  return key.type === 'PK'
+    ? '一次識別子(PK)は削除できません。'
+    : keyCompositionBlock(relationships, tableId, key);
+}
+
+export function removeTableKey(
+  relationships: ModelDocument['relationships'],
+  table: ModelTable,
+  key: ModelKey,
+): ModelTable {
+  if (!table.keys.includes(key) || keyDeleteBlock(relationships, table.id, key)) return table;
+  return { ...table, keys: table.keys.filter((item) => item !== key) };
+}
+
+/** Native drag release (38625-38667) renumbers ALL rows by ten after a move.
+ * Accessible up/down controls express the same final order. Relationships block membership,
+ * not ordering. Metadata travels with its component; only SortKey is deliberately replaced.
+ * Old metadata-free keys gain ordering values only on an explicit reorder, never on read/import.
+ */
+export function moveKeyComponent(
+  table: ModelTable,
+  key: ModelKey,
+  from: number,
+  to: number,
+): ModelTable {
+  if (
+    !table.keys.includes(key) ||
+    !Number.isInteger(from) ||
+    !Number.isInteger(to) ||
+    from === to ||
+    from < 0 ||
+    to < 0 ||
+    from >= key.fields.length ||
+    to >= key.fields.length
+  )
+    return table;
+  if (
+    new Set(key.fields).size !== key.fields.length ||
+    key.fields.some((id) => table.fields.filter((field) => field.id === id).length !== 1)
+  )
+    return table;
+  if (
+    key.components &&
+    (key.components.length !== key.fields.length ||
+      key.components.some((c, i) => c.field !== key.fields[i]))
+  )
+    return table;
+  const components = [...(key.components ?? key.fields.map((field) => ({ field })))];
+  components.splice(to, 0, components.splice(from, 1)[0]!);
+  const width = Math.max(4, String(components.length * 10).length);
+  return withKey(table, key, {
+    ...key,
+    fields: components.map((c) => c.field),
+    components: components.map((c, i) => ({
+      ...c,
+      sortKey: String((i + 1) * 10).padStart(width, '0'),
+    })),
   });
-  const keepComponents = current.components !== undefined || components.some(hasComponentMetadata);
-  return withKey(table, current, {
-    ...current,
-    fields,
-    components: keepComponents ? components : undefined,
-  });
+}
+
+export type KeyProblem = {
+  target: string;
+  message: string;
+  severity: 'error' | 'warning';
+  code?: 'endpoint' | 'type' | 'composition' | 'domain';
+  /** Save-boundary identity, independent of translated display messages and array positions.
+   * A unique native/Web ID owns a key defect. Without one, only the unchanged complete
+   * definition may retain its defect; no positional/partial key identity is inferred.
+   */
+  constraint?: {
+    rule:
+      | 'primary-count'
+      | 'duplicate-key-id'
+      | 'component-alignment'
+      | 'duplicate-member'
+      | 'unresolved-member';
+    key?: { id?: string; definition: ModelKey };
+    member?: string;
+  };
+};
+
+/** Drafts may retain imported defects; edits must not introduce new ones at save/apply. */
+export function keyDefinitionProblems(table: ModelTable): KeyProblem[] {
+  const problems: KeyProblem[] = [];
+  const issue = (message: string, constraint: NonNullable<KeyProblem['constraint']>) =>
+    problems.push({ target: table.id, message, severity: 'error', constraint });
+  // Count each extra PK, so partial repairs remain possible but a third PK is not exempted
+  // merely because an imported draft already had two.
+  for (let i = 1; i < table.keys.filter((key) => key.type === 'PK').length; i++)
+    issue('一次識別子(PK)は1つだけです。', { rule: 'primary-count' });
+  const ids = new Set<string>();
+  for (const key of table.keys) {
+    if (!['PK', 'SK', 'FK', 'XK'].includes(key.type))
+      problems.push({
+        target: table.id,
+        message: '未知のキー種別を保持しています: ' + key.type,
+        severity: 'warning',
+      });
+    // S5600/S5602/S5604: repeated DataTypeID in PK/SK is a warning, not a ban.
+    if (['PK', 'SK'].includes(key.type)) {
+      const domains = key.fields
+        .map((id) => table.fields.find((f) => f.id === id)?.domainId)
+        .filter((id) => id !== undefined);
+      if (new Set(domains).size !== domains.length)
+        problems.push({
+          target: table.id,
+          message: 'PK/SK内のデータタイプIDが重複しています（原典S5600の警告）: ' + key.type,
+          severity: 'warning',
+          code: 'domain',
+        });
+    }
+    const owner =
+      key.id !== undefined && table.keys.filter((item) => item.id === key.id).length === 1
+        ? { id: key.id, definition: key }
+        : { definition: key };
+    if (key.id !== undefined) {
+      if (ids.has(key.id))
+        issue('キーIDが重複しています: ' + key.id, { rule: 'duplicate-key-id', member: key.id });
+      ids.add(key.id);
+    }
+    if (
+      key.components &&
+      (key.components.length !== key.fields.length ||
+        key.components.some((c, i) => c.field !== key.fields[i]))
+    )
+      issue('キーの構成メタデータと項目の対応が壊れています: ' + key.type, {
+        rule: 'component-alignment',
+        key: owner,
+      });
+    const fields = new Set<string>();
+    for (const id of key.fields) {
+      if (fields.has(id))
+        issue('キーに同じ項目が重複しています: ' + id, {
+          rule: 'duplicate-member',
+          key: owner,
+          member: id,
+        });
+      fields.add(id);
+      if (table.fields.filter((field) => field.id === id).length !== 1)
+        issue('キー項目が欠落または重複しています: ' + id, {
+          rule: 'unresolved-member',
+          key: owner,
+          member: id,
+        });
+    }
+  }
+  return problems;
+}
+
+/** Existing native endpoints are resolved by scoped IDs, never names. This validates keys,
+ * not M10's drawing/inference. Domain disagreement is a warning (S5704), not an invented ban.
+ * Legacy table-only relationships remain visible without fabricated endpoint IDs.
+ */
+export function keyRelationshipProblems(document: ModelDocument): KeyProblem[] {
+  const problems: KeyProblem[] = [];
+  for (const relation of document.relationships) {
+    const issue = (
+      message: string,
+      severity: 'error' | 'warning' = 'error',
+      code: KeyProblem['code'] = 'composition',
+    ) => problems.push({ target: relation.id, message, severity, code });
+    const ids = [relation.attributes.TableKey1ID, relation.attributes.TableKey2ID];
+    if (!ids.some(Boolean)) continue;
+    const endpoints = [relation.from, relation.to].map((tableId, side) => {
+      const tables = document.tables.filter((table) => table.id === tableId);
+      const table = tables.length === 1 ? tables[0] : undefined;
+      const keys = table?.keys.filter((key) => key.id === ids[side] && !!ids[side]) ?? [];
+      if (!table || keys.length !== 1) {
+        issue(
+          `関連の端点${side + 1}のテーブル/キーIDが欠落または重複しています: ${tableId} #${ids[side] ?? ''}`,
+          'error',
+          'endpoint',
+        );
+        return undefined;
+      }
+      const key = keys[0]!;
+      if (!['PK', 'SK', 'FK'].includes(key.type))
+        issue(
+          `関連に使用できないキー種別です（XKは不可）: ${tableId} #${key.id} ${key.type}`,
+          'error',
+          'type',
+        );
+      if (
+        !key.fields.length ||
+        new Set(key.fields).size !== key.fields.length ||
+        key.fields.some((id) => table.fields.filter((f) => f.id === id).length !== 1)
+      ) {
+        issue(`関連のキー構成が空、重複、または欠落しています: ${tableId} #${key.id}`);
+        return undefined;
+      }
+      return { table, key };
+    });
+    const [a, b] = endpoints;
+    if (!a || !b) continue;
+    if (a.key.type === 'FK' && b.key.type === 'FK')
+      issue('FK同士はテーブル関連を構成できません。', 'error', 'type');
+    if ((a.key.type === 'FK' || b.key.type === 'FK') && a.key.fields.length !== b.key.fields.length)
+      issue('FKの構成項目数は相手のPK/SKと一致する必要があります。');
+    // Original compares a multiset of DataTypeID, independent of component order.
+    const domain = ({ table, key }: NonNullable<typeof a>) =>
+      key.fields.map((id) => table.fields.find((f) => f.id === id)!.domainId);
+    const left = domain(a);
+    const right = domain(b);
+    if (document.kind === 'design' && left.every(Boolean) && right.every(Boolean)) {
+      const small = left.length <= right.length ? left : right;
+      const available = [...(left.length <= right.length ? right : left)];
+      if (
+        small.some((id) => {
+          const i = available.indexOf(id);
+          if (i < 0) return true;
+          available.splice(i, 1);
+          return false;
+        })
+      )
+        issue(
+          '関連キーのデータタイプ構成が一致していません（原典S5704の警告）。',
+          'warning',
+          'domain',
+        );
+    }
+  }
+  return problems;
 }

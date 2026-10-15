@@ -12,6 +12,8 @@ import {
   hydrateFieldIdentities,
   hydrateDomainDictionary,
   fieldWriteProblems,
+  keyDefinitionProblems,
+  keyRelationshipProblems,
   validateApplication,
   launchFunction,
   primaryKey,
@@ -209,7 +211,10 @@ export function saveApplication(
     // 既知の関係参照（TableKey1ID/TableKey2ID）で結ばれたキーの構成項目を保護する。
     // UIの追加/除去ガード（S5586/S2536）を保存境界でも強制する一方、原典にある
     // 構成順の並替は許す。関係種別の意味判定はM10に譲る。
-    const problems = referencedKeyCompositionChanges(current.definition, parsed);
+    const problems = [
+      ...referencedKeyCompositionChanges(current.definition, parsed),
+      ...keyEditingChanges(current.definition, parsed),
+    ];
     for (const document of parsed.documents)
       problems.push(
         ...fieldWriteProblems(
@@ -342,6 +347,91 @@ export function referencedKeyCompositionChanges(
               pair.keyId +
               '）の構成は変更できません。関連を削除してから変更してください。',
           );
+      }
+    }
+  }
+  return problems;
+}
+/** Save is also an editing boundary: immutable types/PK and no newly introduced key defects.
+ * An imported broken draft remains saveable, diagnosable and repairable, never normalized.
+ * Import creation retains malformed source content through its separate ingestion boundary;
+ * normal PUT editing cannot introduce defects, including a document's first save.
+ */
+export function keyEditingChanges(
+  current: ApplicationDefinition,
+  next: ApplicationDefinition,
+): string[] {
+  const problems: string[] = [];
+  // Diagnostic exemption is not index identity: key IDs own defects, while unidentified
+  // legacy keys can retain only defects of an unchanged full definition. Object-property
+  // order is irrelevant; component/field array order is preserved. Never use array position.
+  const canonical = (input: unknown) =>
+    JSON.stringify(input, (_name, value) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+        : value,
+    );
+  const sameProblem = (
+    left: ReturnType<typeof keyDefinitionProblems>[number],
+    right: ReturnType<typeof keyDefinitionProblems>[number],
+  ) => {
+    if (left.target !== right.target) return false;
+    if (!left.constraint || !right.constraint)
+      return (
+        !left.constraint &&
+        !right.constraint &&
+        left.code === right.code &&
+        left.message === right.message
+      );
+    const { key: a, ...constraintA } = left.constraint;
+    const { key: b, ...constraintB } = right.constraint;
+    if (canonical(constraintA) !== canonical(constraintB)) return false;
+    if (!a || !b) return !a && !b;
+    if (a.id !== undefined && b.id !== undefined) return a.id === b.id;
+    // Resolving a previously ambiguous ID may leave an unrelated defect in the SAME
+    // complete key definition. Allow that partial repair, without matching by position,
+    // type/fields alone, or another key's unique ID.
+    return canonical(a.definition) === canonical(b.definition);
+  };
+  const introduced = (
+    before: ReturnType<typeof keyDefinitionProblems>,
+    after: ReturnType<typeof keyDefinitionProblems>,
+  ) => {
+    const remaining = before.filter((p) => p.severity === 'error');
+    for (const p of after.filter((p) => p.severity === 'error')) {
+      const index = remaining.findIndex((old) => sameProblem(old, p));
+      if (index < 0) problems.push(p.target + ':' + p.message);
+      else remaining.splice(index, 1);
+    }
+  };
+  for (const document of next.documents) {
+    const previous = uniqueById(current.documents, document.id);
+    const before = previous ? keyRelationshipProblems(previous) : [];
+    const after = keyRelationshipProblems(document);
+    introduced(before, after);
+    for (const table of document.tables) {
+      const old = previous ? uniqueById(previous.tables, table.id) : undefined;
+      introduced(old ? keyDefinitionProblems(old) : [], keyDefinitionProblems(table));
+      if (!old) continue;
+      const primary = old.keys.filter((key) => key.type === 'PK');
+      if (
+        document.kind === 'design' &&
+        primary.length === 1 &&
+        (!table.keys.some((key) => key.type === 'PK') ||
+          (primary[0]!.id !== undefined &&
+            uniqueById(old.keys, primary[0]!.id) &&
+            uniqueById(table.keys, primary[0]!.id)?.type !== 'PK'))
+      )
+        problems.push(`テーブル ${table.id}: 一次識別子(PK)は削除できません。`);
+      for (const key of old.keys) {
+        // A missing identity cannot establish continuity across edits. In particular, moving
+        // ID-less SK/XK rows (or deleting/adding them) is NOT a change of an existing key type.
+        const updated =
+          key.id !== undefined && uniqueById(old.keys, key.id)
+            ? uniqueById(table.keys, key.id)
+            : undefined;
+        if (updated && updated.type !== key.type)
+          problems.push(`テーブル ${table.id} #${key.id}: 追加後にKEYタイプは変更できません。`);
       }
     }
   }

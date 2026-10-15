@@ -1,5 +1,16 @@
 import { expect, test } from 'vitest';
-import { importLegacyFiles, applicationFromLegacy, LegacyImportError } from './index';
+import {
+  importLegacyFiles,
+  applicationFromLegacy,
+  LegacyImportError,
+  exportNativeDefinitionsXml,
+} from './index';
+import {
+  moveKeyComponent,
+  addKeyComponent,
+  toggleKeyComponentDirection,
+  setPrimaryKeyFields,
+} from '@xtea/model';
 
 const file = (text: string, name = 'test.xeaf') => ({
   name,
@@ -15,6 +26,47 @@ const importOf = (...files: ReturnType<typeof file>[]) => {
     ),
   };
 };
+
+test('native roundtrip preserves reordered composite keys, A/D and absent/unknown attributes', () => {
+  const { definition } = importOf(
+    file(
+      `<System Name="Keys">
+    <DataType ID="d" Name="Text" BasicType="String" Length="005" Decimal="0"/>
+    <Table ID="T" Name="T">
+      <TableField ID="a" Name="A" DataTypeID="d" SortKey="0010"/>
+      <TableField ID="b" Name="B" DataTypeID="d" SortKey="0020"/>
+      <TableField ID="c" Name="C" DataTypeID="d" SortKey="0030"/>
+      <TableKey Type="PK" ID="1" SortKey=""><TableKeyField FieldID="a" SortKey="0010"/></TableKey>
+      <TableKey Type="XK" ID="2" SortKey="900" Unknown="key">
+        <TableKeyField FieldID="a" SortKey="0030" AscDesc="Z" Unknown="a"/>
+        <TableKeyField FieldID="b" SortKey="0010" Unknown="b"/>
+      </TableKey>
+    </Table></System>`,
+      'roundtrip.xead',
+    ),
+  );
+  const doc = definition.documents[0]!;
+  let table = doc.tables[0]!;
+  table = setPrimaryKeyFields([], table, ['a', 'b']);
+  expect(table.keys[0]!.components).toEqual([
+    { field: 'a', sortKey: '0010' },
+    { field: 'b', sortKey: '0020' },
+  ]);
+  table = moveKeyComponent(table, table.keys[1]!, 0, 1);
+  table = addKeyComponent([], table, table.keys[1]!, 'c');
+  table = toggleKeyComponentDirection(table, table.keys[1]!, 'c');
+  expect(toggleKeyComponentDirection(table, table.keys[1]!, 'a')).toBe(table);
+  expect(toggleKeyComponentDirection(table, table.keys[1]!, 'b')).toBe(table);
+  doc.tables[0] = table;
+  const xml = exportNativeDefinitionsXml(doc);
+  const again = importOf(file(xml, 'again.xead')).definition.documents[0]!.tables[0]!;
+  expect(again.keys).toEqual(table.keys);
+  expect(again.keys[1]!.components).toEqual([
+    { field: 'a', sortKey: '0010', ascDesc: 'Z', attributes: { Unknown: 'a' } },
+    { field: 'b', sortKey: '0020', attributes: { Unknown: 'b' } },
+    { field: 'c', sortKey: '0030', ascDesc: 'D' },
+  ]);
+});
 
 test('projects design keys with native identity, list order and component metadata', () => {
   const { definition } = importOf(

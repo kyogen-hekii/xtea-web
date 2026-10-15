@@ -958,6 +958,10 @@
   cursor: pointer;
   font-size: 12px;
 }
+.key-definition summary strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .key-definition summary code {
   margin-left: auto;
   color: #a08c4e;
@@ -998,8 +1002,20 @@
 }
 .key-definition .key-components li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+}
+.key-definition .key-components .key-component-name {
+  flex-basis: 75px;
+}
+.key-editor .section-heading,
+.key-definition .key-component-add {
+  flex-wrap: wrap;
+}
+.key-definition .key-component-add select {
+  min-width: 0;
+  width: 100%;
 }
 .key-definition .key-component-no {
   width: 18px;

@@ -241,7 +241,10 @@ test('primary key replacement keeps key metadata and stays aligned with componen
     fields: ['ID', 'AMOUNT'],
     id: '1',
     sortKey: '',
-    components: [{ field: 'ID', sortKey: '0010' }, { field: 'AMOUNT' }],
+    components: [
+      { field: 'ID', sortKey: '0010' },
+      { field: 'AMOUNT', sortKey: '0020' },
+    ],
   });
   expect(next.keys[1]).toBe(imported.keys[1]);
   // PKが無いテーブルでは原典の自動追加相当（ID=1、一覧順=""）で新設する。
