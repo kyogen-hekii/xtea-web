@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import {
   copyTable,
+  definitionHistory,
+  recordDefinition,
+  travelDefinition,
   createTable,
   deleteTable,
   saveTable,
@@ -25,6 +28,30 @@ function importDoc(xml: string): ModelDocument {
   ).documents[0]!;
 }
 const xml = `<System Name="Tables"><TableType ID="MT" Name="Master"/><Subsystem ID="S" Name="Owner"><SubsystemTable TableID="A"/></Subsystem><Table ID="A" Name="Original" Alias="OLD" TableTypeID="MT" SubsystemID="S" SortKey="010" SynchFile="file.xead" Descriptions="one#EOL#two" Extra="survives"><TableField ID="1" Name="First" Mystery="f"/><TableKey ID="1" Type="PK" Mystery="k"><TableKeyField FieldID="1" SortKey="0010" Mystery="part"/></TableKey><Refer ToTable="A" WithKeyFields="1" Mystery="ref"/><Script Name="OnSave" Text="return true;" Future="script"/></Table></System>`;
+
+test('RV-02 unchanged imported table confirmation preserves omitted attributes and redo', () => {
+  const initial = importDoc(
+    '<System Name="No-op"><Table ID="T" Name="Original" Future="keep"><Extension Value="unknown"/></Table></System>',
+  );
+  const table = initial.tables[0]!;
+  expect(table.attributes).not.toHaveProperty('SubsystemID');
+  expect(table.attributes).not.toHaveProperty('Descriptions');
+  const changed = saveTable(initial, tableIdentity(table), { ...table, name: 'Changed' });
+  let history = recordDefinition(definitionHistory(initial), changed);
+  history = travelDefinition(history, 'undo');
+  const prior = history;
+  const confirmed = saveTable(
+    history.present,
+    tableIdentity(table),
+    structuredClone(history.present.tables[0]!),
+  );
+  expect(confirmed).toBe(history.present);
+  expect(confirmed).toEqual(initial);
+  history = recordDefinition(history, confirmed);
+  expect(history).toBe(prior);
+  expect(travelDefinition(history, 'redo').present).toEqual(changed);
+  expect(saveTable(initial, tableIdentity(table), structuredClone(table))).toBe(initial);
+});
 
 test('copy clones unknown metadata with fresh identities, rebinds self references and leaves original untouched', () => {
   const doc = importDoc(xml);

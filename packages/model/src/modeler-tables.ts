@@ -95,6 +95,10 @@ export function saveTable(
     draft.templateSourceNodeId !== previous.templateSourceNodeId
   )
     throw new Error('元定義の識別情報は変更できません。');
+  // Native updateFieldsForTable records only a real edit (Modeler.java 28423–28488).
+  // In particular, confirming an untouched import must not materialize omitted empty
+  // attributes, create a history entry or invalidate a pending redo branch.
+  if (JSON.stringify(draft) === JSON.stringify(previous)) return document;
   validate(document, draft, previous);
   if (draft.id !== previous.id) requireIndependent(document, previous, 'ID変更');
   // Leave fields, keys and unknown attributes unchanged on metadata edits.

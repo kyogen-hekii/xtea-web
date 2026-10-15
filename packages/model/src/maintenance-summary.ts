@@ -1,11 +1,12 @@
 import type { ModelDocument } from './application';
 import { systemContentOf } from './system-content';
 import { editorSystemOf } from './editor-system';
+import { nativeDefinitionsOf } from './native-definitions';
 
 /** Native undo manager records Add/Modify/Remove per target and deduplicates identical
  * target+action text, NOT final values (Modeler.java 29670–29727, 29810–29872).
- * This journal records ordinary editor transitions; M16 Undo is not implemented, so a
- * normal edit restoring an old value is still a Modify. History itself is excluded.
+ * This journal records ordinary editor transitions; document history restores its cursor
+ * on Undo/Redo, while an ordinary reverse edit is still a Modify. History itself is excluded.
  */
 export type MaintenanceAction = { target: string; label: string; action: '追加' | '変更' | '削除' };
 type Target = { label: string; value: string };
@@ -40,6 +41,16 @@ function targets(doc: ModelDocument): Map<string, Target> {
       add('サブDB', child.id, child.attributes.ID ?? child.id, child.attributes);
     for (const child of children?.printFonts ?? [])
       add('印刷フォント', child.id, child.attributes.FontName ?? child.id, child.attributes);
+  }
+  // Roles/tasks/actions, classifications, protocol and design I/O share the validated
+  // native-definition projection. Source provenance is never read as a second draft.
+  try {
+    for (const entry of nativeDefinitionsOf(doc).entries) {
+      const attrs = entry.attributes as Record<string, string | undefined>;
+      add(entry.kind, entry.id, attrs.Name ?? attrs.Label ?? attrs.ID ?? entry.id, entry);
+    }
+  } catch {
+    /* Invalid old provenance is diagnosed elsewhere, not a reason to lose edit history. */
   }
   for (const term of terms) add('用語', term.id, term.header, term);
   for (const domain of doc.domains?.entries ?? [])

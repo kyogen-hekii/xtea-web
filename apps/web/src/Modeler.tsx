@@ -220,6 +220,7 @@ export function Modeler({
   document,
   maintenanceActions,
   externalRevision,
+  historyRevision = 0,
   onChange,
   busy = false,
 }: {
@@ -227,6 +228,8 @@ export function Modeler({
   projectId: string;
   maintenanceActions: readonly MaintenanceAction[];
   externalRevision: number;
+  /** Successful Modeler persistence clears inverse-operation buffers, not editable drafts. */
+  historyRevision?: number;
   onChange: (document: ModelDocument) => void;
   /** 保存（PUT）の応答待機中。応答がdraftを置き換えるため、待機中の新たな並替は受け付けない。 */
   busy?: boolean;
@@ -365,6 +368,28 @@ export function Modeler({
     setTransientPositions({});
     setDiagramUndo(undefined);
   }, [document.id, group]);
+  // Global replay/revert must not leave stale drag buffers or a second inverse snapshot.
+  useEffect(() => {
+    setEndpointDraft({});
+    setTransientPositions({});
+    setDiagramUndo(undefined);
+    setConnecting(undefined);
+    setSelectedTables((ids) =>
+      ids.filter((id) => document.tables.some((table) => table.id === id)),
+    );
+    setSelectedRelations((ids) =>
+      ids.filter((id) => document.relationships.some((relation) => relation.id === id)),
+    );
+    if (
+      group &&
+      !document.diagrams.some((item) => item.id === group) &&
+      !document.groups.some((item) => item.id === group)
+    )
+      setGroup('');
+    const owner = document.tables.find((table) => tableIdentity(table) === tableIdentitySelection);
+    if (owner) setSelected(owner.id);
+    else if (!document.tables.some((table) => table.id === selected)) setSelected(undefined);
+  }, [externalRevision, historyRevision]);
   function commitDiagram(next: ModelDocument) {
     if (busy || !diagram || next === document) return;
     const after = next.diagrams.find((item) => item.id === diagram.id);
@@ -472,7 +497,7 @@ export function Modeler({
     applyTable(() => createTable(document, group));
   }
   return (
-    <section className="modeler-workspace">
+    <section className="modeler-workspace" aria-busy={busy}>
       <div className="studio-toolbar">
         <div>
           <p className="eyebrow">MODELER</p>
@@ -489,7 +514,14 @@ export function Modeler({
       <button className="button secondary" onClick={() => setSubsystemsOpen((open) => !open)}>
         アプリケーション構成
       </button>
-      {subsystemsOpen && <ModelerSubsystems document={document} onChange={onChange} busy={busy} />}
+      {subsystemsOpen && (
+        <ModelerSubsystems
+          key={`subsystems:${document.id}:${externalRevision}`}
+          document={document}
+          onChange={onChange}
+          busy={busy}
+        />
+      )}
       <div className="modeler-tools">
         <input
           aria-label="モデルを検索"
@@ -1240,6 +1272,7 @@ export function Modeler({
       )}
       {domainsOpen && (
         <ModelerDomains
+          key={`${document.id}:${externalRevision}`}
           document={document}
           onChange={onChange}
           onClose={() => {
@@ -1267,6 +1300,7 @@ export function Modeler({
       )}
       {systemOpen && (
         <SystemEditor
+          key={`${document.id}:${externalRevision}`}
           document={document}
           externalRevision={externalRevision}
           maintenanceActions={maintenanceActions}
