@@ -190,6 +190,7 @@ export function saveApplication(
   expected: number,
   definition: ApplicationDefinition,
   persistRelated?: () => void,
+  options: { restoreNativeOwners?: boolean } = {},
 ): ApplicationState {
   const validated = applicationSchema.parse(definition);
   const parsed = hydrateRuleReadTargets(
@@ -227,6 +228,7 @@ export function saveApplication(
         ...modelRelationWriteProblems(
           current.definition.documents.find((old) => old.id === document.id),
           document,
+          options.restoreNativeOwners === true,
         ),
       );
     for (const oldDocument of current.definition.documents) {

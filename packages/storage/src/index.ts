@@ -263,8 +263,13 @@ export class ProjectStore {
     if (!bundle.success) throw new StorageError('対応していない可搬パッケージです', 422);
     return this.withApplication(id, (db, initial) => {
       migrateAssets(db);
-      const state = saveApplication(db, initial, definitionRevision, bundle.data.definition, () =>
-        replaceAssets(db, revision, bundle.data.assets, true),
+      const state = saveApplication(
+        db,
+        initial,
+        definitionRevision,
+        bundle.data.definition,
+        () => replaceAssets(db, revision, bundle.data.assets, true),
+        { restoreNativeOwners: true },
       );
       return { revision: state.revision, assets: assetInventory(db) };
     });

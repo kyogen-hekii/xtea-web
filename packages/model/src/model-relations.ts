@@ -401,9 +401,13 @@ function transferredRelationOwners(document: ModelDocument): Set<string> {
 export function modelRelationWriteProblems(
   previous: ModelDocument | undefined,
   next: ModelDocument,
+  restoreNativeOwners = false,
 ): string[] {
   if (next.kind !== 'design') return [];
-  const transferredOwners = previous ? new Set<string>() : transferredRelationOwners(next);
+  // Explicit portable replacement may restore deleted owners from its validated tree.
+  // This is not a semantic baseline: every new/restored relation still passes classification.
+  const transferredOwners =
+    !previous || restoreNativeOwners ? transferredRelationOwners(next) : new Set<string>();
   return next.relationships.flatMap((relation) => {
     // Only the trusted XML import establishes a semantic baseline. New Web JSON documents
     // may bind real native owners, but never skip diagnostics via provenance/missing mappings.
