@@ -5,6 +5,8 @@ import {
   identifyDefinitionHistory,
   recordDefinition,
   recordDeletedDefinitionSources,
+  mapScanScreenFields,
+  identifyScanScreenFields,
   travelDefinition,
   type DefinitionHistory,
   appendMaintenanceChanges,
@@ -33,9 +35,21 @@ function contentSnapshot(definition: ApplicationDefinition) {
     ...definition,
     documents: definition.documents.map((document) => ({
       ...document,
-      functions: document.functions.map(({ editorIdentity: _identity, ...fn }) => fn),
+      functions: mapScanScreenFields(
+        document,
+        ({ editorIdentity: _identity, ...field }) => field,
+      ).functions.map(({ editorIdentity: _identity, ...fn }) => fn),
     })),
   });
+}
+// Promote at draft ingress, not only in an Editor view: an unedited import can be
+// saved too, and must persist the same identities that its bookmarks already use.
+// This is bookkeeping only (excluded by contentSnapshot), not a history/journal edit.
+function identifyDraftScreenFields(definition: ApplicationDefinition): ApplicationDefinition {
+  const documents = definition.documents.map((document) => identifyScanScreenFields(document));
+  return documents.some((document, index) => document !== definition.documents[index])
+    ? { ...definition, documents }
+    : definition;
 }
 type Change = {
   table: string;
@@ -116,10 +130,11 @@ export function ApplicationStudio({
         if (!active) return;
         loadedProject.current = project.id;
         setState(data);
-        draftRef.current = data.definition;
+        const identified = identifyDraftScreenFields(data.definition);
+        draftRef.current = identified;
         journal.current.clear();
         histories.current.clear();
-        setDraft(data.definition);
+        setDraft(identified);
         setDocumentId(data.definition.documents[0]?.id ?? '');
         setEditorDocumentId(
           data.definition.documents.find((doc) => doc.kind === 'runtime')?.id ?? '',
@@ -323,7 +338,9 @@ export function ApplicationStudio({
     if (busy) return;
     try {
       if (file.size > 15 * 1024 * 1024) throw new Error('定義ファイルは15MB以内で選んでください。');
-      const imported = applicationSchema.parse(JSON.parse(await file.text()));
+      const imported = identifyDraftScreenFields(
+        applicationSchema.parse(JSON.parse(await file.text())),
+      );
       if (loadedProject.current !== project.id) return;
       if (dirty && !window.confirm('保存していない編集を、ファイルの定義で置き換えますか？'))
         return;

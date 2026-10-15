@@ -168,7 +168,7 @@ test('native XF310 Column and Menu aliases survive selective replacement, direct
   for (const checkbox of await choices.all()) {
     const label = (await checkbox.getAttribute('aria-label')) ?? '';
     if (
-      !label.includes('function:S/columns:P.ID FieldOptions_CAPTION') &&
+      !/^function:S\/columns:source:.* FieldOptions_CAPTION/.test(label) &&
       !label.includes('menu:M Name')
     )
       await checkbox.uncheck();
@@ -178,7 +178,7 @@ test('native XF310 Column and Menu aliases survive selective replacement, direct
   await scanner
     .getByRole('list', { name: '定義走査の結果' })
     .getByRole('button')
-    .filter({ hasText: 'function:S/detail:detail/columns:P.ID · FieldOptions ·' })
+    .filter({ hasText: /function:S\/detail:detail\/columns:source:.* · FieldOptions ·/ })
     .click();
   await scanner.getByLabel('走査結果の本文').fill('CAPTION(京都)');
   await scanner.getByLabel('定義走査の検索文字列').fill('東京');

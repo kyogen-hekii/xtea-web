@@ -36,7 +36,8 @@ test('native xeaf projected nested attributes synchronize after selective replac
   const source = doc.sourceTree;
   const path = definitionScanEntries(doc).find(
     (entry) =>
-      entry.owner === `function:F/detail:${fn.details[0]!.id}/columns:P.ID` &&
+      entry.owner ===
+        `function:F/detail:${fn.details[0]!.id}/columns:source:${fn.details[0]!.columns[0]!.sourceNodeId}` &&
       entry.attribute === 'FieldOptions_CAPTION',
   )!.path;
   const preview = previewDefinitionScan(doc, '東京', '$&');
@@ -120,7 +121,9 @@ test('native XF310 Column twin projections survive selected/direct edits and sav
     definitionScanEntries(doc).find(
       (row) =>
         row.owner ===
-          (side === 'root' ? 'function:S/columns:P.ID' : 'function:S/detail:detail/columns:P.ID') &&
+          (side === 'root'
+            ? `function:S/columns:source:${columns(doc)[0].sourceNodeId}`
+            : `function:S/detail:detail/columns:source:${columns(doc)[1].sourceNodeId}`) &&
         row.attribute === attribute,
     )!;
   for (const side of ['root', 'detail'] as const) {

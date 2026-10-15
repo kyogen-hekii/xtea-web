@@ -22,12 +22,14 @@ export function DefinitionScan({
   busy,
   onChange,
   navigateOwner,
+  navigateRequest,
 }: {
   document: ModelDocument;
   externalRevision: number;
   busy: boolean;
   onChange: (value: ModelDocument) => void;
   navigateOwner?: string;
+  navigateRequest?: number;
 }) {
   const [query, setQuery] = useState('');
   const [replacement, setReplacement] = useState('');
@@ -36,7 +38,9 @@ export function DefinitionScan({
   const [preview, setPreview] = useState<{ value: ScanPreview; revision: number }>();
   const [selected, setSelected] = useState<ScanHit>();
   const [selectionRequest, setSelectionRequest] = useState(0);
-  const selectHit = (hit: ScanHit) => {
+  const selectionFocus = useRef(true);
+  const selectHit = (hit: ScanHit, focus = true) => {
+    selectionFocus.current = focus;
     setSelected(hit);
     setSelectionRequest((value) => value + 1);
   };
@@ -108,14 +112,17 @@ export function DefinitionScan({
     if (!navigateOwner) return;
     const entry = definitionScanEntries(document).find((row) => row.owner === navigateOwner);
     if (entry)
-      selectHit({
-        ...entry,
-        documentId: document.id,
-        snapshot: entry.text,
-        start: 0,
-        end: entry.text.length,
-      });
-  }, [navigateOwner]);
+      selectHit(
+        {
+          ...entry,
+          documentId: document.id,
+          snapshot: entry.text,
+          start: 0,
+          end: entry.text.length,
+        },
+        false,
+      );
+  }, [navigateOwner, navigateRequest]);
   const hits = useMemo(
     () => scanDefinitions(document, query, scope, sensitive),
     [document, query, scope, sensitive],
@@ -175,7 +182,7 @@ export function DefinitionScan({
     <section className="modeler-text-search" aria-label="編集定義を走査・置換">
       <h3>定義を走査・置換（下書き）</h3>
       <p className="muted">
-        システム・メニュー・テーブル・項目・ルール・機能・画面項目・明細・ボタン。ID
+        システム・サブシステム・メニュー・テーブル・項目・ルール・機能・画面項目・一括項目・タブ・句・明細・行追加候補・ボタン。ID
         と結合別名は変更しません。元XMLは保持し、スクリプトを実行しません。置換されたスクリプト本文はECMAScript（QuickJS）のコンパイルのみ検査します。旧方言とSQL式の構文互換は未検証です。
       </p>
       <label>
@@ -242,7 +249,7 @@ export function DefinitionScan({
             ref={(node) => {
               if (node && node.dataset.scanSelection !== String(selectionRequest)) {
                 node.dataset.scanSelection = String(selectionRequest);
-                node.focus();
+                if (selectionFocus.current) node.focus();
                 node.setSelectionRange(selected.start, selected.end);
               }
             }}
@@ -344,6 +351,7 @@ export function DefinitionScan({
             <li key={index}>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => {
                   const entry = definitionScanEntries(document).find(
                     (row) =>

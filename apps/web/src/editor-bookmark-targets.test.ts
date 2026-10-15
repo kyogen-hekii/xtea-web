@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { newDocument, newTable, newFunction, moveMenuEntry } from '@xtea/model';
+import {
+  importedScanNodes,
+  newScanNodes,
+  webDuplicateScanNodes,
+} from '../../../tests/fixtures/definition-scan-nodes';
+import {
+  newDocument,
+  newTable,
+  newFunction,
+  moveMenuEntry,
+  identifyScanScreenFields,
+  modelDocumentSchema,
+} from '@xtea/model';
 import {
   bookmarkButtonIdentity,
   editorBookmarkNodes,
@@ -7,6 +19,83 @@ import {
 } from './editor-bookmark-targets';
 
 describe('Editor bookmark identities', () => {
+  for (const [fnId, collection] of [
+    ['L', 'filters'],
+    ['R', 'fields'],
+  ] as const) {
+    it(`RV-01: duplicate Web ${collection} bookmarks survive rename/reorder/save/reload and sibling deletion`, () => {
+      let doc = identifyScanScreenFields(webDuplicateScanNodes().documents[0]!);
+      let fields = doc.functions.find((fn) => fn.id === fnId)![collection];
+      const owners = fields.map(
+        (field) => editorBookmarkNodes(doc).find((node) => node.value === field)!.owner,
+      );
+      expect(new Set(owners).size).toBe(2);
+      fields[0]!.caption = 'Renamed';
+      fields.reverse();
+      doc = modelDocumentSchema.parse(JSON.parse(JSON.stringify(doc)));
+      fields = doc.functions.find((fn) => fn.id === fnId)![collection];
+      expect(resolveEditorBookmarkNode(doc, owners[0]!)?.value).toBe(fields[1]);
+      expect(resolveEditorBookmarkNode(doc, owners[1]!)?.value).toBe(fields[0]);
+      fields.splice(1, 1);
+      expect(resolveEditorBookmarkNode(doc, owners[0]!)).toBeUndefined();
+      expect(resolveEditorBookmarkNode(doc, owners[1]!)?.value).toBe(fields[0]);
+      expect(fields[0]!.sourceNodeId).toBeUndefined();
+    });
+  }
+  for (const [kind, fixture] of [
+    ['native', importedScanNodes],
+    ['new', newScanNodes],
+  ] as const) {
+    it(`${kind}: E11 batch/tab/tabfield/phrase/report/candidate bookmarks follow current objects, not slots`, () => {
+      const doc = fixture().documents[0]!;
+      const nodes = editorBookmarkNodes(doc);
+      for (const fragment of [
+        '/batchFields:',
+        '/tab:',
+        '/fields:',
+        '/phrase:',
+        '/detail:',
+        '/addRowList',
+        '/addRowList/columns:',
+        '/addRowList/button:',
+      ])
+        expect(nodes.some((node) => node.owner.includes(fragment))).toBe(true);
+      for (const id of ['B', 'R', 'P', 'H', 'A']) {
+        const fn = doc.functions.find((row) => row.id === id)!;
+        for (const list of [
+          fn.batchFields,
+          fn.fields,
+          fn.tabs,
+          fn.phrases,
+          fn.details,
+          fn.addRowList?.columns,
+          fn.addRowList?.buttons,
+        ]) {
+          if (!list?.length) continue;
+          const first = list[0]!;
+          const owner = nodes.find((node) => node.value === first)!.owner;
+          list.reverse();
+          if ('caption' in first) first.caption = 'renamed';
+          if ('attributes' in first && first.attributes && 'Value' in first.attributes)
+            first.attributes.Value = 'renamed';
+          expect(resolveEditorBookmarkNode(doc, owner)?.value).toBe(first);
+          list.splice(list.indexOf(first as never), 1);
+          expect(resolveEditorBookmarkNode(doc, owner)).toBeUndefined();
+        }
+      }
+    });
+  }
+  it('uses source identity for duplicate DataSources/buttons and keeps it after sibling deletion', () => {
+    const doc = importedScanNodes().documents[0]!;
+    const fn = doc.functions.find((row) => row.id === 'R')!;
+    const fields = fn.fields.filter((field) => field.source === 'T.V');
+    expect(fields).toHaveLength(2);
+    const owner = editorBookmarkNodes(doc).find((node) => node.value === fields[0])!.owner;
+    fn.fields.splice(fn.fields.indexOf(fields[1]!), 1);
+    expect(resolveEditorBookmarkNode(doc, owner)?.value).toBe(fields[0]);
+    fn.fields.push(structuredClone(fields[0]!));
+    expect(resolveEditorBookmarkNode(doc, owner)).toBeUndefined();
+  });
   it('keeps logical menu option on reorder/rename, and fails closed for duplicates/deletion', () => {
     const doc = newDocument('runtime', 'doc', 'draft');
     doc.menus = [

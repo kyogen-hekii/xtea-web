@@ -1,40 +1,17 @@
-import { menuOptionIdentity, type ModelButton, type ModelDocument } from '@xtea/model';
+import {
+  menuOptionIdentity,
+  scanChildIdentity,
+  scanButtonIdentity,
+  type ModelButton,
+  type ModelDocument,
+  type ScreenField,
+} from '@xtea/model';
 
 export type EditorBookmarkNode = { owner: string; value: unknown; label: string };
 /** Number is optional in canonical definitions. An unnumbered button can still be addressed
  * by its unique action, or by stable, source-retained metadata when actions repeat. Caption
  * and slot/order never form an identity: edits/reorder must not jump to a different button. */
-export function bookmarkButtonIdentity(
-  buttons: readonly ModelButton[],
-  button: ModelButton,
-): string | undefined {
-  if (button.number && buttons.filter((b) => b.number === button.number).length === 1)
-    return `number:${button.number}`;
-  const metadata = (value: ModelButton) =>
-    JSON.stringify(
-      Object.fromEntries(
-        Object.entries(value.attributes ?? {})
-          .filter(([key]) => !['Caption', 'Action', 'Number', 'Order', 'Position'].includes(key))
-          .sort(([a], [b]) => a.localeCompare(b)),
-      ),
-    );
-  // Never choose between metadata and action depending on the sibling set: deleting a
-  // sibling would silently change the owner's address and clear a valid bookmark.
-  if (metadata(button) !== '{}' && button.action) {
-    const identity = `${metadata(button)}:${button.action}`;
-    if (buttons.filter((b) => !b.number && `${metadata(b)}:${b.action}` === identity).length === 1)
-      return `metadata-action:${identity}`;
-    return undefined;
-  }
-  if (metadata(button) !== '{}') {
-    if (buttons.filter((b) => !b.number && metadata(b) === metadata(button)).length === 1)
-      return `metadata:${metadata(button)}`;
-    return undefined;
-  }
-  if (button.action && buttons.filter((b) => !b.number && b.action === button.action).length === 1)
-    return `action:${button.action}`;
-  return undefined;
-}
+export const bookmarkButtonIdentity = scanButtonIdentity;
 /** Only native addresses that survive reorder/rename may become bookmarks. Ambiguous addresses fail closed. */
 export function editorBookmarkNodes(doc: ModelDocument): EditorBookmarkNode[] {
   const nodes: EditorBookmarkNode[] = [];
@@ -48,17 +25,20 @@ export function editorBookmarkNodes(doc: ModelDocument): EditorBookmarkNode[] {
     unique(items, (s) => s.id).forEach((s) => add(`${parent}/script:${s.id}`, s, 'ルール'));
   const screens = (
     value: {
-      columns: { source: string }[];
-      filters: { source: string }[];
+      columns: ScreenField[];
+      filters: ScreenField[];
       buttons: ModelButton[];
-      fields?: { source: string }[];
+      fields?: ScreenField[];
+      batchFields?: ScreenField[];
     },
     parent: string,
   ) => {
-    for (const kind of ['columns', 'fields', 'filters'] as const) {
-      const entries = kind === 'fields' ? (value.fields ?? []) : value[kind];
-      for (const row of unique(entries, (item) => item.source))
-        add(`${parent}/${kind}:${row.source}`, row, '画面項目');
+    for (const kind of ['columns', 'fields', 'filters', 'batchFields'] as const) {
+      const entries = value[kind] ?? [];
+      for (const row of entries) {
+        const identity = scanChildIdentity(entries, row, (item) => item.source);
+        if (identity) add(`${parent}/${kind}:${identity}`, row, '画面項目');
+      }
     }
     for (const button of value.buttons) {
       const identity = bookmarkButtonIdentity(value.buttons, button);
@@ -102,6 +82,23 @@ export function editorBookmarkNodes(doc: ModelDocument): EditorBookmarkNode[] {
     add(parent, fn, '機能');
     screens(fn, parent);
     scripts(fn.scripts, parent);
+    for (const [kind, items] of [
+      ['tab', fn.tabs ?? []],
+      ['phrase', fn.phrases ?? []],
+    ] as const) {
+      for (const row of items) {
+        const identity = scanChildIdentity<{ id: string; sourceNodeId?: string }>(
+          items,
+          row,
+          (item) => item.id,
+        );
+        if (identity) add(`${parent}/${kind}:${identity}`, row, kind === 'tab' ? 'タブ' : '句');
+      }
+    }
+    if (fn.addRowList) {
+      add(`${parent}/addRowList`, fn.addRowList, '行追加候補');
+      screens(fn.addRowList, `${parent}/addRowList`);
+    }
     for (const detail of unique(fn.details, (d) => d.id)) {
       const child = `${parent}/detail:${detail.id}`;
       add(child, detail, '明細');
@@ -109,7 +106,9 @@ export function editorBookmarkNodes(doc: ModelDocument): EditorBookmarkNode[] {
       scripts(detail.scripts, child);
     }
   }
-  return nodes;
+  // Malformed imported IDs can themselves contain address separators/prefixes.
+  // Never let a generated address collision choose the first of two current nodes.
+  return nodes.filter((node) => nodes.filter((other) => other.owner === node.owner).length === 1);
 }
 export function resolveEditorBookmarkNode(
   doc: ModelDocument,

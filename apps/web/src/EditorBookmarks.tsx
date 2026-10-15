@@ -94,7 +94,7 @@ export function EditorBookmarks({
     <section className="definition-bookmarks" aria-label="エディタの全ノードの一時しおり">
       <strong>ツリーの一時しおり（1〜9）</strong>
       <p className="muted">
-        Ctrl+Shift+数字で設定・解除、Ctrl+数字で移動。入力中は無効。文書を切り替えると消去します。同一番号・動作・保持属性で区別できないボタンは誤移動防止のため対象外です。
+        Ctrl+Shift+数字で設定・解除、Ctrl+数字で移動。入力中は無効。文書を切り替えると消去します。元ノードの識別子がなく、番号・動作・保持属性でも区別できないボタンは誤移動防止のため対象外です。
       </p>
       <label style={{ display: 'block', minWidth: 0, maxWidth: '100%' }}>
         現在のノード

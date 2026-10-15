@@ -29,6 +29,7 @@ import {
   functionFixedWhere,
   optionTokens,
   screenFieldWithOptions,
+  identifyScanScreenFields,
   type MaintenanceAction,
   type ModelDocument,
   type ModelFunction,
@@ -66,6 +67,15 @@ export function DefinitionEditor({
   busy?: boolean;
   onChange: (document: ModelDocument, baseline?: ModelDocument) => void;
 }) {
+  const fieldKeys = useRef(new WeakMap<ScreenField, string>());
+  const fieldIdentity = (field: ScreenField) => {
+    let identity = fieldKeys.current.get(field);
+    if (!identity) {
+      identity = crypto.randomUUID();
+      fieldKeys.current.set(field, identity);
+    }
+    return identity;
+  };
   const ownerKeys = useRef(new WeakMap<ModelFunction, string>());
   const ownerCounts = new Map<string, number>();
   for (const item of inputDocument.functions) {
@@ -84,6 +94,7 @@ export function DefinitionEditor({
   }
   // Upgrade older Web owners on the first edit, without changing business IDs or provenance.
   function onChange(value: ModelDocument) {
+    value = identifyScanScreenFields(value, fieldIdentity);
     const functions = value.functions.map((item) => {
       const editorIdentity = functionKey(item);
       return item.editorIdentity === editorIdentity ? item : { ...item, editorIdentity };
@@ -99,15 +110,18 @@ export function DefinitionEditor({
   // deep-clone a definition (scan/replace, nodes, inspectors, etc.). Do not infer
   // ownership from mutable business IDs after cloning or publish a metadata-only edit.
   const document = useMemo(() => {
-    if (inputDocument.functions.every((item) => item.editorIdentity === functionKey(item)))
-      return inputDocument;
-    return {
-      ...inputDocument,
-      functions: inputDocument.functions.map((item) => ({
-        ...item,
-        editorIdentity: functionKey(item),
-      })),
-    };
+    const owners = inputDocument.functions.every(
+      (item) => item.editorIdentity === functionKey(item),
+    )
+      ? inputDocument
+      : {
+          ...inputDocument,
+          functions: inputDocument.functions.map((item) => ({
+            ...item,
+            editorIdentity: functionKey(item),
+          })),
+        };
+    return identifyScanScreenFields(owners, fieldIdentity);
   }, [inputDocument]);
   const [selected, setSelected] = useState(() =>
     document.functions[0] ? functionKey(document.functions[0]) : '',
@@ -130,7 +144,7 @@ export function DefinitionEditor({
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [inspectDocument, setInspectDocument] = useState(false);
   const [query, setQuery] = useState('');
-  const [bookmarkOwner, setBookmarkOwner] = useState<string>();
+  const [bookmarkOwner, setBookmarkOwner] = useState<{ owner: string; request: number }>();
   const [target, setTarget] = useState<{
     query: string;
     match: DefinitionSearchMatch;
@@ -594,7 +608,7 @@ export function DefinitionEditor({
         externalRevision={externalRevision}
         busy={busy}
         onNavigate={(owner) => {
-          setBookmarkOwner(owner);
+          setBookmarkOwner((previous) => ({ owner, request: (previous?.request ?? 0) + 1 }));
           if (owner.startsWith('function:')) selectFunctionId(owner.slice(9).split('/')[0]!);
         }}
       />
@@ -603,7 +617,8 @@ export function DefinitionEditor({
         externalRevision={externalRevision}
         busy={busy}
         onChange={onChange}
-        navigateOwner={bookmarkOwner}
+        navigateOwner={bookmarkOwner?.owner}
+        navigateRequest={bookmarkOwner?.request}
       />
       <DefinitionNameReplace
         document={document}

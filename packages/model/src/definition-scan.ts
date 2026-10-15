@@ -4,10 +4,13 @@ import {
   screenFieldWithOptions,
   validateApplication,
   type ModelDocument,
+  type ScreenField,
+  type ModelButton,
 } from './application';
 import { caseInsensitiveSpans } from './modeler-search';
 import { headerCallTarget } from './header-controls';
 import { menuOptionIdentity } from './menu';
+import { isNativeXmlText } from './native-definitions';
 
 /** Paths are draft-local; identity and value are rechecked before navigation or writes. */
 export type ScanEntry = {
@@ -36,6 +39,106 @@ const immutable = new Set([
 ]);
 function unique<T extends { id: string }>(list: T[], item: T): boolean {
   return list.filter((row) => row.id === item.id).length === 1;
+}
+/** Visit canonical screen fields only. Preserve unchanged object references and native provenance. */
+export function mapScanScreenFields(
+  document: ModelDocument,
+  map: (field: ScreenField) => ScreenField,
+): ModelDocument {
+  function screens<
+    T extends Partial<Record<'columns' | 'fields' | 'filters' | 'batchFields', ScreenField[]>>,
+  >(value: T): T {
+    let next = value;
+    for (const kind of ['columns', 'fields', 'filters', 'batchFields'] as const) {
+      const list = value[kind];
+      if (!list) continue;
+      const fields = list.map(map);
+      if (fields.some((field, index) => field !== list[index])) next = { ...next, [kind]: fields };
+    }
+    return next;
+  }
+  const functions = document.functions.map((fn) => {
+    let next = screens(fn);
+    const details = fn.details.map(screens);
+    if (details.some((detail, index) => detail !== fn.details[index])) next = { ...next, details };
+    if (fn.addRowList) {
+      const addRowList = screens(fn.addRowList);
+      if (addRowList !== fn.addRowList) next = { ...next, addRowList };
+    }
+    return next;
+  });
+  return functions.some((fn, index) => fn !== document.functions[index])
+    ? { ...document, functions }
+    : document;
+}
+/** Promote metadata-free Web fields before any editor surface can clone/edit them.
+ * The caller keeps the returned draft and persists identities on its next explicit save.
+ * Native sourceNodeId is never manufactured or altered. A UI may supply a WeakMap allocator
+ * to keep metadata-free input objects stable across unrelated renders. */
+export function identifyScanScreenFields(
+  document: ModelDocument,
+  identityFor: (field: ScreenField) => string = () => crypto.randomUUID(),
+): ModelDocument {
+  return mapScanScreenFields(document, (field) =>
+    field.sourceNodeId || field.editorIdentity
+      ? field
+      : { ...field, editorIdentity: identityFor(field) },
+  );
+}
+/** Provenance wins over editable labels/positions; older Web children use a unique logical key.
+ * Duplicate identities fail closed, including after a sibling is removed. */
+export function scanChildIdentity<T extends { sourceNodeId?: string; editorIdentity?: string }>(
+  items: readonly T[],
+  item: T,
+  key: (value: T) => string,
+): string | undefined {
+  if (item.sourceNodeId)
+    return items.filter((row) => row.sourceNodeId === item.sourceNodeId).length === 1
+      ? `source:${item.sourceNodeId}`
+      : undefined;
+  if (item.editorIdentity)
+    return items.filter((row) => !row.sourceNodeId && row.editorIdentity === item.editorIdentity)
+      .length === 1
+      ? `web:${item.editorIdentity}`
+      : undefined;
+  const value = key(item);
+  return value &&
+    items.filter((row) => !row.sourceNodeId && !row.editorIdentity && key(row) === value).length ===
+      1
+    ? value
+    : undefined;
+}
+export function scanButtonIdentity(
+  buttons: readonly ModelButton[],
+  button: ModelButton,
+): string | undefined {
+  if (button.sourceNodeId) return scanChildIdentity(buttons, button, () => '');
+  if (button.number && buttons.filter((b) => b.number === button.number).length === 1)
+    return `number:${button.number}`;
+  const metadata = (value: ModelButton) =>
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(value.attributes ?? {})
+          .filter(([key]) => !['Caption', 'Action', 'Number', 'Order', 'Position'].includes(key))
+          .sort(([a], [b]) => a.localeCompare(b)),
+      ),
+    );
+  // Never choose between metadata and action depending on the sibling set: deleting a
+  // sibling would silently change the owner's address and clear a valid bookmark.
+  if (metadata(button) !== '{}' && button.action) {
+    const identity = `${metadata(button)}:${button.action}`;
+    if (buttons.filter((b) => !b.number && `${metadata(b)}:${b.action}` === identity).length === 1)
+      return `metadata-action:${identity}`;
+    return undefined;
+  }
+  if (metadata(button) !== '{}') {
+    if (buttons.filter((b) => !b.number && metadata(b) === metadata(button)).length === 1)
+      return `metadata:${metadata(button)}`;
+    return undefined;
+  }
+  if (button.action && buttons.filter((b) => !b.number && b.action === button.action).length === 1)
+    return `action:${button.action}`;
+  return undefined;
 }
 /** Scan native editable attributes, not arbitrary retained provenance. Never search sourceTree. */
 export function definitionScanEntries(doc: ModelDocument, scope: ScanScope = 'all'): ScanEntry[] {
@@ -89,8 +192,17 @@ export function definitionScanEntries(doc: ModelDocument, scope: ScanScope = 'al
   );
   scripts(doc.scripts, ['scripts'], 'system', 'system');
   doc.groups.forEach((group, i) => {
-    if (unique(doc.groups, group))
-      add(['groups', i, 'name'], `group:${group.id}`, 'Name', group.name, 'system');
+    if (!unique(doc.groups, group)) return;
+    const owner = `group:${group.id}`;
+    add(['groups', i, 'name'], owner, 'Name', group.name, 'system');
+    add(['groups', i, 'description'], owner, 'Descriptions', group.description ?? '', 'system');
+    // Editor 1.3.34 scans Descriptions, but its subsystem inspector writes Remarks.
+    // Both canonical values exist; never fall back to the immutable XML snapshot.
+    const diagrams = doc.diagrams.filter((diagram) => diagram.id === group.id);
+    if (diagrams.length === 1) {
+      const index = doc.diagrams.indexOf(diagrams[0]!);
+      attr(diagrams[0]!, ['diagrams', index], owner, ['Remarks'], 'system');
+    }
   });
   doc.menus.forEach((menu, i) => {
     if (!unique(doc.menus, menu)) return;
@@ -153,43 +265,53 @@ export function definitionScanEntries(doc: ModelDocument, scope: ScanScope = 'al
     // an explicit deletion, not permission to offer the provenance snapshot as an editable rule.
     scripts(fn.scripts, [...p, 'scripts'], owner, 'function');
     const screens = (
-      value:
-        | Pick<typeof fn, 'columns' | 'fields' | 'filters' | 'buttons'>
-        | Pick<(typeof fn.details)[number], 'columns' | 'filters' | 'buttons'>,
+      value: Pick<typeof fn, 'columns' | 'filters' | 'buttons'> &
+        Partial<Pick<typeof fn, 'fields' | 'batchFields'>>,
       base: (string | number)[],
       label: string,
     ) => {
-      for (const collection of ['columns', 'fields', 'filters'] as const)
-        (collection === 'fields'
-          ? 'fields' in value
-            ? value.fields
-            : []
-          : value[collection]
-        ).forEach((field, j) => {
+      for (const collection of ['columns', 'fields', 'filters', 'batchFields'] as const)
+        (value[collection] ?? []).forEach((field, j, group) => {
           const fp = [...base, collection, j];
-          const group =
-            collection === 'fields' ? ('fields' in value ? value.fields : []) : value[collection];
-          const identity =
-            field.source && group.filter((item) => item.source === field.source).length === 1
-              ? field.source
-              : JSON.stringify(field);
+          const identity = scanChildIdentity(group, field, (row) => row.source);
+          if (!identity) return;
           const fo = `${label}/${collection}:${identity}`;
           add([...fp, 'caption'], fo, 'FieldOptions_CAPTION', field.caption, 'function');
           add([...fp, 'options'], fo, 'FieldOptions', field.options, 'function');
         });
       value.buttons.forEach((button, j) => {
         const bp = [...base, 'buttons', j];
-        const identity =
-          button.number &&
-          value.buttons.filter((candidate) => candidate.number === button.number).length === 1
-            ? button.number
-            : JSON.stringify({ ...button, position: undefined });
+        const identity = scanButtonIdentity(value.buttons, button);
+        if (!identity) return;
         const bo = `${label}/button:${identity}`;
         for (const key of ['caption', 'action'] as const)
           add([...bp, key], bo, key, button[key], 'function');
       });
     };
     screens(fn, p, owner);
+    fn.tabs?.forEach((tab, j, tabs) => {
+      const identity = scanChildIdentity(tabs, tab, (row) => row.id);
+      if (identity)
+        add(
+          [...p, 'tabs', j, 'caption'],
+          `${owner}/tab:${identity}`,
+          'Caption',
+          tab.caption,
+          'function',
+        );
+    });
+    fn.phrases?.forEach((phrase, j, phrases) => {
+      const identity = scanChildIdentity(phrases, phrase, (row) => row.id);
+      if (identity)
+        attr(phrase, [...p, 'phrases', j], `${owner}/phrase:${identity}`, ['Value'], 'function');
+    });
+    if (fn.addRowList) {
+      const base = [...p, 'addRowList'];
+      const label = `${owner}/addRowList`;
+      screens(fn.addRowList, base, label);
+      add([...base, 'fixedWhere'], label, 'FixedWhere', fn.addRowList.fixedWhere, 'function');
+      add([...base, 'orderBy'], label, 'OrderBy', fn.addRowList.orderBy, 'function');
+    }
     fn.details.forEach((detail, j) => {
       if (!unique(fn.details, detail)) return;
       const dp = [...p, 'details', j];
@@ -302,7 +424,7 @@ function synchronizeNative(
   text: string,
   before = '',
 ): boolean {
-  const [root, index, child, childIndex, property, nestedIndex, nestedProperty] = path;
+  const [root, index, child, childIndex, property, nestedIndex] = path;
   const aliases: Record<string, string> = {
     name: 'Name',
     description: 'Remarks',
@@ -337,37 +459,71 @@ function synchronizeNative(
         parent.attributes[native] = text.replaceAll('\n', '#EOL#');
     }
   }
+  if (root === 'diagrams' && child === 'attributes' && childIndex === 'Remarks') {
+    const diagram = copy.diagrams[index as number]!;
+    const groups = copy.groups.filter((group) => group.id === diagram.id);
+    if (groups.length === 1 && groups[0]!.attributes?.Remarks !== undefined)
+      groups[0]!.attributes.Remarks = text;
+  }
+  if (root === 'groups') {
+    const group = copy.groups[index as number]!;
+    const alias = child === 'description' ? 'Descriptions' : child === 'name' ? 'Name' : '';
+    if (alias && group.attributes?.[alias] !== undefined)
+      group.attributes[alias] = text.replaceAll('\n', '#EOL#');
+    const diagrams = copy.diagrams.filter((diagram) => diagram.id === group.id);
+    if (diagrams.length === 1 && alias) {
+      if (child === 'name') diagrams[0]!.name = text;
+      if (diagrams[0]!.attributes[alias] !== undefined)
+        diagrams[0]!.attributes[alias] = text.replaceAll('\n', '#EOL#');
+    }
+  }
   if (root === 'functions') {
     const fn = copy.functions[index as number]!;
+    if (child === 'addRowList' && fn.addRowList && typeof childIndex === 'string') {
+      const alias =
+        childIndex === 'fixedWhere'
+          ? 'WebAddRowListFixedWhere'
+          : childIndex === 'orderBy'
+            ? 'WebAddRowListOrderBy'
+            : '';
+      if (alias) {
+        if (fn.addRowList.attributes[alias] !== undefined) fn.addRowList.attributes[alias] = text;
+        if (fn.attributes[alias] !== undefined) fn.attributes[alias] = text;
+      }
+    }
+    if (child === 'tabs' && property === 'caption') {
+      const tab = fn.tabs?.[childIndex as number];
+      if (tab?.attributes.Caption !== undefined) tab.attributes.Caption = text;
+    }
     const detail =
       child === 'details' && typeof childIndex === 'number' ? fn.details[childIndex] : undefined;
     const button =
-      child === 'buttons' && typeof childIndex === 'number'
-        ? fn.buttons[childIndex]
-        : detail && property === 'buttons' && typeof nestedIndex === 'number'
-          ? detail.buttons[nestedIndex]
-          : undefined;
-    const buttonAttribute = child === 'buttons' ? property : nestedProperty;
+      path.at(-3) === 'buttons'
+        ? (path
+            .slice(0, -1)
+            .reduce<unknown>(
+              (node, part) => (node as Record<string, unknown>)[part],
+              copy,
+            ) as (typeof fn.buttons)[number])
+        : undefined;
+    const buttonAttribute = path.at(-1);
     const buttonAlias =
       buttonAttribute === 'caption' ? 'Caption' : buttonAttribute === 'action' ? 'Action' : '';
     if (button && buttonAlias && button.attributes?.[buttonAlias] !== undefined)
       button.attributes[buttonAlias] = text;
-    const fieldCollection = ['columns', 'fields', 'filters'] as const;
-    const fieldKind = fieldCollection.includes(child as (typeof fieldCollection)[number])
-      ? child
-      : detail && fieldCollection.includes(property as (typeof fieldCollection)[number])
-        ? property
-        : undefined;
-    const fieldIndex = fieldKind === child ? childIndex : nestedIndex;
-    const fieldProperty = fieldKind === child ? property : nestedProperty;
-    const fieldHolder = fieldKind === child ? fn : detail;
-    if (fieldKind && fieldHolder && typeof fieldIndex === 'number') {
-      const field =
-        fieldHolder[fieldKind as 'columns' | 'filters']?.[fieldIndex] ??
-        (fieldKind === 'fields' && 'fields' in fieldHolder
-          ? fieldHolder.fields[fieldIndex]
-          : undefined);
-      if (!field) return false;
+    const fieldKind = path.at(-3);
+    const fieldIndex = path.at(-2);
+    const fieldProperty = path.at(-1);
+    if (
+      ['columns', 'fields', 'filters', 'batchFields'].includes(String(fieldKind)) &&
+      typeof fieldIndex === 'number'
+    ) {
+      const field = path
+        .slice(0, -1)
+        .reduce<unknown>(
+          (node, part) => (node as Record<string, unknown>)[part],
+          copy,
+        ) as ScreenField;
       if (fieldProperty === 'caption' && /CAPTION\(/.test(field.options)) {
         if (/[()]/.test(text) || !/CAPTION\([^()]*\)/.test(field.options)) return false;
         field.options = field.options.replace(/CAPTION\([^()]*\)/, () => `CAPTION(${text})`);
@@ -379,7 +535,12 @@ function synchronizeNative(
       // XF310's imported Column nodes are projected twice, into root columns and the
       // synthetic detail. Link only an unchanged same-position/same-content pair from
       // the input snapshot: independently edited or unrelated columns must not be lost.
-      if (fn.type === 'XF310' && fieldKind === 'columns' && fn.details.length === 1) {
+      if (
+        fn.type === 'XF310' &&
+        fieldKind === 'columns' &&
+        child !== 'addRowList' &&
+        fn.details.length === 1
+      ) {
         const source = original.functions[index as number];
         const rootColumn = source?.columns[fieldIndex];
         const detailColumn = source?.details[0]?.columns[fieldIndex];
@@ -483,6 +644,12 @@ function validActionChanges(before: ModelDocument, after: ModelDocument): boolea
     if (!original) return false;
     if (fn.buttons.some((button, i) => !valid(original.buttons[i]?.action ?? '', button.action)))
       return false;
+    if (
+      fn.addRowList?.buttons.some(
+        (button, i) => !valid(original.addRowList?.buttons[i]?.action ?? '', button.action),
+      )
+    )
+      return false;
     for (const [i, detail] of fn.details.entries()) {
       const previous = original.details[i];
       if (
@@ -515,6 +682,7 @@ export function editDefinitionScanEntry(
   text: string,
 ): ModelDocument | null {
   if (
+    !isNativeXmlText(text) ||
     definitionScanEntries(doc).filter(
       (row) => row.owner === entry.owner && row.attribute === entry.attribute,
     ).length !== 1 ||
@@ -560,6 +728,7 @@ export function applyDefinitionScan(
     return null;
   const copy = structuredClone(doc) as ModelDocument;
   for (const change of preview.changes) {
+    if (!isNativeXmlText(change.after)) return null;
     const parent = change.path
       .slice(0, -1)
       .reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], copy);

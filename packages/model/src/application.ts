@@ -157,6 +157,8 @@ export const modelTableSchema = z
   .strict();
 export const screenFieldSchema = z
   .object({
+    /** Web editor identity, independent of native provenance and editable DataSource/options. */
+    editorIdentity: z.uuid().optional(),
     sourceNodeId: z.string().max(256).optional(),
     source: id,
     caption: z.string().max(240),
