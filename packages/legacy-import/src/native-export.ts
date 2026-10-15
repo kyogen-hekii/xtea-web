@@ -1,5 +1,7 @@
 import {
   modelDocumentSchema,
+  hydrateFieldIdentities,
+  hydrateDomainDictionary,
   referenceNativeAttributes,
   referenceDependencyFields,
   hydrateRuntimeKeyIdentities,
@@ -10,6 +12,8 @@ import {
   nativeDefinitionsSchema,
   nativeDefinitionDescriptors,
   nativeDataTypeDescriptor,
+  toNativeDataType,
+  isNativeConvertiblePhysicalType,
   projectNativeDefinitions,
   isNativeXmlText,
   assertNativeXmlTree,
@@ -116,8 +120,15 @@ function reconcile(parent: XmlNode, managed: Set<string>, desired: XmlNode[]) {
  * This is deliberately a library API, not a claim of whole-Modeler export support.
  */
 export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
-  const document = resolveDesignFunctionProvenance(
-    hydrateMenuDocument(hydrateSubsystemDocument(modelDocumentSchema.parse(input)), true),
+  const document = nativeFieldDomains(
+    resolveDesignFunctionProvenance(
+      hydrateDomainDictionary(
+        hydrateFieldIdentities(
+          hydrateMenuDocument(hydrateSubsystemDocument(modelDocumentSchema.parse(input)), true),
+        ),
+        true,
+      ),
+    ),
   );
   if (document.kind !== 'design') throw new Error('Native definitions require a design document');
   const root: XmlNode = document.sourceTree
@@ -454,14 +465,24 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
       node.attributes.SortKey = table.attributes.SortKey ?? table.code;
     const oldFields = node.children.filter((child) => child.name === 'TableField');
     const consumedFields = new Set<string>();
-    const fields = table.fields.map((field, index): XmlNode => {
+    const fields = table.fields.map((field): XmlNode => {
       // A new ID never inherits an unrelated deleted field's native node/unknown metadata.
-      const match = oldFields.find(
-        (child) => !consumedFields.has(child.id) && child.attributes.ID === field.id,
+      const templateIndex =
+        template?.children.findIndex((child) => child.id === field.sourceNodeId) ?? -1;
+      const candidates = oldFields.filter((child) =>
+        field.sourceNodeId
+          ? child.id === field.sourceNodeId ||
+            (templateIndex >= 0 && child === node.children[templateIndex])
+          : child.id === `${node.id}:web-field:${field.id}`,
       );
+      if (candidates.length > 1 || (field.sourceNodeId && candidates.length !== 1))
+        throw new Error('Missing or ambiguous native TableField owner');
+      const match = candidates[0];
+      if (match && consumedFields.has(match.id))
+        throw new Error('Duplicate native TableField owner');
       if (match) consumedFields.add(match.id);
       const child: XmlNode = match ?? {
-        id: `${node.id}:field:${index}`,
+        id: `${node.id}:web-field:${field.id}`,
         name: 'TableField',
         path: '',
         text: '',
@@ -469,6 +490,15 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
         children: [],
       };
       child.attributes = {
+        ...(!match
+          ? {
+              Alias: '',
+              AttributeType: 'NATIVE',
+              NoUpdate: 'false',
+              ShowOnModel: 'true',
+              Default: '',
+            }
+          : {}),
         ...child.attributes,
         ...field.attributes,
         ID: field.id,
@@ -480,6 +510,7 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
       )
         child.attributes.Descriptions = field.description.replaceAll('\n', '#EOL#');
       if (field.domainId) child.attributes.DataTypeID = field.domainId;
+      else delete child.attributes.DataTypeID;
       // Native TableField@NotNull is the inverse of canonical nullable (Modeler.java
       // 20475, 28614–28616). Preserve absent/unknown source spelling on unchanged
       // imports; new fields and changed constraints must be represented explicitly.
@@ -743,14 +774,78 @@ function overlaySubsystems(document: ModelDocument, root: XmlNode) {
   }
 }
 
+/** Native TableField has no inline physical type. Materialize each explicitly individual Web
+ * type as a distinct dictionary entry for export only, without conflating equal logical domains. */
+function nativeFieldDomains(document: ModelDocument): ModelDocument {
+  if (document.kind !== 'design') return document;
+  const entries = [...(document.domains?.entries ?? [])];
+  const source = document.sourceTree ? (JSON.parse(document.sourceTree) as XmlNode) : undefined;
+  const sourceFields = new Map(
+    source?.children
+      .filter((node) => node.name === 'Table')
+      .flatMap((node) => node.children.filter((child) => child.name === 'TableField'))
+      .map((node) => [node.id, node]),
+  );
+  const used = new Set([
+    ...entries.map((domain) => domain.id),
+    // Deleted provenance is reserved too: auto domains must never adopt a former node.
+    ...(source?.children
+      .filter((node) => node.name === 'DataType')
+      .map((node) => node.attributes.ID ?? '') ?? []),
+    ...document.tables.flatMap((table) =>
+      table.fields.flatMap((field) => (field.domainId ? [field.domainId] : [])),
+    ),
+  ]);
+  let next = 1n;
+  const tables = document.tables.map((table) => ({
+    ...table,
+    fields: table.fields.map((field) => {
+      if (field.domainId) return field;
+      const original = field.sourceNodeId ? sourceFields.get(field.sourceNodeId) : undefined;
+      // A native TableField has no inline type. The importer represents absent DataTypeID as
+      // VARCHAR/0/0, not an asserted physical VARCHAR(0). Keep that untouched absence visible;
+      // an explicit physical edit or domain selection takes the normal compatibility path.
+      if (
+        original &&
+        !original.attributes.DataTypeID &&
+        field.type === 'VARCHAR' &&
+        field.size === 0 &&
+        field.scale === 0
+      )
+        return field;
+      while (used.has(String(next))) next++;
+      const id = String(next++);
+      used.add(id);
+      let converted;
+      try {
+        converted = toNativeDataType(field);
+      } catch (error) {
+        throw new Error(`Field ${table.id}.${field.id}: ${String(error)}`);
+      }
+      entries.push({
+        id,
+        name: field.name || field.id,
+        type: converted.basicType,
+        size: converted.size,
+        scale: converted.scale,
+        sqlExpression: converted.sqlExpression ?? '',
+        attributes: {},
+      });
+      return { ...field, domainId: id };
+    }),
+  }));
+  return entries.length ? { ...document, tables, domains: { format: 1, entries } } : document;
+}
+
 function overlayDomains(document: ModelDocument, root: XmlNode) {
   if (!document.domains) return;
   const original = root.children.filter((node) => node.name === 'DataType');
   const used = new Set<string>();
   const desired = document.domains.entries.map((domain): XmlNode => {
-    const candidates = original.filter((node) =>
-      domain.sourceId ? node.id === domain.sourceId : node.attributes.ID === domain.id,
-    );
+    // Business ID reuse is not provenance. New entries may not acquire deleted source metadata.
+    const candidates = domain.sourceId
+      ? original.filter((node) => node.id === domain.sourceId)
+      : [];
     if (candidates.length > 1 || (domain.sourceId && candidates.length !== 1))
       throw new Error('Ambiguous DataType source');
     const source = candidates[0];
@@ -771,33 +866,43 @@ function overlayDomains(document: ModelDocument, root: XmlNode) {
       if (Object.hasOwn(domain.attributes, name)) node.attributes[name] = domain.attributes[name]!;
       else delete node.attributes[name];
     }
+    const baselineType =
+      before.BasicType === 'DATETIME' ? 'TIMESTAMP' : before.BasicType || 'VARCHAR';
+    const baselineSize =
+      Number.isFinite(Number(before.Length)) && before.Length !== undefined
+        ? Number(before.Length)
+        : 100;
+    const baselineScale =
+      Number.isFinite(Number(before.Decimal)) && before.Decimal !== undefined
+        ? Number(before.Decimal)
+        : 0;
+    // Preserve untouched unknown/incomplete imported definitions. New/edited types and old
+    // exports carrying known physical type words must use the same native compatibility adapter.
+    let converted;
+    if (
+      !source ||
+      domain.type !== baselineType ||
+      domain.size !== baselineSize ||
+      domain.scale !== baselineScale ||
+      (before.BasicType !== undefined && isNativeConvertiblePhysicalType(domain.type))
+    ) {
+      try {
+        converted = toNativeDataType(domain);
+      } catch (error) {
+        throw new Error(`DataType ${domain.id}: ${String(error)}`);
+      }
+    }
     const bindings: [string, string, string][] = [
       ['ID', domain.id, domain.id],
       ['Name', domain.name, before.Name ?? ''],
+      ['BasicType', converted?.basicType ?? domain.type, baselineType],
+      ['Length', String(converted?.size ?? domain.size), String(baselineSize)],
+      ['Decimal', String(converted?.scale ?? domain.scale), String(baselineScale)],
       [
-        'BasicType',
-        domain.type,
-        before.BasicType === 'DATETIME' ? 'TIMESTAMP' : before.BasicType || 'VARCHAR',
+        'SQLExpression',
+        domain.sqlExpression || converted?.sqlExpression || '',
+        before.SQLExpression ?? '',
       ],
-      [
-        'Length',
-        String(domain.size),
-        String(
-          Number.isFinite(Number(before.Length)) && before.Length !== undefined
-            ? Number(before.Length)
-            : 100,
-        ),
-      ],
-      [
-        'Decimal',
-        String(domain.scale),
-        String(
-          Number.isFinite(Number(before.Decimal)) && before.Decimal !== undefined
-            ? Number(before.Decimal)
-            : 0,
-        ),
-      ],
-      ['SQLExpression', domain.sqlExpression, before.SQLExpression ?? ''],
     ];
     for (const [name, value, baseline] of bindings)
       if (!source || value !== baseline) node.attributes[name] = value;

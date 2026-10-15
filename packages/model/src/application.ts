@@ -41,6 +41,8 @@ export const modelFieldSchema = z
     id,
     name: z.string().max(240),
     type: z.string().max(80),
+    /** Native field identity independent of editable table-local ID. */
+    sourceNodeId: z.string().max(256).optional(),
     /** Stable identity in this document's shared data type dictionary (design only). */
     domainId: id.optional(),
     size: z.number().int().min(0).max(1_000_000),
@@ -263,6 +265,8 @@ export const modelDocumentSchema = z
     kind: z.enum(['design', 'runtime']),
     name: z.string().max(240),
     sourceHash: z.string().max(64),
+    /** Field provenance migration marker; a new field must never inherit a deleted source ID. */
+    fieldIdentityVersion: z.literal(1).optional(),
     /** E11: projected runtime child provenance, distinct from business IDs and immutable source. */
     functionDefinitionIdentityVersion: z.literal(1).optional(),
     tables: z.array(modelTableSchema).max(2000),

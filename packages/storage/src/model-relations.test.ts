@@ -26,7 +26,8 @@ test('design-only relation round trips through draft storage without applying bu
   };
   for (const id of ['A', 'B']) {
     const table = newTable(id, id);
-    table.fields = [{ ...newField('K', 'キー'), domainId: 'D1' }];
+    // A declared domain owns physical dimensions; field saves now enforce correspondence.
+    table.fields = [{ ...newField('K', 'キー'), domainId: 'D1', size: 10 }];
     table.keys = [{ id: '1', type: id === 'A' ? 'PK' : 'FK', fields: ['K'] }];
     doc.tables.push(table);
   }

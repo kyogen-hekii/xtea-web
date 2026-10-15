@@ -5,6 +5,7 @@ import {
   type ModelDomain,
   type DefinitionIssue,
 } from './application';
+import { hydrateDomainDictionary } from './modeler-domain-provenance';
 
 /** Shared design data types are keyed by ID, never inferred from their name or physical type. */
 export function domainUses(document: ModelDocument, id: string) {
@@ -25,6 +26,7 @@ export function previewDomainChange(
   uses: ReturnType<typeof domainUses>;
   issues: DefinitionIssue[];
 } {
+  document = hydrateDomainDictionary(document, true);
   const domain = modelDomainSchema.parse(input);
   const entries = document.domains?.entries ?? [];
   if (document.kind !== 'design') throw new Error('設計モデルのデータタイプだけ編集できます。');
@@ -220,6 +222,7 @@ export function previewBulkDomainAssignment(
   toId: string,
   selected: { table: string; field: string }[],
 ) {
+  document = hydrateDomainDictionary(document, true);
   if (document.kind !== 'design' || fromId === toId)
     throw new Error('異なるデータタイプを選択してください。');
   const entries = document.domains?.entries ?? [];
@@ -252,6 +255,7 @@ export function assignFieldDomain(
   fieldId: string,
   domainId: string,
 ): ModelDocument {
+  document = hydrateDomainDictionary(document, true);
   const matches = document.domains?.entries.filter((item) => item.id === domainId) ?? [];
   if (document.kind !== 'design' || matches.length !== 1)
     throw new Error('参照先データタイプがありません。');
@@ -283,6 +287,7 @@ export function assignFieldDomain(
 }
 
 export function deleteDomain(document: ModelDocument, id: string): ModelDocument {
+  document = hydrateDomainDictionary(document, true);
   if (
     document.kind !== 'design' ||
     document.domains?.entries.filter((item) => item.id === id).length !== 1

@@ -3,6 +3,7 @@ import {
   assignFieldDomain,
   deleteDomain,
   domainChangeIssues,
+  fieldWriteProblems,
   domainUses,
   previewDomainChange,
   previewBulkDomainAssignment,
@@ -402,6 +403,7 @@ export function FieldDomainSelector({
   onChange: (next: ModelDocument) => void;
   onCreate?: (table: string, field: string) => void;
 }) {
+  const [error, setError] = useState('');
   const field = document.tables
     .find((table) => table.id === tableId)
     ?.fields.find((item) => item.id === fieldId);
@@ -415,22 +417,29 @@ export function FieldDomainSelector({
           disabled={busy}
           value={field.domainId ?? ''}
           onChange={(event) => {
-            if (event.target.value)
-              onChange(assignFieldDomain(document, tableId, fieldId, event.target.value));
-            else
-              onChange({
-                ...document,
-                tables: document.tables.map((table) =>
-                  table.id !== tableId
-                    ? table
-                    : {
-                        ...table,
-                        fields: table.fields.map((item) =>
-                          item.id !== fieldId ? item : { ...item, domainId: undefined },
-                        ),
-                      },
-                ),
-              });
+            try {
+              const next = event.target.value
+                ? assignFieldDomain(document, tableId, fieldId, event.target.value)
+                : {
+                    ...document,
+                    tables: document.tables.map((table) =>
+                      table.id !== tableId
+                        ? table
+                        : {
+                            ...table,
+                            fields: table.fields.map((item) =>
+                              item.id !== fieldId ? item : { ...item, domainId: undefined },
+                            ),
+                          },
+                    ),
+                  };
+              const problems = fieldWriteProblems(document, next);
+              if (problems.length) throw new Error(problems.join('\n'));
+              onChange(next);
+              setError('');
+            } catch (e) {
+              setError(String(e));
+            }
           }}
         >
           <option value="">個別指定</option>
@@ -445,6 +454,7 @@ export function FieldDomainSelector({
           ))}
         </select>
       </label>
+      {error && <p role="alert">{error}</p>}
       <button
         type="button"
         className="button secondary small"

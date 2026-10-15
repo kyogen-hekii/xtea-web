@@ -339,6 +339,45 @@ export function newNativeDefinition<K extends NativeDefinitionKind>(
   >;
 }
 
+/** Projection deliberately excludes unknown XML. Inspect both immutable source and copy
+ * template before treating a descriptor-backed definition as disposable/empty. Missing or
+ * ambiguous provenance fails closed, rather than turning uninspectable metadata into absence. */
+export function nativeDefinitionHasUnmanagedMetadata(
+  document: { sourceTree: string },
+  entry: NativeDefinition,
+): boolean {
+  const spec = nativeDefinitionDescriptors[entry.kind];
+  const knownAttributes: readonly string[] = spec.attributes;
+  if (Object.keys(entry.attributes).some((name) => !knownAttributes.includes(name))) return true;
+  const identities = [
+    ...new Set([entry.sourceId, entry.templateSourceId].filter((id): id is string => !!id)),
+  ];
+  if (!identities.length) return false;
+  try {
+    const root = JSON.parse(document.sourceTree) as XmlNode;
+    const nodes: XmlNode[] = [];
+    const visit = (node: XmlNode, depth: number) => {
+      if (depth > 64) throw new Error('Invalid source depth');
+      if (identities.includes(node.id)) nodes.push(node);
+      for (const child of node.children) visit(child, depth + 1);
+    };
+    visit(root, 0);
+    return identities.some((id) => {
+      const matches = nodes.filter((node) => node.id === id);
+      if (matches.length !== 1 || matches[0]!.name !== entry.kind) return true;
+      const node = matches[0]!;
+      return (
+        Object.keys(node.attributes).some((name) => !knownAttributes.includes(name)) ||
+        node.children.some((child) => !(spec.children as readonly string[]).includes(child.name)) ||
+        !!node.text.trim() ||
+        !!node.content?.some((part) => typeof part !== 'string' && !('nodeId' in part))
+      );
+    });
+  } catch {
+    return true;
+  }
+}
+
 export function nativeDefinitionScanAttributes(entry: NativeDefinition): readonly string[] {
   const spec = nativeDefinitionDescriptors[entry.kind];
   const attrs: Record<string, string | undefined> = entry.attributes;

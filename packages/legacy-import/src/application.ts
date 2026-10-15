@@ -2,6 +2,7 @@ import {
   applicationSchema,
   nativeReferenceOrder,
   projectNativeDefinitions,
+  projectNativeDomain,
   editorSystemFromTree,
   decodeLegacyEol,
   nativeDiagramPosition,
@@ -141,7 +142,9 @@ export function applicationFromLegacy(
         sourceHash: document.sha256,
         ...(document.kind === 'runtime' ? { functionDefinitionIdentityVersion: 1 as const } : {}),
         sourceTree: tree ? JSON.stringify(tree) : '',
-        ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
+        ...(document.kind === 'design'
+          ? { designFunctionIdentityVersion: 1 as const, fieldIdentityVersion: 1 as const }
+          : {}),
         editorSystem: editorSystemFromTree(tree),
         ...(document.kind === 'design'
           ? { nativeDefinitions: projectNativeDefinitions(tree) }
@@ -213,19 +216,7 @@ export function applicationFromLegacy(
           ? {
               domains: {
                 format: 1 as const,
-                entries: child(tree, 'DataType').map((node) => ({
-                  id: node.attributes.ID || `native:${node.id}`,
-                  sourceId: node.id,
-                  name: node.attributes.Name ?? '',
-                  type:
-                    node.attributes.BasicType === 'DATETIME'
-                      ? 'TIMESTAMP'
-                      : node.attributes.BasicType || 'VARCHAR',
-                  size: number(node.attributes.Length, 100),
-                  scale: number(node.attributes.Decimal, 0),
-                  sqlExpression: node.attributes.SQLExpression ?? '',
-                  attributes: node.attributes,
-                })),
+                entries: child(tree, 'DataType').map(projectNativeDomain),
               },
             }
           : {}),
@@ -274,6 +265,7 @@ export function applicationFromLegacy(
               return [
                 {
                   id: field.id,
+                  ...(document.kind === 'design' ? { sourceNodeId: fieldNode.id } : {}),
                   name: field.name,
                   type: field.dataType === 'DATETIME' ? 'TIMESTAMP' : field.dataType || 'VARCHAR',
                   ...(document.kind === 'design' && fieldNode.attributes.DataTypeID
@@ -286,7 +278,10 @@ export function applicationFromLegacy(
                   scale: number(field.decimals, 0),
                   nullable: field.nullable ?? true,
                   virtual: field.virtual,
-                  description: field.description,
+                  description:
+                    document.kind === 'design'
+                      ? decodeLegacyEol(field.description)
+                      : field.description,
                   attributes: fieldNode.attributes ?? {},
                 },
               ];

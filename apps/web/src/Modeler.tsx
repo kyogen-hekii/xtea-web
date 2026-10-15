@@ -29,6 +29,11 @@ import {
   nativeKeyListOrder,
   keyCompositionBlock,
   fieldDeleteBlock,
+  fieldDependencies,
+  fieldIdentity,
+  addTableField,
+  deleteTableField,
+  tableFieldProperties,
   addTableKey,
   addKeyComponent,
   removeKeyComponent,
@@ -68,6 +73,7 @@ import { Icon, Modal } from './components';
 import { ScriptEditor } from './ScriptEditor';
 import { ModelerMaintenance } from './ModelerMaintenance';
 import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
+import { ModelerFieldProperties } from './ModelerFieldProperties';
 import { ModelerClassifications } from './ModelerClassifications';
 import { ModelerRoles } from './ModelerRoles';
 import { ModelerDesignFunctions } from './ModelerDesignFunctions';
@@ -136,18 +142,20 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
       </div>
       <div className="model-table-fields">
         {table.fields.length ? (
-          table.fields.map((field) => (
-            <span
-              className={keys.includes(field.id) ? 'model-key' : ''}
-              key={field.id}
-              title={field.id + ' / ' + field.type}
-            >
-              {field.name || field.id}
-              {keys.includes(field.id) && (
-                <Handle type="source" position={Position.Bottom} id={field.id} />
-              )}
-            </span>
-          ))
+          table.fields
+            .filter((field) => tableFieldProperties(table, field).showOnModel)
+            .map((field) => (
+              <span
+                className={keys.includes(field.id) ? 'model-key' : ''}
+                key={field.id}
+                title={field.id + ' / ' + field.type}
+              >
+                {field.name || field.id}
+                {keys.includes(field.id) && (
+                  <Handle type="source" position={Position.Bottom} id={field.id} />
+                )}
+              </span>
+            ))
         ) : (
           <span className="muted">項目を追加してください</span>
         )}
@@ -1638,6 +1646,7 @@ function TableEditor({
   onDelete: () => void;
 }) {
   const [metadata, setMetadata] = useState(table);
+  const [fieldError, setFieldError] = useState('');
   useEffect(() => {
     setMetadata((draft) => ({ ...draft, name: table.name, description: table.description }));
   }, [table.name, table.description]);
@@ -1800,7 +1809,17 @@ function TableEditor({
         <h3>項目とキー</h3>
         <button
           className="button secondary small"
+          disabled={busy}
           onClick={() => {
+            if (documentKind === 'design') {
+              try {
+                onDocumentChange(addTableField(document, table.id));
+                setFieldError('');
+              } catch (e) {
+                setFieldError(String(e));
+              }
+              return;
+            }
             let i = table.fields.length + 1;
             while (table.fields.some((field) => field.id === 'FIELD_' + i)) i++;
             onChange({ ...table, fields: [...table.fields, newField('FIELD_' + i, '新しい項目')] });
@@ -1810,10 +1829,14 @@ function TableEditor({
           項目を追加
         </button>
       </div>
+      {fieldError && <p role="alert">{fieldError}</p>}
       {table.fields.map((field) => {
-        const deleteBlock = fieldDeleteBlock(table, field.id);
+        const deleteBlock =
+          documentKind === 'design'
+            ? fieldDependencies(document, table, field).join('、') || undefined
+            : fieldDeleteBlock(table, field.id);
         return (
-          <details className="field-definition" key={field.id}>
+          <details className="field-definition" key={fieldIdentity(field)}>
             <summary>
               <span className={keys.includes(field.id) ? 'key-badge' : 'field-badge'}>
                 {keys.includes(field.id) ? 'PK' : field.virtual ? '算' : '項'}
@@ -1849,8 +1872,21 @@ function TableEditor({
                 ))}
               </span>
             </summary>
-            <div className="field-definition-body">
+            <fieldset
+              disabled={busy}
+              className="field-definition-body"
+              style={{ border: 0, minWidth: 0 }}
+            >
               <code>{field.id}</code>
+              {documentKind === 'design' && (
+                <ModelerFieldProperties
+                  document={document}
+                  table={table}
+                  field={field}
+                  busy={!!busy}
+                  onChange={onDocumentChange}
+                />
+              )}
               <label>
                 項目名
                 <input
@@ -1880,6 +1916,7 @@ function TableEditor({
               <label>
                 型
                 <select
+                  aria-label={field.id + ' の型'}
                   disabled={busy || !!field.domainId}
                   value={field.type}
                   onChange={(event) =>
@@ -1916,6 +1953,7 @@ function TableEditor({
                     type="number"
                     min="0"
                     max="1000000"
+                    aria-label={field.id + ' の長さ'}
                     value={field.size}
                     disabled={busy || !!field.domainId}
                     onChange={(event) =>
@@ -1936,6 +1974,7 @@ function TableEditor({
                     type="number"
                     min="0"
                     max="100"
+                    aria-label={field.id + ' の小数桁'}
                     value={field.scale}
                     disabled={busy || !!field.domainId}
                     onChange={(event) =>
@@ -2039,11 +2078,8 @@ function TableEditor({
                           ? [...keys, field.id]
                           : keys.filter((id) => id !== field.id),
                       ),
-                      fields: table.fields.map((item) =>
-                        item.id === field.id && event.target.checked && !pkBlock
-                          ? { ...item, nullable: false }
-                          : item,
-                      ),
+                      // Attribute NotNull is independent of PK membership in Modeler.
+                      fields: table.fields,
                     })
                   }
                 />
@@ -2072,6 +2108,15 @@ function TableEditor({
                   // 原典の項目削除と同じく、キーに含まれる項目は削除できない（S3858）。
                   // キー構成の変更は、キー側の追加・除去だけが担う。
                   if (deleteBlock) return;
+                  if (documentKind === 'design') {
+                    try {
+                      onDocumentChange(deleteTableField(document, table.id, fieldIdentity(field)));
+                      setFieldError('');
+                    } catch (e) {
+                      setFieldError(String(e));
+                    }
+                    return;
+                  }
                   onChange({
                     ...table,
                     fields: table.fields.filter((item) => item.id !== field.id),
@@ -2080,7 +2125,7 @@ function TableEditor({
               >
                 項目を削除
               </button>
-            </div>
+            </fieldset>
           </details>
         );
       })}

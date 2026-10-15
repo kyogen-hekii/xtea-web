@@ -1,0 +1,43 @@
+# M08 — whole field editing evidence
+
+Scope: numbered checklist in [M08.md](M08.md). No capability/milestone ledger changes. This is implementation self-check evidence, not an independent review or original-GUI compatibility certification.
+
+## Source basis
+
+Pinned, read-only `../.orchestration/sources/XeadModeler/Modeler.java`, commit `68f1535b1c5dd80a327dfced37be401ecd3093c9` (public 1.4.49 source):
+
+- **20434–20514, add TableField:** default domain is first by native SortKey; NATIVE, NotNull=true, NoUpdate=false, ShowOnModel=true, empty Default; append matching blank IOTableField entries. Web IDs remain editable, unique table-local strings rather than copying the Java integer-only ID allocator.
+- **20941–21015, delete TableField:** reject fields belonging to any key (S3858); reject nonempty dependent IOTableField instructions (S3866); remove blank I/O field rows, mark ordering for normalization. Web additionally refuses unknown descendants/operation metadata and unresolved duplicate identities rather than discarding data.
+- **23965–24043, field list:** SortKey order; independent NotNull; effective NoUpdate includes PK; NATIVE/INHERITED/DERIVABLE, Default and descriptions.
+- **24048–24137, activateContentsPaneForTableField:** Name, Alias, NoUpdate, ShowOnModel, AttributeType, NotNull, Default, Descriptions, DataTypeID. Only NoUpdate is disabled/forced for PK; NotNull is independent.
+- **28535–28662, updateFieldsForTableField:** writes those properties, leaves stored PK NoUpdate untouched, encodes description line endings. ShowOnModel remains editable even on PK.
+- **18108–18123, diagram fields:** display if ShowOnModel=true **or** member of PK. Hiding a PK is a stored preference, not permission to hide its effective display.
+- Ordering and native byte-width differences retain the earlier [field-order source reference](../inventory/modeler-field-order-reference.md), [implementation record](m08-field-order.md), and [prior review](../review/reports/M08-776d76c.md). The Modeler 1.4.50 TableField.HTML facts/line references are recorded there (L36 reorder; L43 alias; L45 forced PK display; L47 attribute meanings; L51 forced PK NoUpdate). No new GUI measurements are claimed.
+
+## Canonical model and boundaries
+
+`ModelField` owns ID/name/type/size/scale/nullable/description/domainId and optional immutable `sourceNodeId`. Native-only Alias/AttributeType/Default/NoUpdate/ShowOnModel live **only** in its attributes, accessed through `tableFieldProperties`. Effective PK values do not rewrite stored preferences or nullable. Unknown AttributeType is shown explicitly and retained until an intentional choice.
+
+Field changes use immutable helpers in `packages/model/src/modeler-fields.ts`. They reject duplicate/invalid identities, key/reference/rule dependencies, meaningful function I/O, and newly broken logical/physical domain correspondence. Source/native provenance is separate from editable IDs. A versioned read-through migration recovers unambiguous identities in older imports/copies, without changing historical revisions. A versioned new field reusing a deleted ID never acquires the deleted source node or descendants.
+
+Native export overlays by field source identity (including copy templates), preserves unknown attributes/children and immutable sourceTree, and encodes description newlines. Explicitly individual Web physical types have no native inline representation, so export materializes a **distinct export-only DataType per field** with collision-free IDs; equal physical types do not collapse logical domains. The shared native type adapter emits the documented BasicType category plus a separate physical SQLExpression, not foreign Web words as BasicType. Reimport therefore returns native categories rather than the original Web type label. Deleted source-domain IDs are reserved and new domains never acquire source metadata by business-ID coincidence. See [review 1 fixes](M08-review1-fixes.md) for RV-01–03 and regression details. Existing domain IDs, SQL expressions and unresolved imported references are retained rather than guessed/repaired. Pre-dictionary JSON saves recover their versioned dictionary and shared references through the same source-backed projection used by import/storage/domain helpers; uncertain provenance blocks native export explicitly, and a versioned individual field never reacquires its old domain. See [review 2 fixes](M08-review2-fixes.md) for RV-04 and its native export/reimport plus historical-revision regression. Export is semantic, not byte-identical.
+
+`saveApplication` runs applicable field guards inside the optimistic transaction. Existing incomplete imports can remain visible or be repaired; unrelated key-only metadata/reordering does not freeze incomplete field/domain definitions. Confirming field metadata updates only the edit model; project Save and runtime Apply remain separate operations. All field inputs/add/remove/reorder are disabled during a pending save. Pending native metadata survives ordinary reorder/name/type/domain changes; explicit field Cancel discards only that form. The UI identifies the confirm/save distinction. No business tables, active definitions or records are changed by field metadata confirmation or design save.
+
+## Numbered checklist and tests
+
+1. **Add/remove/reorder; ID/name/alias/type/required/no-update/description/default/model-display; identity/dependencies/metadata:** `packages/model/src/modeler-fields.test.ts` tests immutable lifecycle, ordering, identity failures, values, keys and function I/O. `packages/legacy-import/src/modeler-fields.test.ts` tests duplicate business IDs, source identity, ID reuse without metadata inheritance, unknown children and metadata, multiline description, and export/reimport. Existing field-order tests remain the boundary/large-order regression.
+2. **Canonical native properties and PK rules:** model tests cover all three AttributeType values and PK effective vs stored flags, with nullable remaining independent; import tests cover native flags/default/description/order and unmodified source provenance; `tests/e2e/modeler-fields.spec.ts` covers unknown AttributeType visibility, checkbox behavior and forced diagram display.
+3. **Domains/creation/propagation/atomic rejection/native identity:** field helpers call the M04 domain validation model; selection validates the complete candidate before publishing it. Model/storage tests exercise independent equal-typed domains, broken references, physical mismatches, logical relationship mismatch and shared propagation. Browser test exercises rejected selection with unchanged UI/domain and field-originated domain creation; existing `modeler-domains.spec.ts` covers propagation, previews/cancel, relation types and reload. Import tests prove distinct individual-domain native export roundtrip.
+4. **Order/protections/save/apply/direct writes/no data loss:** storage tests in `application-modeler-fields.test.ts` reject direct key deletion/rename, duplicate IDs, provenance tampering, metadata loss, missing/mismatched domains and inconsistent domain-only edits without advancing revision; successful field edits survive a new store instance/export, leave the active runtime/business record intact, and leave historical definitions unchanged. Existing M09 key tests are regression coverage only; key algorithms and history mechanisms are not modified. Existing field-order storage/browser tests cover reapplied order with existing records.
+5. **Browser/import/storage/unit evidence, reload, narrow screen, failures:** `modeler-fields.spec.ts` covers narrow (390 px) editing without horizontal overflow, local confirm/cancel, pending metadata across reordering, pending-save disablement, native import/reload, direct rejected API writes, and domain creation/selection. The gate runs on clean committed HEAD with:
+
+   ```text
+   npm run gate -- --spec tests/e2e/modeler-fields.spec.ts
+   ```
+
+   The authoritative verdict/log/selected specs are `.scratch/gate/<commit-first-12>.json` and `.log`; the worker handoff gives the exact commit and JSON path. Intermediate focused runs are self-checks, not a substitute for that verdict.
+
+## Unverified compatibility
+
+Original Modeler GUI behavior and Windows/Mac parity remain **unverified**. Browser evidence is Windows Edge, not a Java GUI or Mac comparison. Native ID spelling, Web confirm controls, individual-type export materialization and order widths are explicit Web adaptations, not original-byte compatibility claims. No original files were modified. No deployment, 4317 instance, remote push, ledger promotion or independent-review claim is included.

@@ -9,6 +9,9 @@ import {
   hydrateSubsystemDocument,
   hydrateMenuDocument,
   tableDependencies,
+  hydrateFieldIdentities,
+  hydrateDomainDictionary,
+  fieldWriteProblems,
   validateApplication,
   launchFunction,
   primaryKey,
@@ -101,7 +104,11 @@ export function applicationState(
   // and persist the enriched canonical shape only when the next revision is saved.
   const definition = {
     ...parsed,
-    documents: parsed.documents.map((doc) => hydrateMenuDocument(hydrateSubsystemDocument(doc))),
+    documents: parsed.documents.map((doc) =>
+      hydrateDomainDictionary(
+        hydrateFieldIdentities(hydrateMenuDocument(hydrateSubsystemDocument(doc))),
+      ),
+    ),
   };
   if (state) hydrateRuleReadTargets(hydrateStoredReferences(definition));
   return {
@@ -185,7 +192,9 @@ export function saveApplication(
       ...validated,
       referenceOrderVersion: 1,
       documents: validated.documents.map((doc) =>
-        hydrateMenuDocument(hydrateSubsystemDocument(doc)),
+        hydrateDomainDictionary(
+          hydrateFieldIdentities(hydrateMenuDocument(hydrateSubsystemDocument(doc))),
+        ),
       ),
     },
     false,
@@ -201,6 +210,13 @@ export function saveApplication(
     // UIの追加/除去ガード（S5586/S2536）を保存境界でも強制する一方、原典にある
     // 構成順の並替は許す。関係種別の意味判定はM10に譲る。
     const problems = referencedKeyCompositionChanges(current.definition, parsed);
+    for (const document of parsed.documents)
+      problems.push(
+        ...fieldWriteProblems(
+          current.definition.documents.find((old) => old.id === document.id),
+          document,
+        ),
+      );
     for (const oldDocument of current.definition.documents) {
       const nextDocument = parsed.documents.find((item) => item.id === oldDocument.id);
       if (!nextDocument) continue;
