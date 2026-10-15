@@ -4,6 +4,7 @@ import {
   FunctionAttributeControl,
   PhraseEditor,
 } from './FunctionAttributeEditor';
+import { DefinitionPreview } from './DefinitionPreview';
 import { ReferenceEditor } from './ReferenceEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useRef, useState } from 'react';
@@ -98,6 +99,7 @@ export function DefinitionEditor({
     else if (!id) setSelected('');
   }
   const [creationType, setCreationType] = useState<string>('XF000');
+  const [previewOwner, setPreviewOwner] = useState('');
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const [inspectedTableId, setInspectedTableId] = useState('');
   const [inspectDocument, setInspectDocument] = useState(false);
@@ -199,6 +201,7 @@ export function DefinitionEditor({
     previousSelection.current = { externalRevision, busy, fn };
   }, [externalRevision, busy, fn, selected, resolvedSelection, replacing]);
   const menus = document.menus;
+  const previewIdentity = JSON.stringify([document.id, externalRevision, fn?.id]);
   const inspectedTable = document.tables.find((table) => table.id === inspectedTableId);
   let retainedNative: XmlNode[] = [];
   if (fn && document.sourceTree) {
@@ -271,31 +274,45 @@ export function DefinitionEditor({
         destination?.focus();
         destination?.scrollIntoView({ block: 'nearest' });
       }, 60);
+    if (location.kind === 'function' && (path === 'name' || path.startsWith('tabs['))) {
+      window.setTimeout(() => {
+        const tabIndex = Number(/^tabs\[(\d+)\]/.exec(path)?.[1]);
+        const label = path === 'name' ? '機能名' : `タブ ${tabIndex} の名前`;
+        const control = [
+          ...window.document.querySelectorAll<HTMLInputElement>('input[aria-label]'),
+        ].find((input) => input.getAttribute('aria-label') === label);
+        control?.focus();
+        control?.scrollIntoView({ block: 'nearest' });
+      }, 50);
+    }
     if (
       location.kind === 'function' &&
       /(?:buttons|columns|fields|filters|batchFields)\[\d+\]/.test(path)
     ) {
       window.setTimeout(() => {
         const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
+        const candidate = path.startsWith('addRowList.');
         const list = /(buttons|columns|fields|filters|batchFields)\[(\d+)\]/.exec(path);
         const panel = detailId
           ? [...window.document.querySelectorAll<HTMLElement>('.detail-editor-panel')].find(
               (node) => node.dataset.detailId === detailId,
             )
           : window.document.getElementById('definition-function-editor');
-        const labels: Record<string, string> = detailId
-          ? {
-              buttons: '明細の操作と呼び出し',
-              columns: '明細の表示項目',
-              filters: '明細の検索項目',
-            }
-          : {
-              buttons: '操作と呼び出し',
-              columns: '一覧の表示項目',
-              fields: '入力・詳細の項目',
-              filters: '検索項目',
-              batchFields: 'バッチ項目',
-            };
+        const labels: Record<string, string> = candidate
+          ? { buttons: '候補の操作', columns: '候補の表示項目', filters: '候補の検索条件' }
+          : detailId
+            ? {
+                buttons: '明細の操作と呼び出し',
+                columns: '明細の表示項目',
+                filters: '明細の検索項目',
+              }
+            : {
+                buttons: '操作と呼び出し',
+                columns: '一覧の表示項目',
+                fields: '入力・詳細の項目',
+                filters: '検索項目',
+                batchFields: 'バッチ項目',
+              };
         const section = [...(panel?.querySelectorAll<HTMLElement>('.screen-fields') ?? [])].find(
           (node) => node.getAttribute('aria-label') === labels[list?.[1] ?? ''],
         );
@@ -786,6 +803,42 @@ export function DefinitionEditor({
             )}
             {['XF290', 'XF390'].includes(fn.type) && (
               <PhraseEditor document={document} fn={fn} onChange={replace} />
+            )}
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => setPreviewOwner(previewIdentity)}
+            >
+              起動前プレビュー
+            </button>
+            {previewOwner === previewIdentity && (
+              <DefinitionPreview
+                key={previewIdentity}
+                document={document}
+                fn={fn}
+                onClose={() => setPreviewOwner('')}
+                onNavigate={(path) => {
+                  setPreviewOwner('');
+                  navigate({ kind: 'function', id: fn.id }, path);
+                  if (
+                    !/^(?:name|tabs\[)|(?:buttons|columns|fields|filters|batchFields)\[\d+\]/.test(
+                      path,
+                    )
+                  ) {
+                    window.setTimeout(() => {
+                      const retained = window.document.querySelector<HTMLDetailsElement>(
+                        '#definition-function-editor details[data-definition-retained]',
+                      );
+                      if (retained) {
+                        retained.open = true;
+                        retained.querySelector<HTMLElement>('[data-native-attributes]')?.focus();
+                        retained.scrollIntoView({ block: 'nearest' });
+                      }
+                    }, 50);
+                  }
+                }}
+              />
             )}
             <p className="muted">
               <code>{fn.id}</code> /{' '}

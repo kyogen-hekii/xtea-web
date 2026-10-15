@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   fieldChoiceLabel,
+  screenItemLayout,
   primaryKey,
   sourceField,
   headerLinkedDefinition,
@@ -17,6 +18,7 @@ import {
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
 import { AggregateEditor } from './AggregateEditor';
+import { ScreenTable } from './ScreenLayout';
 import { MetadataFilters } from './MetadataFilters';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeRowKeyDown } from './runtime-controls';
@@ -306,7 +308,9 @@ export function DetailTable({
     initialQuery,
   ]);
   if (!table) return <Notice>明細テーブルが見つかりません。</Notice>;
-  const columns = detail.columns.filter((column) => column.visible);
+  const columns = detail.columns.filter(
+    (column) => screenItemLayout(document, table.id, column, true).visible,
+  );
   const canOpen =
     !!onOpen &&
     (openWhen != null
@@ -371,12 +375,21 @@ export function DetailTable({
         ))}
       {page && (
         <>
-          <div className="table-wrap">
+          <ScreenTable
+            document={document}
+            table={table.id}
+            columns={columns}
+            trailing={Number(canOpen) + Number(!!selectable)}
+            className="table-wrap"
+          >
             <table onKeyDown={runtimeRowKeyDown}>
               <thead>
                 <tr>
                   {columns.map((column, index) => (
-                    <th key={index}>
+                    <th
+                      key={index}
+                      style={{ width: screenItemLayout(document, table.id, column, true).width }}
+                    >
                       <button
                         className="text-button"
                         onClick={() => {
@@ -387,9 +400,7 @@ export function DetailTable({
                           setOffset(0);
                         }}
                       >
-                        {column.caption ||
-                          sourceField(document, table, column.source)?.field.name ||
-                          column.source}
+                        {screenItemLayout(document, table.id, column, true).caption}
                         {sort === column.source ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}
                       </button>
                     </th>
@@ -409,7 +420,13 @@ export function DetailTable({
                     {columns.map((column, index) => (
                       <td
                         key={index}
-                        style={{ color: fieldColor(record.fieldStates?.[column.source]?.color) }}
+                        style={{
+                          color: fieldColor(record.fieldStates?.[column.source]?.color),
+                          whiteSpace:
+                            screenItemLayout(document, table.id, column, true).rows > 1
+                              ? 'pre-wrap'
+                              : undefined,
+                        }}
                       >
                         <DetailCell
                           document={document}
@@ -459,7 +476,7 @@ export function DetailTable({
             {!page.records.length && (
               <div className="table-empty">この見出しに対応する明細はありません。</div>
             )}
-          </div>
+          </ScreenTable>
           <Pagination page={page} onChange={setOffset} />
         </>
       )}

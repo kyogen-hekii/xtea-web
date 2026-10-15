@@ -49,6 +49,27 @@ function setup(prefix = 'QUERY', count = 80) {
   return { root, store, id, definition };
 }
 
+test('documented numeric filter layout margins do not become predicates or block listing', () => {
+  const { store, id } = setup('Margin', 2);
+  const application = store.application(id);
+  const document = application.definition.documents[0]!;
+  const fn = document.functions.find((fn) => fn.id === 'Margin_COMPUTED')!;
+  fn.filters = [
+    {
+      source: 'Margin_TASK.LABEL',
+      caption: '',
+      visible: true,
+      options: 'HORIZONTAL(40),WIDTH(200),SCAN',
+    },
+    { source: 'Margin_TASK.LABEL', caption: '', visible: true, options: 'VERTICAL(8),SCAN' },
+  ];
+  store.saveApplication(id, 1, application.definition);
+  store.applyApplication(id, 2, 'Margin');
+  const page = store.applicationList(id, fn.id, { filters: '{"0":"Aの","1":""}' });
+  expect(page.total).toBe(2);
+  expect(page.records.every((row) => row.key.OWNER === 'A')).toBe(true);
+});
+
 test('computed predicates, reference scripts and ordering precede totals and stable pagination within the parent', () => {
   const { store, id } = setup('Renamed');
   const key = { TENANT: '2026', CODE: 'A' };

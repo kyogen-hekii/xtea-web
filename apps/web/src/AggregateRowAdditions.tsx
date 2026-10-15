@@ -11,7 +11,15 @@ import type {
   RecordValues,
   HeaderDialog,
 } from '@xtea/model';
-import { listChildMessage, aggregateButtons, buttonDefinitions } from '@xtea/model';
+import {
+  listChildMessage,
+  aggregateButtons,
+  additionListControls,
+  buttonDefinitions,
+  recordFieldVisible,
+  screenColumnGrid,
+  screenItemLayout,
+} from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { Modal, Notice } from './components';
 import { ScriptLauncher } from './ScriptLauncher';
@@ -124,6 +132,9 @@ export function AggregateRowAdditions({
     finishing.current = false;
   }
   const list = fn.addRowList;
+  const candidateControls = additionListControls(list?.buttons ?? []);
+  const columns = list?.columns.filter(recordFieldVisible) ?? [];
+  const grid = screenColumnGrid(document, list?.table ?? '', columns);
   const calls = fn.buttons
     .map((button, index) => ({ ...button, index }))
     .filter(
@@ -204,6 +215,7 @@ export function AggregateRowAdditions({
             <Modal
               title="行追加候補"
               busy={busy}
+              buttonKeys={candidateControls.keys}
               onClose={() => void send({ action: 'cancel', offerId: state.offerId! })}
             >
               {error && <Notice>{error}</Notice>}
@@ -272,15 +284,25 @@ export function AggregateRowAdditions({
                           )
                         }
                       />
-                      <span>
-                        {list?.columns
-                          .filter((column) => column.visible)
-                          .map((column) => (
-                            <span key={column.source}>
-                              <strong>{column.caption || column.source}</strong>{' '}
-                              {row.values[column.source] ?? '（空値）'}{' '}
-                            </span>
-                          ))}
+                      <span
+                        className="aggregate-candidate-values"
+                        style={{
+                          gridTemplateColumns: grid.tracks,
+                          gridTemplateRows: `repeat(${grid.rows}, minmax(2.5rem, auto))`,
+                        }}
+                      >
+                        {columns.map((column, index) => (
+                          <span
+                            key={column.source}
+                            data-candidate-source={column.source}
+                            style={grid.cells[index]}
+                          >
+                            <strong>
+                              {screenItemLayout(document, list!.table, column, 'columns').caption}
+                            </strong>
+                            <span>{row.values[column.source] ?? '（空値）'}</span>
+                          </span>
+                        ))}
                       </span>
                     </label>
                   );
@@ -288,31 +310,48 @@ export function AggregateRowAdditions({
               </div>
               {!state.candidates?.length && <p>条件に合う候補はありません。</p>}
               <div className="aggregate-actions">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={busy}
-                  onClick={() => void send({ action: 'cancel', offerId: state.offerId! })}
-                >
-                  追加を取り消す
-                </button>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={!selected.length || selected.length > 200 || busy}
-                  onClick={() =>
-                    void send({
-                      action: 'select',
-                      offerId: state.offerId!,
-                      selections: state
-                        .candidates!.filter((row) => selected.includes(JSON.stringify(row.key)))
-                        .map((row) => ({ key: row.key, revision: row.revision })),
-                    })
-                  }
-                >
-                  {list?.buttons.find((button) => button.action === 'ADD_SELECTED')?.caption ||
-                    '選択した行を追加'}
-                </button>
+                {candidateControls.buttons.map((button) => (
+                  <span key={button.id}>
+                    <button
+                      type="button"
+                      className={
+                        'button ' + (button.action === 'ADD_SELECTED' ? 'primary' : 'secondary')
+                      }
+                      data-function-button={button.id}
+                      data-button-position={button.position}
+                      aria-keyshortcuts={
+                        Object.entries(candidateControls.keys)
+                          .filter(([, id]) => id === button.id)
+                          .map(([key]) => key)
+                          .join(' ') || undefined
+                      }
+                      disabled={
+                        busy ||
+                        !button.enabled ||
+                        (button.action === 'ADD_SELECTED' &&
+                          (!selected.length || selected.length > 200))
+                      }
+                      title={button.reason}
+                      onClick={() => {
+                        if (button.action === 'EXIT')
+                          void send({ action: 'cancel', offerId: state.offerId! });
+                        else if (button.action === 'ADD_SELECTED')
+                          void send({
+                            action: 'select',
+                            offerId: state.offerId!,
+                            selections: state
+                              .candidates!.filter((row) =>
+                                selected.includes(JSON.stringify(row.key)),
+                              )
+                              .map((row) => ({ key: row.key, revision: row.revision })),
+                          });
+                      }}
+                    >
+                      {button.caption}
+                    </button>
+                    {button.reason && <small>{button.reason}</small>}
+                  </span>
+                ))}
               </div>
             </Modal>
           </div>,

@@ -181,7 +181,7 @@ export function compileQuery(
     const tokens = optionTokens(filter.options);
     validateFilterDefault(filter.options);
     const allowed =
-      /^(?:EQ|NE|SCAN|GENERIC|GE|GT|LE|LT|REFLECT|IGNORE_IF_ZERO|PROMPT_LIST[012]?|HORIZONTAL|VERTICAL|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
+      /^(?:EQ|NE|SCAN|GENERIC|GE|GT|LE|LT|REFLECT|IGNORE_IF_ZERO|PROMPT_LIST[012]?|(?:HORIZONTAL|VERTICAL)(?:\([+-]?\d+\))?|HIDDEN|NON_EDITABLE|NO_EDIT|NO_CAPTION|CAPTION\([^)]*\)|VALUE\([^)]*\)|WIDTH\(\d+\)|MARGIN\(\d+\))$/;
     try {
       // Validate exchange syntax here; target dispatch belongs to the retained caller.
       // Unsupported owning runtimes disable only the prompt, not direct filter searching.

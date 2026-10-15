@@ -5,6 +5,8 @@ import {
   recordInput,
   recordFieldRows,
   recordButtonKeys,
+  screenDialogSize,
+  screenItemLayout,
 } from '@xtea/model';
 import {
   acceptsRuntimeKey,
@@ -52,6 +54,8 @@ export function ExecutionRecord({
   return (
     <Modal
       title={title ?? dialog.title}
+      width={screenDialogSize(fn).width}
+      height={screenDialogSize(fn).height}
       onClose={onClose}
       busy={busy}
       focusResetKey={dialog.mode}
@@ -145,7 +149,8 @@ export function ExecutionRecord({
                       return <Notice key={item.source}>項目がありません: {item.source}</Notice>;
                     const field = resolved.field,
                       control = dialog.controls[item.source];
-                    const caption = dialog.captions?.[item.source] || item.caption || field.name;
+                    const layout = screenItemLayout(document, table.id, item);
+                    const caption = dialog.captions?.[item.source] || layout.caption;
                     const input = recordInput(field, item);
                     const list = dialog.recordLists?.[item.source];
                     const auto = ['ADD', 'COPY'].includes(dialog.mode) && !!autoNumberId(field);

@@ -1,6 +1,8 @@
 import {
   fieldChoiceLabel,
-  sourceField,
+  screenDialogSize,
+  screenItemLayout,
+  recordFieldRows,
   definitionButtonKeys,
   buttonDefinitions,
   type ModelDocument,
@@ -11,9 +13,11 @@ import {
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { DetailTable } from './HeaderDetailRunner';
+import { ScreenStructure } from './ScreenLayout';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { runtimeTabKeyDown, RuntimeHelp } from './runtime-controls';
+import './record-controls.css';
 
 export function ExecutionHeader({
   id,
@@ -75,6 +79,8 @@ export function ExecutionHeader({
   return (
     <Modal
       title={dialog.title}
+      width={screenDialogSize(fn).width}
+      height={screenDialogSize(fn).height}
       focusKey={'header:' + fn.id}
       onClose={onClose}
       busy={busy}
@@ -86,99 +92,121 @@ export function ExecutionHeader({
         <RuntimeHelp />
         {error && <Notice>{error}</Notice>}
         {dialog.message && <p role="status">{dialog.message}</p>}
-        <dl className="record-summary">
-          {fn.fields
-            .filter((field) => field.visible)
-            .map((field) => (
-              <div key={field.source}>
-                <dt>
-                  {field.caption ||
-                    sourceField(document, table, field.source)?.field.name ||
-                    field.source}
-                </dt>
-                <dd style={{ color: fieldColor(dialog.header.fieldStates?.[field.source]?.color) }}>
-                  {fieldChoiceLabel(
-                    dialog.header.fieldChoices?.[field.source],
-                    dialog.header.values[field.source] ?? null,
-                  ) ?? '—'}
-                  <FieldPresentation record={dialog.header} source={field.source} />
-                </dd>
+        <ScreenStructure document={document} fn={fn}>
+          <dl className="record-summary" style={{ display: 'block' }}>
+            {recordFieldRows(fn.fields).map((row, index) => (
+              <div className="record-row" key={index}>
+                {row.map((field) => {
+                  const layout = screenItemLayout(document, table.id, field);
+                  return (
+                    <div
+                      key={field.source}
+                      className={`record-field ${layout.horizontal ? 'horizontal' : ''}`}
+                      style={{
+                        maxWidth: layout.width ? `min(100%, ${layout.width}px)` : undefined,
+                        marginInlineStart: layout.horizontal ? layout.margin : undefined,
+                        marginTop: !layout.horizontal ? layout.margin : undefined,
+                      }}
+                    >
+                      <dt
+                        className={layout.noCaption ? 'sr-only' : undefined}
+                        style={{ maxWidth: layout.captionWidth }}
+                      >
+                        {layout.caption}
+                      </dt>
+                      <dd
+                        style={{
+                          color: fieldColor(dialog.header.fieldStates?.[field.source]?.color),
+                          whiteSpace: layout.rows > 1 ? 'pre-wrap' : undefined,
+                        }}
+                      >
+                        {fieldChoiceLabel(
+                          dialog.header.fieldChoices?.[field.source],
+                          dialog.header.values[field.source] ?? null,
+                        ) ?? '—'}
+                        <FieldPresentation record={dialog.header} source={field.source} />
+                      </dd>
+                      {layout.comment && <small>{layout.comment}</small>}
+                    </div>
+                  );
+                })}
               </div>
             ))}
-        </dl>
-        <fieldset className="execution-header-content" disabled={busy}>
-          <div
-            className="detail-tabs"
-            role="tablist"
-            aria-label="明細"
-            onKeyDown={runtimeTabKeyDown}
-          >
-            {dialog.tabs.map((tab) => (
-              <button
-                type="button"
-                key={tab.id}
-                role="tab"
-                aria-selected={dialog.tab === tab.id}
-                tabIndex={dialog.tab === tab.id ? 0 : -1}
-                disabled={!tab.enabled}
-                onClick={() => onTab(tab.id)}
-              >
-                {tab.name}
-              </button>
-            ))}
-          </div>
-          {detail && dialog.tabs.some((tab) => tab.id === detail.id && tab.enabled) ? (
-            <div role="tabpanel" aria-label={detail.name || detail.table}>
-              <div className="definition-tools">
-                {dialog.buttons.map((button) => (
-                  <button
-                    type="button"
-                    key={button.id}
-                    data-function-button={button.id}
-                    className="button secondary small"
-                    disabled={
-                      !button.enabled || (button.action === 'RETURN_ROWS' && checked.size === 0)
-                    }
-                    title={button.reason}
-                    onClick={() => {
-                      if (button.action === 'RETURN_ROWS') {
-                        // The execution owns checks over the entire retained listing,
-                        // including rows outside this display page.
-                        onRows();
-                        return;
-                      }
-                      onButton(button.id);
-                    }}
-                  >
-                    {button.caption}
-                  </button>
-                ))}
-              </div>
-              <DetailTable
-                id={id}
-                document={document}
-                fn={fn}
-                detail={detail}
-                headerKey={dialog.header.key}
-                executionPage={dialog.page}
-                onQuery={search}
-                onPrompt={onPrompt}
-                initialQuery={dialog.query}
-                openWhen={dialog.rowMode !== 'none' && !selectable}
-                openLabel={dialog.rowMode === 'call' ? '行の処理を開く' : 'この行で閉じて戻る'}
-                onOpen={(record) => {
-                  if (dialog.rowMode !== 'none') onRow(record);
-                }}
-                onLink={onLink}
-                selectable={selectable}
-                checked={checked}
-                onToggle={toggle}
-              />
+          </dl>
+          <fieldset className="execution-header-content" disabled={busy}>
+            <div
+              className="detail-tabs"
+              role="tablist"
+              aria-label="明細"
+              onKeyDown={runtimeTabKeyDown}
+            >
+              {dialog.tabs.map((tab) => (
+                <button
+                  type="button"
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={dialog.tab === tab.id}
+                  tabIndex={dialog.tab === tab.id ? 0 : -1}
+                  disabled={!tab.enabled}
+                  onClick={() => onTab(tab.id)}
+                >
+                  {tab.name}
+                </button>
+              ))}
             </div>
-          ) : (
-            <Notice>選択できる明細タブがありません。</Notice>
-          )}
-        </fieldset>
+            {detail && dialog.tabs.some((tab) => tab.id === detail.id && tab.enabled) ? (
+              <div role="tabpanel" aria-label={detail.name || detail.table}>
+                <div className="definition-tools">
+                  {dialog.buttons.map((button) => (
+                    <button
+                      type="button"
+                      key={button.id}
+                      data-function-button={button.id}
+                      className="button secondary small"
+                      disabled={
+                        !button.enabled || (button.action === 'RETURN_ROWS' && checked.size === 0)
+                      }
+                      title={button.reason}
+                      onClick={() => {
+                        if (button.action === 'RETURN_ROWS') {
+                          // The execution owns checks over the entire retained listing,
+                          // including rows outside this display page.
+                          onRows();
+                          return;
+                        }
+                        onButton(button.id);
+                      }}
+                    >
+                      {button.caption}
+                    </button>
+                  ))}
+                </div>
+                <DetailTable
+                  id={id}
+                  document={document}
+                  fn={fn}
+                  detail={detail}
+                  headerKey={dialog.header.key}
+                  executionPage={dialog.page}
+                  onQuery={search}
+                  onPrompt={onPrompt}
+                  initialQuery={dialog.query}
+                  openWhen={dialog.rowMode !== 'none' && !selectable}
+                  openLabel={dialog.rowMode === 'call' ? '行の処理を開く' : 'この行で閉じて戻る'}
+                  onOpen={(record) => {
+                    if (dialog.rowMode !== 'none') onRow(record);
+                  }}
+                  onLink={onLink}
+                  selectable={selectable}
+                  checked={checked}
+                  onToggle={toggle}
+                />
+              </div>
+            ) : (
+              <Notice>選択できる明細タブがありません。</Notice>
+            )}
+          </fieldset>
+        </ScreenStructure>
         <div className="modal-actions">
           <button className="button secondary" disabled={busy} onClick={onClose}>
             閉じて戻る

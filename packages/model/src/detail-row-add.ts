@@ -2,16 +2,58 @@ import {
   sourceField,
   type ModelDocument,
   type ModelFunction,
+  type ModelButton,
   type RecordValues,
   type AggregateWrite,
   type AppRecord,
   type AppPage,
 } from './application';
-import type { ExecutionState, ScriptParameters } from './execution';
+import type { ExecutionState, ScriptParameters, HeaderDialog } from './execution';
+import { definitionButtonKeys } from './function-keys';
 import { filterOperandProblem } from './filter-operands';
 import { isLongTransfer } from './prompt';
 
 export type AddRowList = NonNullable<ModelFunction['addRowList']>;
+
+/** Web candidate actions use the common seven final Position slots and exact F2–F12
+ * Number aliases (XF100.java:930–975). Implicit actions stay unnumbered; an explicitly
+ * shadowed action is not resurrected as a fallback. No records or runtime state needed. */
+export function additionListControls(buttons: ModelButton[]) {
+  const definitions = buttons.map((button, index) => ({
+    ...button,
+    position: button.position ?? index,
+  }));
+  const valid = (button: ModelButton) =>
+    button.position !== undefined && button.position >= 0 && button.position <= 6;
+  const slots = new Map<number, HeaderDialog['buttons'][number] & { position?: number }>();
+  for (const [index, button] of definitions.entries()) {
+    if (!valid(button)) continue;
+    const reason = ['ADD_SELECTED', 'EXIT'].includes(button.action)
+      ? ''
+      : '未対応の候補操作です: ' + button.action;
+    slots.set(button.position, {
+      id: String(index),
+      caption: button.caption || button.action,
+      action: button.action,
+      number: button.number,
+      position: button.position,
+      enabled: !reason,
+      ...(reason ? { reason } : {}),
+    });
+  }
+  const actions = [...slots].sort(([a], [b]) => a - b).map(([, button]) => button);
+  if (!buttons.some((button) => button.action === 'EXIT'))
+    actions.unshift({ id: 'cancel', caption: '追加を取り消す', action: 'EXIT', enabled: true });
+  if (!buttons.some((button) => button.action === 'ADD_SELECTED'))
+    actions.push({
+      id: 'select',
+      caption: '選択した行を追加',
+      action: 'ADD_SELECTED',
+      enabled: true,
+    });
+  return { buttons: actions, keys: definitionButtonKeys(definitions, '', valid) };
+}
+
 export type AggregateAdditionDraft = Pick<AggregateWrite, 'header' | 'rows'>;
 export type AggregateAddedRow = {
   rowId: string;

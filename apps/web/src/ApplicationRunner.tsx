@@ -18,6 +18,7 @@ import { OrdinaryAggregateLauncher } from './OrdinaryAggregateLauncher';
 import { AggregateEditor } from './AggregateEditor';
 import { OrdinaryHeaderLauncher } from './OrdinaryHeaderLauncher';
 import { MetadataFilters } from './MetadataFilters';
+import { ScreenTable } from './ScreenLayout';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
 import { useFieldChoices } from './FieldChoices';
@@ -549,7 +550,13 @@ function FunctionRunner({
         <Loading />
       ) : (
         <>
-          <div className="table-wrap">
+          <ScreenTable
+            document={document}
+            table={table.id}
+            columns={columns}
+            trailing={form || detailTarget ? 1 : 0}
+            className="table-wrap"
+          >
             <table>
               <thead>
                 <tr>
@@ -632,7 +639,7 @@ function FunctionRunner({
               </tbody>
             </table>
             {page.records.length === 0 && <div className="table-empty">データがありません。</div>}
-          </div>
+          </ScreenTable>
           {page.hasMore && !declinedMore && (
             <button
               type="button"

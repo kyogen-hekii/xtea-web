@@ -1,0 +1,65 @@
+.definition-preview {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.definition-preview pre {
+  max-width: 100%;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.definition-preview button,
+.definition-preview small {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.preview-canvas {
+  overflow: auto;
+  border: 1px solid var(--line);
+  padding: 0.75rem;
+  margin-block: 1rem;
+}
+.preview-column-scroll {
+  max-width: 100%;
+  overflow: auto;
+}
+.preview-columns {
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+}
+.preview-columns > .record-field {
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 0.5rem;
+}
+.preview-value {
+  background: var(--surface-raised, #f3f5f7);
+  border: 1px dashed var(--line, #ccc);
+  padding: 0.4rem;
+}
+.preview-hidden {
+  border: 1px dashed #a25a12;
+  padding: 0.5rem;
+}
+.preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.preview-actions > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+.preview-simulation {
+  padding: 0.75rem;
+  border-left: 3px solid var(--accent);
+}
+.definition-preview .record-tabs button {
+  flex-shrink: 1;
+  min-width: 5rem;
+}

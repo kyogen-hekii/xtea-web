@@ -1,0 +1,54 @@
+.screen-table {
+  max-width: 100%;
+  overflow: auto;
+}
+.screen-table table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+}
+.screen-table thead,
+.screen-table tbody {
+  display: block;
+}
+.screen-table tr {
+  display: grid;
+}
+.screen-table tr > th,
+.screen-table tr > td {
+  min-width: 0;
+  width: auto !important;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.screen-table input,
+.screen-table select,
+.screen-table textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+.screen-structure {
+  display: flex;
+  gap: 1rem;
+  min-width: 0;
+  align-items: stretch;
+}
+.screen-structure > aside {
+  flex-shrink: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  padding: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.screen-structure-content {
+  flex: 1 1 0;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .screen-structure {
+    flex-wrap: wrap;
+  }
+  .screen-structure-content {
+    flex-basis: 100%;
+  }
+}

@@ -1,7 +1,59 @@
 import { expect, test } from 'vitest';
 import { applicationSchema, validateApplication } from './application';
-import { callToAdd, externalAdditionRows } from './detail-row-add';
+import { additionListControls, callToAdd, externalAdditionRows } from './detail-row-add';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
+
+test('RV07: candidate controls share final Position slots, alias keys and exact Number parsing after persistence', () => {
+  const f = rowAdditionFixture();
+  f.edit.addRowList!.buttons = [
+    { caption: 'Shadowed', action: 'ADD_SELECTED', number: '6', position: 4 },
+    { caption: 'Cancel', action: 'EXIT', number: '2', position: 1 },
+    { caption: 'Select', action: 'ADD_SELECTED', number: '8', position: 4 },
+    { caption: 'Other cancel', action: 'EXIT', number: '2', position: 2 },
+    { caption: 'Exact numbers only', action: 'ADD_SELECTED', number: '08', position: 5 },
+  ];
+  const before = JSON.stringify(f.definition);
+  const saved = applicationSchema.parse(JSON.parse(before));
+  const controls = additionListControls(saved.documents[0]!.functions[0]!.addRowList!.buttons);
+  expect(
+    controls.buttons.map(({ id, position, caption, enabled }) => ({
+      id,
+      position,
+      caption,
+      enabled,
+    })),
+  ).toEqual([
+    { id: '1', position: 1, caption: 'Cancel', enabled: true },
+    { id: '3', position: 2, caption: 'Other cancel', enabled: true },
+    { id: '2', position: 4, caption: 'Select', enabled: true },
+    { id: '4', position: 5, caption: 'Exact numbers only', enabled: true },
+  ]);
+  expect(controls.keys).toEqual({ F6: '2', F8: '2', F2: '3' });
+  expect(JSON.stringify(f.definition)).toBe(before);
+});
+
+test('RV07: implicit candidate actions stay unnumbered, shadowed actions stay absent and unsupported actions stay unavailable', () => {
+  expect(additionListControls([])).toEqual({
+    buttons: [
+      { id: 'cancel', caption: '追加を取り消す', action: 'EXIT', enabled: true },
+      { id: 'select', caption: '選択した行を追加', action: 'ADD_SELECTED', enabled: true },
+    ],
+    keys: {},
+  });
+  const shadowed = additionListControls([
+    { caption: 'Old select', action: 'ADD_SELECTED', number: '8', position: 4 },
+    { caption: 'Final cancel', action: 'EXIT', number: '2', position: 4 },
+  ]);
+  expect(shadowed.buttons.map((button) => button.action)).toEqual(['EXIT']);
+  expect(shadowed.keys).toEqual({ F8: '1', F2: '1' });
+  const unsupported = additionListControls([
+    { caption: 'Retained', action: 'OUTPUT', number: '9', position: 4 },
+  ]);
+  expect(unsupported.buttons.find((button) => button.id === '0')).toMatchObject({
+    enabled: false,
+    reason: '未対応の候補操作です: OUTPUT',
+  });
+});
 
 test('CALL_TO_ADD parses native ordered mappings, rejects truncated/unequal/duplicate definitions', () => {
   const action = 'CALL_TO_ADD(Target),PUT_FROM(H.A;H.B),PUT_TO(A;B),GET_FROM(K;N),GET_TO(D.K;D.N)';

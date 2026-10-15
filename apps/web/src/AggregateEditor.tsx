@@ -9,6 +9,11 @@ import {
   aggregateOperations,
   recordAutoDetailField,
   definitionButtonKeys,
+  screenItemLayout,
+  screenItemRows,
+  screenColumnGrid,
+  type ScreenItemOwner,
+  screenSize,
   type AppAggregate,
   type AppRecord,
   type AggregateWrite,
@@ -29,6 +34,7 @@ import { ChoiceSelect, useFieldChoices } from './FieldChoices';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-controls';
 import { AggregateRowAdditions } from './AggregateRowAdditions';
+import './record-controls.css';
 
 type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
 const rowSelectionKey = (row: DraftRow) =>
@@ -505,6 +511,11 @@ export function AggregateEditor({
     <div
       ref={root}
       className="aggregate-editor"
+      style={{
+        maxWidth: screenSize(fn).width ? `min(100%, ${screenSize(fn).width}px)` : undefined,
+        maxHeight: screenSize(fn).height ? `min(85vh, ${screenSize(fn).height}px)` : undefined,
+        overflow: screenSize(fn).height ? 'auto' : undefined,
+      }}
       tabIndex={-1}
       onFocusCapture={(event) => {
         if (!removal) rememberFocus(event);
@@ -857,7 +868,7 @@ export function AggregateEditor({
                     </button>
                   )}
                   {row.operation !== 'delete' && (
-                    <div className="aggregate-row-fields form-fields">
+                    <div className="aggregate-row-fields form-fields" style={{ overflow: 'auto' }}>
                       <Fields
                         choices={choices.value?.details[detail.id]}
                         callerFunctionId={fn.id}
@@ -865,6 +876,7 @@ export function AggregateEditor({
                         document={document}
                         table={table!}
                         fields={detail.columns}
+                        owner="columns"
                         values={row.values}
                         original={row.original}
                         promptDisabled={!!previewing || !!retained?.busy}
@@ -972,6 +984,7 @@ function Fields({
   document,
   table,
   fields,
+  owner = 'fields',
   values,
   original,
   newRow = false,
@@ -987,6 +1000,7 @@ function Fields({
   document: ModelDocument;
   table: ModelTable;
   fields: ScreenField[];
+  owner?: ScreenItemOwner;
   values: RecordValues;
   original?: AppRecord;
   newRow?: boolean;
@@ -997,105 +1011,143 @@ function Fields({
   choices?: FieldChoiceMap;
   onPrompt?: (source: string) => void;
 }) {
-  return fields
-    .filter((item) => item.visible)
-    .map((item, index) => {
-      const resolved = sourceField(document, table, item.source);
-      if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
-      const { field } = resolved;
-      const local = !resolved.reference && resolved.table.id === table.id;
-      const state = original?.fieldStates?.[item.source];
-      const dynamic = !state?.valueList?.length
-        ? undefined
-        : {
-            kind: 'values' as const,
-            items: state.valueList.map((value) => ({
-              value: field.type === 'CHAR' ? value.trimEnd() : value,
-              label: value,
-            })),
-          };
-      const available = dynamic ?? choices?.[item.source];
-      const disabled =
-        pending ||
-        (state != null &&
-          (!state.enabled ||
-            (!state.editable && !(newRow && local && primaryKey(table).includes(field.id))))) ||
-        (!original?.revision && !!autoNumberId(field)) ||
-        !local ||
-        field.virtual ||
-        locked.includes(field.id) ||
-        /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options);
-      const caption = item.caption || field.name;
-      const common = {
-        'aria-label': caption,
-        value:
-          (local ? values[field.id] : (values[item.source] ?? original?.values[item.source])) ?? '',
-        disabled,
-        'aria-invalid': !!state?.invalid,
-        style: { color: fieldColor(state?.color) },
-        'data-field-color': state?.color && state.color !== 'black' ? '' : undefined,
-        placeholder: !original?.revision && autoNumberId(field) ? '保存時に採番' : undefined,
-        required: !field.nullable && !disabled,
-        onChange: (event: { target: { value: string } }) =>
-          onChange({ ...values, [field.id]: event.target.value || (field.nullable ? null : '') }),
-      };
-      return (
-        <label key={index}>
-          {caption}
-          {!field.nullable && !disabled && <span className="required">必須</span>}
-          {available ? (
-            <ChoiceSelect
-              {...common}
-              choices={available}
-              value={
-                local ? values[field.id] : (values[item.source] ?? original?.values[item.source])
-              }
-              onChange={(value) => onChange({ ...values, [field.id]: value })}
-            />
-          ) : field.type === 'LONG VARCHAR' || (field.type === 'VARCHAR' && field.size > 150) ? (
-            <textarea {...common} rows={2} maxLength={field.size || undefined} />
-          ) : (
-            <input
-              {...common}
-              type={field.type === 'DATE' ? 'date' : 'text'}
-              inputMode={
-                ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(field.type)
-                  ? 'decimal'
-                  : undefined
-              }
-              maxLength={
-                ['CHAR', 'VARCHAR'].includes(field.type) ? field.size || undefined : undefined
-              }
-            />
-          )}
-          <PromptButton
-            id={id}
-            callerFunctionId={callerFunctionId}
-            document={document}
-            onInvoke={onPrompt ? () => onPrompt(item.source) : undefined}
-            options={item.options}
-            caption={caption}
-            disabled={
-              promptDisabled ||
-              (disabled &&
-                !(
-                  resolved.reference &&
-                  /(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(item.options) &&
-                  state?.enabled !== false &&
-                  state?.editable !== false
-                )) ||
-              /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)
+  const grid = owner === 'columns' ? screenColumnGrid(document, table.id, fields) : undefined;
+  return screenItemRows(fields, owner).map((row, rowIndex) => (
+    <div
+      className="record-row"
+      style={{
+        gridColumn: '1 / -1',
+        ...(grid
+          ? {
+              display: 'grid',
+              width: 'max-content',
+              gridTemplateColumns: grid.tracks,
+              gridTemplateRows: `repeat(${grid.rows}, minmax(2.5rem, auto))`,
+              gap: 0,
             }
-            read={(source) => {
-              const resolved = sourceField(document, table, source);
-              return resolved && !resolved.reference
-                ? (values[resolved.field.id] ?? '')
-                : (values[source] ?? original?.values[source]);
+          : {}),
+      }}
+      key={rowIndex}
+    >
+      {row.map((item, index) => {
+        const resolved = sourceField(document, table, item.source);
+        if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
+        const { field } = resolved;
+        const local = !resolved.reference && resolved.table.id === table.id;
+        const state = original?.fieldStates?.[item.source];
+        const dynamic = !state?.valueList?.length
+          ? undefined
+          : {
+              kind: 'values' as const,
+              items: state.valueList.map((value) => ({
+                value: field.type === 'CHAR' ? value.trimEnd() : value,
+                label: value,
+              })),
+            };
+        const available = dynamic ?? choices?.[item.source];
+        const disabled =
+          pending ||
+          (state != null &&
+            (!state.enabled ||
+              (!state.editable && !(newRow && local && primaryKey(table).includes(field.id))))) ||
+          (!original?.revision && !!autoNumberId(field)) ||
+          !local ||
+          field.virtual ||
+          locked.includes(field.id) ||
+          /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options);
+        const layout = screenItemLayout(document, table.id, item, owner);
+        const caption = layout.caption;
+        const common = {
+          'aria-label': caption,
+          value:
+            (local ? values[field.id] : (values[item.source] ?? original?.values[item.source])) ??
+            '',
+          disabled,
+          'aria-invalid': !!state?.invalid,
+          style: { color: fieldColor(state?.color) },
+          'data-field-color': state?.color && state.color !== 'black' ? '' : undefined,
+          placeholder: !original?.revision && autoNumberId(field) ? '保存時に採番' : undefined,
+          required: !field.nullable && !disabled,
+          onChange: (event: { target: { value: string } }) =>
+            onChange({ ...values, [field.id]: event.target.value || (field.nullable ? null : '') }),
+        };
+        return (
+          <label
+            key={index}
+            className={`record-field ${layout.horizontal ? 'horizontal' : ''}`}
+            style={{
+              ...grid?.cells[index],
+              width: grid ? '100%' : layout.width,
+              maxWidth: !grid && layout.width ? `min(100%, ${layout.width}px)` : undefined,
+              marginInlineStart: layout.horizontal ? layout.margin : undefined,
+              marginTop: !layout.horizontal ? layout.margin : undefined,
             }}
-            onApply={(mapped) => onChange(applyFormPrompt(document, table, values, mapped, locked))}
-          />
-          {original && <FieldPresentation record={original} source={item.source} />}
-        </label>
-      );
-    });
+          >
+            <span
+              className={layout.noCaption ? 'sr-only' : undefined}
+              style={{ maxWidth: layout.captionWidth }}
+            >
+              {caption}
+            </span>
+            {!field.nullable && !disabled && <span className="required">必須</span>}
+            {available ? (
+              <ChoiceSelect
+                {...common}
+                choices={available}
+                value={
+                  local ? values[field.id] : (values[item.source] ?? original?.values[item.source])
+                }
+                onChange={(value) => onChange({ ...values, [field.id]: value })}
+              />
+            ) : field.type === 'LONG VARCHAR' || (field.type === 'VARCHAR' && field.size > 150) ? (
+              <textarea {...common} rows={layout.rows} maxLength={field.size || undefined} />
+            ) : (
+              <input
+                {...common}
+                type={field.type === 'DATE' ? 'date' : 'text'}
+                inputMode={
+                  ['INTEGER', 'SMALLINT', 'BIGINT', 'DECIMAL', 'NUMERIC'].includes(field.type)
+                    ? 'decimal'
+                    : undefined
+                }
+                maxLength={
+                  ['CHAR', 'VARCHAR'].includes(field.type) ? field.size || undefined : undefined
+                }
+              />
+            )}
+            <PromptButton
+              id={id}
+              callerFunctionId={callerFunctionId}
+              document={document}
+              onInvoke={onPrompt ? () => onPrompt(item.source) : undefined}
+              options={item.options}
+              caption={caption}
+              disabled={
+                promptDisabled ||
+                (disabled &&
+                  !(
+                    resolved.reference &&
+                    /(?:^|,)PROMPT_LIST(?:,|$)|(?:^|,)PROMPT_CALL\(/.test(item.options) &&
+                    state?.enabled !== false &&
+                    state?.editable !== false
+                  )) ||
+                /(?:^|,)(?:NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options)
+              }
+              read={(source) => {
+                const resolved = sourceField(document, table, source);
+                return resolved && !resolved.reference
+                  ? (values[resolved.field.id] ?? '')
+                  : (values[source] ?? original?.values[source]);
+              }}
+              onApply={(mapped) =>
+                onChange(applyFormPrompt(document, table, values, mapped, locked))
+              }
+            />
+            {layout.comment && <small>{layout.comment}</small>}
+            {original && <FieldPresentation record={original} source={item.source} />}
+          </label>
+        );
+      })}
+    </div>
+  ));
 }

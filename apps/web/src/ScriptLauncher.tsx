@@ -9,7 +9,7 @@ import type {
   ExecutionReply,
   ScriptParameters,
 } from '@xtea/model';
-import { listChildMessage, xf100SelectionMode } from '@xtea/model';
+import { listChildMessage, xf100SelectionMode, screenDialogSize } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
@@ -511,6 +511,8 @@ export function ScriptLauncher({
           ) : (
             <Modal
               title={dialog.title}
+              width={screenDialogSize(aggregateFunction).width}
+              height={screenDialogSize(aggregateFunction).height}
               busy={busy}
               focusKey={dialog.functionId}
               onEscape={() => {

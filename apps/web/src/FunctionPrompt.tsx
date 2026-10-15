@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   fieldChoiceLabel,
+  screenDialogSize,
+  screenItemLayout,
   promptCall,
   promptTarget,
   recordPromptFunction,
@@ -15,7 +17,6 @@ import {
   listLinkedCall,
   type HeaderDialog,
   nullSelectionReturn,
-  sourceField,
   type AppPage,
   type AppRecord,
   type ExecuteQuery,
@@ -30,6 +31,7 @@ import {
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
+import { ScreenTable } from './ScreenLayout';
 import { useFieldChoices } from './FieldChoices';
 import { ScriptLauncher } from './ScriptLauncher';
 import { runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
@@ -325,7 +327,7 @@ export function FunctionPrompt({
     remember,
   ]);
   const columns = fn.columns.filter(
-    (column) => column.visible && !column.options.split(',').includes('HIDDEN'),
+    (column) => screenItemLayout(document, table.id, column, true).visible,
   );
   const actions = buttons ?? listButtons(document, fn);
   const buttonKeys = listButtonKeys(document, fn);
@@ -366,6 +368,8 @@ export function FunctionPrompt({
   return (
     <Modal
       title={fn.name}
+      width={screenDialogSize(fn).width}
+      height={screenDialogSize(fn).height}
       focusKey={'selection:' + fn.id}
       onClose={close}
       busy={busy}
@@ -465,12 +469,21 @@ export function FunctionPrompt({
         {!searched && <p role="status">検索を押すまで一覧は読み込みません。</p>}
         {page && (
           <>
-            <div className="table-wrap">
+            <ScreenTable
+              document={document}
+              table={table.id}
+              columns={columns}
+              trailing={1}
+              className="table-wrap"
+            >
               <table onKeyDown={runtimeRowKeyDown}>
                 <thead>
                   <tr>
                     {columns.map((column, index) => (
-                      <th key={index}>
+                      <th
+                        key={index}
+                        style={{ width: screenItemLayout(document, table.id, column, true).width }}
+                      >
                         <button
                           type="button"
                           className="text-button"
@@ -483,9 +496,7 @@ export function FunctionPrompt({
                             setSelectedRows([]);
                           }}
                         >
-                          {column.caption ||
-                            sourceField(document, table, column.source)?.field.name ||
-                            column.source}
+                          {screenItemLayout(document, table.id, column, true).caption}
                           {sort === column.source ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}
                         </button>
                       </th>
@@ -497,7 +508,15 @@ export function FunctionPrompt({
                   {page.records.map((record) => (
                     <tr key={JSON.stringify(record.key)}>
                       {columns.map((column, index) => (
-                        <td key={index}>
+                        <td
+                          key={index}
+                          style={{
+                            whiteSpace:
+                              screenItemLayout(document, table.id, column, true).rows > 1
+                                ? 'pre-wrap'
+                                : undefined,
+                          }}
+                        >
                           {linked(column.options).call || linked(column.options).error ? (
                             <button
                               type="button"
@@ -587,7 +606,7 @@ export function FunctionPrompt({
                 </tbody>
               </table>
               {!page.records.length && <p className="table-empty">候補がありません。</p>}
-            </div>
+            </ScreenTable>
             {page.hasMore && !declinedMore && (
               <button
                 type="button"

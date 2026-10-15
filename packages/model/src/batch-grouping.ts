@@ -23,9 +23,15 @@ const list = (value = '') =>
 export function batchFields(document: ModelDocument, fn: ModelFunction): ScreenField[] {
   if (fn.batchFields !== undefined) return fn.batchFields;
   if (!document.sourceTree) return [];
-  const root = JSON.parse(document.sourceTree) as XmlNode;
+  let root: XmlNode;
+  try {
+    root = JSON.parse(document.sourceTree) as XmlNode;
+  } catch {
+    return [];
+  }
   const owners: XmlNode[] = [];
   const walk = (node: XmlNode) => {
+    if (!node || !node.attributes || !Array.isArray(node.children)) return;
     if (
       node.name === 'Function' &&
       (fn.sourceNodeId ? node.id === fn.sourceNodeId : node.attributes.ID === fn.id)

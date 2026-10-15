@@ -4,8 +4,12 @@ import {
   batchButtonKeys,
   batchFields,
   fieldChoiceLabel,
+  screenDialogSize,
+  screenItemLayout,
+  screenItemRows,
   optionTokens,
   recordDisplayValue,
+  recordFieldVisible,
   sourceField,
   type BatchDialog,
   type ExecutionReply,
@@ -15,6 +19,7 @@ import {
 import { Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { RecordInput } from './RecordInput';
+import { ScreenTable } from './ScreenLayout';
 import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import { acceptsRuntimeKey, runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
 import './batch-list.css';
@@ -63,9 +68,7 @@ export function ExecutionBatch({
           }
         : {}),
     });
-  const columns = fn.columns.filter(
-    (column) => column.visible && !optionTokens(column.options).includes('HIDDEN'),
-  );
+  const columns = fn.columns.filter(recordFieldVisible);
   const edit = dialog.stage === 'edit';
   const editOffset = dialog.editOffset;
   const rows = edit ? dialog.rows.slice(editOffset, editOffset + 50) : (dialog.page?.records ?? []);
@@ -119,6 +122,8 @@ export function ExecutionBatch({
   return (
     <Modal
       title={dialog.title}
+      width={screenDialogSize(fn).width}
+      height={screenDialogSize(fn).height}
       busy={busy}
       buttonKeys={buttonKeys}
       focusKey={dialog.functionId + ':' + dialog.stage}
@@ -215,87 +220,99 @@ export function ExecutionBatch({
         )}
         {edit && batchTable && dialog.batch && (
           <section aria-label="バッチ入力" className="metadata-filters">
-            {batchFields(document, fn)
-              .filter((item) => item.visible && !optionTokens(item.options).includes('HIDDEN'))
-              .map((item) => {
-                const field = sourceField(document, batchTable, item.source)!.field;
-                return (
-                  <label key={item.source}>
-                    {dialog.batch!.captions[item.source]}
-                    {dialog.batch!.lists?.[item.source] ? (
-                      <select
-                        aria-label={'バッチ ' + dialog.batch!.captions[item.source]}
-                        disabled={busy || !dialog.batch!.editable[item.source]}
-                        aria-invalid={!!dialog.batch!.fieldStates?.[item.source]?.invalid}
-                        style={{
-                          color: fieldColor(dialog.batch!.fieldStates?.[item.source]?.color),
-                        }}
-                        value={dialog.batch!.lists![item.source]!.findIndex(
-                          (choice) => choice.label === dialog.batch!.values[item.source],
-                        )}
-                        onChange={(event) =>
-                          onReply({
-                            action: 'batchFieldList',
-                            source: item.source,
-                            choice: Number(event.target.value),
-                            edits: edits(),
-                            values: {},
-                            cancel: false,
-                          })
-                        }
-                      >
-                        {dialog.batch!.lists![item.source]!.map((choice, index) => (
-                          <option key={index} value={index}>
-                            {choice.label || '未選択'}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <RecordInput
-                        field={field}
-                        item={item}
-                        value={batchValues[item.source] ?? null}
-                        choices={dialog.batch!.choices[item.source]}
-                        props={{
-                          'aria-label': 'バッチ ' + dialog.batch!.captions[item.source],
-                          'aria-invalid': !!dialog.batch!.fieldStates?.[item.source]?.invalid,
-                          style: {
-                            color: fieldColor(
-                              dialog.batch!.fieldStates?.[item.source]?.color ?? 'black',
-                            ),
-                          },
-                          disabled: busy || !dialog.batch!.editable[item.source],
-                          required: !field.nullable,
-                        }}
-                        onChange={(value) =>
-                          setBatchValues((values) => ({ ...values, [item.source]: value }))
-                        }
-                      />
-                    )}
-                    {optionTokens(item.options).some((option) =>
-                      option.startsWith('PROMPT_CALL('),
-                    ) && (
-                      <button
-                        className="button secondary small"
-                        data-prompt-button
-                        disabled={busy || !dialog.batch!.editable[item.source]}
-                        onClick={() =>
-                          onReply({
-                            action: 'batchFieldPrompt',
-                            source: item.source,
-                            edits: edits(),
-                            values: {},
-                            cancel: false,
-                          })
-                        }
-                      >
-                        検索して選択
-                      </button>
-                    )}
-                    <FieldStateMessages state={dialog.batch!.fieldStates?.[item.source]} />
-                  </label>
-                );
-              })}
+            {screenItemRows(batchFields(document, fn), 'fields').map((row, rowIndex) => (
+              <div className="record-row" key={rowIndex} style={{ width: '100%' }}>
+                {row.map((item) => {
+                  const field = sourceField(document, batchTable, item.source)!.field;
+                  const layout = screenItemLayout(document, batchTable.id, item);
+                  return (
+                    <label
+                      key={item.source}
+                      className="record-field"
+                      style={{
+                        width: layout.width,
+                        maxWidth: layout.width ? `min(100%, ${layout.width}px)` : undefined,
+                        marginInlineStart: layout.horizontal ? layout.margin : undefined,
+                        marginTop: !layout.horizontal ? layout.margin : undefined,
+                      }}
+                    >
+                      {dialog.batch!.captions[item.source]}
+                      {dialog.batch!.lists?.[item.source] ? (
+                        <select
+                          aria-label={'バッチ ' + dialog.batch!.captions[item.source]}
+                          disabled={busy || !dialog.batch!.editable[item.source]}
+                          aria-invalid={!!dialog.batch!.fieldStates?.[item.source]?.invalid}
+                          style={{
+                            color: fieldColor(dialog.batch!.fieldStates?.[item.source]?.color),
+                          }}
+                          value={dialog.batch!.lists![item.source]!.findIndex(
+                            (choice) => choice.label === dialog.batch!.values[item.source],
+                          )}
+                          onChange={(event) =>
+                            onReply({
+                              action: 'batchFieldList',
+                              source: item.source,
+                              choice: Number(event.target.value),
+                              edits: edits(),
+                              values: {},
+                              cancel: false,
+                            })
+                          }
+                        >
+                          {dialog.batch!.lists![item.source]!.map((choice, index) => (
+                            <option key={index} value={index}>
+                              {choice.label || '未選択'}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <RecordInput
+                          field={field}
+                          item={item}
+                          value={batchValues[item.source] ?? null}
+                          choices={dialog.batch!.choices[item.source]}
+                          props={{
+                            'aria-label': 'バッチ ' + dialog.batch!.captions[item.source],
+                            'aria-invalid': !!dialog.batch!.fieldStates?.[item.source]?.invalid,
+                            style: {
+                              color: fieldColor(
+                                dialog.batch!.fieldStates?.[item.source]?.color ?? 'black',
+                              ),
+                            },
+                            disabled: busy || !dialog.batch!.editable[item.source],
+                            required: !field.nullable,
+                          }}
+                          onChange={(value) =>
+                            setBatchValues((values) => ({ ...values, [item.source]: value }))
+                          }
+                        />
+                      )}
+                      {optionTokens(item.options).some((option) =>
+                        option.startsWith('PROMPT_CALL('),
+                      ) && (
+                        <button
+                          className="button secondary small"
+                          data-prompt-button
+                          disabled={busy || !dialog.batch!.editable[item.source]}
+                          onClick={() =>
+                            onReply({
+                              action: 'batchFieldPrompt',
+                              source: item.source,
+                              edits: edits(),
+                              values: {},
+                              cancel: false,
+                            })
+                          }
+                        >
+                          検索して選択
+                        </button>
+                      )}
+                      <FieldStateMessages state={dialog.batch!.fieldStates?.[item.source]} />
+                    </label>
+                  );
+                })}
+              </div>
+            ))}
             {dialog.batch.followUp && (
               <label className="check-label">
                 <input
@@ -310,7 +327,13 @@ export function ExecutionBatch({
             )}
           </section>
         )}
-        <div className="table-scroll batch-table">
+        <ScreenTable
+          document={document}
+          table={table.id}
+          columns={columns}
+          leading={edit ? 1 : 2}
+          className="table-scroll batch-table"
+        >
           <table onKeyDown={runtimeRowKeyDown}>
             <thead>
               <tr>
@@ -348,44 +371,48 @@ export function ExecutionBatch({
                   </th>
                 )}
                 <th>番号</th>
-                {columns.map((column) => (
-                  <th
-                    key={column.source}
-                    aria-sort={
-                      !edit && dialog.sort?.source === column.source
-                        ? dialog.sort.direction === 'desc'
-                          ? 'descending'
-                          : 'ascending'
-                        : undefined
-                    }
-                  >
-                    {edit ? (
-                      column.caption || column.source
-                    ) : (
-                      <button
-                        className="text-button"
-                        disabled={busy}
-                        onClick={() =>
-                          onReply({
-                            action: 'batchSort',
-                            values: filters,
-                            cancel: false,
-                            query: executeQuerySchema.parse({
-                              sort: column.source,
-                              direction:
-                                dialog.sort?.source === column.source &&
-                                dialog.sort.direction !== 'desc'
-                                  ? 'desc'
-                                  : 'asc',
-                            }),
-                          })
-                        }
-                      >
-                        {column.caption || column.source}
-                      </button>
-                    )}
-                  </th>
-                ))}
+                {columns.map((column) => {
+                  const layout = screenItemLayout(document, table.id, column, 'columns');
+                  return (
+                    <th
+                      key={column.source}
+                      style={{ width: layout.width }}
+                      aria-sort={
+                        !edit && dialog.sort?.source === column.source
+                          ? dialog.sort.direction === 'desc'
+                            ? 'descending'
+                            : 'ascending'
+                          : undefined
+                      }
+                    >
+                      {edit ? (
+                        layout.caption
+                      ) : (
+                        <button
+                          className="text-button"
+                          disabled={busy}
+                          onClick={() =>
+                            onReply({
+                              action: 'batchSort',
+                              values: filters,
+                              cancel: false,
+                              query: executeQuerySchema.parse({
+                                sort: column.source,
+                                direction:
+                                  dialog.sort?.source === column.source &&
+                                  dialog.sort.direction !== 'desc'
+                                    ? 'desc'
+                                    : 'asc',
+                              }),
+                            })
+                          }
+                        >
+                          {layout.caption}
+                        </button>
+                      )}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -410,12 +437,18 @@ export function ExecutionBatch({
                     <th scope="row">{index + 1}</th>
                     {columns.map((column) => {
                       const field = sourceField(document, table, column.source)!.field;
+                      const caption = screenItemLayout(
+                        document,
+                        table.id,
+                        column,
+                        'columns',
+                      ).caption;
                       const state = row.fieldStates?.[column.source];
                       return (
                         <td key={column.source} data-prompt-field>
                           {edit && dialog.lists[index]?.[column.source] ? (
                             <select
-                              aria-label={`${index + 1}行 ${column.caption || field.name}`}
+                              aria-label={`${index + 1}行 ${caption}`}
                               disabled={busy || !dialog.editable[index]?.[column.source]}
                               aria-invalid={!!state?.invalid}
                               style={{ color: fieldColor(state?.color) }}
@@ -457,7 +490,7 @@ export function ExecutionBatch({
                                   : dialog.choices[column.source]
                               }
                               props={{
-                                'aria-label': `${index + 1}行 ${column.caption || field.name}`,
+                                'aria-label': `${index + 1}行 ${caption}`,
                                 'aria-invalid': !!state?.invalid,
                                 disabled: busy || !dialog.editable[index]?.[column.source],
                                 required: !field.nullable,
@@ -499,7 +532,7 @@ export function ExecutionBatch({
                                 className="button secondary small"
                                 data-prompt-button
                                 disabled={busy || !dialog.editable[index]?.[column.source]}
-                                aria-label={`${index + 1}行 ${column.caption || field.name}を検索して選択`}
+                                aria-label={`${index + 1}行 ${caption}を検索して選択`}
                                 onClick={() =>
                                   onReply({
                                     action: 'batchCellPrompt',
@@ -523,7 +556,7 @@ export function ExecutionBatch({
               })}
             </tbody>
           </table>
-        </div>
+        </ScreenTable>
         {edit && (
           <div className="modal-actions">
             <p>
