@@ -22,7 +22,7 @@ test('new design: preview, cancel, edit/stale rejection, confirm and save/reload
   await name.fill('東京東京');
   await page.locator('.table-editor .field-definition').first().locator('summary').click();
   await page.getByLabel('ID の項目名').fill('東京');
-  await page.locator('.table-editor textarea').fill('東京の説明');
+  await page.getByLabel('テーブル説明', { exact: true }).fill('東京の説明');
   await expect(
     panel(page).getByRole('button', { name: 'モデル名の置換をプレビュー' }),
   ).toBeDisabled();
@@ -42,7 +42,7 @@ test('new design: preview, cancel, edit/stale rejection, confirm and save/reload
   await panel(page).getByRole('button', { name: 'プレビューしたモデル名を下書きに反映' }).click();
   await expect(name).toHaveValue('$&編集');
   await expect(page.getByLabel('ID の項目名')).toHaveValue('$&');
-  await expect(page.locator('.table-editor textarea')).toHaveValue('東京の説明');
+  await expect(page.getByLabel('テーブル説明', { exact: true })).toHaveValue('東京の説明');
   const id = new URL(page.url()).hash.split('/')[2];
   const before = await (await page.request.get(`/api/projects/${id}/application`)).json();
   expect(before.definition.documents.some((doc: { kind: string }) => doc.kind === 'design')).toBe(
