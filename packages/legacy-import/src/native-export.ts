@@ -12,6 +12,7 @@ import {
   nativeDataTypeDescriptor,
   projectNativeDefinitions,
   isNativeXmlText,
+  assertNativeXmlTree,
   encodeLegacyEol,
   classificationKinds,
   resolveDesignFunctionProvenance,
@@ -814,12 +815,10 @@ const escapeText = (text: string) =>
 const escapeAttribute = (text: string) =>
   escapeText(text).replaceAll('"', '&quot;').replaceAll('\n', '&#10;').replaceAll('\t', '&#9;');
 function serialize(node: XmlNode): string {
-  // XML 1.0 NameStartChar / NameChar, including unknown non-ASCII extension names.
-  const name =
-    // eslint-disable-next-line no-misleading-character-class -- XML NameChar permits combining code points independently.
-    /^[:A-Z_a-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}][:A-Z_a-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}\-.0-9\u00B7\u0300-\u036F\u203F-\u2040]*$/u;
-  if (!name.test(node.name) || Object.keys(node.attributes).some((key) => !name.test(key)))
-    throw new Error('Invalid native XML name');
+  assertNativeXmlTree(node);
+  return serializeValidated(node);
+}
+function serializeValidated(node: XmlNode): string {
   const attributes = Object.entries(node.attributes)
     .map(([key, value]) => ` ${key}="${escapeAttribute(value)}"`)
     .join('');
@@ -831,18 +830,13 @@ function serialize(node: XmlNode): string {
           if ('nodeId' in part) {
             const child = children.get(part.nodeId);
             if (!child) throw new Error('Invalid native mixed-content reference');
-            return serialize(child);
+            return serializeValidated(child);
           }
-          if ('comment' in part) {
-            if (part.comment.includes('--')) throw new Error('Invalid XML comment');
-            return `<!--${part.comment}-->`;
-          }
-          if (!name.test(part.instruction.target) || part.instruction.body.includes('?>'))
-            throw new Error('Invalid XML instruction');
+          if ('comment' in part) return `<!--${part.comment}-->`;
           return `<?${part.instruction.target} ${part.instruction.body}?>`;
         })
         .join('')
-    : escapeText(node.text) + node.children.map(serialize).join('');
+    : escapeText(node.text) + node.children.map(serializeValidated).join('');
   return `<${node.name}${attributes}>${body}</${node.name}>`;
 }
 

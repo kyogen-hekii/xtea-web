@@ -3,6 +3,7 @@ import { isNativeXmlText } from './native-definitions';
 import { decodeLegacyEol } from './system-content';
 import type { ModelDocument } from './application';
 import type { XmlNode } from './legacy';
+import { liveDefinitionSourceTree } from './definition-source';
 
 // Editor 1.3.36 Editor.java 16284-16445, 19864-20065; SubDB and PrintFont
 // are System children, not comma-separated System attributes.
@@ -203,16 +204,15 @@ export function assignSubsystem(
     ),
   };
 }
-export function removeSystemChild(
+/** Shared deletion protection; callers supply the candidate and the final dependency graph. */
+export function canRemoveSystemChild(
   document: ModelDocument,
   kind: 'subDBs' | 'printFonts',
-  id: string,
-): ModelDocument | null {
-  const entry = editorSystemOf(document)[kind].find((item) => item.id === id);
-  if (!entry) return null;
+  entry: SystemChild,
+): boolean {
   const nativeId = entry.attributes.ID ?? entry.id;
   if (kind === 'subDBs' && document.tables.some((table) => table.attributes.DB === nativeId))
-    return null;
+    return false;
   if (kind === 'printFonts') {
     // Phrases can be retained only in the source tree, but Web-created Function
     // attributes (including XF390 TableFontID) can exist without any sourceTree.
@@ -230,18 +230,18 @@ export function removeSystemChild(
       );
     };
     if (references([document.tables, document.functions, document.menus, document.diagrams]))
-      return null;
+      return false;
     if (document.sourceTree) {
       try {
-        const root = JSON.parse(document.sourceTree) as XmlNode;
+        const root = liveDefinitionSourceTree(document, JSON.parse(document.sourceTree) as XmlNode);
         const used = (node: XmlNode): boolean =>
           node.attributes.FontID === nativeId ||
           node.attributes.TableFontID === nativeId ||
           node.children.some(used);
         if (used({ ...root, children: root.children.filter((node) => node.name !== 'PrintFont') }))
-          return null;
+          return false;
       } catch {
-        return null;
+        return false;
       }
     }
   }
@@ -249,11 +249,27 @@ export function removeSystemChild(
     try {
       const root = JSON.parse(document.sourceTree) as XmlNode;
       const source = root.children.find((node) => node.id === entry.sourceId);
-      if (entry.sourceId && (!source || source.children.length || source.text.trim())) return null;
+      if (
+        entry.sourceId &&
+        (!source ||
+          source.children.length ||
+          source.text.trim() ||
+          source.content?.some((part) => typeof part !== 'string' || part.trim()))
+      )
+        return false;
     } catch {
-      return null;
+      return false;
     }
   }
+  return true;
+}
+export function removeSystemChild(
+  document: ModelDocument,
+  kind: 'subDBs' | 'printFonts',
+  id: string,
+): ModelDocument | null {
+  const entry = editorSystemOf(document)[kind].find((item) => item.id === id);
+  if (!entry || !canRemoveSystemChild(document, kind, entry)) return null;
   return {
     ...document,
     editorSystem: {

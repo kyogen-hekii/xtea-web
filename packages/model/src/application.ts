@@ -375,6 +375,15 @@ export const modelDocumentSchema = z
       )
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
+    /** Explicit known-owner deletions, independent of retained immutable native provenance.
+     * Missing means no recorded deletions, not that unprojected source owners are deleted. */
+    deletedDefinitionSources: z
+      .object({
+        format: z.literal(1),
+        ownerIds: z.array(z.string().min(1).max(256)).max(20000),
+      })
+      .strict()
+      .optional(),
     editorSystem: editorSystemSchema.optional(),
     nativeDefinitions: nativeDefinitionsSchema.optional(),
     scripts: z.array(modelScriptSchema),

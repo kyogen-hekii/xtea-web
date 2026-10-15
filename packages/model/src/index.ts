@@ -1,6 +1,7 @@
 import { z } from 'zod';
 export * from './legacy';
 export * from './native-definitions';
+export * from './native-xml';
 export * from './legacy-data';
 export * from './application';
 export * from './function-definitions';
@@ -53,6 +54,9 @@ export * from './modeler-name-replace';
 export * from './definition-search';
 export * from './definition-scan';
 export * from './definition-name-replace';
+export * from './definition-history';
+export { recordDeletedDefinitionSources } from './definition-source';
+export * from './definition-nodes';
 export * from './model-relations';
 
 export const projectIdSchema = z.uuid();

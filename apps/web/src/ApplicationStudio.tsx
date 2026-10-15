@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   applicationSchema,
+  definitionHistory,
+  recordDefinition,
+  recordDeletedDefinitionSources,
+  travelDefinition,
+  type DefinitionHistory,
   appendMaintenanceChanges,
   newDocument,
   type MaintenanceAction,
@@ -33,11 +38,15 @@ export function ApplicationStudio({
   section: ProjectSection;
 }) {
   const [state, setState] = useState<ApplicationState>();
+  const loadedProject = useRef('');
   const [draft, setDraft] = useState<ApplicationDefinition>();
+  const [importPending, setImportPending] = useState(false);
   // Ordinary edit operations survive tab switches and rejected saves; only a successful
   // persistence response starts a new native-style maintenance interval.
   const draftRef = useRef<ApplicationDefinition | undefined>(undefined);
   const journal = useRef(new Map<string, MaintenanceAction[]>());
+  const histories = useRef(new Map<string, DefinitionHistory>());
+  const textTransaction = useRef<string | undefined>(undefined);
   const [documentId, setDocumentId] = useState('');
   // 読込・取込・文書切替など、下書きがユーザー編集以外で置き換えられた回数。
   // 定義編集UIはこの値の変化で、編集中の一時状態を保存済みの値で初期化し直す。
@@ -61,14 +70,26 @@ export function ApplicationStudio({
             : 'modeler';
   useEffect(() => {
     let active = true;
+    loadedProject.current = '';
+    draftRef.current = undefined;
+    histories.current.clear();
+    journal.current.clear();
+    setState(undefined);
+    setDraft(undefined);
+    setImportPending(false);
+    setBusy(false);
+    setError('');
+    setMessage('');
     void route
       .$get({ param })
       .then(readResponse)
       .then((data) => {
         if (!active) return;
+        loadedProject.current = project.id;
         setState(data);
         draftRef.current = data.definition;
         journal.current.clear();
+        histories.current.clear();
         setDraft(data.definition);
         setDocumentId(data.definition.documents[0]?.id ?? '');
         noteExternalChange();
@@ -80,7 +101,10 @@ export function ApplicationStudio({
       active = false;
     };
   }, [project.id]);
-  const dirty = !!state && !!draft && state.definition !== draft;
+  const dirty =
+    !!state &&
+    !!draft &&
+    (importPending || JSON.stringify(state.definition) !== JSON.stringify(draft));
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (dirty) event.preventDefault();
@@ -102,29 +126,58 @@ export function ApplicationStudio({
   }, [dirty]);
   const document = draft?.documents.find((item) => item.id === documentId);
   async function save() {
-    if (!draft || !state) return;
+    if (!draft || !state || loadedProject.current !== project.id) return;
     setBusy(true);
     setError('');
     try {
       const result = await readResponse(
         await route.$put({ param, json: { revision: state.revision, definition: draft } }),
       );
+      if (loadedProject.current !== project.id) return;
       setState(result);
+      // Persistence may hydrate stable native identities/defaults. The saved present must be
+      // authoritative so redo back to the savepoint is clean, without discarding earlier undo.
+      for (const saved of result.definition.documents) {
+        const history = histories.current.get(saved.id);
+        if (history)
+          histories.current.set(saved.id, {
+            ...history,
+            present: structuredClone(saved),
+            group: undefined,
+          });
+      }
       draftRef.current = result.definition;
       journal.current.clear();
       setDraft(result.definition);
+      setImportPending(false);
       setMessage('設計を保存しました。実行中の定義への反映は「実行に適用」から行えます。');
       return result;
     } catch (error) {
-      setError(errorMessage(error));
+      if (loadedProject.current === project.id) setError(errorMessage(error));
       return undefined;
     } finally {
-      setBusy(false);
+      if (loadedProject.current === project.id) setBusy(false);
     }
   }
-  function update(value: ModelDocument) {
+  function update(value: ModelDocument, replay = false) {
     const previous = draftRef.current;
-    if (!previous || busy) return;
+    if (!previous || busy || loadedProject.current !== project.id) return;
+    const before = previous.documents.find((item) => item.id === value.id);
+    if (!before) return;
+    if (!replay) {
+      // All owner editors (including plain collection edits) share this boundary.
+      // Prepare once before history, journal and draft see it; replay restores exact
+      // snapshots instead, so Undo cannot manufacture new deletion markers.
+      value = recordDeletedDefinitionSources(before, value);
+      histories.current.set(
+        value.id,
+        recordDefinition(
+          histories.current.get(value.id) ?? definitionHistory(before),
+          value,
+          textTransaction.current,
+        ),
+      );
+    }
     journal.current.set(
       value.id,
       appendMaintenanceChanges(
@@ -141,8 +194,19 @@ export function ApplicationStudio({
     setDraft(next);
     setMessage('');
   }
+  function travel(direction: 'undo' | 'redo') {
+    if (busy || !document) return;
+    const history = histories.current.get(document.id);
+    if (!history) return;
+    const next = travelDefinition(history, direction);
+    if (next === history) return;
+    histories.current.set(document.id, next);
+    textTransaction.current = undefined;
+    update(next.present, true);
+    noteExternalChange();
+  }
   function addDocument(kind: ModelDocument['kind']) {
-    if (!draft) return;
+    if (!draft || busy) return;
     const created = newDocument(
       kind,
       crypto.randomUUID(),
@@ -208,12 +272,16 @@ export function ApplicationStudio({
     URL.revokeObjectURL(url);
   }
   async function importDefinition(file: File) {
+    if (busy) return;
     try {
       if (file.size > 15 * 1024 * 1024) throw new Error('定義ファイルは15MB以内で選んでください。');
       const imported = applicationSchema.parse(JSON.parse(await file.text()));
+      if (loadedProject.current !== project.id) return;
       if (dirty && !window.confirm('保存していない編集を、ファイルの定義で置き換えますか？'))
         return;
       journal.current.clear();
+      histories.current.clear();
+      textTransaction.current = undefined;
       for (const doc of imported.documents)
         journal.current.set(
           doc.id,
@@ -225,6 +293,9 @@ export function ApplicationStudio({
         );
       draftRef.current = imported;
       setDraft(imported);
+      // Import is an explicit persistence boundary even when the incoming content equals
+      // the savepoint; content equality still makes ordinary undo/redo savepoints clean.
+      setImportPending(true);
       setDocumentId(imported.documents[0]?.id ?? '');
       noteExternalChange();
       setMessage('定義を読み込みました。保存前に内容を確認できます。');
@@ -232,11 +303,49 @@ export function ApplicationStudio({
       setError(errorMessage(error));
     }
   }
-  if (!state || !draft) return error ? <Notice>{error}</Notice> : <Loading />;
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        (mode !== 'editor' && mode !== 'modeler') ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        (!event.ctrlKey && !event.metaKey) ||
+        event.altKey
+      )
+        return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      // Browser text history remains native, including inherited contenteditable regions.
+      if (target.isContentEditable || target.closest('input, textarea, [role="textbox"]')) return;
+      if (target !== window.document.body && !target.closest('.application-studio')) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      travel(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  });
+  if (!state || !draft || loadedProject.current !== project.id)
+    return error ? <Notice>{error}</Notice> : <Loading />;
   const issues = validateApplication(draft).filter((issue) => issue.document === documentId);
   const base = '#/projects/' + project.id;
   return (
-    <div className="application-studio">
+    <div
+      className="application-studio"
+      onFocusCapture={(event) => {
+        const target = event.target;
+        textTransaction.current =
+          target instanceof HTMLTextAreaElement ||
+          (target instanceof HTMLInputElement &&
+            !['checkbox', 'radio', 'button', 'file'].includes(target.type))
+            ? crypto.randomUUID()
+            : undefined;
+      }}
+      onBlurCapture={() => {
+        textTransaction.current = undefined;
+      }}
+    >
       <nav className="workspace-modes" aria-label="作業の切り替え">
         {(
           [
@@ -276,6 +385,7 @@ export function ApplicationStudio({
                 value={documentId}
                 onChange={(event) => {
                   setDocumentId(event.target.value);
+                  textTransaction.current = undefined;
                   noteExternalChange();
                 }}
               >
@@ -290,6 +400,22 @@ export function ApplicationStudio({
               {dirty ? '未保存の変更あり' : '保存版 ' + state.revision}
             </span>
             <div className="heading-actions">
+              <button
+                className="button secondary"
+                aria-keyshortcuts="Control+Z Meta+Z"
+                disabled={busy || !histories.current.get(documentId)?.past.length}
+                onClick={() => travel('undo')}
+              >
+                定義を元に戻す
+              </button>
+              <button
+                className="button secondary"
+                aria-keyshortcuts="Control+Y Meta+Shift+Z"
+                disabled={busy || !histories.current.get(documentId)?.future.length}
+                onClick={() => travel('redo')}
+              >
+                定義をやり直す
+              </button>
               <button
                 className="button secondary"
                 disabled={busy || (!dirty && state.revision > 0)}
@@ -334,6 +460,9 @@ export function ApplicationStudio({
               />
             </label>
           </div>
+          <p className="muted">
+            履歴は定義ごとに直近100操作まで、この画面を開いている間だけ保持します。保存しても取消可能です。再読込・別プロジェクト・ファイル取込で履歴を初期化します。文字入力中のCtrl/Cmd+Zはブラウザーの操作です。
+          </p>
           {issues.length > 0 && (
             <details className="definition-issues">
               <summary>定義の確認事項 {issues.length}件</summary>

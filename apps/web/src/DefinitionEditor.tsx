@@ -5,6 +5,7 @@ import {
   PhraseEditor,
 } from './FunctionAttributeEditor';
 import { DefinitionPreview } from './DefinitionPreview';
+import { DefinitionNodes } from './DefinitionNodes';
 import { ReferenceEditor } from './ReferenceEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useRef, useState } from 'react';
@@ -200,8 +201,14 @@ export function DefinitionEditor({
     if (replacing && selected !== resolvedSelection) setSelected(resolvedSelection);
     previousSelection.current = { externalRevision, busy, fn };
   }, [externalRevision, busy, fn, selected, resolvedSelection, replacing]);
+  useEffect(() => {
+    if (!fn && !replacing && selected)
+      setSelected(document.functions[0] ? functionKey(document.functions[0]) : '');
+    if (!document.tables.some((item) => item.id === tableId))
+      setTableId(document.tables[0]?.id ?? '');
+  }, [document]);
   const menus = document.menus;
-  const previewIdentity = JSON.stringify([document.id, externalRevision, fn?.id]);
+  const previewIdentity = JSON.stringify([document.id, externalRevision, resolvedSelection]);
   const inspectedTable = document.tables.find((table) => table.id === inspectedTableId);
   let retainedNative: XmlNode[] = [];
   if (fn && document.sourceTree) {
@@ -568,6 +575,12 @@ export function DefinitionEditor({
         navigateOwner={bookmarkOwner}
       />
       <DefinitionNameReplace
+        document={document}
+        externalRevision={externalRevision}
+        busy={busy}
+        onChange={onChange}
+      />
+      <DefinitionNodes
         document={document}
         externalRevision={externalRevision}
         busy={busy}
