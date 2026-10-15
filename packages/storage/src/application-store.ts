@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import {
   applicationSchema,
   nativeReferenceOrder,
@@ -25,24 +25,21 @@ import {
   type ModelDocument,
   type ModelKey,
   type ModelScript,
-} from "@xtea/model";
-import { StorageError } from "./errors";
-import { transaction } from "./sqlite";
-import { ensureNumberingJournal } from "./numbering-journal";
-import { dataReport, sqlValue } from "./legacy-data";
+} from '@xtea/model';
+import { StorageError } from './errors';
+import { transaction } from './sqlite';
+import { ensureNumberingJournal } from './numbering-journal';
+import { dataReport, sqlValue } from './legacy-data';
 
-export const quoteIdentifier = (name: string) =>
-  '"' + name.replaceAll('"', '""') + '"';
+export const quoteIdentifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 export const hasTable = (db: DatabaseSync, name: string) =>
-  !!db
-    .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
-    .get(name);
+  !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
 export const sqlType = (type: string) =>
-  ["SMALLINT", "INTEGER", "BIGINT"].includes(type.toUpperCase())
-    ? "INTEGER"
-    : type.includes("BINARY") || type.includes("BIT DATA")
-      ? "BLOB"
-      : "TEXT";
+  ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type.toUpperCase())
+    ? 'INTEGER'
+    : type.includes('BINARY') || type.includes('BIT DATA')
+      ? 'BLOB'
+      : 'TEXT';
 /** Version-2 read-through migration: old Web detail-BR ran once per query.
  * Imported XEAF scripts carry EventP; new Web drafts explicitly choose ReadScope.
  * The normalized target is returned identically to editor and runtime and is
@@ -54,22 +51,21 @@ function hydrateRuleReadTargets(
   for (const document of definition.documents) {
     const detailTables = new Set(
       document.functions
-        .filter((fn) => ["XF300", "XF310"].includes(fn.type))
+        .filter((fn) => ['XF300', 'XF310'].includes(fn.type))
         .flatMap((fn) => fn.details.map((detail) => detail.table)),
     );
     const hydrate = (scripts: ModelScript[]) => {
       for (const script of scripts)
         if (
-          script.event.split(/[,;]/).some((event) => event.trim() === "BR") &&
+          script.event.split(/[,;]/).some((event) => event.trim() === 'BR') &&
           script.attributes.ReadScope === undefined
         )
           script.attributes.ReadScope =
-            legacy && script.attributes.EventP === undefined ? "QUERY" : "ROW";
+            legacy && script.attributes.EventP === undefined ? 'QUERY' : 'ROW';
     };
-    for (const table of document.tables)
-      if (detailTables.has(table.id)) hydrate(table.scripts);
+    for (const table of document.tables) if (detailTables.has(table.id)) hydrate(table.scripts);
     for (const fn of document.functions)
-      if (["XF300", "XF310"].includes(fn.type))
+      if (['XF300', 'XF310'].includes(fn.type))
         for (const detail of fn.details) hydrate(detail.scripts);
   }
   return definition;
@@ -78,9 +74,7 @@ function hydrateRuleReadTargets(
  * native reference Order in editor AND active runtime without rewriting historical revisions,
  * data, audit or optimistic tokens. Key recovery also covers previous order-only saves.
  * Provenance selects only this migration, never application-specific runtime behavior. */
-function hydrateStoredReferences(
-  definition: ApplicationDefinition,
-): ApplicationDefinition {
+function hydrateStoredReferences(definition: ApplicationDefinition): ApplicationDefinition {
   definition.documents = definition.documents.map(hydrateRuntimeKeyIdentities);
   if (definition.referenceOrderVersion !== undefined) return definition;
   for (const document of definition.documents)
@@ -95,8 +89,8 @@ export function applicationState(
   db: DatabaseSync,
   initial: ApplicationDefinition,
 ): ApplicationState {
-  const state = hasTable(db, "xtea_application")
-    ? db.prepare("SELECT * FROM xtea_application WHERE id = 1").get()
+  const state = hasTable(db, 'xtea_application')
+    ? db.prepare('SELECT * FROM xtea_application WHERE id = 1').get()
     : undefined;
   const revision = Number(state?.draft ?? 0);
   const parsed = state
@@ -104,9 +98,7 @@ export function applicationState(
         JSON.parse(
           String(
             db
-              .prepare(
-                "SELECT definition FROM xtea_definition_versions WHERE revision = ?",
-              )
+              .prepare('SELECT definition FROM xtea_definition_versions WHERE revision = ?')
               .get(revision)!.definition,
           ),
         ),
@@ -118,9 +110,7 @@ export function applicationState(
     ...parsed,
     documents: parsed.documents.map((doc) =>
       hydrateDomainDictionary(
-        hydrateFieldIdentities(
-          hydrateMenuDocument(hydrateSubsystemDocument(doc)),
-        ),
+        hydrateFieldIdentities(hydrateMenuDocument(hydrateSubsystemDocument(doc))),
       ),
     ),
   };
@@ -146,31 +136,22 @@ export function migrateDetailDefinitions(
   initial: ApplicationDefinition,
   directory: string,
 ) {
-  if (!hasTable(db, "xtea_application")) return;
-  const state = db
-    .prepare("SELECT draft, active FROM xtea_application WHERE id=1")
-    .get();
+  if (!hasTable(db, 'xtea_application')) return;
+  const state = db.prepare('SELECT draft, active FROM xtea_application WHERE id=1').get();
   if (!state) return;
-  const revisions = [
-    ...new Set(
-      [Number(state.active ?? 0), Number(state.draft)].filter(Boolean),
-    ),
-  ];
+  const revisions = [...new Set([Number(state.active ?? 0), Number(state.draft)].filter(Boolean))];
   const changes = revisions.flatMap((revision) => {
     const raw = JSON.parse(
       String(
         db
-          .prepare(
-            "SELECT definition FROM xtea_definition_versions WHERE revision=?",
-          )
+          .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
           .get(revision)!.definition,
       ),
     ) as ApplicationDefinition;
     let changed = false;
     for (const document of raw.documents)
       for (const fn of document.functions) {
-        if (!["XF300", "XF310"].includes(fn.type) || fn.details !== undefined)
-          continue;
+        if (!['XF300', 'XF310'].includes(fn.type) || fn.details !== undefined) continue;
         const original = initial.documents
           .find((item) => item.id === document.id)
           ?.functions.find((item) => item.id === fn.id);
@@ -178,31 +159,27 @@ export function migrateDetailDefinitions(
         fn.headerKeys ??= original?.headerKeys ?? [];
         changed = true;
       }
-    return changed
-      ? [{ revision, definition: applicationSchema.parse(raw) }]
-      : [];
+    return changed ? [{ revision, definition: applicationSchema.parse(raw) }] : [];
   });
   if (!changes.length) return;
-  const backups = join(directory, "backups");
+  const backups = join(directory, 'backups');
   mkdirSync(backups, { recursive: true });
-  db.prepare("VACUUM INTO ?").run(
-    join(backups, "before-detail-migration-" + randomUUID() + ".sqlite3"),
+  db.prepare('VACUUM INTO ?').run(
+    join(backups, 'before-detail-migration-' + randomUUID() + '.sqlite3'),
   );
   transaction(db, () => {
     let next = Number(
-      db
-        .prepare("SELECT MAX(revision) AS n FROM xtea_definition_versions")
-        .get()!.n,
+      db.prepare('SELECT MAX(revision) AS n FROM xtea_definition_versions').get()!.n,
     );
     for (const change of changes) {
       next++;
-      db.prepare("INSERT INTO xtea_definition_versions VALUES (?, ?, ?)").run(
+      db.prepare('INSERT INTO xtea_definition_versions VALUES (?, ?, ?)').run(
         next,
         JSON.stringify(change.definition),
         new Date().toISOString(),
       );
       db.prepare(
-        "UPDATE xtea_application SET draft=CASE WHEN draft=? THEN ? ELSE draft END, active=CASE WHEN active=? THEN ? ELSE active END WHERE id=1",
+        'UPDATE xtea_application SET draft=CASE WHEN draft=? THEN ? ELSE draft END, active=CASE WHEN active=? THEN ? ELSE active END WHERE id=1',
       ).run(change.revision, next, change.revision, next);
     }
   });
@@ -220,9 +197,7 @@ export function saveApplication(
       referenceOrderVersion: 1,
       documents: validated.documents.map((doc) =>
         hydrateDomainDictionary(
-          hydrateFieldIdentities(
-            hydrateMenuDocument(hydrateSubsystemDocument(doc)),
-          ),
+          hydrateFieldIdentities(hydrateMenuDocument(hydrateSubsystemDocument(doc))),
         ),
       ),
     },
@@ -232,7 +207,7 @@ export function saveApplication(
     const current = applicationState(db, initial);
     if (current.revision !== expected)
       throw new StorageError(
-        "別の画面で設計が変更されています。入力を保存する前に最新版を確認してください。",
+        '別の画面で設計が変更されています。入力を保存する前に最新版を確認してください。',
         409,
       );
     // 既知の関係参照（TableKey1ID/TableKey2ID）で結ばれたキーの構成項目を保護する。
@@ -254,25 +229,17 @@ export function saveApplication(
         ),
       );
     for (const oldDocument of current.definition.documents) {
-      const nextDocument = parsed.documents.find(
-        (item) => item.id === oldDocument.id,
-      );
+      const nextDocument = parsed.documents.find((item) => item.id === oldDocument.id);
       if (!nextDocument) continue;
       for (const table of oldDocument.tables) {
         const updated = table.sourceNodeId
-          ? nextDocument.tables.find(
-              (item) => item.sourceNodeId === table.sourceNodeId,
-            )
-          : nextDocument.tables.find(
-              (item) => !item.sourceNodeId && item.id === table.id,
-            );
+          ? nextDocument.tables.find((item) => item.sourceNodeId === table.sourceNodeId)
+          : nextDocument.tables.find((item) => !item.sourceNodeId && item.id === table.id);
         if (updated && updated.id === table.id) continue;
         const bound =
-          hasTable(db, "xtea_table_bindings") &&
+          hasTable(db, 'xtea_table_bindings') &&
           !!db
-            .prepare(
-              "SELECT 1 FROM xtea_table_bindings WHERE document=? AND table_id=?",
-            )
+            .prepare('SELECT 1 FROM xtea_table_bindings WHERE document=? AND table_id=?')
             .get(oldDocument.id, table.id);
         if (bound)
           problems.push(
@@ -286,23 +253,19 @@ export function saveApplication(
         );
       }
     }
-    if (problems.length) throw new StorageError(problems.join("\n"), 422);
+    if (problems.length) throw new StorageError(problems.join('\n'), 422);
     initialize(db);
     const revision =
       Number(
-        db
-          .prepare(
-            "SELECT COALESCE(MAX(revision), 0) AS n FROM xtea_definition_versions",
-          )
-          .get()!.n,
+        db.prepare('SELECT COALESCE(MAX(revision), 0) AS n FROM xtea_definition_versions').get()!.n,
       ) + 1;
-    db.prepare("INSERT INTO xtea_definition_versions VALUES (?, ?, ?)").run(
+    db.prepare('INSERT INTO xtea_definition_versions VALUES (?, ?, ?)').run(
       revision,
       JSON.stringify(parsed),
       new Date().toISOString(),
     );
     db.prepare(
-      "INSERT INTO xtea_application VALUES (1, ?, NULL, NULL) ON CONFLICT(id) DO UPDATE SET draft=excluded.draft",
+      'INSERT INTO xtea_application VALUES (1, ?, NULL, NULL) ON CONFLICT(id) DO UPDATE SET draft=excluded.draft',
     ).run(revision);
     return applicationState(db, initial);
   });
@@ -317,10 +280,7 @@ function sameKeyFieldMembership(left: string[], right: string[]): boolean {
 }
 
 /** 配列中でIDが一意に解決できる要素だけを返す。欠落・重複は未知の端点として扱う。 */
-function uniqueById<T extends { id?: string }>(
-  items: T[],
-  id: string,
-): T | undefined {
+function uniqueById<T extends { id?: string }>(items: T[], id: string): T | undefined {
   const matches = items.filter((item) => item.id === id);
   return matches.length === 1 ? matches[0] : undefined;
 }
@@ -361,44 +321,37 @@ export function referencedKeyCompositionChanges(
         {
           unchanged:
             previous.from === relation.from &&
-            String(previous.attributes.TableKey1ID ?? "") ===
-              String(relation.attributes.TableKey1ID ?? ""),
+            String(previous.attributes.TableKey1ID ?? '') ===
+              String(relation.attributes.TableKey1ID ?? ''),
           tableId: relation.from,
-          keyId: String(relation.attributes.TableKey1ID ?? ""),
+          keyId: String(relation.attributes.TableKey1ID ?? ''),
         },
         {
           unchanged:
             previous.to === relation.to &&
-            String(previous.attributes.TableKey2ID ?? "") ===
-              String(relation.attributes.TableKey2ID ?? ""),
+            String(previous.attributes.TableKey2ID ?? '') ===
+              String(relation.attributes.TableKey2ID ?? ''),
           tableId: relation.to,
-          keyId: String(relation.attributes.TableKey2ID ?? ""),
+          keyId: String(relation.attributes.TableKey2ID ?? ''),
         },
       ];
       for (const pair of pairs) {
         if (!pair.unchanged || !pair.keyId) continue;
         const currentTable = uniqueById(currentDocument.tables, pair.tableId);
-        const currentKey = currentTable
-          ? uniqueById(currentTable.keys, pair.keyId)
-          : undefined;
+        const currentKey = currentTable ? uniqueById(currentTable.keys, pair.keyId) : undefined;
         // 保存済み端点が欠落・重複していれば既知の構成はない。修復を凍結しない。
         if (!currentKey) continue;
         const nextTable = uniqueById(nextDocument.tables, pair.tableId);
-        const nextKey = nextTable
-          ? uniqueById(nextTable.keys, pair.keyId)
-          : undefined;
-        if (
-          !nextKey ||
-          !sameKeyFieldMembership(nextKey.fields, currentKey.fields)
-        )
+        const nextKey = nextTable ? uniqueById(nextTable.keys, pair.keyId) : undefined;
+        if (!nextKey || !sameKeyFieldMembership(nextKey.fields, currentKey.fields))
           problems.push(
-            "テーブル関連（" +
+            'テーブル関連（' +
               relation.id +
-              "）で使われているキー（" +
+              '）で使われているキー（' +
               pair.tableId +
-              " #" +
+              ' #' +
               pair.keyId +
-              "）の構成は変更できません。関連を削除してから変更してください。",
+              '）の構成は変更できません。関連を削除してから変更してください。',
           );
       }
     }
@@ -420,12 +373,8 @@ export function keyEditingChanges(
   // order is irrelevant; component/field array order is preserved. Never use array position.
   const canonical = (input: unknown) =>
     JSON.stringify(input, (_name, value) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(
-            Object.entries(value).sort(([a], [b]) =>
-              a < b ? -1 : a > b ? 1 : 0,
-            ),
-          )
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
         : value,
     );
   const sameProblem = (
@@ -454,10 +403,10 @@ export function keyEditingChanges(
     before: ReturnType<typeof keyDefinitionProblems>,
     after: ReturnType<typeof keyDefinitionProblems>,
   ) => {
-    const remaining = before.filter((p) => p.severity === "error");
-    for (const p of after.filter((p) => p.severity === "error")) {
+    const remaining = before.filter((p) => p.severity === 'error');
+    for (const p of after.filter((p) => p.severity === 'error')) {
       const index = remaining.findIndex((old) => sameProblem(old, p));
-      if (index < 0) problems.push(p.target + ":" + p.message);
+      if (index < 0) problems.push(p.target + ':' + p.message);
       else remaining.splice(index, 1);
     }
   };
@@ -469,19 +418,16 @@ export function keyEditingChanges(
     problems.push(...relationshipWriteProblems(previous, document));
     for (const table of document.tables) {
       const old = previous ? uniqueById(previous.tables, table.id) : undefined;
-      introduced(
-        old ? keyDefinitionProblems(old) : [],
-        keyDefinitionProblems(table),
-      );
+      introduced(old ? keyDefinitionProblems(old) : [], keyDefinitionProblems(table));
       if (!old) continue;
-      const primary = old.keys.filter((key) => key.type === "PK");
+      const primary = old.keys.filter((key) => key.type === 'PK');
       if (
-        document.kind === "design" &&
+        document.kind === 'design' &&
         primary.length === 1 &&
-        (!table.keys.some((key) => key.type === "PK") ||
+        (!table.keys.some((key) => key.type === 'PK') ||
           (primary[0]!.id !== undefined &&
             uniqueById(old.keys, primary[0]!.id) &&
-            uniqueById(table.keys, primary[0]!.id)?.type !== "PK"))
+            uniqueById(table.keys, primary[0]!.id)?.type !== 'PK'))
       )
         problems.push(`テーブル ${table.id}: 一次識別子(PK)は削除できません。`);
       for (const key of old.keys) {
@@ -492,31 +438,19 @@ export function keyEditingChanges(
             ? uniqueById(table.keys, key.id)
             : undefined;
         if (updated && updated.type !== key.type)
-          problems.push(
-            `テーブル ${table.id} #${key.id}: 追加後にKEYタイプは変更できません。`,
-          );
+          problems.push(`テーブル ${table.id} #${key.id}: 追加後にKEYタイプは変更できません。`);
       }
     }
   }
   return problems;
 }
-export function physicalTable(
-  db: DatabaseSync,
-  document: string,
-  table: string,
-): string {
-  const binding = hasTable(db, "xtea_table_bindings")
+export function physicalTable(db: DatabaseSync, document: string, table: string): string {
+  const binding = hasTable(db, 'xtea_table_bindings')
     ? db
-        .prepare(
-          "SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?",
-        )
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
         .get(document, table)
     : undefined;
-  if (!binding)
-    throw new StorageError(
-      "データベースに適用されていないテーブルです: " + table,
-      422,
-    );
+  if (!binding) throw new StorageError('データベースに適用されていないテーブルです: ' + table, 422);
   return String(binding.physical);
 }
 /**
@@ -528,12 +462,9 @@ export function physicalTable(
  */
 function indexIdentity(key: ModelKey): string {
   const descending =
-    key.type === "XK" &&
-    key.components?.some((component) => component.ascDesc === "D")
-      ? key.components
-          .map((component) => (component.ascDesc === "D" ? "D" : "A"))
-          .join("")
-      : "";
+    key.type === 'XK' && key.components?.some((component) => component.ascDesc === 'D')
+      ? key.components.map((component) => (component.ascDesc === 'D' ? 'D' : 'A')).join('')
+      : '';
   return JSON.stringify({
     type: key.type,
     fields: key.fields,
@@ -545,45 +476,33 @@ function indexColumns(key: ModelKey): string {
     .map(
       (field, index) =>
         quoteIdentifier(field) +
-        (key.type === "XK" && key.components?.[index]?.ascDesc === "D"
-          ? " DESC"
-          : ""),
+        (key.type === 'XK' && key.components?.[index]?.ascDesc === 'D' ? ' DESC' : ''),
     )
-    .join(", ");
+    .join(', ');
 }
 export function activeApplication(db: DatabaseSync): {
   document: ModelDocument;
   revision: number;
 } {
-  const state = hasTable(db, "xtea_application")
-    ? db
-        .prepare("SELECT active, document FROM xtea_application WHERE id = 1")
-        .get()
+  const state = hasTable(db, 'xtea_application')
+    ? db.prepare('SELECT active, document FROM xtea_application WHERE id = 1').get()
     : undefined;
-  if (!state?.active)
-    throw new StorageError("設計を保存し「実行に適用」を選んでください。", 422);
+  if (!state?.active) throw new StorageError('設計を保存し「実行に適用」を選んでください。', 422);
   const definition = applicationSchema.parse(
     JSON.parse(
       String(
         db
-          .prepare(
-            "SELECT definition FROM xtea_definition_versions WHERE revision = ?",
-          )
+          .prepare('SELECT definition FROM xtea_definition_versions WHERE revision = ?')
           .get(state.active)!.definition,
       ),
     ),
   );
-  const document = hydrateRuleReadTargets(
-    hydrateStoredReferences(definition),
-  ).documents.find((item) => item.id === state.document);
-  if (!document) throw new StorageError("実行用の定義が見つかりません。", 500);
-  if (
-    definition.documents.filter((item) => item.id === document.id).length !== 1
-  )
-    throw new StorageError(
-      "文書IDが重複しています。編集に戻って修正・適用してください。",
-      422,
-    );
+  const document = hydrateRuleReadTargets(hydrateStoredReferences(definition)).documents.find(
+    (item) => item.id === state.document,
+  );
+  if (!document) throw new StorageError('実行用の定義が見つかりません。', 500);
+  if (definition.documents.filter((item) => item.id === document.id).length !== 1)
+    throw new StorageError('文書IDが重複しています。編集に戻って修正・適用してください。', 422);
   const launch = launchFunction(document);
   if (launch.error) throw new StorageError(launch.error, 422);
   return { document, revision: Number(state.active) };
@@ -591,7 +510,7 @@ export function activeApplication(db: DatabaseSync): {
 export type SchemaChange = {
   table: string;
   name: string;
-  action: "create" | "reuse" | "alter";
+  action: 'create' | 'reuse' | 'alter';
   additions: string[];
   errors: string[];
 };
@@ -606,15 +525,12 @@ function existingTable(
     document.sourceHash &&
     source?.source.definitionSha256 === document.sourceHash &&
     source.tables.some((item) => item.name === table) &&
-    hasTable(db, "legacy_" + table)
+    hasTable(db, 'legacy_' + table)
   )
-    return "legacy_" + table;
-  const original = initial?.documents.find(
-    (item) => item.id === document.id && !item.sourceHash,
-  );
-  if (original?.tables.some((item) => item.id === table) && hasTable(db, table))
-    return table;
-  return "";
+    return 'legacy_' + table;
+  const original = initial?.documents.find((item) => item.id === document.id && !item.sourceHash);
+  if (original?.tables.some((item) => item.id === table) && hasTable(db, table)) return table;
+  return '';
 }
 export function planApplication(
   db: DatabaseSync,
@@ -622,17 +538,15 @@ export function planApplication(
   initial?: ApplicationDefinition,
 ): SchemaChange[] {
   return document.tables.map((table) => {
-    const binding = hasTable(db, "xtea_table_bindings")
+    const binding = hasTable(db, 'xtea_table_bindings')
       ? db
-          .prepare(
-            "SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?",
-          )
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
           .get(document.id, table.id)
       : undefined;
     const imported = existingTable(db, document, table.id, initial);
     const physical = binding ? String(binding.physical) : imported;
     const existing = physical
-      ? db.prepare("PRAGMA table_info(" + quoteIdentifier(physical) + ")").all()
+      ? db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all()
       : [];
     const fields = table.fields.filter((field) => !field.virtual);
     const additions = fields
@@ -641,32 +555,24 @@ export function planApplication(
     const errors: string[] = [];
     for (const field of fields)
       if (!dataColumnSchema.shape.type.safeParse(field.type).success)
-        errors.push(field.name + ": 未対応のデータ型です: " + field.type);
-    if (!primaryKey(table).length) errors.push("主キーが必要です。");
-    if (
-      primaryKey(table).some((id) => !fields.some((field) => field.id === id))
-    )
-      errors.push("主キーに物理項目を指定してください。");
+        errors.push(field.name + ': 未対応のデータ型です: ' + field.type);
+    if (!primaryKey(table).length) errors.push('主キーが必要です。');
+    if (primaryKey(table).some((id) => !fields.some((field) => field.id === id)))
+      errors.push('主キーに物理項目を指定してください。');
     if (existing.length) {
       const keys = existing
         .filter((column) => Number(column.pk) > 0)
         .sort((a, b) => Number(a.pk) - Number(b.pk))
         .map((column) => String(column.name));
       if (JSON.stringify(keys) !== JSON.stringify(primaryKey(table)))
-        errors.push("既存データの主キー変更には変換が必要です。");
+        errors.push('既存データの主キー変更には変換が必要です。');
       for (const field of fields) {
         const column = existing.find((item) => item.name === field.id);
         if (column && String(column.type).toUpperCase() !== sqlType(field.type))
-          errors.push(field.name + ": 既存データの型変換が必要です。");
-        if (
-          column &&
-          String(column.type).toUpperCase() === sqlType(field.type)
-        ) {
+          errors.push(field.name + ': 既存データの型変換が必要です。');
+        if (column && String(column.type).toUpperCase() === sqlType(field.type)) {
           const rows = db.prepare(
-            "SELECT " +
-              quoteIdentifier(field.id) +
-              " AS value FROM " +
-              quoteIdentifier(physical),
+            'SELECT ' + quoteIdentifier(field.id) + ' AS value FROM ' + quoteIdentifier(physical),
           );
           rows.setReadBigInts(true);
           for (const row of rows.iterate()) {
@@ -675,12 +581,12 @@ export function planApplication(
                 row.value == null
                   ? null
                   : row.value instanceof Uint8Array
-                    ? Buffer.from(row.value).toString("base64")
+                    ? Buffer.from(row.value).toString('base64')
                     : String(row.value);
               sqlValue(
                 {
                   name: field.id,
-                  type: field.type as Parameters<typeof sqlValue>[0]["type"],
+                  type: field.type as Parameters<typeof sqlValue>[0]['type'],
                   size: field.size,
                   scale: field.scale,
                   nullable: field.nullable,
@@ -688,10 +594,7 @@ export function planApplication(
                 value,
               );
             } catch {
-              errors.push(
-                field.name +
-                  ": 既存データが新しい型・桁数・必須条件に合いません。",
-              );
+              errors.push(field.name + ': 既存データが新しい型・桁数・必須条件に合いません。');
               break;
             }
           }
@@ -699,48 +602,31 @@ export function planApplication(
         if (
           !column &&
           !field.nullable &&
-          Number(
-            db
-              .prepare("SELECT COUNT(*) AS n FROM " + quoteIdentifier(physical))
-              .get()!.n,
-          )
+          Number(db.prepare('SELECT COUNT(*) AS n FROM ' + quoteIdentifier(physical)).get()!.n)
         )
-          errors.push(
-            field.name +
-              ": 既存データがあるため、必須項目には初期値の設定が必要です。",
-          );
+          errors.push(field.name + ': 既存データがあるため、必須項目には初期値の設定が必要です。');
       }
-      for (const key of table.keys.filter(
-        (key) => key.type === "SK" && key.fields.length,
-      )) {
-        if (
-          !key.fields.every((field) =>
-            existing.some((column) => column.name === field),
-          )
-        )
+      for (const key of table.keys.filter((key) => key.type === 'SK' && key.fields.length)) {
+        if (!key.fields.every((field) => existing.some((column) => column.name === field)))
           continue;
         if (
           db
             .prepare(
-              "SELECT 1 FROM " +
+              'SELECT 1 FROM ' +
                 quoteIdentifier(physical) +
-                " GROUP BY " +
-                key.fields.map(quoteIdentifier).join(", ") +
-                " HAVING COUNT(*) > 1 LIMIT 1",
+                ' GROUP BY ' +
+                key.fields.map(quoteIdentifier).join(', ') +
+                ' HAVING COUNT(*) > 1 LIMIT 1',
             )
             .get()
         )
-          errors.push("ユニークキーの重複があります: " + key.fields.join(", "));
+          errors.push('ユニークキーの重複があります: ' + key.fields.join(', '));
       }
     }
     return {
       table: table.id,
       name: table.name,
-      action: existing.length
-        ? additions.length
-          ? "alter"
-          : "reuse"
-        : "create",
+      action: existing.length ? (additions.length ? 'alter' : 'reuse') : 'create',
       additions,
       errors,
     };
@@ -755,25 +641,17 @@ export function applyApplication(
 ): ApplicationState {
   const state = applicationState(db, initial);
   if (state.revision !== expected)
-    throw new StorageError(
-      "設計の版が変わっています。最新の差分を確認してください。",
-      409,
-    );
-  if (!expected) throw new StorageError("先に設計を保存してください。", 422);
-  const document = state.definition.documents.find(
-    (item) => item.id === documentId,
-  );
-  if (!document || document.kind !== "runtime")
-    throw new StorageError("実行用の定義を選択してください。", 422);
-  if (
-    state.definition.documents.filter((item) => item.id === documentId)
-      .length !== 1
-  )
-    throw new StorageError("文書IDが重複しています。", 422);
+    throw new StorageError('設計の版が変わっています。最新の差分を確認してください。', 409);
+  if (!expected) throw new StorageError('先に設計を保存してください。', 422);
+  const document = state.definition.documents.find((item) => item.id === documentId);
+  if (!document || document.kind !== 'runtime')
+    throw new StorageError('実行用の定義を選択してください。', 422);
+  if (state.definition.documents.filter((item) => item.id === documentId).length !== 1)
+    throw new StorageError('文書IDが重複しています。', 422);
   const launch = launchFunction(document);
   if (launch.error) throw new StorageError(launch.error, 422);
   const errors = state.issues.filter(
-    (issue) => issue.document === documentId && issue.severity === "error",
+    (issue) => issue.document === documentId && issue.severity === 'error',
   );
   // Function compatibility is diagnosed individually. Invalid schema cannot be applied.
   const tableErrors = errors.filter((issue) =>
@@ -781,154 +659,125 @@ export function applyApplication(
   );
   if (tableErrors.length)
     throw new StorageError(
-      tableErrors
-        .map((issue) => issue.target + ": " + issue.message)
-        .join("\n"),
+      tableErrors.map((issue) => issue.target + ': ' + issue.message).join('\n'),
       422,
     );
   const plan = planApplication(db, document, initial);
   if (plan.some((change) => change.errors.length))
     throw new StorageError(
-      plan
-        .flatMap((change) =>
-          change.errors.map((error) => change.name + ": " + error),
-        )
-        .join("\n"),
+      plan.flatMap((change) => change.errors.map((error) => change.name + ': ' + error)).join('\n'),
       422,
     );
   // Establish the independent identity before the numbered definition becomes active.
   // Without it a crash during the very first reservation leaves no committed checkpoint.
-  const numberJournal = document.attributes.NumberingTable
-    ? ensureNumberingJournal(db)
-    : null;
-  const backups = join(directory, "backups");
+  const numberJournal = document.attributes.NumberingTable ? ensureNumberingJournal(db) : null;
+  const backups = join(directory, 'backups');
   mkdirSync(backups, { recursive: true });
-  db.prepare("VACUUM INTO ?").run(
-    join(backups, "before-apply-" + randomUUID() + ".sqlite3"),
-  );
+  db.prepare('VACUUM INTO ?').run(join(backups, 'before-apply-' + randomUUID() + '.sqlite3'));
   return transaction(db, () => {
     if (applicationState(db, initial).revision !== expected)
-      throw new StorageError("設計が変更されました。再確認してください。", 409);
+      throw new StorageError('設計が変更されました。再確認してください。', 409);
     initialize(db);
     if (numberJournal) {
       db.exec(
-        "CREATE TABLE IF NOT EXISTS xtea_numbering_identity (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT",
+        'CREATE TABLE IF NOT EXISTS xtea_numbering_identity (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT',
       );
       db.prepare(
-        "INSERT INTO xtea_numbering_identity VALUES (1, ?) ON CONFLICT(id) DO NOTHING",
+        'INSERT INTO xtea_numbering_identity VALUES (1, ?) ON CONFLICT(id) DO NOTHING',
       ).run(numberJournal);
       if (
-        db
-          .prepare("SELECT journal FROM xtea_numbering_identity WHERE id=1")
-          .get()?.journal !== numberJournal
+        db.prepare('SELECT journal FROM xtea_numbering_identity WHERE id=1').get()?.journal !==
+        numberJournal
       )
-        throw new StorageError("採番記録の識別子がDBと一致しません。", 409);
+        throw new StorageError('採番記録の識別子がDBと一致しません。', 409);
     }
     for (const table of document.tables) {
       const binding = db
-        .prepare(
-          "SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?",
-        )
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
         .get(documentId, table.id);
       const imported = existingTable(db, document, table.id, initial);
       const physical = binding
         ? String(binding.physical)
         : imported ||
-          "app_" +
-            createHash("sha256")
-              .update(documentId + "\0" + table.id)
-              .digest("hex")
+          'app_' +
+            createHash('sha256')
+              .update(documentId + '\0' + table.id)
+              .digest('hex')
               .slice(0, 24);
       const fields = table.fields.filter((field) => !field.virtual);
-      const counter = table.attributes.UpdateCounter || "UPDCOUNTER";
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
       if (!hasTable(db, physical)) {
         const columns = fields.map(
           (field) =>
             quoteIdentifier(field.id) +
-            " " +
+            ' ' +
             sqlType(field.type) +
-            (!field.nullable || primaryKey(table).includes(field.id)
-              ? " NOT NULL"
-              : ""),
+            (!field.nullable || primaryKey(table).includes(field.id) ? ' NOT NULL' : ''),
         );
-        if (
-          counter !== "*NONE" &&
-          !fields.some((field) => field.id === counter)
-        )
-          columns.push(
-            quoteIdentifier(counter) + " INTEGER NOT NULL DEFAULT 0",
-          );
+        if (counter !== '*NONE' && !fields.some((field) => field.id === counter))
+          columns.push(quoteIdentifier(counter) + ' INTEGER NOT NULL DEFAULT 0');
         db.exec(
-          "CREATE TABLE " +
+          'CREATE TABLE ' +
             quoteIdentifier(physical) +
-            " (" +
-            columns.join(", ") +
-            ", PRIMARY KEY (" +
-            primaryKey(table).map(quoteIdentifier).join(", ") +
-            ")) STRICT",
+            ' (' +
+            columns.join(', ') +
+            ', PRIMARY KEY (' +
+            primaryKey(table).map(quoteIdentifier).join(', ') +
+            ')) STRICT',
         );
       } else {
-        const existing = db
-          .prepare("PRAGMA table_info(" + quoteIdentifier(physical) + ")")
-          .all();
+        const existing = db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all();
         for (const field of fields)
           if (!existing.some((column) => column.name === field.id))
             db.exec(
-              "ALTER TABLE " +
+              'ALTER TABLE ' +
                 quoteIdentifier(physical) +
-                " ADD COLUMN " +
+                ' ADD COLUMN ' +
                 quoteIdentifier(field.id) +
-                " " +
+                ' ' +
                 sqlType(field.type),
             );
       }
       db.prepare(
-        "INSERT INTO xtea_table_bindings VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id) DO UPDATE SET definition=excluded.definition",
+        'INSERT INTO xtea_table_bindings VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id) DO UPDATE SET definition=excluded.definition',
       ).run(documentId, table.id, physical, JSON.stringify(table));
       const indexPrefix =
-        "xtea_idx_" +
-        createHash("sha256")
-          .update(documentId + "\0" + table.id)
-          .digest("hex")
+        'xtea_idx_' +
+        createHash('sha256')
+          .update(documentId + '\0' + table.id)
+          .digest('hex')
           .slice(0, 16) +
-        "_";
+        '_';
       const indexes = table.keys
-        .filter((key) => key.type !== "PK" && key.fields.length)
+        .filter((key) => key.type !== 'PK' && key.fields.length)
         .map((key) => ({
           name:
             indexPrefix +
-            createHash("sha256")
-              .update(indexIdentity(key))
-              .digest("hex")
-              .slice(0, 16),
+            createHash('sha256').update(indexIdentity(key)).digest('hex').slice(0, 16),
           key,
         }));
-      for (const item of db
-        .prepare("PRAGMA index_list(" + quoteIdentifier(physical) + ")")
-        .all()) {
+      for (const item of db.prepare('PRAGMA index_list(' + quoteIdentifier(physical) + ')').all()) {
         const name = String(item.name);
-        if (
-          name.startsWith(indexPrefix) &&
-          !indexes.some((index) => index.name === name)
-        )
-          db.exec("DROP INDEX " + quoteIdentifier(name));
+        if (name.startsWith(indexPrefix) && !indexes.some((index) => index.name === name))
+          db.exec('DROP INDEX ' + quoteIdentifier(name));
       }
       for (const { name, key } of indexes)
         db.exec(
-          "CREATE " +
-            (key.type === "SK" ? "UNIQUE " : "") +
-            "INDEX IF NOT EXISTS " +
+          'CREATE ' +
+            (key.type === 'SK' ? 'UNIQUE ' : '') +
+            'INDEX IF NOT EXISTS ' +
             quoteIdentifier(name) +
-            " ON " +
+            ' ON ' +
             quoteIdentifier(physical) +
-            " (" +
+            ' (' +
             indexColumns(key) +
-            ")",
+            ')',
         );
     }
-    db.prepare(
-      "UPDATE xtea_application SET active=?, document=? WHERE id=1",
-    ).run(expected, documentId);
+    db.prepare('UPDATE xtea_application SET active=?, document=? WHERE id=1').run(
+      expected,
+      documentId,
+    );
     return applicationState(db, initial);
   });
 }

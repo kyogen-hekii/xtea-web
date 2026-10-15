@@ -169,6 +169,19 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
   };
   snapshot(structuredClone(root));
   if (root.name !== 'System') throw new Error('Expected native System root');
+  // M35: overlay only canonical DDL settings, preserving unrelated root metadata and children.
+  // Missing keys mean untouched legacy settings, not a request to synthesize default values.
+  for (const key of [
+    'UseTableNameToCreateTable',
+    'DDLCommentMark',
+    'DDLSectionMark',
+    'DDLAdditionalParms',
+    'DDLCommentWithAlias',
+    'DDLIgnoreFK',
+    'DDLConvertCamel',
+  ]) {
+    if (Object.hasOwn(document.attributes, key)) root.attributes[key] = document.attributes[key]!;
+  }
   const original = projectNativeDefinitions(root);
   const sourceDefinitions = new Map(original.entries.map((entry) => [entry.sourceId!, entry]));
   const importedIdentities = new Set(original.entries.map((entry) => entry.id));

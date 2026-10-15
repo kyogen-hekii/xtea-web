@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from 'react';
 import {
   Background,
   Controls,
@@ -8,8 +8,8 @@ import {
   ReactFlow,
   type Node,
   type NodeProps,
-} from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
 import {
   autoNumberId,
   optionTokens,
@@ -77,28 +77,29 @@ import {
   type ModelTable,
   type SystemContent,
   type SystemTerm,
-} from "@xtea/model";
-import { Icon, Modal } from "./components";
-import { ScriptEditor } from "./ScriptEditor";
-import { ModelerMaintenance } from "./ModelerMaintenance";
-import { ModelerDomains, FieldDomainSelector } from "./ModelerDomains";
-import { ModelerFieldProperties } from "./ModelerFieldProperties";
-import { ModelerClassifications } from "./ModelerClassifications";
-import { ModelerRoles } from "./ModelerRoles";
-import { ModelerDesignFunctions } from "./ModelerDesignFunctions";
-import { ModelerTableUses } from "./ModelerTableIO";
-import { ModelerRelationship } from "./ModelerRelationship";
-import { ModelerRelationEdge } from "./ModelerRelationEdge";
-import { ModelerRelationDetails } from "./ModelerRelationDetails";
-import { ModelerRelationshipConditions } from "./ModelerRelationshipConditions";
-import { ModelerRuntimeReference } from "./ModelerRuntimeReference";
-import { ReferenceEditor } from "./ReferenceEditor";
-import { DefinitionBookmarks } from "./DefinitionBookmarks";
-import { ModelerSearch } from "./ModelerSearch";
-import { ModelerNameReplace } from "./ModelerNameReplace";
-import { ModelerWholeScan } from "./ModelerWholeScan";
-import { ModelerSubsystems } from "./ModelerSubsystems";
-import { DefinitionSearch } from "./DefinitionSearch";
+} from '@xtea/model';
+import { Icon, Modal } from './components';
+import { ScriptEditor } from './ScriptEditor';
+import { ModelerMaintenance } from './ModelerMaintenance';
+import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
+import { ModelerFieldProperties } from './ModelerFieldProperties';
+import { ModelerClassifications } from './ModelerClassifications';
+import { ModelerRoles } from './ModelerRoles';
+import { ModelerDesignFunctions } from './ModelerDesignFunctions';
+import { ModelerTableUses } from './ModelerTableIO';
+import { ModelerRelationship } from './ModelerRelationship';
+import { ModelerRelationEdge } from './ModelerRelationEdge';
+import { ModelerRelationDetails } from './ModelerRelationDetails';
+import { ModelerRelationshipConditions } from './ModelerRelationshipConditions';
+import { ModelerRuntimeReference } from './ModelerRuntimeReference';
+import { ReferenceEditor } from './ReferenceEditor';
+import { DefinitionBookmarks } from './DefinitionBookmarks';
+import { ModelerSearch } from './ModelerSearch';
+import { ModelerNameReplace } from './ModelerNameReplace';
+import { ModelerWholeScan } from './ModelerWholeScan';
+import { ModelerSubsystems } from './ModelerSubsystems';
+import { DefinitionSearch } from './DefinitionSearch';
+import { ModelerDdl } from './ModelerDdl';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -106,7 +107,7 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
   const keys = primaryKey(table);
   return (
     <div
-      className={"model-table-node" + (selected ? " selected" : "")}
+      className={'model-table-node' + (selected ? ' selected' : '')}
       style={data.width === undefined ? undefined : { width: data.width }}
     >
       <Handle type="target" position={Position.Left} id="table" />
@@ -129,9 +130,7 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
         // Keep the M10 table connection target as the only .react-flow__handle-left.
         // Top-classed handles can still be positioned on the native left edge.
         const style =
-          side === Position.Left
-            ? { top: `${fraction}%`, left: "0%" }
-            : { left: `${fraction}%` };
+          side === Position.Left ? { top: `${fraction}%`, left: '0%' } : { left: `${fraction}%` };
         const handleSide = side === Position.Left ? Position.Top : side;
         return (
           <span key={index}>
@@ -139,13 +138,13 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
               type="source"
               position={handleSide}
               id={`terminal-${index}`}
-              style={{ ...style, opacity: 0, pointerEvents: "none" }}
+              style={{ ...style, opacity: 0, pointerEvents: 'none' }}
             />
             <Handle
               type="target"
               position={handleSide}
               id={`terminal-${index}`}
-              style={{ ...style, opacity: 0, pointerEvents: "none" }}
+              style={{ ...style, opacity: 0, pointerEvents: 'none' }}
             />
           </span>
         );
@@ -160,17 +159,13 @@ function RelationTable({ data, selected }: NodeProps<TableNode>) {
             .filter((field) => tableFieldProperties(table, field).showOnModel)
             .map((field) => (
               <span
-                className={keys.includes(field.id) ? "model-key" : ""}
+                className={keys.includes(field.id) ? 'model-key' : ''}
                 key={field.id}
-                title={field.id + " / " + field.type}
+                title={field.id + ' / ' + field.type}
               >
                 {field.name || field.id}
                 {keys.includes(field.id) && (
-                  <Handle
-                    type="source"
-                    position={Position.Bottom}
-                    id={field.id}
-                  />
+                  <Handle type="source" position={Position.Bottom} id={field.id} />
                 )}
               </span>
             ))
@@ -214,7 +209,7 @@ function DiagramWidthEditor({
         aria-invalid={!valid}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && valid && !busy) onCommit(number);
+          if (event.key === 'Enter' && valid && !busy) onCommit(number);
         }}
       />
       <button
@@ -253,15 +248,16 @@ export function Modeler({
   busy?: boolean;
 }) {
   const [selected, setSelected] = useState<string>();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState('');
   const [systemOpen, setSystemOpen] = useState(false);
   const [subsystemsOpen, setSubsystemsOpen] = useState(false);
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [conditionsOpen, setConditionsOpen] = useState(false);
+  const [ddlOpen, setDdlOpen] = useState(false);
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<{
-    kind: "Role" | "Task";
+    kind: 'Role' | 'Task';
     id: string;
   }>();
   const [actionTarget, setActionTarget] = useState<string>();
@@ -272,9 +268,7 @@ export function Modeler({
     table: string;
     field: string;
   }>();
-  const [searchTarget, setSearchTarget] = useState<
-    ModelerSearchMatch & { query: string }
-  >();
+  const [searchTarget, setSearchTarget] = useState<ModelerSearchMatch & { query: string }>();
   const [scriptTarget, setScriptTarget] = useState<{
     query: string;
     match: DefinitionSearchMatch;
@@ -283,51 +277,33 @@ export function Modeler({
     if (!scriptTarget) return;
     // Consume each navigation request once; unrelated edits must not reselect the old hit.
     const consume = () =>
-      setScriptTarget((current) =>
-        current === scriptTarget ? undefined : current,
-      );
+      setScriptTarget((current) => (current === scriptTarget ? undefined : current));
     if (
       busy ||
-      !resolveDefinitionSearchMatch(
-        document,
-        scriptTarget.query,
-        scriptTarget.match,
-        "tables",
-      )
+      !resolveDefinitionSearchMatch(document, scriptTarget.query, scriptTarget.match, 'tables')
     ) {
       consume();
       return;
     }
     const timer = window.setTimeout(() => {
       if (
-        resolveDefinitionSearchMatch(
-          document,
-          scriptTarget.query,
-          scriptTarget.match,
-          "tables",
-        )
+        resolveDefinitionSearchMatch(document, scriptTarget.query, scriptTarget.match, 'tables')
       ) {
-        const key = definitionSearchKey(
-          scriptTarget.match.owner,
-          scriptTarget.match.attribute,
-        );
+        const key = definitionSearchKey(scriptTarget.match.owner, scriptTarget.match.attribute);
         const input = Array.from(
-          window.document.querySelectorAll<
-            HTMLInputElement | HTMLTextAreaElement
-          >("[data-definition-search-key]"),
+          window.document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+            '[data-definition-search-key]',
+          ),
         ).find(
           (element) =>
             element.dataset.definitionSearchKey === key &&
             element.value === scriptTarget.match.snapshot,
         );
         if (input) {
-          input.closest("details")?.setAttribute("open", "");
+          input.closest('details')?.setAttribute('open', '');
           input.focus();
-          input.setSelectionRange(
-            scriptTarget.match.start,
-            scriptTarget.match.end,
-          );
-          input.scrollIntoView({ block: "nearest" });
+          input.setSelectionRange(scriptTarget.match.start, scriptTarget.match.end);
+          input.scrollIntoView({ block: 'nearest' });
         }
       }
       consume();
@@ -338,41 +314,31 @@ export function Modeler({
   useEffect(() => {
     if (!searchTarget) return;
     const consume = () =>
-      setSearchTarget((current) =>
-        current === searchTarget ? undefined : current,
-      );
-    if (
-      busy ||
-      !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)
-    ) {
+      setSearchTarget((current) => (current === searchTarget ? undefined : current));
+    if (busy || !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)) {
       consume();
       return;
     }
     const timer = window.setTimeout(() => {
-      if (
-        busy ||
-        !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)
-      ) {
+      if (busy || !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)) {
         consume();
         return;
       }
-      const key =
-        JSON.stringify(searchTarget.owner) + ":" + searchTarget.attribute;
+      const key = JSON.stringify(searchTarget.owner) + ':' + searchTarget.attribute;
       const input = Array.from(
         documentRoot().querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-          "[data-modeler-search-key]",
+          '[data-modeler-search-key]',
         ),
       ).find((element) => element.dataset.modelerSearchKey === key);
       if (
         input &&
         !input.disabled &&
-        input.value.slice(searchTarget.start, searchTarget.end) ===
-          searchTarget.matched
+        input.value.slice(searchTarget.start, searchTarget.end) === searchTarget.matched
       ) {
-        input.closest("details")?.setAttribute("open", "");
+        input.closest('details')?.setAttribute('open', '');
         input.focus();
         input.setSelectionRange(searchTarget.start, searchTarget.end);
-        input.scrollIntoView({ block: "nearest" });
+        input.scrollIntoView({ block: 'nearest' });
       }
       consume();
     }, 50);
@@ -385,47 +351,41 @@ export function Modeler({
     if (busy || !resolveModelerSearchMatch(document, query, match)) return;
     setSearchTarget({ ...match, query });
     if (
-      match.owner.kind === "system" ||
-      match.owner.kind === "term" ||
-      match.owner.kind === "maintenance"
+      match.owner.kind === 'system' ||
+      match.owner.kind === 'term' ||
+      match.owner.kind === 'maintenance'
     )
       setSystemOpen(true);
-    if (match.owner.kind === "domain") {
+    if (match.owner.kind === 'domain') {
       setDomainCreateFor(undefined);
       setDomainsOpen(true);
     }
-    if (match.owner.kind === "table" || match.owner.kind === "field") {
+    if (match.owner.kind === 'table' || match.owner.kind === 'field') {
       setSystemOpen(false);
       setDomainsOpen(false);
-      setSearch("");
-      setGroup("");
-      setSelected(
-        match.owner.kind === "table" ? match.owner.id : match.owner.tableId,
-      );
+      setSearch('');
+      setGroup('');
+      setSelected(match.owner.kind === 'table' ? match.owner.id : match.owner.tableId);
     }
   }
-  const [group, setGroup] = useState(
-    document.diagrams[0]?.id ?? document.groups[0]?.id ?? "",
-  );
+  const [group, setGroup] = useState(document.diagrams[0]?.id ?? document.groups[0]?.id ?? '');
   const diagram = document.diagrams.find((item) => item.id === group);
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
   const [editingRelation, setEditingRelation] = useState<ModelRelation>();
-  const [selectedRelationIdentity, setSelectedRelationIdentity] = useState("");
+  const [selectedRelationIdentity, setSelectedRelationIdentity] = useState('');
   const activeRelation = document.relationships.find(
     (item) => modelRelationIdentity(item) === selectedRelationIdentity,
   );
   const [selectedTables, setSelectedTables] = useState<string[]>([]);
   const [selectedRelations, setSelectedRelations] = useState<string[]>([]);
-  const [endpointDraft, setEndpointDraft] = useState<Record<string, number>>(
-    {},
-  );
+  const [endpointDraft, setEndpointDraft] = useState<Record<string, number>>({});
   const [transientPositions, setTransientPositions] = useState<
     Record<string, { x: number; y: number }>
   >({});
   const [diagramUndo, setDiagramUndo] = useState<{
     id: string;
-    before: ModelDocument["diagrams"][number];
-    after: ModelDocument["diagrams"][number];
+    before: ModelDocument['diagrams'][number];
+    after: ModelDocument['diagrams'][number];
   }>();
   useEffect(() => {
     setSelectedTables([]);
@@ -433,7 +393,7 @@ export function Modeler({
     setEndpointDraft({});
     setTransientPositions({});
     setDiagramUndo(undefined);
-    setSelectedRelationIdentity("");
+    setSelectedRelationIdentity('');
     setEditingRelation(undefined);
   }, [document.id, group]);
   // Global replay/revert must not leave stale drag buffers or a second inverse snapshot.
@@ -447,22 +407,17 @@ export function Modeler({
       ids.filter((id) => document.tables.some((table) => table.id === id)),
     );
     setSelectedRelations((ids) =>
-      ids.filter((id) =>
-        document.relationships.some((relation) => relation.id === id),
-      ),
+      ids.filter((id) => document.relationships.some((relation) => relation.id === id)),
     );
     if (
       group &&
       !document.diagrams.some((item) => item.id === group) &&
       !document.groups.some((item) => item.id === group)
     )
-      setGroup("");
-    const owner = document.tables.find(
-      (table) => tableIdentity(table) === tableIdentitySelection,
-    );
+      setGroup('');
+    const owner = document.tables.find((table) => tableIdentity(table) === tableIdentitySelection);
     if (owner) setSelected(owner.id);
-    else if (!document.tables.some((table) => table.id === selected))
-      setSelected(undefined);
+    else if (!document.tables.some((table) => table.id === selected)) setSelected(undefined);
   }, [externalRevision, historyRevision]);
   function commitDiagram(next: ModelDocument) {
     if (busy || !diagram || next === document) return;
@@ -475,23 +430,16 @@ export function Modeler({
     (table) =>
       (!group ||
         (diagram
-          ? diagram.nodes.some(
-              (node) => node.table === table.id && node.visible,
-            )
+          ? diagram.nodes.some((node) => node.table === table.id && node.visible)
           : table.group === group)) &&
       (!search ||
-        (
-          table.id +
-          table.name +
-          table.code +
-          table.fields.map((field) => field.name).join(" ")
-        )
+        (table.id + table.name + table.code + table.fields.map((field) => field.name).join(' '))
           .toLowerCase()
           .includes(search.toLowerCase())),
   );
   const nodes: TableNode[] = tables.map((table) => ({
     id: table.id,
-    type: "table",
+    type: 'table',
     position:
       transientPositions[table.id] ??
       diagram?.nodes.find((node) => node.table === table.id) ??
@@ -501,56 +449,38 @@ export function Modeler({
       table,
       width: diagram
         ? renderedDiagramWidth(
-            diagram.nodes.find((node) => node.table === table.id)?.attributes ??
-              {},
+            diagram.nodes.find((node) => node.table === table.id)?.attributes ?? {},
           )
         : undefined,
     },
   }));
   const edges = useMemo(
     () =>
-      (document.kind === "design"
+      (document.kind === 'design'
         ? document.relationships.map((relation) => ({
             id:
-              document.relationships.filter((item) => item.id === relation.id)
-                .length === 1
+              document.relationships.filter((item) => item.id === relation.id).length === 1
                 ? relation.id
                 : modelRelationIdentity(relation),
             source: relation.from,
             target: relation.to,
             label: `${relationLabel(relation.type)} — ${relationshipExistenceLabel(document, relation)}`,
-            type: "relationship",
+            type: 'relationship',
             data: {
-              kind: "relationship",
+              kind: 'relationship',
               ...modelRelationTerminals(document, relation),
               diagnostics: modelRelationDiagnostics(document, relation),
-              sourceLabel: modelRelationEndpointLabel(
-                document,
-                relation,
-                "source",
-              ),
-              targetLabel: modelRelationEndpointLabel(
-                document,
-                relation,
-                "target",
-              ),
+              sourceLabel: modelRelationEndpointLabel(document, relation, 'source'),
+              targetLabel: modelRelationEndpointLabel(document, relation, 'target'),
               ...(diagram
                 ? {
                     sourcePosition: terminalSide(
-                      effectiveDiagramTerminals(
-                        diagram,
-                        relation.id,
-                        relation.from,
-                        relation.to,
-                      ).sourceIndex,
+                      effectiveDiagramTerminals(diagram, relation.id, relation.from, relation.to)
+                        .sourceIndex,
                     ),
                     targetPosition: terminalSide(
-                      effectiveDiagramTerminals(
-                        diagram,
-                        relation.id,
-                        relation.from,
-                        relation.to,
-                      ).targetIndex,
+                      effectiveDiagramTerminals(diagram, relation.id, relation.from, relation.to)
+                        .targetIndex,
                     ),
                   }
                 : {}),
@@ -565,12 +495,12 @@ export function Modeler({
           }))
         : document.tables.flatMap((table) =>
             table.references.map((reference) => ({
-              id: table.id + ":" + reference.id,
+              id: table.id + ':' + reference.id,
               source: reference.target,
               target: table.id,
-              label: reference.enforce ? "参照・削除制約" : "参照",
-              type: "smoothstep",
-              data: { kind: "reference" },
+              label: reference.enforce ? '参照・削除制約' : '参照',
+              type: 'smoothstep',
+              data: { kind: 'reference' },
             })),
           )
       )
@@ -579,28 +509,22 @@ export function Modeler({
             tables.some((table) => table.id === edge.source) &&
             tables.some((table) => table.id === edge.target) &&
             (!diagram ||
-              edge.data.kind !== "relationship" ||
-              (diagramRelation(diagram, edge.id)?.visible ??
-                !diagram.nativeRelationsExplicit)),
+              edge.data.kind !== 'relationship' ||
+              (diagramRelation(diagram, edge.id)?.visible ?? !diagram.nativeRelationsExplicit)),
         )
         .map((edge) => ({
           ...edge,
-          style: { stroke: "#398d86", strokeWidth: 1.5 },
+          style: { stroke: '#398d86', strokeWidth: 1.5 },
         })),
     [document, tables, selectedRelations, diagram],
   );
-  const [tableIdentitySelection, setTableIdentitySelection] =
-    useState<string>();
-  const [tableError, setTableError] = useState("");
+  const [tableIdentitySelection, setTableIdentitySelection] = useState<string>();
+  const [tableError, setTableError] = useState('');
   const activeTable =
     document.tables.find(
-      (table) =>
-        tableIdentity(table) === tableIdentitySelection &&
-        table.id === selected,
+      (table) => tableIdentity(table) === tableIdentitySelection && table.id === selected,
     ) ?? document.tables.find((table) => table.id === selected);
-  function applyTable(
-    action: () => { document: ModelDocument; table?: ModelTable },
-  ) {
+  function applyTable(action: () => { document: ModelDocument; table?: ModelTable }) {
     try {
       const result = action();
       setDiagramUndo(undefined);
@@ -609,7 +533,7 @@ export function Modeler({
         setSelected(result.table.id);
         setTableIdentitySelection(tableIdentity(result.table));
       }
-      setTableError("");
+      setTableError('');
       return true;
     } catch (error) {
       setTableError(error instanceof Error ? error.message : String(error));
@@ -640,10 +564,7 @@ export function Modeler({
           テーブルを追加
         </button>
       </div>
-      <button
-        className="button secondary"
-        onClick={() => setSubsystemsOpen((open) => !open)}
-      >
+      <button className="button secondary" onClick={() => setSubsystemsOpen((open) => !open)}>
         アプリケーション構成
       </button>
       {subsystemsOpen && (
@@ -680,9 +601,7 @@ export function Modeler({
           onClick={() => {
             let index = document.diagrams.length + 1;
             while (
-              document.diagrams.some(
-                (item) => item.id === `DIAGRAM_${index}`,
-              ) ||
+              document.diagrams.some((item) => item.id === `DIAGRAM_${index}`) ||
               document.groups.some((item) => item.id === `DIAGRAM_${index}`)
             )
               index++;
@@ -708,15 +627,13 @@ export function Modeler({
         </button>
         {diagram && (
           <label>
-            この図にテーブルを配置{" "}
+            この図にテーブルを配置{' '}
             <select
               aria-label="この図にテーブルを配置"
               value=""
               disabled={busy}
               onChange={(event) => {
-                const table = document.tables.find(
-                  (item) => item.id === event.target.value,
-                );
+                const table = document.tables.find((item) => item.id === event.target.value);
                 if (!table) return;
                 commitDiagram({
                   ...document,
@@ -731,7 +648,7 @@ export function Modeler({
                               x: 48 + item.nodes.length * 80,
                               y: 48 + item.nodes.length * 80,
                               visible: true,
-                              instance: "",
+                              instance: '',
                               attributes: {},
                             },
                           ],
@@ -743,10 +660,7 @@ export function Modeler({
             >
               <option value="">テーブルを選択</option>
               {document.tables
-                .filter(
-                  (table) =>
-                    !diagram.nodes.some((node) => node.table === table.id),
-                )
+                .filter((table) => !diagram.nodes.some((node) => node.table === table.id))
                 .map((table) => (
                   <option value={table.id} key={table.id}>
                     {table.name || table.id}
@@ -773,7 +687,7 @@ export function Modeler({
         >
           一覧のテーブルを整列する
         </button>
-        {document.kind === "design" && (
+        {document.kind === 'design' && (
           <button
             className="button secondary"
             disabled={busy || !document.relationships.length}
@@ -787,9 +701,7 @@ export function Modeler({
             <button
               className="button secondary"
               disabled={busy || !diagram.nodes.length}
-              onClick={() =>
-                commitDiagram(autoArrangeDiagram(document, diagram.id))
-              }
+              onClick={() => commitDiagram(autoArrangeDiagram(document, diagram.id))}
             >
               位置と幅を自動調整
             </button>
@@ -802,10 +714,7 @@ export function Modeler({
                 diagramUndo.after !== diagram
               }
               onClick={() => {
-                if (
-                  diagramUndo?.id === diagram.id &&
-                  diagramUndo.after === diagram
-                ) {
+                if (diagramUndo?.id === diagram.id && diagramUndo.after === diagram) {
                   onChange({
                     ...document,
                     diagrams: document.diagrams.map((item) =>
@@ -823,9 +732,7 @@ export function Modeler({
               disabled={busy || !diagram.nodes.length}
               onClick={() =>
                 setSelectedTables(
-                  diagram.nodes
-                    .filter((node) => node.visible)
-                    .map((node) => node.table),
+                  diagram.nodes.filter((node) => node.visible).map((node) => node.table),
                 )
               }
             >
@@ -833,10 +740,10 @@ export function Modeler({
             </button>
             {(
               [
-                ["左", -24, 0],
-                ["右", 24, 0],
-                ["上", 0, -24],
-                ["下", 0, 24],
+                ['左', -24, 0],
+                ['右', 24, 0],
+                ['上', 0, -24],
+                ['下', 0, 24],
               ] as const
             ).map(([label, dx, dy]) => (
               <button
@@ -845,13 +752,7 @@ export function Modeler({
                 disabled={busy || !selectedTables.length}
                 onClick={() =>
                   commitDiagram(
-                    shiftDiagramTables(
-                      document,
-                      diagram.id,
-                      new Set(selectedTables),
-                      dx,
-                      dy,
-                    ),
+                    shiftDiagramTables(document, diagram.id, new Set(selectedTables), dx, dy),
                   )
                 }
               >
@@ -874,19 +775,14 @@ export function Modeler({
               選択した関連を非表示
             </button>
             <label>
-              関連を復元・追加{" "}
+              関連を復元・追加{' '}
               <select
                 aria-label="非表示の関連を復元"
                 disabled={busy}
                 value=""
                 onChange={(event) => {
                   commitDiagram(
-                    setDiagramRelation(
-                      document,
-                      diagram.id,
-                      event.target.value,
-                      { visible: true },
-                    ),
+                    setDiagramRelation(document, diagram.id, event.target.value, { visible: true }),
                   );
                 }}
               >
@@ -894,14 +790,9 @@ export function Modeler({
                 {document.relationships
                   .filter(
                     (relation) =>
-                      diagram.nodes.some(
-                        (node) => node.table === relation.from && node.visible,
-                      ) &&
-                      diagram.nodes.some(
-                        (node) => node.table === relation.to && node.visible,
-                      ) &&
-                      (diagramRelation(diagram, relation.id)?.visible ===
-                        false ||
+                      diagram.nodes.some((node) => node.table === relation.from && node.visible) &&
+                      diagram.nodes.some((node) => node.table === relation.to && node.visible) &&
+                      (diagramRelation(diagram, relation.id)?.visible === false ||
                         (diagram.nativeRelationsExplicit &&
                           !diagramRelation(diagram, relation.id))),
                   )
@@ -915,15 +806,11 @@ export function Modeler({
           </>
         )}
         {/* 保存中（busy）は応答が下書きを置き換えるため、開く操作自体を無効化する（RV-01）。 */}
-        <button
-          className="button secondary"
-          disabled={busy}
-          onClick={() => setSystemOpen(true)}
-        >
+        <button className="button secondary" disabled={busy} onClick={() => setSystemOpen(true)}>
           <Icon name="edit" />
           システム定義
         </button>
-        {document.kind === "design" && (
+        {document.kind === 'design' && (
           <>
             <button
               className="button secondary"
@@ -961,6 +848,9 @@ export function Modeler({
             >
               共有データタイプ
             </button>
+            <button className="button secondary" disabled={busy} onClick={() => setDdlOpen(true)}>
+              DDLの設定と出力
+            </button>
           </>
         )}
         <span className="muted">{tables.length} テーブル</span>
@@ -968,7 +858,7 @@ export function Modeler({
           テーブル定義を選ぶ
           <select
             aria-label="テーブル定義を選ぶ"
-            value={activeTable ? tableIdentity(activeTable) : ""}
+            value={activeTable ? tableIdentity(activeTable) : ''}
             onChange={(event) => {
               const table = document.tables.find(
                 (item) => tableIdentity(item) === event.target.value,
@@ -976,25 +866,21 @@ export function Modeler({
               if (!table) return;
               setSelected(table.id);
               setTableIdentitySelection(tableIdentity(table));
-              setTableError("");
+              setTableError('');
             }}
           >
             <option value="">テーブルを選択</option>
             {[...document.tables]
               .sort((a, b) =>
-                (a.attributes.SortKey ?? "").localeCompare(
-                  b.attributes.SortKey ?? "",
-                ),
+                (a.attributes.SortKey ?? '').localeCompare(b.attributes.SortKey ?? ''),
               )
               .map((table, index) => (
                 <option key={tableIdentity(table)} value={tableIdentity(table)}>
-                  {table.name || "名称なし"} (
-                  {table.sourceNodeId &&
-                  table.id === `native:${table.sourceNodeId}`
-                    ? "IDなし"
+                  {table.name || '名称なし'} (
+                  {table.sourceNodeId && table.id === `native:${table.sourceNodeId}`
+                    ? 'IDなし'
                     : table.id}
-                  ) · {table.group || "未割当"} ·{" "}
-                  {table.sourceNodeId ?? `Web ${index + 1}`}
+                  ) · {table.group || '未割当'} · {table.sourceNodeId ?? `Web ${index + 1}`}
                 </option>
               ))}
           </select>
@@ -1008,17 +894,13 @@ export function Modeler({
         busy={busy}
         kind="モデルのテーブル"
         onSelect={(id) => {
-          setSearch("");
-          setGroup("");
+          setSearch('');
+          setGroup('');
           setSystemOpen(false);
           setDomainsOpen(false);
           setSelected(id);
         }}
-        focusEditor={() =>
-          window.document.querySelector(
-            ".modeler-inspector .table-editor input",
-          )
-        }
+        focusEditor={() => window.document.querySelector('.modeler-inspector .table-editor input')}
       />
       <ModelerSearch document={document} onNavigate={navigate} />
       <ModelerWholeScan
@@ -1030,28 +912,24 @@ export function Modeler({
         selectedTableId={selected}
         onNavigateOwner={(address) => {
           if (
-            ["tables", "fields", "keys", "tableScripts", "references"].includes(
-              address.collection,
-            )
+            ['tables', 'fields', 'keys', 'tableScripts', 'references'].includes(address.collection)
           ) {
             setSystemOpen(false);
             setDomainsOpen(false);
-            setGroup("");
-            setSearch("");
+            setGroup('');
+            setSearch('');
             setSelected(address.ids[0]);
-            if (address.collection === "fields")
+            if (address.collection === 'fields')
               window.setTimeout(() => {
                 const field = Array.from(
-                  window.document.querySelectorAll(".field-definition"),
+                  window.document.querySelectorAll('.field-definition'),
                 ).find((node) =>
-                  Array.from(node.querySelectorAll("input[aria-label]")).some(
-                    (input) =>
-                      input.getAttribute("aria-label") ===
-                      address.ids[1] + " の項目名",
+                  Array.from(node.querySelectorAll('input[aria-label]')).some(
+                    (input) => input.getAttribute('aria-label') === address.ids[1] + ' の項目名',
                   ),
                 );
-                field?.setAttribute("open", "");
-                field?.scrollIntoView({ block: "nearest" });
+                field?.setAttribute('open', '');
+                field?.scrollIntoView({ block: 'nearest' });
               }, 50);
           }
         }}
@@ -1062,7 +940,7 @@ export function Modeler({
         busy={busy}
         onChange={onChange}
       />
-      {document.kind === "runtime" && (
+      {document.kind === 'runtime' && (
         <DefinitionSearch
           document={document}
           area="tables"
@@ -1070,24 +948,24 @@ export function Modeler({
           onNavigate={(query, match) => {
             if (
               busy ||
-              !resolveDefinitionSearchMatch(document, query, match, "tables") ||
-              match.owner.kind !== "script"
+              !resolveDefinitionSearchMatch(document, query, match, 'tables') ||
+              match.owner.kind !== 'script'
             )
               return;
             setScriptTarget({ query, match });
-            setSearch("");
-            setGroup("");
+            setSearch('');
+            setGroup('');
             setSelected(match.owner.parentId);
           }}
         />
       )}
-      {document.kind === "design" && (
+      {document.kind === 'design' && (
         <div className="modeler-tools">
           <label>
             関連定義を選ぶ
             <select
               aria-label="関連定義を選ぶ"
-              value={activeRelation ? selectedRelationIdentity : ""}
+              value={activeRelation ? selectedRelationIdentity : ''}
               disabled={busy}
               onChange={(event) => {
                 setSelectedRelationIdentity(event.target.value);
@@ -1103,15 +981,13 @@ export function Modeler({
                   key={modelRelationIdentity(relation)}
                   value={modelRelationIdentity(relation)}
                 >
-                  {relationLabel(relation.type)} · {relation.from} →{" "}
-                  {relation.to} ({relation.id})
+                  {relationLabel(relation.type)} · {relation.from} → {relation.to} ({relation.id})
                 </option>
               ))}
             </select>
           </label>
           {document.relationships.some(
-            (relation) =>
-              modelRelationDiagnostics(document, relation).length > 0,
+            (relation) => modelRelationDiagnostics(document, relation).length > 0,
           ) && (
             <details>
               <summary>関連の診断（元定義は保持）</summary>
@@ -1128,8 +1004,8 @@ export function Modeler({
       )}
       {diagram && diagramMetadataDiagnostics(diagram).length > 0 && (
         <div role="status" className="muted">
-          読み込んだ図の配置メタデータが不正です (表示には安全な初期値を使用):{" "}
-          {diagramMetadataDiagnostics(diagram).join(" / ")}
+          読み込んだ図の配置メタデータが不正です (表示には安全な初期値を使用):{' '}
+          {diagramMetadataDiagnostics(diagram).join(' / ')}
         </div>
       )}
       <div className="modeler-panels">
@@ -1151,13 +1027,8 @@ export function Modeler({
             onNodeDragStop={(_, node, dragged) => {
               if (busy) return;
               const moved = dragged.length ? dragged : [node];
-              const positions = new Map(
-                moved.map((entry) => [entry.id, entry.position]),
-              );
-              if (diagram)
-                commitDiagram(
-                  moveDiagramTables(document, diagram.id, positions),
-                );
+              const positions = new Map(moved.map((entry) => [entry.id, entry.position]));
+              if (diagram) commitDiagram(moveDiagramTables(document, diagram.id, positions));
               else
                 onChange({
                   ...document,
@@ -1172,12 +1043,9 @@ export function Modeler({
             onEdgeClick={(event, edge) => {
               if (busy) return;
               const relation = document.relationships.find(
-                (item) =>
-                  modelRelationIdentity(item) === edge.id ||
-                  item.id === edge.id,
+                (item) => modelRelationIdentity(item) === edge.id || item.id === edge.id,
               );
-              if (relation)
-                setSelectedRelationIdentity(modelRelationIdentity(relation));
+              if (relation) setSelectedRelationIdentity(modelRelationIdentity(relation));
               const relationId = relation?.id ?? edge.id;
               setSelectedRelations((previous) =>
                 event.shiftKey
@@ -1189,9 +1057,7 @@ export function Modeler({
             }}
             onNodesChange={(changes) => {
               if (busy) return;
-              const selections = changes.filter(
-                (change) => change.type === "select",
-              );
+              const selections = changes.filter((change) => change.type === 'select');
               if (selections.length)
                 setSelectedTables((previous) => {
                   const next = new Set(previous);
@@ -1202,13 +1068,13 @@ export function Modeler({
                   return [...next];
                 });
               const moved = changes.filter(
-                (change) => change.type === "position" && change.position,
+                (change) => change.type === 'position' && change.position,
               );
               if (moved.length)
                 setTransientPositions((previous) => {
                   const next = { ...previous };
                   for (const change of moved)
-                    if (change.type === "position" && change.position)
+                    if (change.type === 'position' && change.position)
                       next[change.id] = change.position;
                   return next;
                 });
@@ -1247,7 +1113,7 @@ export function Modeler({
           )}
         </div>
         <aside className="modeler-inspector">
-          {document.kind === "design" && activeRelation && (
+          {document.kind === 'design' && activeRelation && (
             <ModelerRelationDetails
               key={modelRelationIdentity(activeRelation)}
               document={document}
@@ -1268,25 +1134,21 @@ export function Modeler({
               return (
                 <div className="diagram-relation-editor">
                   <strong>関連 {relation.id} の接続位置</strong>
-                  {(["sourceIndex", "targetIndex"] as const).map((key) => (
+                  {(['sourceIndex', 'targetIndex'] as const).map((key) => (
                     <label key={key}>
-                      {key === "sourceIndex" ? "始点" : "終点"} (
-                      {key === "sourceIndex" ? relation.from : relation.to})
+                      {key === 'sourceIndex' ? '始点' : '終点'} (
+                      {key === 'sourceIndex' ? relation.from : relation.to})
                       <input
                         type="range"
                         min={-1}
                         max={40}
                         step={1}
                         aria-label={
-                          key === "sourceIndex"
-                            ? "始点をドラッグして移動"
-                            : "終点をドラッグして移動"
+                          key === 'sourceIndex'
+                            ? '始点をドラッグして移動'
+                            : '終点をドラッグして移動'
                         }
-                        value={
-                          endpointDraft[relation.id + key] ??
-                          placement?.[key] ??
-                          -1
-                        }
+                        value={endpointDraft[relation.id + key] ?? placement?.[key] ?? -1}
                         disabled={busy}
                         onChange={(event) =>
                           setEndpointDraft((current) => ({
@@ -1298,12 +1160,7 @@ export function Modeler({
                           if (busy) return;
                           const value = Number(event.currentTarget.value);
                           commitDiagram(
-                            setDiagramRelation(
-                              document,
-                              diagram.id,
-                              relation.id,
-                              { [key]: value },
-                            ),
+                            setDiagramRelation(document, diagram.id, relation.id, { [key]: value }),
                           );
                           setEndpointDraft((current) => {
                             const next = { ...current };
@@ -1315,24 +1172,19 @@ export function Modeler({
                           if (
                             busy ||
                             ![
-                              "ArrowLeft",
-                              "ArrowRight",
-                              "ArrowUp",
-                              "ArrowDown",
-                              "Home",
-                              "End",
+                              'ArrowLeft',
+                              'ArrowRight',
+                              'ArrowUp',
+                              'ArrowDown',
+                              'Home',
+                              'End',
                             ].includes(event.key)
                           )
                             return;
                           commitDiagram(
-                            setDiagramRelation(
-                              document,
-                              diagram.id,
-                              relation.id,
-                              {
-                                [key]: Number(event.currentTarget.value),
-                              },
-                            ),
+                            setDiagramRelation(document, diagram.id, relation.id, {
+                              [key]: Number(event.currentTarget.value),
+                            }),
                           );
                           setEndpointDraft((current) => {
                             const next = { ...current };
@@ -1342,31 +1194,21 @@ export function Modeler({
                         }}
                       />
                       <select
-                        aria-label={
-                          key === "sourceIndex"
-                            ? "関連の始点位置"
-                            : "関連の終点位置"
-                        }
+                        aria-label={key === 'sourceIndex' ? '関連の始点位置' : '関連の終点位置'}
                         value={placement?.[key] ?? -1}
                         disabled={busy}
                         onChange={(event) =>
                           commitDiagram(
-                            setDiagramRelation(
-                              document,
-                              diagram.id,
-                              relation.id,
-                              {
-                                [key]: Number(event.target.value),
-                              },
-                            ),
+                            setDiagramRelation(document, diagram.id, relation.id, {
+                              [key]: Number(event.target.value),
+                            }),
                           )
                         }
                       >
                         <option value={-1}>自動</option>
                         {Array.from({ length: 41 }, (_, index) => (
                           <option key={index} value={index}>
-                            {index}{" "}
-                            {index <= 17 ? "下" : index <= 22 ? "左" : "上"}
+                            {index} {index <= 17 ? '下' : index <= 22 ? '左' : '上'}
                           </option>
                         ))}
                       </select>
@@ -1377,33 +1219,23 @@ export function Modeler({
             })()}
           {diagram &&
             selected &&
-            diagram.nodes.some(
-              (node) => node.table === selected && node.visible,
-            ) && (
+            diagram.nodes.some((node) => node.table === selected && node.visible) && (
               <DiagramWidthEditor
                 key={
                   diagram.id +
-                  ":" +
+                  ':' +
                   selected +
-                  ":" +
-                  (diagram.nodes.find((node) => node.table === selected)
-                    ?.attributes.ExtDivLoc ?? "")
+                  ':' +
+                  (diagram.nodes.find((node) => node.table === selected)?.attributes.ExtDivLoc ??
+                    '')
                 }
                 width={renderedDiagramWidth(
-                  diagram.nodes.find((node) => node.table === selected)
-                    ?.attributes ?? {},
+                  diagram.nodes.find((node) => node.table === selected)?.attributes ?? {},
                 )}
                 busy={busy}
                 onCommit={(width) => {
                   if (!busy)
-                    commitDiagram(
-                      setDiagramTableWidth(
-                        document,
-                        diagram.id,
-                        selected,
-                        width,
-                      ),
-                    );
+                    commitDiagram(setDiagramTableWidth(document, diagram.id, selected, width));
                 }}
               />
             )}
@@ -1430,31 +1262,20 @@ export function Modeler({
               onChange={replace}
               onSaveMetadata={(draft) =>
                 applyTable(() => ({
-                  document: saveTable(
-                    document,
-                    tableIdentity(activeTable),
-                    draft,
-                  ),
+                  document: saveTable(document, tableIdentity(activeTable), draft),
                   table: draft,
                 }))
               }
-              onCopy={() =>
-                applyTable(() =>
-                  copyTable(document, tableIdentity(activeTable)),
-                )
-              }
+              onCopy={() => applyTable(() => copyTable(document, tableIdentity(activeTable)))}
               onDelete={() => {
                 if (
                   window.confirm(
-                    "テーブル定義を削除しますか？ 参照や業務データは自動削除されません。",
+                    'テーブル定義を削除しますか？ 参照や業務データは自動削除されません。',
                   )
                 ) {
                   if (
                     applyTable(() => ({
-                      document: deleteTable(
-                        document,
-                        tableIdentity(activeTable),
-                      ),
+                      document: deleteTable(document, tableIdentity(activeTable)),
                     }))
                   ) {
                     setSelected(undefined);
@@ -1467,9 +1288,7 @@ export function Modeler({
             <div className="inspector-empty">
               <Icon name="edit" size={24} />
               <h3>テーブルの詳細</h3>
-              <p>
-                図のテーブルをクリックすると、項目・キー・関連を編集できます。
-              </p>
+              <p>図のテーブルをクリックすると、項目・キー・関連を編集できます。</p>
               <div className="table-selector">
                 {tables.map((table) => (
                   <button
@@ -1488,7 +1307,7 @@ export function Modeler({
           )}
         </aside>
       </div>
-      {editingRelation && document.kind === "design" && (
+      {editingRelation && document.kind === 'design' && (
         <ModelerRelationship
           document={document}
           relation={editingRelation}
@@ -1499,7 +1318,7 @@ export function Modeler({
           onClose={() => setEditingRelation(undefined)}
         />
       )}
-      {conditionsOpen && document.kind === "design" && (
+      {conditionsOpen && document.kind === 'design' && (
         <ModelerRelationshipConditions
           key={`${document.id}:${externalRevision}`}
           document={document}
@@ -1510,7 +1329,7 @@ export function Modeler({
         />
       )}
       {connecting &&
-        (document.kind === "design" ? (
+        (document.kind === 'design' ? (
           <ModelerRelationship
             document={document}
             from={connecting.from}
@@ -1518,10 +1337,7 @@ export function Modeler({
             busy={busy}
             onChange={(next) => {
               const created = next.relationships.find(
-                (relation) =>
-                  !document.relationships.some(
-                    (current) => current.id === relation.id,
-                  ),
+                (relation) => !document.relationships.some((current) => current.id === relation.id),
               );
               if (created && diagram) {
                 // Web/M12 policy: show the new relation in the active diagram only.
@@ -1547,7 +1363,7 @@ export function Modeler({
         ))}
       {rolesOpen && (
         <ModelerRoles
-          key={`roles:${document.id}:${externalRevision}:${roleTarget?.id ?? ""}`}
+          key={`roles:${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}
           document={document}
           busy={busy}
           initialSelection={roleTarget}
@@ -1569,7 +1385,7 @@ export function Modeler({
       {designFunctionsOpen && (
         <ModelerDesignFunctions
           projectId={projectId}
-          key={`design-functions:${document.id}:${externalRevision}:${functionTarget ?? ""}`}
+          key={`design-functions:${document.id}:${externalRevision}:${functionTarget ?? ''}`}
           document={document}
           initialIndex={functionTarget}
           initialIOId={ioTarget}
@@ -1581,13 +1397,13 @@ export function Modeler({
           }}
           onNavigateTable={(id) => {
             setDesignFunctionsOpen(false);
-            setSearch("");
-            setGroup("");
+            setSearch('');
+            setGroup('');
             setSelected(id);
           }}
           onNavigateTask={(id, actionId) => {
             setDesignFunctionsOpen(false);
-            setRoleTarget({ kind: "Task", id });
+            setRoleTarget({ kind: 'Task', id });
             setActionTarget(actionId);
             setRolesOpen(true);
           }}
@@ -1602,23 +1418,33 @@ export function Modeler({
           onClose={() => setClassificationsOpen(false)}
           onNavigate={(target: ClassificationTarget) => {
             setClassificationsOpen(false);
-            if (target.kind === "table") {
-              setGroup("");
-              setSearch("");
+            if (target.kind === 'table') {
+              setGroup('');
+              setSearch('');
               setSelected(target.id);
               setTableIdentitySelection(target.identity);
-            } else if (target.kind === "function") {
+            } else if (target.kind === 'function') {
               setFunctionTarget(target.index);
               setIOTarget(undefined);
               setDesignFunctionsOpen(true);
             } else {
               setRoleTarget({
-                kind: target.kind === "role" ? "Role" : "Task",
+                kind: target.kind === 'role' ? 'Role' : 'Task',
                 id: target.id,
               });
               setRolesOpen(true);
             }
           }}
+        />
+      )}
+      {ddlOpen && (
+        <ModelerDdl
+          key={`ddl:${document.id}:${externalRevision}:${historyRevision}`}
+          document={document}
+          busy={busy}
+          inputError={tableError}
+          onChange={onChange}
+          onClose={() => setDdlOpen(false)}
         />
       )}
       {domainsOpen && (
@@ -1633,24 +1459,20 @@ export function Modeler({
           onNavigateField={(table, field) => {
             setDomainsOpen(false);
             setDomainCreateFor(undefined);
-            setGroup("");
-            setSearch("");
+            setGroup('');
+            setSearch('');
             setSelected(table);
             window.setTimeout(() => {
               const details = Array.from(
-                window.document.querySelectorAll(".field-definition"),
-              ).find(
-                (node) => node.querySelector("code")?.textContent === field,
-              );
-              details?.setAttribute("open", "");
-              details?.scrollIntoView({ block: "nearest" });
+                window.document.querySelectorAll('.field-definition'),
+              ).find((node) => node.querySelector('code')?.textContent === field);
+              details?.setAttribute('open', '');
+              details?.scrollIntoView({ block: 'nearest' });
             }, 50);
           }}
           createFor={domainCreateFor}
           busy={busy}
-          searchTarget={
-            searchTarget?.owner.kind === "domain" ? searchTarget : undefined
-          }
+          searchTarget={searchTarget?.owner.kind === 'domain' ? searchTarget : undefined}
         />
       )}
       {systemOpen && (
@@ -1663,9 +1485,9 @@ export function Modeler({
           onChange={onChange}
           onClose={() => setSystemOpen(false)}
           searchTarget={
-            searchTarget?.owner.kind === "system" ||
-            searchTarget?.owner.kind === "term" ||
-            searchTarget?.owner.kind === "maintenance"
+            searchTarget?.owner.kind === 'system' ||
+            searchTarget?.owner.kind === 'term' ||
+            searchTarget?.owner.kind === 'maintenance'
               ? searchTarget
               : undefined
           }
@@ -1694,8 +1516,7 @@ function SystemEditor({
   const system = systemContentOf(document);
   const [selectedTermId, setSelectedTermId] = useState<string>();
   useEffect(() => {
-    if (searchTarget?.owner.kind === "term")
-      setSelectedTermId(searchTarget.owner.id);
+    if (searchTarget?.owner.kind === 'term') setSelectedTermId(searchTarget.owner.id);
   }, [searchTarget]);
   const selectedTerm = system.terms.find((term) => term.id === selectedTermId);
   function replaceSystem(next: SystemContent) {
@@ -1705,19 +1526,17 @@ function SystemEditor({
     replaceSystem({
       ...system,
       // 原典と同じく、一覧順はSortKeyのコード単位昇順へ常に正規化して保存する。
-      terms: sortSystemTerms(
-        system.terms.map((item) => (item.id === term.id ? term : item)),
-      ),
+      terms: sortSystemTerms(system.terms.map((item) => (item.id === term.id ? term : item))),
     });
   }
   function addTerm() {
     // 原典の新規作成（Res_ja S2236）と同じ初期タイトル。並びは空SortKeyで先頭になる。
     const term: SystemTerm = {
       id: crypto.randomUUID(),
-      header: "新規用語定義",
-      description: "",
-      htmlFileName: "",
-      sortKey: "",
+      header: '新規用語定義',
+      description: '',
+      htmlFileName: '',
+      sortKey: '',
       attributes: {},
     };
     replaceSystem({
@@ -1733,20 +1552,20 @@ function SystemEditor({
         .filter((link) => !link.linkable)
         .map(
           (link) =>
-            "用語「" +
+            '用語「' +
             (term.header || term.id) +
-            "」のリンク " +
+            '」のリンク ' +
             link.text +
-            (link.kind === "file-uri"
-              ? " はfile:形式のため開けません。"
-              : " は開けません（資料ファイルの配信は未対応）。"),
+            (link.kind === 'file-uri'
+              ? ' はfile:形式のため開けません。'
+              : ' は開けません（資料ファイルの配信は未対応）。'),
         ),
     ),
     ...semicolonTokens(system.docFileFormat).map(
       (token) =>
-        "外部資料Path様式 " +
+        '外部資料Path様式 ' +
         token +
-        " はプロジェクト相対の目印として保持中です（ファイルの探索は未対応）。",
+        ' はプロジェクト相対の目印として保持中です（ファイルの探索は未対応）。',
     ),
   ];
   return (
@@ -1758,76 +1577,56 @@ function SystemEditor({
           <label>
             システム名
             <input
-              data-modeler-search-key={
-                JSON.stringify({ kind: "system" }) + ":name"
-              }
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':name'}
               aria-label="システム名"
               disabled={busy}
               value={document.name}
-              onChange={(event) =>
-                onChange({ ...document, name: event.target.value })
-              }
+              onChange={(event) => onChange({ ...document, name: event.target.value })}
             />
           </label>
           <label>
             バージョン
             <input
-              data-modeler-search-key={
-                JSON.stringify({ kind: "system" }) + ":version"
-              }
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':version'}
               aria-label="バージョン"
               disabled={busy}
               value={system.version}
-              onChange={(event) =>
-                replaceSystem({ ...system, version: event.target.value })
-              }
+              onChange={(event) => replaceSystem({ ...system, version: event.target.value })}
             />
           </label>
         </div>
         <label>
           システムの説明
           <textarea
-            data-modeler-search-key={
-              JSON.stringify({ kind: "system" }) + ":description"
-            }
+            data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':description'}
             aria-label="システムの説明"
             rows={5}
             disabled={busy}
             value={system.description}
-            onChange={(event) =>
-              replaceSystem({ ...system, description: event.target.value })
-            }
+            onChange={(event) => replaceSystem({ ...system, description: event.target.value })}
           />
         </label>
         <div className="two-inputs">
           <label>
             参照元ファイル
             <input
-              data-modeler-search-key={
-                JSON.stringify({ kind: "system" }) + ":refFiles"
-              }
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':refFiles'}
               aria-label="参照元ファイル"
               placeholder="*None"
               disabled={busy}
               value={system.refFiles}
-              onChange={(event) =>
-                replaceSystem({ ...system, refFiles: event.target.value })
-              }
+              onChange={(event) => replaceSystem({ ...system, refFiles: event.target.value })}
             />
           </label>
           <label>
             外部資料Path様式
             <input
-              data-modeler-search-key={
-                JSON.stringify({ kind: "system" }) + ":docFileFormat"
-              }
+              data-modeler-search-key={JSON.stringify({ kind: 'system' }) + ':docFileFormat'}
               aria-label="外部資料Path様式"
               placeholder="*None"
               disabled={busy}
               value={system.docFileFormat}
-              onChange={(event) =>
-                replaceSystem({ ...system, docFileFormat: event.target.value })
-              }
+              onChange={(event) => replaceSystem({ ...system, docFileFormat: event.target.value })}
             />
           </label>
         </div>
@@ -1836,35 +1635,27 @@ function SystemEditor({
           &lt;CURRENT&gt;（定義と同じ場所）に機能ID・機能名を組み合わせた資料パスの様式（;区切り）。
         </p>
         <h3>ログインスクリプト・共用関数</h3>
-        {(["LoginScript", "ScriptFunctions"] as const).map((kind) => {
+        {(['LoginScript', 'ScriptFunctions'] as const).map((kind) => {
           const existing = document.scripts.find(
             (script) => script.id === kind || script.event === kind,
           );
           const scripts = existing ? [existing] : [];
           return (
             <section key={kind} aria-label={kind}>
-              <h4>
-                {kind === "LoginScript" ? "ログインスクリプト" : "共用関数"}
-              </h4>
+              <h4>{kind === 'LoginScript' ? 'ログインスクリプト' : '共用関数'}</h4>
               <ScriptEditor
                 scripts={scripts}
                 document={document}
                 shared
                 syntax={{
                   disabled: busy,
-                  contextKey: JSON.stringify([
-                    externalRevision,
-                    document.id,
-                    kind,
-                  ]),
+                  contextKey: JSON.stringify([externalRevision, document.id, kind]),
                 }}
                 onChange={(next) =>
                   onChange({
                     ...document,
                     scripts: [
-                      ...document.scripts.filter(
-                        (script) => script !== existing,
-                      ),
+                      ...document.scripts.filter((script) => script !== existing),
                       ...next.map((script) => ({
                         ...script,
                         id: kind,
@@ -1879,11 +1670,7 @@ function SystemEditor({
         })}
         <div className="section-heading">
           <h3>用語とルール</h3>
-          <button
-            className="button secondary small"
-            onClick={addTerm}
-            disabled={busy}
-          >
+          <button className="button secondary small" onClick={addTerm} disabled={busy}>
             <Icon name="plus" />
             用語を追加
           </button>
@@ -1902,21 +1689,17 @@ function SystemEditor({
             {system.terms.map((term, index) => (
               <tr
                 key={term.id}
-                className={term.id === selectedTermId ? "selected" : ""}
+                className={term.id === selectedTermId ? 'selected' : ''}
                 onClick={() => setSelectedTermId(term.id)}
               >
                 <td>{index + 1}</td>
                 <td>
                   <code>{term.sortKey}</code>
                 </td>
-                <td>
-                  {term.header || <span className="muted">（無題）</span>}
-                </td>
+                <td>{term.header || <span className="muted">（無題）</span>}</td>
                 <td className="system-term-description">
-                  {term.description.split("\n")[0] || (
-                    <span className="muted">（空欄）</span>
-                  )}
-                  {term.description.includes("\n") && "…"}
+                  {term.description.split('\n')[0] || <span className="muted">（空欄）</span>}
+                  {term.description.includes('\n') && '…'}
                 </td>
                 <td>
                   <TermSourceLinks htmlFileName={term.htmlFileName} />
@@ -1939,23 +1722,19 @@ function SystemEditor({
                 タイトル
                 <input
                   data-modeler-search-key={
-                    JSON.stringify({ kind: "term", id: selectedTerm.id }) +
-                    ":header"
+                    JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':header'
                   }
                   aria-label="用語のタイトル"
                   disabled={busy}
                   value={selectedTerm.header}
-                  onChange={(event) =>
-                    replaceTerm({ ...selectedTerm, header: event.target.value })
-                  }
+                  onChange={(event) => replaceTerm({ ...selectedTerm, header: event.target.value })}
                 />
               </label>
               <label>
                 ID（一覧順）
                 <input
                   data-modeler-search-key={
-                    JSON.stringify({ kind: "term", id: selectedTerm.id }) +
-                    ":sortKey"
+                    JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':sortKey'
                   }
                   aria-label="用語の一覧順"
                   disabled={busy}
@@ -1973,8 +1752,7 @@ function SystemEditor({
               外部ファイル名（HTMLファイル名 または URL。; 区切り）
               <input
                 data-modeler-search-key={
-                  JSON.stringify({ kind: "term", id: selectedTerm.id }) +
-                  ":htmlFileName"
+                  JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':htmlFileName'
                 }
                 aria-label="用語の外部ファイル名"
                 disabled={busy}
@@ -1991,8 +1769,7 @@ function SystemEditor({
               説明
               <textarea
                 data-modeler-search-key={
-                  JSON.stringify({ kind: "term", id: selectedTerm.id }) +
-                  ":description"
+                  JSON.stringify({ kind: 'term', id: selectedTerm.id }) + ':description'
                 }
                 aria-label="用語の説明"
                 rows={4}
@@ -2012,9 +1789,7 @@ function SystemEditor({
               onClick={() => {
                 replaceSystem({
                   ...system,
-                  terms: system.terms.filter(
-                    (item) => item.id !== selectedTerm.id,
-                  ),
+                  terms: system.terms.filter((item) => item.id !== selectedTerm.id),
                 });
                 setSelectedTermId(undefined);
               }}
@@ -2030,11 +1805,7 @@ function SystemEditor({
           maintenanceActions={maintenanceActions}
           busy={!!busy}
           onChange={onChange}
-          searchTarget={
-            searchTarget?.owner.kind === "maintenance"
-              ? searchTarget
-              : undefined
-          }
+          searchTarget={searchTarget?.owner.kind === 'maintenance' ? searchTarget : undefined}
         />
         {diagnostics.length > 0 && (
           <details className="definition-issues">
@@ -2058,13 +1829,8 @@ function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
   return (
     <>
       {links.map((link, index) =>
-        link.kind === "url" ? (
-          <a
-            key={index}
-            href={link.text}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+        link.kind === 'url' ? (
+          <a key={index} href={link.text} target="_blank" rel="noopener noreferrer">
             {link.text}
           </a>
         ) : (
@@ -2073,8 +1839,7 @@ function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
             className="muted system-link-unresolved"
             title="このアプリでは資料ファイルを配信していないため、リンクは未解決です。"
           >
-            {link.text}（
-            {link.kind === "file-uri" ? "file:は開けません" : "リンク未解決"}）
+            {link.text}（{link.kind === 'file-uri' ? 'file:は開けません' : 'リンク未解決'}）
           </span>
         ),
       )}
@@ -2098,12 +1863,12 @@ function TableEditor({
 }: {
   table: ModelTable;
   externalRevision: number;
-  documentKind: ModelDocument["kind"];
+  documentKind: ModelDocument['kind'];
   document: ModelDocument;
   onDocumentChange: (document: ModelDocument) => void;
   onCreateDomain: (table: string, field: string) => void;
   onNavigateFunction: (index: number, ioId: string) => void;
-  relationships: ModelDocument["relationships"];
+  relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
   onSaveMetadata: (table: ModelTable) => void;
@@ -2111,7 +1876,7 @@ function TableEditor({
   onDelete: () => void;
 }) {
   const [metadata, setMetadata] = useState(table);
-  const [fieldError, setFieldError] = useState("");
+  const [fieldError, setFieldError] = useState('');
   useEffect(() => {
     setMetadata((draft) => ({
       ...draft,
@@ -2125,7 +1890,7 @@ function TableEditor({
   const pkBlock = keyCompositionBlock(
     relationships,
     table.id,
-    table.keys.find((key) => key.type === "PK") ?? { type: "PK", fields: [] },
+    table.keys.find((key) => key.type === 'PK') ?? { type: 'PK', fields: [] },
   );
   return (
     <div className="table-editor">
@@ -2133,16 +1898,13 @@ function TableEditor({
       <label>
         テーブル名
         <input
-          data-modeler-search-key={
-            JSON.stringify({ kind: "table", id: table.id }) + ":name"
-          }
+          data-modeler-search-key={JSON.stringify({ kind: 'table', id: table.id }) + ':name'}
           aria-label="テーブル名"
           value={metadata.name}
           disabled={busy}
           onChange={(event) => {
             setMetadata({ ...metadata, name: event.target.value });
-            if (event.target.value.trim())
-              onChange({ ...table, name: event.target.value });
+            if (event.target.value.trim()) onChange({ ...table, name: event.target.value });
           }}
         />
       </label>
@@ -2153,9 +1915,7 @@ function TableEditor({
             aria-label="テーブルID"
             disabled={busy}
             value={metadata.id}
-            onChange={(event) =>
-              setMetadata({ ...metadata, id: event.target.value })
-            }
+            onChange={(event) => setMetadata({ ...metadata, id: event.target.value })}
           />
         </label>
         <label>
@@ -2163,7 +1923,7 @@ function TableEditor({
           <input
             aria-label="テーブルエイリアス"
             disabled={busy}
-            value={metadata.attributes.Alias ?? ""}
+            value={metadata.attributes.Alias ?? ''}
             onChange={(event) =>
               setMetadata({
                 ...metadata,
@@ -2182,7 +1942,7 @@ function TableEditor({
           <input
             aria-label="テーブル一覧順"
             disabled={busy}
-            value={metadata.attributes.SortKey ?? ""}
+            value={metadata.attributes.SortKey ?? ''}
             onChange={(event) =>
               setMetadata({
                 ...metadata,
@@ -2200,7 +1960,7 @@ function TableEditor({
           <select
             aria-label="テーブルタイプ"
             disabled={busy}
-            value={metadata.attributes.TableTypeID ?? ""}
+            value={metadata.attributes.TableTypeID ?? ''}
             onChange={(event) =>
               setMetadata({
                 ...metadata,
@@ -2213,15 +1973,14 @@ function TableEditor({
           >
             <option value="">未指定</option>
             {metadata.attributes.TableTypeID &&
-              !classificationEntries(document, "TableType").some(
-                (item) =>
-                  item.attributes.ID === metadata.attributes.TableTypeID,
+              !classificationEntries(document, 'TableType').some(
+                (item) => item.attributes.ID === metadata.attributes.TableTypeID,
               ) && (
                 <option value={metadata.attributes.TableTypeID}>
                   不明: {metadata.attributes.TableTypeID}
                 </option>
               )}
-            {classificationEntries(document, "TableType").map((item) => (
+            {classificationEntries(document, 'TableType').map((item) => (
               <option key={item.id} value={item.attributes.ID}>
                 {item.attributes.Name || item.attributes.ID}
               </option>
@@ -2234,7 +1993,7 @@ function TableEditor({
         <input
           aria-label="テーブル参照先ファイル"
           disabled={busy}
-          value={metadata.attributes.SynchFile ?? ""}
+          value={metadata.attributes.SynchFile ?? ''}
           onChange={(event) =>
             setMetadata({
               ...metadata,
@@ -2251,9 +2010,7 @@ function TableEditor({
         <textarea
           aria-label="テーブル説明"
           disabled={busy}
-          data-modeler-search-key={
-            JSON.stringify({ kind: "table", id: table.id }) + ":description"
-          }
+          data-modeler-search-key={JSON.stringify({ kind: 'table', id: table.id }) + ':description'}
           value={metadata.description}
           onChange={(event) => {
             setMetadata({ ...metadata, description: event.target.value });
@@ -2261,7 +2018,7 @@ function TableEditor({
           }}
         />
       </label>
-      {documentKind === "design" && (
+      {documentKind === 'design' && (
         <ModelerTableUses
           document={document}
           tableId={table.id}
@@ -2269,11 +2026,9 @@ function TableEditor({
         />
       )}
       <p>
-        所属:{" "}
-        {(document.groups.find((item) => item.id === table.group)?.name ??
-          table.group) ||
-          "未割当"}{" "}
-        · 一次識別子 (読取専用): {keys.join(", ") || "なし"}
+        所属:{' '}
+        {(document.groups.find((item) => item.id === table.group)?.name ?? table.group) || '未割当'}{' '}
+        · 一次識別子 (読取専用): {keys.join(', ') || 'なし'}
       </p>
       <div className="modeler-tools">
         <button
@@ -2292,11 +2047,7 @@ function TableEditor({
         >
           テーブル属性を確定
         </button>
-        <button
-          className="button secondary small"
-          disabled={busy}
-          onClick={onCopy}
-        >
+        <button className="button secondary small" disabled={busy} onClick={onCopy}>
           テーブルをコピー
         </button>
       </div>
@@ -2306,20 +2057,20 @@ function TableEditor({
           className="button secondary small"
           disabled={busy}
           onClick={() => {
-            if (documentKind === "design") {
+            if (documentKind === 'design') {
               try {
                 onDocumentChange(addTableField(document, table.id));
-                setFieldError("");
+                setFieldError('');
               } catch (e) {
                 setFieldError(String(e));
               }
               return;
             }
             let i = table.fields.length + 1;
-            while (table.fields.some((field) => field.id === "FIELD_" + i)) i++;
+            while (table.fields.some((field) => field.id === 'FIELD_' + i)) i++;
             onChange({
               ...table,
-              fields: [...table.fields, newField("FIELD_" + i, "新しい項目")],
+              fields: [...table.fields, newField('FIELD_' + i, '新しい項目')],
             });
           }}
         >
@@ -2330,35 +2081,26 @@ function TableEditor({
       {fieldError && <p role="alert">{fieldError}</p>}
       {table.fields.map((field) => {
         const deleteBlock =
-          documentKind === "design"
-            ? fieldDependencies(document, table, field).join("、") || undefined
+          documentKind === 'design'
+            ? fieldDependencies(document, table, field).join('、') || undefined
             : fieldDeleteBlock(table, field.id);
         return (
           <details className="field-definition" key={fieldIdentity(field)}>
             <summary>
-              <span
-                className={
-                  keys.includes(field.id) ? "key-badge" : "field-badge"
-                }
-              >
-                {keys.includes(field.id) ? "PK" : field.virtual ? "算" : "項"}
+              <span className={keys.includes(field.id) ? 'key-badge' : 'field-badge'}>
+                {keys.includes(field.id) ? 'PK' : field.virtual ? '算' : '項'}
               </span>
               <strong>{field.name || field.id}</strong>
               <code>{field.type}</code>
               <span className="field-order">
-                {(["up", "down"] as const).map((direction) => (
+                {(['up', 'down'] as const).map((direction) => (
                   <button
                     type="button"
                     key={direction}
                     className="order-button"
-                    aria-label={
-                      field.id +
-                      (direction === "up" ? " を上へ移動" : " を下へ移動")
-                    }
-                    title={direction === "up" ? "1つ上へ移動" : "1つ下へ移動"}
-                    disabled={
-                      busy || !canMoveTableField(table, field.id, direction)
-                    }
+                    aria-label={field.id + (direction === 'up' ? ' を上へ移動' : ' を下へ移動')}
+                    title={direction === 'up' ? '1つ上へ移動' : '1つ下へ移動'}
+                    disabled={busy || !canMoveTableField(table, field.id, direction)}
                     onClick={(event) => {
                       // summaryの開閉を起こさず、文書種別から決めた形式の順序属性だけを
                       // 保ちながら、共通のonChange経由でモデル変換を適用する。
@@ -2385,7 +2127,7 @@ function TableEditor({
               style={{ border: 0, minWidth: 0 }}
             >
               <code>{field.id}</code>
-              {documentKind === "design" && (
+              {documentKind === 'design' && (
                 <ModelerFieldProperties
                   document={document}
                   table={table}
@@ -2400,19 +2142,17 @@ function TableEditor({
                   value={field.name}
                   data-modeler-search-key={
                     JSON.stringify({
-                      kind: "field",
+                      kind: 'field',
                       tableId: table.id,
                       id: field.id,
-                    }) + ":name"
+                    }) + ':name'
                   }
-                  aria-label={field.id + " の項目名"}
+                  aria-label={field.id + ' の項目名'}
                   onChange={(event) =>
                     onChange({
                       ...table,
                       fields: table.fields.map((item) =>
-                        item.id === field.id
-                          ? { ...field, name: event.target.value }
-                          : item,
+                        item.id === field.id ? { ...field, name: event.target.value } : item,
                       ),
                     })
                   }
@@ -2429,16 +2169,14 @@ function TableEditor({
               <label>
                 型
                 <select
-                  aria-label={field.id + " の型"}
+                  aria-label={field.id + ' の型'}
                   disabled={busy || !!field.domainId}
                   value={field.type}
                   onChange={(event) =>
                     onChange({
                       ...table,
                       fields: table.fields.map((item) =>
-                        item.id === field.id
-                          ? { ...field, type: event.target.value }
-                          : item,
+                        item.id === field.id ? { ...field, type: event.target.value } : item,
                       ),
                     })
                   }
@@ -2446,15 +2184,15 @@ function TableEditor({
                   {[
                     ...new Set([
                       field.type,
-                      "VARCHAR",
-                      "CHAR",
-                      "INTEGER",
-                      "BIGINT",
-                      "DECIMAL",
-                      "DATE",
-                      "TIME",
-                      "TIMESTAMP",
-                      "BOOLEAN",
+                      'VARCHAR',
+                      'CHAR',
+                      'INTEGER',
+                      'BIGINT',
+                      'DECIMAL',
+                      'DATE',
+                      'TIME',
+                      'TIMESTAMP',
+                      'BOOLEAN',
                     ]),
                   ].map((type) => (
                     <option key={type}>{type}</option>
@@ -2468,7 +2206,7 @@ function TableEditor({
                     type="number"
                     min="0"
                     max="1000000"
-                    aria-label={field.id + " の長さ"}
+                    aria-label={field.id + ' の長さ'}
                     value={field.size}
                     disabled={busy || !!field.domainId}
                     onChange={(event) =>
@@ -2489,7 +2227,7 @@ function TableEditor({
                     type="number"
                     min="0"
                     max="100"
-                    aria-label={field.id + " の小数桁"}
+                    aria-label={field.id + ' の小数桁'}
                     value={field.scale}
                     disabled={busy || !!field.domainId}
                     onChange={(event) =>
@@ -2508,8 +2246,8 @@ function TableEditor({
               <label>
                 自動採番のID
                 <input
-                  aria-label={field.id + " の採番ID"}
-                  value={autoNumberId(field) ?? ""}
+                  aria-label={field.id + ' の採番ID'}
+                  value={autoNumberId(field) ?? ''}
                   placeholder="空欄なら手入力"
                   onChange={(event) =>
                     onChange({
@@ -2521,20 +2259,13 @@ function TableEditor({
                               attributes: {
                                 ...item.attributes,
                                 TypeOptions: [
-                                  ...optionTokens(
-                                    item.attributes.TypeOptions ?? "",
-                                  ).filter(
-                                    (option) =>
-                                      !option.startsWith("AUTO_NUMBER("),
+                                  ...optionTokens(item.attributes.TypeOptions ?? '').filter(
+                                    (option) => !option.startsWith('AUTO_NUMBER('),
                                   ),
                                   ...(event.target.value
-                                    ? [
-                                        "AUTO_NUMBER(" +
-                                          event.target.value +
-                                          ")",
-                                      ]
+                                    ? ['AUTO_NUMBER(' + event.target.value + ')']
                                     : []),
-                                ].join(","),
+                                ].join(','),
                               },
                             }
                           : item,
@@ -2544,18 +2275,18 @@ function TableEditor({
                 />
               </label>
               {[
-                ["KUBUN", "区分ID"],
-                ["VALUES", "固定候補（;区切り）"],
-                ["BOOLEAN", "真偽値（真;偽）"],
+                ['KUBUN', '区分ID'],
+                ['VALUES', '固定候補（;区切り）'],
+                ['BOOLEAN', '真偽値（真;偽）'],
               ].map(([keyword, label]) => (
                 <label key={keyword}>
                   {label}
                   <input
-                    aria-label={field.id + " の" + label}
+                    aria-label={field.id + ' の' + label}
                     value={
-                      optionTokens(field.attributes.TypeOptions ?? "")
-                        .find((option) => option.startsWith(keyword + "("))
-                        ?.slice(keyword!.length + 1, -1) ?? ""
+                      optionTokens(field.attributes.TypeOptions ?? '')
+                        .find((option) => option.startsWith(keyword + '('))
+                        ?.slice(keyword!.length + 1, -1) ?? ''
                     }
                     onChange={(event) =>
                       onChange({
@@ -2567,21 +2298,13 @@ function TableEditor({
                                 attributes: {
                                   ...item.attributes,
                                   TypeOptions: [
-                                    ...optionTokens(
-                                      item.attributes.TypeOptions ?? "",
-                                    ).filter(
-                                      (option) =>
-                                        !option.startsWith(keyword + "("),
+                                    ...optionTokens(item.attributes.TypeOptions ?? '').filter(
+                                      (option) => !option.startsWith(keyword + '('),
                                     ),
                                     ...(event.target.value
-                                      ? [
-                                          keyword +
-                                            "(" +
-                                            event.target.value +
-                                            ")",
-                                        ]
+                                      ? [keyword + '(' + event.target.value + ')']
                                       : []),
-                                  ].join(","),
+                                  ].join(','),
                                 },
                               }
                             : item,
@@ -2623,9 +2346,7 @@ function TableEditor({
                     onChange({
                       ...table,
                       fields: table.fields.map((item) =>
-                        item.id === field.id
-                          ? { ...field, nullable: !event.target.checked }
-                          : item,
+                        item.id === field.id ? { ...field, nullable: !event.target.checked } : item,
                       ),
                     })
                   }
@@ -2640,16 +2361,10 @@ function TableEditor({
                   // 原典の項目削除と同じく、キーに含まれる項目は削除できない（S3858）。
                   // キー構成の変更は、キー側の追加・除去だけが担う。
                   if (deleteBlock) return;
-                  if (documentKind === "design") {
+                  if (documentKind === 'design') {
                     try {
-                      onDocumentChange(
-                        deleteTableField(
-                          document,
-                          table.id,
-                          fieldIdentity(field),
-                        ),
-                      );
-                      setFieldError("");
+                      onDocumentChange(deleteTableField(document, table.id, fieldIdentity(field)));
+                      setFieldError('');
                     } catch (e) {
                       setFieldError(String(e));
                     }
@@ -2667,12 +2382,7 @@ function TableEditor({
           </details>
         );
       })}
-      <KeyEditor
-        table={table}
-        relationships={relationships}
-        busy={busy}
-        onChange={onChange}
-      />
+      <KeyEditor table={table} relationships={relationships} busy={busy} onChange={onChange} />
       <ReferenceEditor
         key={JSON.stringify([externalRevision, document.id, table.id])}
         document={document}
@@ -2690,9 +2400,7 @@ function TableEditor({
           contextKey: JSON.stringify([externalRevision, document.id, table.id]),
         }}
         searchOwner={
-          documentKind === "runtime"
-            ? { parent: "table", parentId: table.id }
-            : undefined
+          documentKind === 'runtime' ? { parent: 'table', parentId: table.id } : undefined
         }
         onChange={(scripts) => onChange({ ...table, scripts })}
       />
@@ -2703,7 +2411,7 @@ function TableEditor({
   );
 }
 
-const NEW_KEY_TYPES = ["SK", "FK", "XK"] as const;
+const NEW_KEY_TYPES = ['SK', 'FK', 'XK'] as const;
 /**
  * キーの編集パネル。原典（Modeler 1.4.50 TableKey.HTMLとModeler.java）の規則だけを
  * 反映する。キー一覧は一覧順（TableKey@SortKey）の昇順・安定で、先頭は常にPK（"*TOP"）。
@@ -2719,11 +2427,11 @@ function KeyEditor({
   onChange,
 }: {
   table: ModelTable;
-  relationships: ModelDocument["relationships"];
+  relationships: ModelDocument['relationships'];
   busy?: boolean;
   onChange: (table: ModelTable) => void;
 }) {
-  const [newKeyType, setNewKeyType] = useState<string>("SK");
+  const [newKeyType, setNewKeyType] = useState<string>('SK');
   return (
     <div className="key-editor">
       <div className="section-heading">
@@ -2766,33 +2474,23 @@ function KeyEditor({
         const deleteBlock = keyDeleteBlock(relationships, table.id, key);
         const reorderable =
           new Set(key.fields).size === key.fields.length &&
-          key.fields.every(
-            (id) =>
-              table.fields.filter((field) => field.id === id).length === 1,
-          ) &&
+          key.fields.every((id) => table.fields.filter((field) => field.id === id).length === 1) &&
           components.length === key.fields.length &&
           components.every((c, i) => c.field === key.fields[i]);
         return (
-          <details
-            className="key-definition"
-            key={table.keys.indexOf(key)}
-            open
-          >
+          <details className="key-definition" key={table.keys.indexOf(key)} open>
             <summary>
-              <span className="key-badge">
-                {KEY_TYPE_LABELS[key.type] ?? key.type}
-              </span>
+              <span className="key-badge">{KEY_TYPE_LABELS[key.type] ?? key.type}</span>
               <strong>
                 {key.fields.length
                   ? components
                       .map(
                         (component) =>
-                          table.fields.find(
-                            (field) => field.id === component.field,
-                          )?.name ?? component.field,
+                          table.fields.find((field) => field.id === component.field)?.name ??
+                          component.field,
                       )
-                      .join(key.type === "XK" ? " > " : " + ")
-                  : "*none"}
+                      .join(key.type === 'XK' ? ' > ' : ' + ')
+                  : '*none'}
               </strong>
               {key.id !== undefined && <code>#{key.id}</code>}
             </summary>
@@ -2800,24 +2498,20 @@ function KeyEditor({
               <label className="key-list-order">
                 一覧順
                 <input
-                  aria-label={
-                    (KEY_TYPE_LABELS[key.type] ?? key.type) + " の一覧順"
-                  }
-                  value={key.sortKey ?? ""}
-                  placeholder={isTopKey(key) ? "*TOP" : ""}
+                  aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + ' の一覧順'}
+                  value={key.sortKey ?? ''}
+                  placeholder={isTopKey(key) ? '*TOP' : ''}
                   disabled={busy || isTopKey(key)}
                   title={
                     isTopKey(key)
-                      ? "一覧の先頭は常に一次識別子(PK)のため、一覧順は指定できません。"
+                      ? '一覧の先頭は常に一次識別子(PK)のため、一覧順は指定できません。'
                       : undefined
                   }
                   onChange={(event) =>
                     onChange({
                       ...table,
                       keys: table.keys.map((item) =>
-                        item === key
-                          ? { ...item, sortKey: event.target.value }
-                          : item,
+                        item === key ? { ...item, sortKey: event.target.value } : item,
                       ),
                     })
                   }
@@ -2826,53 +2520,44 @@ function KeyEditor({
               <button
                 type="button"
                 className="text-button danger"
-                aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + " を削除"}
+                aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + ' を削除'}
                 disabled={busy || !!deleteBlock}
-                title={deleteBlock ?? "キー定義を削除します。"}
-                onClick={() =>
-                  onChange(removeTableKey(relationships, table, key))
-                }
+                title={deleteBlock ?? 'キー定義を削除します。'}
+                onClick={() => onChange(removeTableKey(relationships, table, key))}
               >
                 キーを削除
               </button>
               {block && <p className="key-warning">{block}</p>}
               <ol className="key-components">
                 {components.map((component, index) => {
-                  const field = table.fields.find(
-                    (item) => item.id === component.field,
-                  );
+                  const field = table.fields.find((item) => item.id === component.field);
                   // 原典の昇降切替は種別を問わず既存A/Dに効くため、切替可否は値だけで決める。
-                  const toggleable =
-                    component.ascDesc === "A" || component.ascDesc === "D";
+                  const toggleable = component.ascDesc === 'A' || component.ascDesc === 'D';
                   // 原典はXK以外のA/D列を"-"表示にするが、Webは種別を問わず既存値を切替
                   // 対象にするため、欠落("-")・既知値・未知値を区別して表示する。
                   const directionLabel =
-                    component.ascDesc === "D"
-                      ? "降順(D)"
-                      : component.ascDesc === "A"
-                        ? "昇順(A)"
-                        : component.ascDesc !== undefined &&
-                            component.ascDesc !== ""
-                          ? "未知値(" + component.ascDesc + ")"
-                          : "-";
+                    component.ascDesc === 'D'
+                      ? '降順(D)'
+                      : component.ascDesc === 'A'
+                        ? '昇順(A)'
+                        : component.ascDesc !== undefined && component.ascDesc !== ''
+                          ? '未知値(' + component.ascDesc + ')'
+                          : '-';
                   return (
-                    <li key={component.field + ":" + index}>
+                    <li key={component.field + ':' + index}>
                       <span className="key-component-no">{index + 1}</span>
                       <span className="key-component-name">
                         {field?.name ?? component.field}
-                        <code>{field?.type ?? ""}</code>
+                        <code>{field?.type ?? ''}</code>
                       </span>
-                      <span className="key-component-direction">
-                        {directionLabel}
-                      </span>
+                      <span className="key-component-direction">{directionLabel}</span>
                       {([-1, 1] as const).map((delta) => (
                         <button
                           key={delta}
                           type="button"
                           className="order-button"
                           aria-label={
-                            component.field +
-                            (delta < 0 ? " をキー内で上へ" : " をキー内で下へ")
+                            component.field + (delta < 0 ? ' をキー内で上へ' : ' をキー内で下へ')
                           }
                           disabled={
                             busy ||
@@ -2882,37 +2567,24 @@ function KeyEditor({
                           }
                           title="同じ構成項目の順序だけを変更します。構成順は10刻みで再採番します。"
                           onClick={() =>
-                            onChange(
-                              moveKeyComponent(
-                                table,
-                                key,
-                                index,
-                                index + delta,
-                              ),
-                            )
+                            onChange(moveKeyComponent(table, key, index, index + delta))
                           }
                         >
-                          {delta < 0 ? "↑" : "↓"}
+                          {delta < 0 ? '↑' : '↓'}
                         </button>
                       ))}
                       <button
                         type="button"
                         className="order-button"
-                        aria-label={component.field + " の昇順/降順を切り替え"}
+                        aria-label={component.field + ' の昇順/降順を切り替え'}
                         disabled={busy || !toggleable}
                         title={
                           toggleable
-                            ? "昇順(A)と降順(D)を切り替えます。"
-                            : "切替は既存のA/Dだけが対象です。値が無い・未知の構成要素は原典と同じく変化しません。"
+                            ? '昇順(A)と降順(D)を切り替えます。'
+                            : '切替は既存のA/Dだけが対象です。値が無い・未知の構成要素は原典と同じく変化しません。'
                         }
                         onClick={() =>
-                          onChange(
-                            toggleKeyComponentDirection(
-                              table,
-                              key,
-                              component.field,
-                            ),
-                          )
+                          onChange(toggleKeyComponentDirection(table, key, component.field))
                         }
                       >
                         A/D
@@ -2920,18 +2592,11 @@ function KeyEditor({
                       <button
                         type="button"
                         className="order-button"
-                        aria-label={component.field + " をキーから外す"}
+                        aria-label={component.field + ' をキーから外す'}
                         disabled={busy || !!block}
-                        title={block ?? "キーから外します。"}
+                        title={block ?? 'キーから外します。'}
                         onClick={() =>
-                          onChange(
-                            removeKeyComponent(
-                              relationships,
-                              table,
-                              key,
-                              component.field,
-                            ),
-                          )
+                          onChange(removeKeyComponent(relationships, table, key, component.field))
                         }
                       >
                         <Icon name="close" size={12} />
@@ -2939,26 +2604,15 @@ function KeyEditor({
                     </li>
                   );
                 })}
-                {!key.fields.length && (
-                  <li className="muted">*none（構成項目がありません）</li>
-                )}
+                {!key.fields.length && <li className="muted">*none（構成項目がありません）</li>}
               </ol>
               <div className="key-component-add">
                 <select
-                  aria-label={
-                    (KEY_TYPE_LABELS[key.type] ?? key.type) + " に加える項目"
-                  }
+                  aria-label={(KEY_TYPE_LABELS[key.type] ?? key.type) + ' に加える項目'}
                   disabled={busy || !!block || !candidates.length}
                   onChange={(event) => {
                     if (event.target.value)
-                      onChange(
-                        addKeyComponent(
-                          relationships,
-                          table,
-                          key,
-                          event.target.value,
-                        ),
-                      );
+                      onChange(addKeyComponent(relationships, table, key, event.target.value));
                   }}
                   value=""
                 >
@@ -2969,10 +2623,8 @@ function KeyEditor({
                     </option>
                   ))}
                 </select>
-                {key.type === "XK" && (
-                  <span className="muted">
-                    昇順(A)で追加。追加後にA/Dで切り替えられます。
-                  </span>
+                {key.type === 'XK' && (
+                  <span className="muted">昇順(A)で追加。追加後にA/Dで切り替えられます。</span>
                 )}
               </div>
             </div>

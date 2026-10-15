@@ -1,0 +1,50 @@
+.modeler-ddl {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.modeler-ddl fieldset {
+  min-width: 0;
+  border: 1px solid var(--border, #bbb);
+  border-radius: 8px;
+  padding: 1rem;
+}
+.ddl-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.modeler-ddl label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modeler-ddl label:has(input[type='checkbox']) {
+  flex-direction: row;
+  align-items: baseline;
+}
+.ddl-table-selection {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 0.5rem;
+  max-height: 200px;
+  overflow: auto;
+}
+.modeler-ddl input:not([type='checkbox']),
+.modeler-ddl select,
+.modeler-ddl textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.modeler-ddl .ddl-preview {
+  font-family: monospace;
+  white-space: pre;
+  overflow: auto;
+}
+.modeler-ddl li {
+  overflow-wrap: anywhere;
+}

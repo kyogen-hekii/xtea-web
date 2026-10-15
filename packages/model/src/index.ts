@@ -25,6 +25,7 @@ export * from './diagram-width';
 export * from './diagram-operations';
 export * from './modeler-key';
 export * from './modeler-domains';
+export * from './modeler-ddl';
 export * from './modeler-domain-provenance';
 export * from './modeler-classifications';
 export * from './modeler-roles';

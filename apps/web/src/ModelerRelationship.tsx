@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState } from 'react';
 import {
   addModelRelation,
   updateModelRelation,
@@ -10,9 +10,9 @@ import {
   setRelationshipConditions,
   type ModelDocument,
   type ModelRelation,
-} from "@xtea/model";
-import { Modal } from "./components";
-import { RelationshipConditionFields } from "./ModelerRelationshipConditions";
+} from '@xtea/model';
+import { Modal } from './components';
+import { RelationshipConditionFields } from './ModelerRelationshipConditions';
 
 export function ModelerRelationship({
   document,
@@ -33,18 +33,15 @@ export function ModelerRelationship({
 }) {
   const [fromTable, setFromTable] = useState(from);
   const [toTable, setToTable] = useState(to);
-  const [fromKey, setFromKey] = useState(
-    relation?.attributes.TableKey1ID ?? "",
-  );
-  const [toKey, setToKey] = useState(relation?.attributes.TableKey2ID ?? "");
-  const [error, setError] = useState("");
-  const [conditions, setConditions] = useState<[string, string]>(["", ""]);
+  const [fromKey, setFromKey] = useState(relation?.attributes.TableKey1ID ?? '');
+  const [toKey, setToKey] = useState(relation?.attributes.TableKey2ID ?? '');
+  const [error, setError] = useState('');
+  const [conditions, setConditions] = useState<[string, string]>(['', '']);
   const source = document.tables.find((table) => table.id === fromTable);
   const target = document.tables.find((table) => table.id === toTable);
   const owners = relation
     ? document.relationships.filter(
-        (item) =>
-          modelRelationIdentity(item) === modelRelationIdentity(relation),
+        (item) => modelRelationIdentity(item) === modelRelationIdentity(relation),
       )
     : [];
   const result =
@@ -52,17 +49,13 @@ export function ModelerRelationship({
       ? {
           type: undefined,
           pairs: [],
-          diagnostics: [
-            "関連の識別情報が欠落または重複しています。選択し直してください。",
-          ],
+          diagnostics: ['関連の識別情報が欠落または重複しています。選択し直してください。'],
         }
       : classifyModelRelation(
           relation
             ? {
                 ...document,
-                relationships: document.relationships.filter(
-                  (item) => item !== owners[0],
-                ),
+                relationships: document.relationships.filter((item) => item !== owners[0]),
               }
             : document,
           fromTable,
@@ -71,38 +64,31 @@ export function ModelerRelationship({
           toKey,
         );
   const options = (table: typeof source) =>
-    table?.keys.filter(
-      (key) => key.id && ["PK", "SK", "FK"].includes(key.type),
-    ) ?? [];
+    table?.keys.filter((key) => key.id && ['PK', 'SK', 'FK'].includes(key.type)) ?? [];
   return (
-    <Modal
-      title={relation ? "テーブルの関連を編集" : "テーブルの関連を追加"}
-      onClose={onClose}
-    >
+    <Modal title={relation ? 'テーブルの関連を編集' : 'テーブルの関連を追加'} onClose={onClose}>
       <div className="modeler-relation-form">
         <p>
           既存のキーを選び、共有データタイプIDで項目を対応付けます。項目・キーは追加されません。
           参照元PK/SK・親キーを始点として保存します（ドラッグの方向には依存しません）。
         </p>
         {relation && (
-          <p>
-            端点を確定すると種別・項目対応を再計算します。既存の条件・未知属性は保持します。
-          </p>
+          <p>端点を確定すると種別・項目対応を再計算します。既存の条件・未知属性は保持します。</p>
         )}
-        {(["from", "to"] as const).map((side) => (
+        {(['from', 'to'] as const).map((side) => (
           <label key={side}>
-            {side === "from" ? "起点テーブル" : "関連先テーブル"}
+            {side === 'from' ? '起点テーブル' : '関連先テーブル'}
             <select
-              aria-label={side === "from" ? "起点テーブル" : "関連先テーブル"}
-              value={side === "from" ? fromTable : toTable}
+              aria-label={side === 'from' ? '起点テーブル' : '関連先テーブル'}
+              value={side === 'from' ? fromTable : toTable}
               disabled={busy}
               onChange={(event) => {
-                if (side === "from") {
+                if (side === 'from') {
                   setFromTable(event.target.value);
-                  setFromKey("");
+                  setFromKey('');
                 } else {
                   setToTable(event.target.value);
-                  setToKey("");
+                  setToKey('');
                 }
               }}
             >
@@ -126,8 +112,7 @@ export function ModelerRelationship({
             <option value="">選択してください</option>
             {options(source).map((key, index) => (
               <option key={index} value={key.id}>
-                {KEY_TYPE_LABELS[key.type] ?? key.type} #{key.id} (
-                {key.fields.join(", ")})
+                {KEY_TYPE_LABELS[key.type] ?? key.type} #{key.id} ({key.fields.join(', ')})
               </option>
             ))}
           </select>
@@ -143,17 +128,16 @@ export function ModelerRelationship({
             <option value="">選択してください</option>
             {options(target).map((key, index) => (
               <option key={index} value={key.id}>
-                {KEY_TYPE_LABELS[key.type] ?? key.type} #{key.id} (
-                {key.fields.join(", ")})
+                {KEY_TYPE_LABELS[key.type] ?? key.type} #{key.id} ({key.fields.join(', ')})
               </option>
             ))}
           </select>
         </label>
         {fromKey && toKey && (
-          <p role={result.type ? "status" : "alert"}>
+          <p role={result.type ? 'status' : 'alert'}>
             {result.type
-              ? `${relationLabel(result.type)} (${result.type}): ${result.endpoints?.from} → ${result.endpoints?.to}: ${result.pairs.map((pair) => `${pair.from} → ${pair.to}`).join(", ")}`
-              : result.diagnostics.join(" ")}
+              ? `${relationLabel(result.type)} (${result.type}): ${result.endpoints?.from} → ${result.endpoints?.to}: ${result.pairs.map((pair) => `${pair.from} → ${pair.to}`).join(', ')}`
+              : result.diagnostics.join(' ')}
           </p>
         )}
         {result.type && !relation && (
@@ -179,48 +163,29 @@ export function ModelerRelationship({
               try {
                 if (relation) {
                   onChange(
-                    updateModelRelation(
-                      document,
-                      relation,
-                      fromTable,
-                      fromKey,
-                      toTable,
-                      toKey,
-                    ),
+                    updateModelRelation(document, relation, fromTable, fromKey, toTable, toKey),
                   );
                 } else {
                   const id = crypto.randomUUID();
                   const next = setRelationshipConditions(
-                    addModelRelation(
-                      document,
-                      fromTable,
-                      fromKey,
-                      toTable,
-                      toKey,
-                      id,
-                    ),
+                    addModelRelation(document, fromTable, fromKey, toTable, toKey, id),
                     id,
                     ...conditions,
                   );
                   const problems = relationshipDefinitionProblems(next).filter(
-                    (issue) =>
-                      issue.target === id && issue.severity === "error",
+                    (issue) => issue.target === id && issue.severity === 'error',
                   );
                   if (problems.length)
-                    throw new Error(
-                      problems.map((issue) => issue.message).join(" "),
-                    );
+                    throw new Error(problems.map((issue) => issue.message).join(' '));
                   onChange(next);
                 }
                 onClose();
               } catch (cause) {
-                setError(
-                  cause instanceof Error ? cause.message : String(cause),
-                );
+                setError(cause instanceof Error ? cause.message : String(cause));
               }
             }}
           >
-            {relation ? "関連の端点を確定" : "関連を追加"}
+            {relation ? '関連の端点を確定' : '関連を追加'}
           </button>
         </div>
       </div>
