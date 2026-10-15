@@ -50,7 +50,7 @@ import { EditorSystemInspector } from './EditorSystemInspector';
 import { ModelerMaintenance } from './ModelerMaintenance';
 
 export function DefinitionEditor({
-  document,
+  document: inputDocument,
   externalRevision,
   visible = true,
   maintenanceActions,
@@ -68,7 +68,7 @@ export function DefinitionEditor({
 }) {
   const ownerKeys = useRef(new WeakMap<ModelFunction, string>());
   const ownerCounts = new Map<string, number>();
-  for (const item of document.functions) {
+  for (const item of inputDocument.functions) {
     const key = item.editorIdentity ?? item.sourceNodeId;
     if (key) ownerCounts.set(key, (ownerCounts.get(key) ?? 0) + 1);
   }
@@ -92,19 +92,23 @@ export function DefinitionEditor({
       functions.every((item, index) => item === value.functions[index])
         ? value
         : { ...value, functions },
-      nodeDocument,
+      document,
     );
   }
-  // Node commands deep-clone snapshots. Give older owners their current stable keys
-  // before cloning, without publishing a metadata-only edit or losing node selection.
-  const nodeDocument = useMemo(() => {
-    if (document.functions.every((item) => item.editorIdentity === functionKey(item)))
-      return document;
+  // Every editing surface shares this identity-bearing boundary before it can
+  // deep-clone a definition (scan/replace, nodes, inspectors, etc.). Do not infer
+  // ownership from mutable business IDs after cloning or publish a metadata-only edit.
+  const document = useMemo(() => {
+    if (inputDocument.functions.every((item) => item.editorIdentity === functionKey(item)))
+      return inputDocument;
     return {
-      ...document,
-      functions: document.functions.map((item) => ({ ...item, editorIdentity: functionKey(item) })),
+      ...inputDocument,
+      functions: inputDocument.functions.map((item) => ({
+        ...item,
+        editorIdentity: functionKey(item),
+      })),
     };
-  }, [document]);
+  }, [inputDocument]);
   const [selected, setSelected] = useState(() =>
     document.functions[0] ? functionKey(document.functions[0]) : '',
   );
@@ -608,7 +612,7 @@ export function DefinitionEditor({
         onChange={onChange}
       />
       <DefinitionNodes
-        document={nodeDocument}
+        document={document}
         externalRevision={externalRevision}
         busy={busy}
         onChange={onChange}

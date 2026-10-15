@@ -44,6 +44,7 @@ export function ExecutionOption({
               }}
               className="button secondary"
               aria-pressed={selected === index}
+              data-runtime-focus-key={`option:${index}`}
               data-modal-initial-focus={selected === index ? '' : undefined}
               tabIndex={selected === index ? 0 : -1}
               disabled={busy}

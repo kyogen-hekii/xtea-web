@@ -43,32 +43,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('an option first presented after identity suspension focuses its selected action, not Editor navigation or help', () => {
-  const screen = (suspended: boolean) => (
-    <RuntimeNavigationContext.Provider value={{ visible: true, suspended, edit: () => {} }}>
-      <ExecutionOption
-        dialog={{
-          kind: 'option',
-          title: 'Choice',
-          message: '',
-          options: ['Continue', 'Continue'],
-          fields: [],
-        }}
-        busy={false}
-        error=""
-        onReply={() => {}}
-      />
-    </RuntimeNavigationContext.Provider>
-  );
-  const view = render(screen(true));
-  view.rerender(screen(false));
-  const choices = view.getAllByRole('button', { name: 'Continue' });
-  expect(window.document.activeElement).toBe(choices[0]);
-  choices[1]!.focus();
-  view.rerender(screen(true));
-  view.rerender(screen(false));
-  expect(window.document.activeElement).toBe(choices[1]);
-});
+test.each([false, true])(
+  'same-name options retain the selected index and Enter reply after suspension (launcher focus provider: %s)',
+  (provider) => {
+    const reply = vi.fn();
+    const screen = (suspended: boolean) => {
+      const content = (
+        <RuntimeNavigationContext.Provider value={{ visible: true, suspended, edit: () => {} }}>
+          <ExecutionOption
+            dialog={{
+              kind: 'option',
+              title: 'Choice',
+              message: '',
+              options: ['Continue', 'Continue'],
+              fields: [],
+            }}
+            busy={false}
+            error=""
+            onReply={reply}
+          />
+        </RuntimeNavigationContext.Provider>
+      );
+      return provider ? <RuntimeFocusProvider>{content}</RuntimeFocusProvider> : content;
+    };
+    const view = render(screen(true));
+    view.rerender(screen(false));
+    const choices = view.getAllByRole('button', { name: 'Continue' });
+    expect(window.document.activeElement).toBe(choices[0]);
+    choices[1]!.focus();
+    view.rerender(screen(true));
+    view.rerender(screen(false));
+    expect(window.document.activeElement).toBe(choices[1]);
+    expect(choices[1]!.getAttribute('aria-pressed')).toBe('true');
+    expect(choices[0]!.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.keyDown(window.document.activeElement!, { key: 'Enter' });
+    expect(reply).toHaveBeenCalledExactlyOnceWith(false, 1);
+  },
+);
 
 type State = {
   busy: boolean;

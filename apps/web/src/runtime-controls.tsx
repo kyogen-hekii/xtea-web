@@ -28,6 +28,7 @@ export function focusIdentity(element: HTMLElement) {
     element.tagName,
     element.getAttribute('aria-label'),
     element.getAttribute('data-function-button'),
+    element.getAttribute('data-runtime-focus-key'),
     element.getAttribute('role'),
     element.getAttribute('id'),
     element.closest('section[aria-label]')?.getAttribute('aria-label'),

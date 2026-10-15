@@ -69,6 +69,156 @@ test('stable function owners survive colliding-ID undo/redo and copying retains 
   ).toBe(9);
 });
 
+test('RV-INT-01: bulk FieldOptions agree with the form across history, persistence and native reimport', async ({
+  page,
+}) => {
+  const definition = importedFunctionDefinitionFixture();
+  const base = await setup(page, definition);
+  const index = definition.documents[0]!.functions.findIndex((fn) => fn.id === 'F100');
+  const column = definition.documents[0]!.functions[index]!.columns.findIndex(
+    (field) => field.source === 'H.ID',
+  );
+  const open = async () => {
+    await page.locator('.function-browser').getByRole('button', { name: /F100/ }).click();
+    return page.getByRole('region', { name: '一覧の表示項目', exact: true });
+  };
+  let form = await open();
+  await form.getByLabel('H.ID のオプション', { exact: true }).fill('CAPTION(Old),HIDDEN');
+  await expect(form.getByLabel('H.ID の見出し', { exact: true })).toHaveValue('Old');
+  await expect(form.getByLabel('H.ID を表示', { exact: true })).not.toBeChecked();
+  const selection = await nodes(page);
+  await selection.selectOption(path('functions', index, 'columns', column));
+  await page.getByLabel('一括編集する項目').selectOption('options');
+  await page.getByLabel('一括設定する値').fill('CAPTION(New)');
+  await page.getByRole('button', { name: '選択ノードに一括設定', exact: true }).click();
+  const assertForm = async (caption: string, visible: boolean) => {
+    await expect(form.getByLabel('H.ID の見出し', { exact: true })).toHaveValue(caption);
+    await expect(form.getByLabel('H.ID を表示', { exact: true })).toBeChecked({ checked: visible });
+  };
+  await assertForm('New', true);
+  await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();
+  await assertForm('Old', false);
+  await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
+  await assertForm('New', true);
+  const save = async () => {
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
+    return (await (await page.request.get(base)).json()).definition as ApplicationDefinition;
+  };
+  const saved = await save();
+  const savedField = saved.documents[0]!.functions[index]!.columns[column]!;
+  expect(savedField).toMatchObject({ options: 'CAPTION(New)', caption: 'New', visible: true });
+  await page.reload();
+  form = await open();
+  await assertForm('New', true);
+  const xml = exportRuntimeFunctionsXml(saved.documents[0]!);
+  const { bundle, sources } = importLegacyFiles({
+    name: 'Bulk options',
+    files: [{ name: 'bulk.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const roundtrip = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  expect(
+    roundtrip.documents[0]!.functions.find((fn) => fn.id === 'F100')!.columns.find(
+      (field) => field.source === 'H.ID',
+    ),
+  ).toMatchObject({ options: 'CAPTION(New)', caption: 'New', visible: true });
+  expect(xml).toContain('token="id"');
+  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+    name: 'bulk.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(roundtrip)),
+  });
+  form = await open();
+  await assertForm('New', true);
+  await form.getByLabel('H.ID のオプション', { exact: true }).fill('CAPTION(Form again),HIDDEN');
+  await assertForm('Form again', false);
+  const final = await save();
+  expect(
+    final.documents[0]!.functions.find((fn) => fn.id === 'F100')!.columns.find(
+      (field) => field.source === 'H.ID',
+    ),
+  ).toMatchObject({ options: 'CAPTION(Form again),HIDDEN', caption: 'Form again', visible: false });
+});
+
+for (const colliding of [false, true]) {
+  test(`RV-INT-02: metadata-free scan edits retain the non-first owner and its input surface (colliding IDs: ${colliding})`, async ({
+    page,
+  }) => {
+    const definition = newFunctionDefinitionFixture();
+    const fn = definition.documents[0]!.functions[1]!;
+    fn.name = 'Scan Target';
+    fn.scripts = [
+      {
+        id: 'scan-script',
+        name: 'Retained input',
+        event: 'AR',
+        phase: '',
+        text: '// retained',
+        attributes: {},
+      },
+    ];
+    expect(
+      definition.documents[0]!.functions.every(
+        (owner) => !owner.editorIdentity && !owner.sourceNodeId,
+      ),
+    ).toBe(true);
+    await setup(page, definition);
+    if (colliding) {
+      fn.id = definition.documents[0]!.functions[0]!.id;
+      await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+        name: 'colliding.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(definition)),
+      });
+    }
+    await page
+      .locator('.function-browser')
+      .getByRole('button', { name: /Scan Target/ })
+      .click();
+    const scriptPanel = page.locator('[data-script-id="scan-script"]');
+    await scriptPanel.locator('summary').click();
+    const input = scriptPanel.getByRole('textbox', { name: 'スクリプト', exact: true });
+    await input.evaluate((node) => {
+      node.setAttribute('data-retained-proof', 'same-owner-input');
+    });
+    const scan = page.getByRole('region', { name: '編集定義を走査・置換', exact: true });
+    // Ambiguous business-ID owners are intentionally excluded from scan results.
+    // Editing System still deep-clones that selected owner and must not rebind it.
+    await scan.getByLabel('定義走査の検索文字列').fill(colliding ? 'Web functions' : 'Scan Target');
+    await scan
+      .getByRole('list', { name: '定義走査の結果' })
+      .getByRole('button')
+      .filter({ hasText: colliding ? 'system · Name' : `function:${fn.id} · Name` })
+      .click();
+    const text = scan.getByLabel('走査結果の本文');
+    const editedText = colliding ? 'Renamed context' : 'Renamed owner';
+    await text.fill(editedText);
+    const assertOwner = async (name: string) => {
+      await expect(page.getByLabel('機能名', { exact: true })).toHaveValue(name);
+      await expect(page.getByLabel('機能タイプ', { exact: true })).toHaveValue('XF100');
+      await expect(page.locator('.function-browser button.selected')).toContainText(name);
+      await expect(input).toHaveAttribute('data-retained-proof', 'same-owner-input');
+      await expect(input).toHaveValue('// retained');
+    };
+    await assertOwner(colliding ? 'Scan Target' : 'Renamed owner');
+    await expect(text).toBeFocused();
+    await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();
+    await assertOwner('Scan Target');
+    await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
+    await assertOwner(colliding ? 'Scan Target' : 'Renamed owner');
+    await scan.getByLabel('定義走査の検索文字列').fill(editedText);
+    await scan.getByLabel('定義走査の置換文字列').fill('Replaced owner');
+    await scan.getByRole('button', { name: '置換をプレビュー', exact: true }).click();
+    await scan
+      .getByRole('button', { name: 'プレビューした置換を下書きに反映', exact: true })
+      .click();
+    await assertOwner(colliding ? 'Scan Target' : 'Replaced owner');
+  });
+}
+
 test('native projected phrases use canonical node operations through bulk edit/copy/delete, undo and export/reimport', async ({
   page,
 }) => {

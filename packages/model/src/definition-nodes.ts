@@ -1,4 +1,10 @@
-import { modelDocumentSchema, validateApplication, type ModelDocument } from './application';
+import {
+  modelDocumentSchema,
+  screenFieldWithOptions,
+  validateApplication,
+  type ModelDocument,
+  type ScreenField,
+} from './application';
 import type { XmlNode } from './legacy';
 import { assertNativeXmlTree } from './native-xml';
 import { liveDefinitionSourceTree, recordDeletedDefinitionSources } from './definition-source';
@@ -311,6 +317,24 @@ export function editDefinitionNodes(
       });
     }
   });
+  // Bulk-property and JSON edits (including a whole function/detail selection)
+  // use the ordinary form's FieldOptions projection. Node edits preserve structure,
+  // so these canonical paths identify the same fields before and after the edit.
+  // Do not walk unknown native metadata looking for similarly named properties.
+  for (const node of definitionNodes(document)) {
+    if (
+      node.path?.[0] !== 'functions' ||
+      !['columns', 'fields', 'batchFields', 'filters'].includes(node.kind)
+    )
+      continue;
+    const field = at(next, node.path) as ScreenField;
+    if (field.options === node.value.options) continue;
+    const parent = at(next, node.path.slice(0, -1)) as Record<string | number, unknown>;
+    parent[node.path.at(-1)!] = screenFieldWithOptions(
+      { ...field, options: node.value.options as string },
+      field.options,
+    );
+  }
   if (root) next.sourceTree = JSON.stringify(root);
   return check(document, next);
 }
