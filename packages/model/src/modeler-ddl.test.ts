@@ -7,6 +7,10 @@ import {
   type ModelField,
 } from './application';
 import {
+  setRelationshipConditions,
+  relationshipConstraintEligibility,
+} from './modeler-relationship-conditions';
+import {
   ddlCamelName,
   generateModelerDdl,
   modelerDdlSettings,
@@ -161,6 +165,28 @@ test('ExistWhen1 blocks forward for all native types; ExistWhen2 blocks only rev
       expect(output.sql.includes('ALTER TABLE "PARENT_ACCOUNTS"')).toBe(
         type === 'SUBTYPE' && endpoint !== 'ExistWhen2',
       );
+    }
+  }
+});
+
+test('M11 condition edits drive the real M35 renderer independently of nullable composite keys', () => {
+  for (const type of ['FAMILY', 'REFFER', 'SUBTYPE']) {
+    for (const first of ['', ' ', 'parent condition']) {
+      for (const second of ['', ' ', 'child condition']) {
+        let doc = fixture();
+        doc.relationships[0]!.type = type;
+        if (type !== 'FAMILY')
+          doc.tables[1]!.keys = [
+            { id: 'c', type: type === 'REFFER' ? 'FK' : 'SK', fields: ['ca', 'cb'] },
+          ];
+        for (const table of doc.tables) for (const field of table.fields) field.nullable = true;
+        doc = setRelationshipConditions(doc, 'r', first, second);
+        const expected = relationshipConstraintEligibility(doc.relationships[0]!);
+        const result = generateModelerDdl(doc);
+        expect(result.diagnostics.filter((issue) => issue.severity === 'error')).toEqual([]);
+        expect(result.sql.includes('ALTER TABLE "CHILD_ACCOUNTS"')).toBe(expected.forward);
+        expect(result.sql.includes('ALTER TABLE "PARENT_ACCOUNTS"')).toBe(expected.reverse);
+      }
     }
   }
 });
