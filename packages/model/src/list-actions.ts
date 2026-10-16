@@ -36,7 +36,7 @@ export function listButtons(document: ModelDocument, fn: ModelFunction): HeaderD
             : listCallTarget(button.action).functionId;
         const child = document.functions.find((item) => item.id === target);
         if (!child || target === 'NONE') reason = '呼出先の機能がありません。';
-        else if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300'].includes(child.type))
+        else if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300'].includes(child.type))
           reason = '呼出先の機能タイプは未対応です: ' + child.type;
       } catch (error) {
         reason = (error as Error).message;

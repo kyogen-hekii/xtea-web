@@ -15,10 +15,25 @@ export function openDatabase(path: string, readOnly = false): DatabaseSync {
   return db;
 }
 
+/** Non-SQL effects belong to the same connection checkpoint as business writes.
+ * Releasing an inner savepoint does not make them durable. */
+const transactionRollbacks = new WeakMap<DatabaseSync, (() => void)[]>();
+export function onTransactionRollback(db: DatabaseSync, restore: () => void) {
+  if (!db.isTransaction) return;
+  const callbacks = transactionRollbacks.get(db) ?? [];
+  callbacks.push(restore);
+  transactionRollbacks.set(db, callbacks);
+}
+
 export function endTransaction(db: DatabaseSync, commit: boolean) {
   if (commit) recoverNumbering(db);
   db.exec(commit ? 'COMMIT' : 'ROLLBACK');
-  if (!commit) recoverNumbering(db);
+  const callbacks = transactionRollbacks.get(db) ?? [];
+  transactionRollbacks.delete(db);
+  if (!commit) {
+    for (const restore of callbacks.toReversed()) restore();
+    recoverNumbering(db);
+  }
 }
 
 /** The callback must finish synchronously; no I/O awaits inside a transaction. */

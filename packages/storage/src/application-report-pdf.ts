@@ -1,0 +1,338 @@
+import { PDFDocument, StandardFonts, rgb, degrees, type PDFFont, type PDFPage } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import {
+  editorSystemOf,
+  resolveAsset,
+  type ModelDocument,
+  type ModelFunction,
+  type ProjectAsset,
+  type ReportDefinition,
+  type ReportPhrase,
+  type ReportToken,
+  type RecordValues,
+} from '@xtea/model';
+
+export type ReportText = { text: string; color?: string };
+export type ReportGraphic = {
+  width: number;
+  height: number;
+  /** PDF bottom-left coordinates; a native image chunk's (x;y) offsets are relative to this baseline. */
+  draw: (page: PDFPage, x: number, y: number) => void;
+};
+/** R16 extension: prepare/validate all graphics before layout or runtime commit.
+ * Line/Rect use absolute PDF coordinates and should return zero width/height. */
+export type ReportGraphicRenderer = (input: {
+  pdf: PDFDocument;
+  token: ReportToken;
+  phrase: ReportPhrase;
+  assets: readonly ProjectAsset[];
+  document: ModelDocument;
+  fn: ModelFunction;
+  values: Readonly<RecordValues>;
+}) => Promise<ReportGraphic>;
+export type RenderReportInput = {
+  document: ModelDocument;
+  fn: ModelFunction;
+  definition: ReportDefinition;
+  assets: readonly ProjectAsset[];
+  text: (token: ReportToken) => ReportText;
+  values?: Readonly<RecordValues>;
+  graphics?: ReportGraphicRenderer;
+};
+type Atom = { text?: string; graphic?: ReportGraphic; width: number; color?: string };
+type Prepared = { phrase: ReportPhrase; font: PDFFont; lines: Atom[][]; leading: number };
+
+/** Session:671–682 font-ID resolution, without its silent Times-Roman fallback.
+ * Embedded Unicode fonts retain ToUnicode maps; missing glyphs fail before any commit. */
+export async function resolveReportFont(
+  pdf: PDFDocument,
+  document: ModelDocument,
+  id: string,
+  style: string,
+  assets: readonly ProjectAsset[],
+): Promise<PDFFont> {
+  const matches = editorSystemOf(document).printFonts.filter((font) => font.id === id);
+  if (matches.length !== 1) throw new Error('PDF印刷フォントIDが未定義または重複しています: ' + id);
+  const a = matches[0]!.attributes;
+  const name = a.PDFFontName ?? '';
+  const standards: Record<string, string[]> = {
+    Helvetica: [
+      StandardFonts.Helvetica,
+      StandardFonts.HelveticaBold,
+      StandardFonts.HelveticaOblique,
+      StandardFonts.HelveticaBoldOblique,
+    ],
+    'Times-Roman': [
+      StandardFonts.TimesRoman,
+      StandardFonts.TimesRomanBold,
+      StandardFonts.TimesRomanItalic,
+      StandardFonts.TimesRomanBoldItalic,
+    ],
+    Courier: [
+      StandardFonts.Courier,
+      StandardFonts.CourierBold,
+      StandardFonts.CourierOblique,
+      StandardFonts.CourierBoldOblique,
+    ],
+  };
+  if (standards[name]) {
+    if (a.PDFEncoding && !['Cp1252', 'WinAnsi', 'WinAnsiEncoding'].includes(a.PDFEncoding))
+      throw new Error('標準PDFフォントのエンコーディングはCp1252です: ' + a.PDFEncoding);
+    const index = style === 'BOLD' ? 1 : style === 'ITALIC' ? 2 : style === 'BOLDITALIC' ? 3 : 0;
+    return pdf.embedFont(standards[name]![index]!);
+  }
+  const resolution = resolveAsset(name, assets);
+  if (resolution.status !== 'resolved')
+    throw new Error('PDFフォント: ' + resolution.reason + ' (' + name + ')');
+  const asset = assets.find((asset) => asset.path === resolution.path)!;
+  if (
+    asset.kind !== 'font' ||
+    !['font/ttf', 'font/otf', 'font/woff', 'font/woff2'].includes(asset.mime)
+  )
+    throw new Error(
+      'PDFでは単体TTF/OTF/WOFF/WOFF2フォントを指定してください（TTC・旧CJK名は未対応）: ' + name,
+    );
+  if (a.PDFEncoding && a.PDFEncoding !== 'Identity-H')
+    throw new Error('埋込PDFフォントはIdentity-Hを指定してください: ' + a.PDFEncoding);
+  try {
+    return await pdf.embedFont(Buffer.from(asset.base64, 'base64'), { subset: true });
+  } catch {
+    throw new Error('PDFフォントを読み込めません: ' + name);
+  }
+}
+function color(value = '') {
+  const names: Record<string, string> = {
+    black: '000000',
+    red: 'ff0000',
+    blue: '0000ff',
+    // XFUtility.convertStringToColor: java.awt.Color.{green,orange}.darker().
+    green: '00b200',
+    orange: 'b28c00',
+    magenta: 'ff00ff',
+    white: 'ffffff',
+    gray: '808080',
+  };
+  const hex = names[value.toLowerCase()] || value.replace('#', '');
+  return /^[\da-f]{6}$/i.test(hex)
+    ? rgb(
+        parseInt(hex.slice(0, 2), 16) / 255,
+        parseInt(hex.slice(2, 4), 16) / 255,
+        parseInt(hex.slice(4), 16) / 255,
+      )
+    : rgb(0, 0, 0);
+}
+function wrap(atoms: Atom[], width: number): Atom[][] {
+  const lines: Atom[][] = [[]];
+  let used = 0;
+  for (const atom of atoms) {
+    if (atom.text === '\n') {
+      lines.push([]);
+      used = 0;
+      continue;
+    }
+    if (atom.width > width) throw new Error('PDF句に印字幅を超える文字・画像があります。');
+    if (used + atom.width > width && lines.at(-1)!.length) {
+      lines.push([]);
+      used = 0;
+    }
+    lines.at(-1)!.push(atom);
+    used += atom.width;
+  }
+  return lines;
+}
+/** Genuine PDF renderer, intentionally independent of SQL/HTTP and application IDs.
+ * XF290:392–545 (page/margins/header/body/footer), XF290_Phrase:1368–1402 (indents/spacing). */
+export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
+  pdf.setTitle(input.fn.name);
+  pdf.setCreator('X-TEA Web');
+  const { definition: def } = input;
+  const [left, right, top, bottom] = def.margins;
+  const bodyWidth = def.page[0] - left - right;
+  const headerCount = def.phrases.filter((p) => p.block === 'HEADER').length;
+  let totalText = 0;
+  const fonts = new Map<string, PDFFont>();
+  const prepared: Prepared[] = [];
+  for (const phrase of def.phrases) {
+    const key = phrase.fontId + '/' + phrase.style;
+    if (!fonts.has(key))
+      fonts.set(
+        key,
+        await resolveReportFont(pdf, input.document, phrase.fontId, phrase.style, input.assets),
+      );
+    const font = fonts.get(key)!;
+    const glyphs = new Set(font.getCharacterSet());
+    const atoms: Atom[] = [];
+    for (const token of phrase.tokens) {
+      if (['Image', 'DataSourceImage', 'Barcode', 'Line', 'Rect'].includes(token.kind)) {
+        if (!input.graphics) throw new Error('PDF描画アダプター未接続 (R16): ' + token.kind);
+        const graphic = await input.graphics({
+          pdf,
+          token,
+          phrase,
+          assets: input.assets,
+          document: input.document,
+          fn: input.fn,
+          values: input.values ?? {},
+        });
+        if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
+          throw new Error('PDF描画サイズが不正です。');
+        atoms.push({ graphic, width: graphic.width });
+        continue;
+      }
+      const value = input.text(token);
+      totalText += value.text.length;
+      if (totalText > 200000) throw new Error('PDFの文字数上限を超えています。');
+      for (const char of value.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')) {
+        if (char !== '\n' && !glyphs.has(char.codePointAt(0)!))
+          throw new Error('PDFフォントに文字がありません: ' + char + ' (' + phrase.fontId + ')');
+        atoms.push({
+          text: char,
+          width: char === '\n' ? 0 : font.widthOfTextAtSize(char, phrase.fontSize),
+          color: value.color,
+        });
+      }
+    }
+    const width =
+      phrase.block === 'HEADER'
+        ? bodyWidth / (headerCount > 1 ? 2 : 1) - 4
+        : bodyWidth - phrase.left - phrase.right;
+    prepared.push({
+      phrase,
+      font,
+      lines: wrap(atoms, width),
+      leading: Math.max(phrase.fontSize * 1.5, ...atoms.map((a) => a.graphic?.height ?? 0)),
+    });
+  }
+  const headers = prepared.filter((p) => p.phrase.block === 'HEADER');
+  const rows: { cells: Prepared[]; height: number }[] = [];
+  for (let i = 0; i < headers.length; i += headerCount > 1 ? 2 : 1) {
+    const cells = headers.slice(i, i + (headerCount > 1 ? 2 : 1));
+    rows.push({ cells, height: Math.max(...cells.map((p) => p.lines.length * p.leading)) });
+  }
+  const headerHeight = rows.reduce((sum, row) => sum + row.height, 0) + (headers.length ? 12 : 0);
+  const footerHeight = def.pageNumbers ? 18 : 0;
+  const limit = bottom + footerHeight;
+  const bodyTop = def.page[1] - top - headerHeight;
+  if (bodyTop - limit < 12) throw new Error('PDFヘッダー・余白がページ内に収まりません。');
+  const drawLine = (
+    page: PDFPage,
+    p: Prepared,
+    line: Atom[],
+    x: number,
+    y: number,
+    width: number,
+  ) => {
+    const used = line.reduce((sum, atom) => sum + atom.width, 0);
+    if (p.phrase.alignment === 'RIGHT') x += width - used;
+    if (p.phrase.alignment === 'CENTER') x += (width - used) / 2;
+    // Draw runs rather than single glyphs: Unicode extraction and shaping stay intact.
+    for (let i = 0; i < line.length;) {
+      const atom = line[i]!;
+      if (atom.graphic) {
+        atom.graphic.draw(page, x, y);
+        x += atom.width;
+        i++;
+        continue;
+      }
+      let text = '',
+        advance = 0;
+      while (i < line.length && !line[i]!.graphic && line[i]!.color === atom.color) {
+        text += line[i]!.text;
+        advance += line[i]!.width;
+        i++;
+      }
+      if (text) {
+        const custom = !Object.values(StandardFonts).includes(p.font.name as StandardFonts);
+        const opts = {
+          x,
+          y,
+          size: p.phrase.fontSize,
+          font: p.font,
+          color: color(atom.color),
+          ...(custom && p.phrase.style.includes('ITALIC') ? { xSkew: degrees(12) } : {}),
+        };
+        page.drawText(text, opts);
+        if (custom && p.phrase.style.includes('BOLD'))
+          page.drawText(text, { ...opts, x: x + 0.25 });
+        if (p.phrase.style === 'UNDERLINE')
+          page.drawLine({
+            start: { x, y: y - 1.5 },
+            end: { x: x + advance, y: y - 1.5 },
+            thickness: 0.5,
+            color: color(atom.color),
+          });
+      }
+      x += advance;
+    }
+  };
+  const footerFont = def.pageNumbers ? await pdf.embedFont(StandardFonts.Helvetica) : undefined;
+  const newPage = () => {
+    if (pdf.getPageCount() >= 100) throw new Error('PDFページ数の上限(100)を超えています。');
+    const page = pdf.addPage(def.page);
+    let y = def.page[1] - top;
+    if (headers.length === 1)
+      page.drawLine({
+        start: { x: left, y: y + 3 },
+        end: { x: def.page[0] - right, y: y + 3 },
+        thickness: 0.5,
+      });
+    for (const row of rows) {
+      for (const [column, p] of row.cells.entries()) {
+        const width = bodyWidth / (headerCount > 1 ? 2 : 1);
+        p.lines.forEach((line, index) =>
+          drawLine(
+            page,
+            p,
+            line,
+            left + column * width + 2,
+            y - p.phrase.fontSize - index * p.leading,
+            width - 4,
+          ),
+        );
+      }
+      y -= row.height;
+    }
+    if (headers.length === 1)
+      page.drawLine({
+        start: { x: left, y: y - 3 },
+        end: { x: def.page[0] - right, y: y - 3 },
+        thickness: 0.5,
+      });
+    if (footerFont) {
+      const text = '--' + pdf.getPageCount() + '--';
+      page.drawText(text, {
+        x: (def.page[0] - footerFont.widthOfTextAtSize(text, 10)) / 2,
+        y: bottom,
+        size: 10,
+        font: footerFont,
+      });
+    }
+    return page;
+  };
+  let page = newPage(),
+    y = bodyTop;
+  for (const p of prepared.filter((p) => p.phrase.block === 'PARAGRAPH')) {
+    if (p.leading > bodyTop - limit) throw new Error('PDF行がページ内に収まりません。');
+    for (const line of p.lines) {
+      if (y - p.leading < limit) {
+        page = newPage();
+        y = bodyTop;
+      }
+      drawLine(
+        page,
+        p,
+        line,
+        left + p.phrase.left,
+        y - p.phrase.fontSize,
+        bodyWidth - p.phrase.left - p.phrase.right,
+      );
+      y -= p.leading;
+    }
+    y -= p.phrase.spacingAfter;
+  }
+  const bytes = await pdf.save({ useObjectStreams: false });
+  if (bytes.length > 16 * 1024 * 1024) throw new Error('PDF出力サイズの上限(16MB)を超えています。');
+  return bytes;
+}

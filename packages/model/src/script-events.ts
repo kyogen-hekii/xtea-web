@@ -95,7 +95,7 @@ export function unsupportedRulePhase(
 export function scriptTargets(context: ScriptContext, table?: ModelTable): ScriptTarget[] {
   const { type, role } = context;
   const out: ScriptTarget[] = [];
-  const owner = !['XF290', 'XF390'].includes(type);
+  const owner = type !== 'XF390';
   const add = (
     events: string,
     phase: string,
@@ -145,7 +145,7 @@ export function scriptTargets(context: ScriptContext, table?: ModelTable): Scrip
     references(type === 'XF310' ? 'AR,BU' : 'AR');
     // Evaluator automatic reads stop at AR(); only screen owners provide the
     // legacy Web exact-empty extension. Evaluator.runScript is a separate explicit API.
-    if (type !== 'XFTableEvaluator')
+    if (type !== 'XFTableEvaluator' && type !== 'XF290')
       add(
         type === 'XF310' ? 'AR,BU' : 'AR',
         '',

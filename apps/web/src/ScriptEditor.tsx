@@ -111,7 +111,7 @@ export function ScriptEditor({
                 {availableContexts.map((item) => (
                   <option key={item.type + ':' + item.role} value={item.type + ':' + item.role}>
                     {item.type} / {item.role}
-                    {['XF290', 'XF390'].includes(item.type) ? '（実行owner未対応）' : ''}
+                    {item.type === 'XF390' ? '（実行owner未対応）' : ''}
                   </option>
                 ))}
               </select>

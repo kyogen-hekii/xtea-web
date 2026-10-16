@@ -250,6 +250,7 @@ export class RuleExecution {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
             if (!inherited) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
+          if (spec.report) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
               (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value)))
@@ -478,19 +479,32 @@ export class RuleExecution {
               definition,
               table: target.id,
               alias,
-              kind: isBatchScope
-                ? 'batch'
-                : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
-                  ? 'column'
-                  : owner?.type === 'XF110'
-                    ? 'detail110'
-                    : owner?.type === 'XF300'
-                      ? table.id === owner.table || alias === owner.table
-                        ? 'static-header'
-                        : 'column'
-                      : owner?.type === 'XF310' && !isHeader
-                        ? 'detail310'
-                        : 'screen',
+              report: owner?.type === 'XF290',
+              reportPrimary:
+                owner?.type === 'XF290' && target.id === owner.table && alias === owner.table,
+              reportKey:
+                owner?.type === 'XF290' &&
+                alias === owner.table &&
+                (owner.attributes.KeyFields
+                  ? owner.attributes.KeyFields.split(';').map((key) => key.trim())
+                  : primaryKey(scopeTable)
+                ).includes(fieldId),
+              kind:
+                owner?.type === 'XF290'
+                  ? 'static-header'
+                  : isBatchScope
+                    ? 'batch'
+                    : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
+                      ? 'column'
+                      : owner?.type === 'XF110'
+                        ? 'detail110'
+                        : owner?.type === 'XF300'
+                          ? table.id === owner.table || alias === owner.table
+                            ? 'static-header'
+                            : 'column'
+                          : owner?.type === 'XF310' && !isHeader
+                            ? 'detail310'
+                            : 'screen',
               controls:
                 owner?.type === 'XF110' && this.batchEditing && !isBatchScope
                   ? 'detail110'
@@ -860,6 +874,33 @@ export class RuleExecution {
         const map=maps.returnMap, code=read(map,'RETURN_CODE');
         const retained=(${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
         Object.defineProperty(map.data,'RETURN_CODE',{value:retained ? code : '30',writable:true,enumerable:true,configurable:true});
+      }
+    ))`);
+    try {
+      return JSON.parse(this.vm!.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** XF290 output publication: drain guest getters before the report checkpoint.
+   * FILE_NAME/OUTPUT_ID are assigned on the retained Map, preserving shared roots. */
+  finalizeReportReturn(output?: { name: string; id: string }): {
+    parameters: ScriptParameters;
+    returnMap: ScriptParameters;
+    graph: MapTransfer;
+  } {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(`__stringify(__snapshotMaps(
+      () => ({parmMap:instance.parmMap,returnMap:instance.returnMap}),
+      (maps,read) => {
+        const map=maps.returnMap, code=read(map,'RETURN_CODE');
+        (${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
+        const output=${JSON.stringify(output ?? null)};
+        if(output && code!=='99') {
+          Object.defineProperty(map.data,'FILE_NAME',{value:output.name,writable:true,enumerable:true,configurable:true});
+          Object.defineProperty(map.data,'OUTPUT_ID',{value:output.id,writable:true,enumerable:true,configurable:true});
+        }
       }
     ))`);
     try {

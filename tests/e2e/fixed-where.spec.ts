@@ -47,8 +47,14 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
         ).ok(),
       ).toBe(true);
   }
+  const editorInquiry = page
+    .locator('.editor-panels .function-browser')
+    .getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ });
+  const runtimeInquiry = page
+    .locator('.runner-layout .function-browser')
+    .getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ });
   await page.goto('/#/projects/' + project.id + '/editor');
-  await page.getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ }).click();
+  await editorInquiry.click();
   await page.getByLabel('固定検索条件', { exact: true }).fill("CODE = 'A'");
   const detail = page.getByRole('region', { name: '明細定義 1', exact: true });
   await detail.getByLabel('明細の固定検索条件', { exact: true }).fill('SEQ >= 2');
@@ -57,16 +63,12 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
   await page.reload();
-  await page.getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ }).click();
+  await editorInquiry.click();
   await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue("CODE = 'A'");
   await expect(detail.getByLabel('明細の固定検索条件', { exact: true })).toHaveValue('SEQ >= 2');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
-  // Apply switches from the retained Editor to Driver asynchronously. Do not let
-  // Playwright retain the old Editor button while it becomes hidden.
-  const runtimeInquiry = page
-    .locator('.runner-layout .function-browser')
-    .getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ });
+  await expect(page).toHaveURL(new RegExp('/projects/' + project.id + '/run$'));
   await runtimeInquiry.click();
   await expect(page.locator('.header-picker .reference-option')).toHaveCount(1);
   await page.locator('.header-picker .reference-option').first().click();
@@ -88,11 +90,12 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(header).toHaveCount(0);
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
-  await page.getByRole('button', { name: /プロジェクトの詳細.*FIXED_INQUIRY/ }).click();
+  await editorInquiry.click();
   await page.getByLabel('固定検索条件', { exact: true }).fill('');
   await detail.getByLabel('明細の固定検索条件', { exact: true }).fill('');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp('/projects/' + project.id + '/run$'));
   await runtimeInquiry.click();
   await expect(page.locator('.header-picker .reference-option')).toHaveCount(2);
   await page.locator('.header-picker .reference-option').filter({ hasText: 'A計画' }).click();

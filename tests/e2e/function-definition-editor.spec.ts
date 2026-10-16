@@ -348,7 +348,9 @@ for (const mode of ['new', 'imported'] as const) {
           await panel.getByRole('button', { name: 'タブ 2 を上へ', exact: true }).click();
       }
       if (type === 'XF290' || type === 'XF390') {
-        await expect(attributes.getByRole('status')).toContainText('実行・PDF生成は未対応');
+        await expect(attributes.getByRole('status')).toContainText(
+          type === 'XF290' ? '呼出元の処理キーでPDFを生成' : '実行・PDF生成は未対応',
+        );
         const phrases = panel.getByRole('region', { name: '帳票の句', exact: true });
         const count = await phrases.getByRole('group').count();
         await phrases.getByRole('button', { name: '句を追加', exact: true }).click();

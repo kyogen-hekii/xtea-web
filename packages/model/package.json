@@ -8,6 +8,7 @@
     "./barcode": "./src/barcode.ts"
   },
   "dependencies": {
+    "acorn": "8.19.0",
     "bwip-js": "4.11.4",
     "zod": "4.6.5"
   }

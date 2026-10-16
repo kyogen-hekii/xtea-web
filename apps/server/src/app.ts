@@ -257,6 +257,18 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           ),
         ),
     )
+    .get('/api/projects/:id/execute/runs/:executionId/outputs/:outputId', (c) => {
+      const output = store.executionOutput(
+        c.req.param('id'),
+        c.req.param('executionId'),
+        c.req.param('outputId'),
+        c.get('runtimeClient'),
+      );
+      c.header('Content-Type', output.mime);
+      c.header('Content-Disposition', 'attachment; filename="' + output.name + '"');
+      c.header('Content-Length', String(output.bytes.length));
+      return c.body(new Uint8Array(output.bytes).buffer);
+    })
     .get('/api/projects/:id/execute/runs/:executionId', async (c) =>
       c.json(
         await store.awaitExecutionState(

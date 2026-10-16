@@ -171,7 +171,7 @@ test('draft inspection navigates owners without save/apply, on narrow viewport',
     .filter({ hasText: 'function:ROOT / filters' })
     .getByRole('button', { name: '定義へ移動' })
     .click();
-  await expect(page.locator('#definition-function-editor')).toContainText('ROOT');
+  await expect(page.getByLabel('機能属性 ID', { exact: true })).toHaveValue('ROOT');
   await inspector.getByRole('combobox', { name: '使途要素' }).selectOption('table:TABLE');
   await expect(inspector.locator('.field-definition-body')).toContainText('function:ROOT / table');
   await inspector
@@ -210,24 +210,32 @@ test('draft inspection navigates owners without save/apply, on narrow viewport',
     .filter({ hasText: 'MISSING_CHILD' })
     .getByRole('button', { name: '定義へ移動' })
     .click();
-  await expect(page.locator('#definition-function-editor')).toContainText('ROOT');
-  // Navigation focuses its target after rendering/scrolling. Wait for that focus
-  // before typing elsewhere, or it can redirect fill's keystrokes mid-action.
+  // The panel also contains references/options for other functions, so merely
+  // containing ROOT does not prove the diagnostic navigation selected its owner.
+  await expect(page.getByLabel('機能属性 ID', { exact: true })).toHaveValue('ROOT');
+  // Diagnostic navigation also schedules focus onto this attribute. Wait for
+  // that destination before fill(), otherwise it can steal focus between the
+  // native selection and insertText and append the name to MISSING_CHILD.
   await expect(page.getByLabel('機能属性 DetailFunction', { exact: true })).toBeFocused();
-  await page.getByLabel('機能名').fill('Edited but not saved');
-  await expect(page.getByLabel('機能名')).toHaveValue('Edited but not saved');
   await expect(page.getByLabel('機能属性 DetailFunction', { exact: true })).toHaveValue(
     'MISSING_CHILD',
   );
+  await page.getByLabel('機能名').fill('Edited but not saved');
+  // Wait for the draft-derived browser label, not the input's native fill value,
+  // before another control writes a replacement of the same function definition.
+  await expect(page.locator('.function-browser button.selected strong')).toHaveText(
+    'Edited but not saved',
+  );
   await expect(inspector).toContainText('MISSING_CHILD');
   await page.getByLabel('一覧から開く機能').selectOption('CHILD');
+  await expect(page.getByLabel('機能名')).toHaveValue('Edited but not saved');
   await expect(inspector).not.toContainText('MISSING_CHILD');
   await inspector
     .locator(':scope > ul > li')
     .filter({ hasText: '明示的な参照が見つかりません: ISOLATED' })
     .getByRole('button', { name: '定義へ移動' })
     .click();
-  await expect(page.locator('#definition-function-editor')).toContainText('ISOLATED');
+  await expect(page.getByLabel('機能属性 ID', { exact: true })).toHaveValue('ISOLATED');
   await inspector
     .locator('p')
     .filter({ hasText: '動的または解析できない callFunction' })
@@ -283,7 +291,7 @@ test('draft inspection navigates owners without save/apply, on narrow viewport',
     .filter({ hasText: 'function:RENAMED / sourceTree.BatchField' })
     .getByRole('button', { name: '定義へ移動' })
     .click();
-  await expect(page.locator('#definition-function-editor')).toContainText('RENAMED');
+  await expect(page.getByLabel('機能属性 ID', { exact: true })).toHaveValue('RENAMED');
   await expect(page.locator('[data-native-children]')).toBeFocused();
   expect(
     await page.evaluate(

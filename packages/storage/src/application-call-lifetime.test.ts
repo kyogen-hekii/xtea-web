@@ -410,7 +410,7 @@ test('record CALL rereads only on 10/20, using the same VM and current mode rath
 });
 
 test('missing owning invocation runtimes reject explicitly rather than silently emulate another frame type', async () => {
-  for (const type of ['XF290', 'XF390']) {
+  for (const type of ['XF390']) {
     const { f, start } = setup('Missing' + type, (f) => {
       f.controller.type = type;
       f.form.scripts[0]!.text = `instance.callFunction('${f.controller.id}');`;

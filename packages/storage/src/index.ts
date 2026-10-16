@@ -76,6 +76,15 @@ import {
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { ScriptExecution } from './application-execution';
+import type { ReportAdapters } from './application-report-text';
+export type { ReportAdapters, ReportFormatProvider } from './application-report-text';
+export { renderReportPdf, resolveReportFont } from './application-report-pdf';
+export type {
+  RenderReportInput,
+  ReportGraphicRenderer,
+  ReportGraphic,
+  ReportText,
+} from './application-report-pdf';
 import { CheckList } from './application-check-list';
 import { aggregateRowAddition } from './application-row-addition';
 import {
@@ -160,6 +169,7 @@ export class ProjectStore {
   constructor(
     readonly root: string,
     private readonly resolveUser?: (project: string, client: string) => RuntimeUser | undefined,
+    private readonly reportAdapters: ReportAdapters = {},
   ) {
     mkdirSync(root, { recursive: true });
   }
@@ -658,7 +668,7 @@ export class ProjectStore {
       !active.document.functions.some(
         (fn) =>
           fn.id === functionId &&
-          ['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type),
+          ['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(fn.type),
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);
@@ -694,6 +704,8 @@ export class ProjectStore {
       (state) => {
         publishedBaseline = structuredClone(state);
       },
+      false,
+      this.reportAdapters,
     );
     const first = execution.start();
     this.executions.set(execution.state.id, {
@@ -720,6 +732,25 @@ export class ProjectStore {
     )
       throw new StorageError('実行中の処理が見つかりません。', 404);
     return entry.execution;
+  }
+  executionOutput(
+    id: string,
+    executionId: string,
+    outputId: string,
+    client: string = this.localClient,
+  ) {
+    const execution = this.execution(id, executionId, client);
+    const entry = this.executions.get(executionId)!;
+    if (
+      !entry.finishedAt ||
+      Date.now() - entry.finishedAt > 600000 ||
+      this.sessions.get(client + ':' + id)?.id !== entry.active.session.id
+    ) {
+      if (entry.finishedAt && Date.now() - entry.finishedAt > 600000)
+        this.executions.delete(executionId);
+      throw new StorageError('出力ファイルが見つかりません。', 404);
+    }
+    return execution.output(outputId);
   }
   executionState(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).state;
@@ -971,6 +1002,7 @@ export class ProjectStore {
       undefined,
       undefined,
       true,
+      this.reportAdapters,
     );
     execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
     addition.attach(call.action, execution);

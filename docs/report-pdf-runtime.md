@@ -1,0 +1,88 @@
+# R15 — single-record PDF runtime and integration contract
+
+Candidate implementation; no capability-ledger promotion or independent-review claim.
+
+## Source contract
+
+Read-only originals under worktree-root `.orchestration/sources/`:
+
+- `driver/help/Function290.HTML` (Shift_JIS, decoded for inspection): lines 23–26 caller processing keys; 40–45 paper/orientation/margins/footer; 51–58 ordered HEADER/PARAGRAPH, one-row border versus two-column multirow header, spacing; 62–90 keywords and PrintFont; 123–183 read algorithm.
+- `XeadDriver/src/xeadDriver/XF290.java`: 163–312 ordered phrase/field/script/reference dependency preparation; 321–338 successful close commits, native cancel returns 01; 392–494 PDF page/margins/footer/paragraphs; 496–545 header forms; 547–630 text/data/system/date/graphic keywords; 634–706 primary BR and AR reference phases; 892–954 external field formatting (I08 boundary); 1163–1244 physical loads/internal values; 1286–1345 getter/current-old-value, no-op controls and color; 1368–1402 indents/spacing; 1404–1477 keyword parsing/font/style; 1763–1781 processing keys.
+- `XFUtility.java`: 1784–1853 paper selection; 1856 onward graphics (R16); 2567–2587 six field colors; 6908 comment-free script dependency extraction; 6892–6943 event matching.
+- `Session.java`: 671–682 PrintFont ID/PDFFontName/PDFEncoding; 1178–1179 resolver.
+
+The help promises LETTER while the pinned `getPageSize` omits it. This candidate follows the explicit task/help LETTER dimensions, not the pinned fallback-to-A4 bug. Help shows a comma for Barcode, while pinned parsing uses semicolons; token arguments use the pinned semicolon form. No live original-Driver or Mac comparison was performed.
+
+## Criteria disposition
+
+1. **Available criteria implemented:** native import/export and Web editing use the existing canonical `ModelFunction.phrases` and attributes; existing source-tree/future metadata survives. The canonical editable array wins after import's native `Order` sort, so moving a phrase changes runtime order without reviving old attribute snapshots. Added paper/direction/margin/key and alignment/style validation; runtime also validates keyword/source/layout/font settings. Unit import-save-export-reimport checks future metadata and both indents.
+2. **Available criteria implemented:** XF290 dispatches in `ScriptExecution` on the existing connection. `readReportRecord` runs BR then AR BR(), BR(alias), successful AR(alias), AR(); no native-nonexistent terminal AR/empty replay. It selects phrase/script-used reference definitions and backward key dependencies, clears reference values before lookup, uses retained field/instance state, and sees caller-uncommitted writes. Field controls match XF290's read-only/no-op interface, current-value oldValue and mutable color. Missing key, missing/nonunique record, unsupported phase and rule exceptions are explicit failures without an implicit success checkpoint. Report rendering/return serialization completes before native successful-close commit. As for other common child calls, an enclosing TableEvaluator suppresses that automatic commit and owns the report effects; preview/abort removes its output, including successful nested Evaluators rolled back by their ancestor.
+3. **Available criteria implemented, dependency still open:** genuine `pdf-lib` PDFs, ordered text and raw-string data, system variants, Date/DateTime through existing shared Session APIs, one-row bordered/repeating headers, multirow two-column headers, paragraph alignment/indents/spacing, wrapping/page breaks/footer, all requested paper sizes/orientation, PrintFont resolver. Unicode fonts are project assets and embedded/subset with ToUnicode; Japanese fixture proves glyph mapping. Missing glyph/font/unsupported TTC/legacy CJK name/encoding fails explicitly rather than substituting Times-Roman. **I08 DataSource formatting is not duplicated here:** numeric/date/formatted/options-bearing data requires the shared provider below. All geometry/image/barcode tokens fail explicitly until R16 installs its renderer.
+4. **Available criteria implemented:** authenticated cookie/project/run/session-scoped route serves bytes; no host paths or temporary files. Return FILE_NAME is an inert generated filename, OUTPUT_ID is opaque. Output is released only on successful top-level completion, not while a caller is still waiting or after its failure/cancellation. Native report close still commits caller/rule writes; a later caller failure does not undo that explicit source checkpoint. Output bytes expire after ten minutes, are bounded to 20 files/32 MiB per run and 16 MiB/100 pages/200k text characters per document. HTTP is `no-store`, attachment, nosniff. Replay returns the same run/output, foreign client/project/session and expired files fail.
+5. **Evidence added:** `packages/legacy-import/src/report-pdf.test.ts`, `packages/storage/src/application-report-pdf.test.ts`, `apps/server/src/report-pdf.test.ts`, `tests/e2e/report-pdf.spec.ts`. They inspect real PDF signatures, decoded text/content operators, page dimensions, embedded font/ToUnicode, references/rules/uncommitted reads, cancellation/failure/no-commit boundaries, replay/access/expiry and narrow download UI. Two applications differ structurally: referenced document data versus certificate registry with composite non-PK processing keys/no references/two-column header. The task gate is `npm run gate -- --spec tests/e2e/report-pdf.spec.ts`; the returned revision's `.scratch/gate/<sha-prefix>.json` is authoritative evidence.
+
+## Review1 correction record (implementation self-check, not review approval)
+
+Direct regressions in `packages/storage/src/application-report-review.test.ts` and the RV05 case in `tests/e2e/report-pdf.spec.ts` were replayed against unfixed `99febe1e8d4c`: RV01–04/RV06 failed in unit tests; RV05 completed with an output but had no browser download link. Local reproduction logs are `.scratch/r15-review-baseline-{unit,e2e}.log`. The submitted clean revision's gate JSON remains the authoritative final verdict.
+
+| Finding | Correction and direct coverage |
+| --- | --- |
+| RV01 | Common `commitReturn` honors the connection-scoped atomic owner. Evaluator rollback journals host output removal, propagating nested ownership. Save, checkOnly, late failure and ancestor-preview tests compare SQL rows, audit, versions, Session and outputs. |
+| RV02 | Reuse `isLongTransfer`; exact BIGINT selection via direct, common child and XF100 COLUMNS calls. Adjacent rounded-identity row and unchanged stored-value snapshots prevent accidental Number coercion. |
+| RV03 | Qualified key presence wins over unqualified fallback even when null. Primary and reference tests cover null, empty string and zero; primary null/empty fails without publishing another row. |
+| RV04 | Use shared lexical `scriptIdentifiers`, excluding comments/literals from reference activation. Tests compare event order, reference-rule writes, audit and versions; actual field access still enables the reference. |
+| RV05 | Separate completed-output delivery context from return routing so borrowed aggregate children can suppress navigation without losing files. Same-origin attachment downloads bypass the unsaved-navigation guard without discarding the draft. Browser regression recovers a standalone borrowed CALL_TO_ADD, accepts its mapped row and downloads/inspects real PDF bytes. |
+| RV06 | Resolve all six native colors, including `Color.green.darker()` and `Color.orange.darker()` RGB values. Tests inspect PDF color operators for each native name. |
+
+No stored-value conversion or additional formatter was introduced. I08/R16 integration and original-runtime/Mac comparisons remain open as below.
+
+## Review2 escalation correction record (implementation self-check)
+
+- **RV07:** XF290.java:384–389 delegates both checkpoints to Session; Session.java:3297–3310 commits/rolls back the shared manual connection. Successful Evaluator release now forwards non-SQL rollback callbacks to that connection's transaction journal, not into an absent ancestor. A successful SQL commit retires them; rollback removes pending PDF bytes. Report bytes enlist before native successful-close commit, and frame output snapshots rebase at the same checkpoint as SQL/Session. Direct and mixed-checkpoint regressions compare rows, audit, versions, Session, surviving committed PDF bytes and denied rolled-back output IDs. SQLite tests also cover connection isolation, reverse recovery order and a real deferred-FK commit failure.
+- **RV08:** XF290.java:249–271/277–299 and XFUtility.java:6908 require executable script dependencies to populate reference fields/reads. The shared lexer now enters `${…}` expressions, including nested templates/object braces, while excluding raw/escaped template text, strings and comments. Direct runtime regressions use interpolation-only AR() field access and assert fetched values plus BR/AR order; decoy tests ensure literal/comment mentions still cannot activate reference-rule writes. Shared diagnostics also find real calls inside interpolation without treating template arguments as literal IDs.
+
+Direct red/green logs: `.scratch/r15-review2-{red,green}.log` (red against `83cf911d9a39`, before production edits). Final acceptance evidence is the submitted clean revision's `.scratch/gate/<sha-prefix>.json`, not these focused logs. No ledger edits, original-runtime/Mac evidence or independent approval are claimed. Prior RV01–06 fixes and the I08/R16 boundaries remain intact.
+
+## Review3 RV08 continuation (implementation self-check)
+
+The regex character class in `${/[}]/.test('}') ? party_LABEL.value : ''}` reproduced a missing reference binding on `43c5c17933fd`. The hand-written lexer is now replaced by Acorn's **parser-driven `onToken` stream**, as recommended by its upstream API documentation: standalone tokenization alone cannot always distinguish regex from division. Syntax is inspected, never executed; the shared identifier/usage APIs retain decoded strings/identifiers, exact source offsets and multi-character operators. Incomplete/invalid editor drafts use Acorn's best-effort tokenizer with an explicit limited-analysis diagnostic, not a silent hand-written fallback. Acorn is pinned in the model package and bundled in the server build.
+
+Direct cases cover regex character-class braces, escaped braces/slashes/backslashes, comments, ordinary/compound/chained division, regex after control/function declarations, division after function expressions, nested templates and escaped identifiers. Runtime cases assert reference values and full BR/AR ordering; regex/comment/string decoys cannot trigger reference writes. Shared diagnostics and batch-reference planner regressions remain enabled. This follows the same XF290.java:249–299/XFUtility.java:6908 dependency contract cited above.
+
+Focused evidence: `.scratch/r15-review3-{red,green}.log`; authoritative task evidence is the submitted clean revision's `.scratch/gate/<sha-prefix>.json`. This is not an independent review or original-runtime compatibility claim; I08/R16 and Mac/original validation responsibilities are unchanged.
+
+## I08 integration API (same-batch dependency)
+
+`packages/storage/src/application-report-text.ts` exports `ReportFormatProvider` and `ReportAdapters`. `ProjectStore(root, resolveUser?, reportAdapters?)` passes these to all ordinary and borrowed aggregate child executions.
+
+```ts
+const adapters: ReportAdapters = {
+  format({ db, document, fn, source, field, value, format }) {
+    // Delegate to I08's one shared adapter. db is the CURRENT invocation connection.
+    // value is string|null after BR/AR, not a re-read; format includes empty/default.
+    // Return source-compatible external text (including KUBUN/date/numeric options).
+    return sharedFormatter(/* mapped arguments */);
+  },
+};
+```
+
+No I08 branch is assumed in this commit. Concrete integration blocker: baseline `460f77e` has no shared EditCodes output formatter; importing an uncommitted owner branch would make this candidate unverifiable in isolation. **Recommended integration:** coordinator maps I08's committed public API once at the default storage/server composition, preserving this connection/value boundary, and adds formatted numeric/date/KUBUN PDF assertions. Do not promote all R15 criteria until that connection passes. Raw string rendering and existing Session Date/DateTime tokens work without it. The UI and runtime explicitly advertise the pending adapter, not successful compatibility.
+
+## R16 renderer API
+
+Exports from `@xtea/storage`:
+
+- `renderReportPdf(input: RenderReportInput): Promise<Uint8Array>` — pure rendering boundary, no SQL/HTTP/application-specific selection.
+- `resolveReportFont(pdf, document, fontId, style, assets): Promise<PDFFont>` — shared project PrintFont resolver.
+- `ReportGraphicRenderer` receives `{pdf, token, phrase, assets, document, fn, values}` and asynchronously prepares a `ReportGraphic {width,height,draw(page,x,y)}`. It runs before successful runtime commit. Drawing uses PDF bottom-left coordinates. Chunk `(x,y)` is the current text baseline; native Image/DataSourceImage offsets apply from there. Absolute Line/Rect should return zero dimensions and draw in absolute page coordinates. Headers are prepared once and drawn on each page. R16 owns header barcode restrictions, image folder/data-source resolution, codec/asset validation and geometry/barcode output.
+- `reportDefinition`, `reportTokens`, `reportReadTable` from `@xtea/model` provide validated page/phrase/token/reference plans.
+
+`values` is a read-only snapshot of qualified source names and final rule values, for DataSourceImage/Barcode without an independent database read. Keep asset resolution project-relative through existing `resolveAsset`, never host filesystem paths. R32's Excel output is independent; this candidate's ExecutionState.outputs currently permits PDF only, so a shared output union/generalization is a coordinator merge point.
+
+## Deliberate safety differences / remaining compatibility evidence
+
+- Original rendering catches several keyword/font errors and may continue with missing content; this platform rejects them explicitly before report-close commit. Missing/nonunique processing records are failures rather than original 01/single arbitrary row, preserving caller effects on failure. Native cancelWithMessage remains 01/no PDF, while browser cancellation rolls back the pending frame.
+- Character-based wrapping and synthetic bold/italic for embedded custom fonts preserve content/style meaning, not iText pixel-identical layout or every complex-script shaping case. Standard Helvetica/Times/Courier variants use their real standard faces. CJK project font assets are required; proprietary OS/font-name discovery is intentionally not attempted.
+- Full original-runtime/Windows-Mac output comparison, bundled sample compatibility and independent review remain unverified. Existing platform ActiveWhere/RangeKey/SubDB limitations remain explicit, not an XF290-specific workaround.
+
+Fixture font: `tests/fixtures/fonts/noto-sans-jp-three-glyphs.ttf` is Google's Noto Sans JP text subset for 日本語, fetched from Google Fonts v57; SIL OFL license is adjacent. It is test content, not a production fallback font.

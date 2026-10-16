@@ -988,7 +988,9 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             '登録後に開く機能がありません: ' + fn.attributes.FunctionAfterInsert,
             'warning',
           );
-        else if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(target.type))
+        else if (
+          !['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(target.type)
+        )
           issue(fn.id, '登録後の呼出で未対応の機能タイプです: ' + target.type, 'warning');
       }
       if (fn.type === 'XF200') {

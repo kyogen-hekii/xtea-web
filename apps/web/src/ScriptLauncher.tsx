@@ -22,7 +22,7 @@ import { ExecutionOption } from './ExecutionOption';
 import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
 import { ExecutionBatch } from './ExecutionBatch';
 import { AggregateEditor } from './AggregateEditor';
-import { ExecutionReturnContext } from './ExecutionReturnContext';
+import { ExecutionReturnContext, ExecutionOutputContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 import { recoverTerminalAggregateChild } from './aggregate-child-recovery';
 import { downloadRuntimeFile } from './runtime-download';
@@ -68,6 +68,7 @@ export function ScriptLauncher({
   const started = useRef<Promise<ExecutionState> | undefined>(undefined);
   const finished = useRef('');
   const handleReturn = useContext(ExecutionReturnContext);
+  const publishOutputs = useContext(ExecutionOutputContext);
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
     const response = await fetch(base + path, {
@@ -131,6 +132,7 @@ export function ScriptLauncher({
     );
     if (['completed', 'cancelled'].includes(next.status) && finished.current !== next.id) {
       finished.current = next.id;
+      if (next.status === 'completed' && next.outputs?.length) publishOutputs(next);
       if (!handleReturn(next)) onFinished?.(next);
     }
   }

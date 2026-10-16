@@ -1,0 +1,193 @@
+import type { ModelDocument, ModelFunction } from './application';
+import { sourceField, primaryKey } from './application';
+import { functionPhrases } from './function-definitions';
+import { scriptIdentifiers } from './definition-diagnostics';
+
+/** iText PageSize constants used by XFUtility.getPageSize; units are PDF points. */
+export const reportPageSizes: Readonly<Record<string, readonly [number, number]>> = {
+  A2: [1191, 1684],
+  A3: [842, 1191],
+  A4: [595, 842],
+  A5: [420, 595],
+  A6: [297, 420],
+  B2: [1417, 2004],
+  B3: [1000, 1417],
+  B4: [708, 1000],
+  B5: [498, 708],
+  B6: [354, 498],
+  LETTER: [612, 792],
+};
+export type ReportToken = { kind: string; args: string[]; raw: string };
+const keywords = new Set([
+  'Text',
+  'DataSource',
+  'SystemVariant',
+  'Date',
+  'DateTime',
+  'Line',
+  'Rect',
+  'Image',
+  'DataSourceImage',
+  'Barcode',
+]);
+/** XF290_Phrase:1404–1422 separates at '&', then each keyword consumes through its last ')'.
+ * Reject malformed/unknown tokens rather than silently losing report content. */
+export function reportTokens(value: string): ReportToken[] {
+  if (!value) return [];
+  if (!value.trimStart().startsWith('&'))
+    throw new Error('句は &Text(...) 等のキーワードで指定してください。');
+  return value
+    .split('&')
+    .slice(1)
+    .map((part) => {
+      const raw = '&' + part.trim();
+      const match = /^&([A-Za-z]+)\(([\s\S]*)\)$/.exec(raw);
+      if (!match || !keywords.has(match[1]!))
+        throw new Error('未対応または不正なPDFキーワード: ' + raw);
+      return {
+        kind: match[1]!,
+        args: match[1] === 'Text' ? [match[2]!] : match[2]!.split(';').map((arg) => arg.trim()),
+        raw,
+      };
+    });
+}
+export function reportDefinition(document: ModelDocument, fn: ModelFunction) {
+  const size = reportPageSizes[fn.attributes.PageSize || 'A4'];
+  if (!size) throw new Error('PDF用紙サイズが不正です。');
+  const direction = fn.attributes.Direction || 'NORMAL';
+  if (!['NORMAL', 'LANDSCAPE'].includes(direction)) throw new Error('PDF用紙方向が不正です。');
+  const page: [number, number] = direction === 'LANDSCAPE' ? [size[1], size[0]] : [...size];
+  const margins = (fn.attributes.Margins || '50;50;50;50').split(';').map(Number);
+  if (
+    margins.length !== 4 ||
+    margins.some((v) => !Number.isFinite(v) || v < 0) ||
+    margins[0]! + margins[1]! >= page[0] ||
+    margins[2]! + margins[3]! >= page[1]
+  )
+    throw new Error('PDFの左右上下マージンを確認してください。');
+  const table = document.tables.find((table) => table.id === fn.table);
+  if (!table) throw new Error('PDFの一次テーブルがありません。');
+  const keys = fn.attributes.KeyFields
+    ? fn.attributes.KeyFields.split(';').map((key) => key.trim())
+    : primaryKey(table);
+  if (
+    !keys.length ||
+    new Set(keys).size !== keys.length ||
+    keys.some((id) => !table.fields.some((f) => f.id === id && !f.virtual))
+  )
+    throw new Error('PDFの処理キーを確認してください。');
+  const phrases = functionPhrases(document, fn).map((phrase) => {
+    const a = phrase.attributes;
+    if (!['HEADER', 'PARAGRAPH'].includes(a.Block ?? ''))
+      throw new Error('PDF句のブロックを指定してください。');
+    const alignment = a.Alignment || 'LEFT';
+    if (!['LEFT', 'CENTER', 'RIGHT'].includes(alignment))
+      throw new Error('PDF句の配置が不正です。');
+    const style = a.FontStyle || 'NORMAL';
+    if (!['NORMAL', 'BOLD', 'ITALIC', 'BOLDITALIC', 'UNDERLINE'].includes(style))
+      throw new Error('PDF字体が不正です。');
+    const fontSize = Number(a.FontSize || 12);
+    if (!Number.isFinite(fontSize) || fontSize < 8 || fontSize > 40)
+      throw new Error('PDF文字サイズは8〜40です。');
+    const number = (name: string) => {
+      const n = Number(a[name] || 0);
+      if (!Number.isFinite(n)) throw new Error('PDF句の数値が不正です: ' + name);
+      return n;
+    };
+    const am = number('AlignmentMargin');
+    const left = am > 0 ? (alignment === 'RIGHT' ? 0 : am) : number('MarginLeft');
+    const right = am > 0 ? (alignment === 'LEFT' ? 0 : am) : number('MarginRight');
+    if (page[0] - margins[0]! - margins[1]! - left - right <= 0)
+      throw new Error('PDF句の印字幅がありません。');
+    const tokens = reportTokens(a.Value ?? '');
+    for (const token of tokens) {
+      const count = {
+        Text: 1,
+        DataSource: 2,
+        SystemVariant: 1,
+        Date: 1,
+        DateTime: 1,
+        Line: 4,
+        Rect: 4,
+        Image: 5,
+        DataSourceImage: 5,
+        Barcode: 2,
+      }[token.kind]!;
+      if (
+        token.args.length > count ||
+        (['Line', 'Rect', 'Image', 'DataSourceImage'].includes(token.kind) &&
+          token.args.length !== count)
+      )
+        throw new Error('PDFキーワードの引数が不正です: ' + token.raw);
+      if (
+        ['DataSource', 'DataSourceImage', 'Barcode'].includes(token.kind) &&
+        !sourceField(document, table, token.args[0] ?? '')
+      )
+        throw new Error('PDFのデータソースがありません: ' + token.args[0]);
+    }
+    return {
+      id: phrase.id,
+      block: a.Block,
+      alignment,
+      style,
+      fontSize,
+      fontId: a.FontID || '',
+      left,
+      right,
+      spacingAfter: number('SpacingAfter'),
+      tokens,
+    };
+  }); // Import already projects native Order; the editable canonical array wins thereafter.
+  return {
+    page,
+    margins: margins as [number, number, number, number],
+    keys,
+    phrases,
+    pageNumbers: fn.attributes.WithPageNumber === 'T',
+  };
+}
+/** XF290:220–299: only phrase/script-used references and their key dependencies execute. */
+export function reportReadTable(
+  document: ModelDocument,
+  fn: ModelFunction,
+  definition: ReportDefinition,
+) {
+  const table = document.tables.find((table) => table.id === fn.table)!;
+  const used = new Set(
+    definition.phrases.flatMap((phrase) =>
+      phrase.tokens
+        .filter((token) => ['DataSource', 'DataSourceImage', 'Barcode'].includes(token.kind))
+        .map((token) => token.args[0]!),
+    ),
+  );
+  const scripts = [...table.scripts, ...fn.scripts]
+    .filter(
+      (script) =>
+        script.attributes.Hold !== 'T' &&
+        script.event.split(/[,;]/).some((event) => ['BR', 'AR'].includes(event.trim())),
+    )
+    .map((script) => scriptIdentifiers(script.text));
+  for (const ref of table.references) {
+    const alias = ref.alias || ref.target;
+    const target = document.tables.find((table) => table.id === ref.target);
+    for (const field of target?.fields ?? []) {
+      const binding = alias + '_' + field.id;
+      // Use the same lexical dependency analysis as other read planners: a
+      // comment/string is not a field access (XFScript:6908).
+      if (scripts.some((ids) => ids.has(binding) || ids.has('getFieldObjectByID')))
+        used.add(alias + '.' + field.id);
+    }
+  }
+  const enabled = new Set<string>();
+  for (const ref of [...table.references].reverse()) {
+    const alias = ref.alias || ref.target;
+    if (ref.displayFields.some((field) => used.has(alias + '.' + field))) {
+      enabled.add(ref.id);
+      for (const source of ref.fields)
+        used.add(source.includes('.') ? source : table.id + '.' + source);
+    }
+  }
+  return { ...table, references: table.references.filter((ref) => enabled.has(ref.id)) };
+}
+export type ReportDefinition = ReturnType<typeof reportDefinition>;
+export type ReportPhrase = ReportDefinition['phrases'][number];

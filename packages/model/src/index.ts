@@ -6,6 +6,7 @@ export * from './native-xml';
 export * from './legacy-data';
 export * from './application';
 export * from './function-definitions';
+export * from './report-definition';
 export * from './reference-editing';
 export * from './detail-row-add';
 export * from './detail-row-add-schema';

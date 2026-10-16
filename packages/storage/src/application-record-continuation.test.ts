@@ -193,7 +193,7 @@ for (const type of ['XF000', 'XF100', 'XF110', 'XF200', 'XF300'])
     },
   );
 
-for (const type of ['XF290', 'XF390'])
+for (const type of ['XF390'])
   test(
     'absent post-insert owning runtime ' +
       type +

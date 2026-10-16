@@ -31,6 +31,8 @@ import {
   detailKeyMapping,
   functionFixedWhere,
   functionKeyFields,
+  reportReadTable,
+  type ReportDefinition,
   recordButtons,
   recordTabs,
   recordInput,
@@ -110,7 +112,7 @@ function context(db: DatabaseSync, functionId: string) {
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
   if (!table) fail('使用するテーブルが見つかりません。');
-  if (!['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type))
+  if (!['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
   if (table.attributes.ActiveWhere || table.attributes.RangeKey)
     fail('テーブルのActiveWhere・範囲キーはまだ実行できません。');
@@ -419,7 +421,7 @@ function* referenceSteps(
     );
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
-    if (fn?.type === 'XF200')
+    if (fn?.type === 'XF200' || fn?.type === 'XF290')
       for (const field of target.fields) {
         const source = (reference.alias || reference.target) + '.' + field.id;
         if (
@@ -507,7 +509,9 @@ function* referenceSteps(
     if (row || !['XF100', 'XF110', 'XF200', 'XF310'].includes(fn?.type ?? ''))
       for (const field of target.fields.filter((field) => !field.virtual && fetched.has(field.id)))
         result[(reference.alias || reference.target) + '.' + field.id] = row
-          ? wire(row[field.id], field.type === 'CHAR')
+          ? fn?.type === 'XF290'
+            ? trimReportValue(wire(row[field.id], field.type === 'CHAR'))
+            : wire(row[field.id], field.type === 'CHAR')
           : null;
     // A successful reference load restores physical-read origin/snapshots, even
     // after typed initialization. XF110_SubList and XF310 (:7722–7760) both use
@@ -2062,6 +2066,82 @@ function* readValueSteps(
     false,
     fn.type !== 'XF200' && !(fn.type === 'XF310' && readEvents === 'AR,BU'),
     selectedAt,
+  );
+}
+// Java String.trim used by XF290_Field.setValueOfResultSet:1196–1201.
+const trimReportValue = (value: string | null) =>
+  // eslint-disable-next-line no-control-regex -- Match Java's ASCII trim, not Unicode whitespace.
+  value?.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '') ?? null;
+
+/** XF290:634–706. Uses the caller's connection and the same retained field VM;
+ * unlike screen reads there is no legacy terminal AR/empty extension. */
+export async function readReportRecord(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  fn: ModelFunction,
+  definition: ReportDefinition,
+  parameters: ScriptParameters,
+  scope: RecordValues,
+): Promise<RecordValues> {
+  context(db, fn.id);
+  const table = reportReadTable(document, fn, definition);
+  const keys = definition.keys;
+  const scalar = (value: unknown): string | null => {
+    if (value == null) return null;
+    if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
+      fail('PDFのフィールド引数はスカラーで指定してください。');
+    return isLongTransfer(value) ? value.$xteaLong : String(value);
+  };
+  // Qualified presence wins, even for an explicit null; never select another row
+  // by silently falling back to an unqualified caller key.
+  const parameter = (qualified: string, id: string) =>
+    Object.hasOwn(parameters, qualified) ? parameters[qualified] : parameters[id];
+  const input = Object.fromEntries(
+    table.fields.map((field) => [field.id, scalar(parameter(table.id + '.' + field.id, field.id))]),
+  );
+  for (const ref of table.references) {
+    const alias = ref.alias || ref.target;
+    const target = document.tables.find((table) => table.id === ref.target)!;
+    for (const field of target.fields)
+      scope[alias + '.' + field.id] = scalar(parameter(alias + '.' + field.id, field.id));
+  }
+  const prepared = await rules.evaluateAsync(table, fn, input, 'BR', '', undefined, scope);
+  const key = Object.fromEntries(keys.map((id) => [id, prepared[id] ?? null]));
+  if (keys.some((id) => key[id] == null || key[id] === ''))
+    fail('PDFの処理キーを入力してください。');
+  const row = record(db, document, table, rawRecord(db, document, table, key, fn, keys));
+  for (const field of table.fields)
+    row.values[field.id] = field.virtual
+      ? (prepared[field.id] ?? null)
+      : trimReportValue(row.values[field.id] ?? null);
+  const unsupported = unsupportedRulePhase(
+    [...table.scripts, ...fn.scripts],
+    'AR',
+    ruleReferencePhases(document.tables.find((item) => item.id === fn.table)!),
+  );
+  if (unsupported !== undefined) fail('PDF読取ルールの実行段階は未対応です: ' + unsupported);
+  return runRuleStepsAsync(
+    rules,
+    referenceSteps(
+      db,
+      rules,
+      document,
+      table,
+      row.values,
+      fn,
+      scope,
+      'AR',
+      row.values,
+      undefined,
+      scope,
+      undefined,
+      false,
+      true,
+      undefined,
+      [],
+      false,
+    ),
   );
 }
 function loadHeader(...args: Parameters<typeof loadHeaderSteps>): AppRecord {

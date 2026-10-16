@@ -4,6 +4,7 @@ import {
   definitionDiagnostics,
   definitionInspection,
   definitionUsages,
+  scriptIdentifiers,
 } from './definition-diagnostics';
 import { diagnosticFixture } from './definition-diagnostics.fixture';
 
@@ -287,6 +288,136 @@ test('script table operators and datasource fields use literal scope, not commen
     definitionDiagnostics(doc).filter((d) => d.kind === 'limited' && d.message.includes('動的な'))
       .length,
   ).toBe(2);
+});
+
+test('template raw text is literal but nested interpolation is executable dependency code', () => {
+  const text = [
+    '`raw_DECOY getFieldObjectByID \\${escaped_DECOY.value}`;',
+    '`outer ${({value: `nested ${party_LABEL.value}`}).value}`;',
+    '`value ${/* comment_DECOY } */ "string_DECOY }" + party_CODE.getValue()}`;',
+    '`line ${ // line_DECOY }\n party_NAME.value}`;',
+  ].join('\n');
+  const ids = scriptIdentifiers(text);
+  expect([...ids].sort()).toEqual(['getValue', 'party_CODE', 'party_LABEL', 'party_NAME', 'value']);
+
+  const doc = diagnosticFixture();
+  doc.functions[0]!.scripts.push({
+    id: 'TEMPLATE',
+    name: '',
+    event: '',
+    phase: '',
+    attributes: {},
+    text: '`literal instance.callFunction("DECOY") ${instance.callFunction("CHILD")}`; instance.callFunction(`${"ISOLATED"}`);',
+  });
+  expect(
+    definitionUsages(doc)
+      .filter((u) => u.path.includes('scripts[TEMPLATE]'))
+      .map((u) => u.id),
+  ).toEqual(['CHILD']);
+  const diagnostics = definitionDiagnostics(doc);
+  expect(diagnostics.some((d) => d.message.includes('DECOY'))).toBe(false);
+  expect(
+    diagnostics.some(
+      (d) => d.kind === 'limited' && d.path.includes('scripts[TEMPLATE].callFunction'),
+    ),
+  ).toBe(true);
+});
+
+for (const expression of [
+  '/[}]/.test("}") ? party_LABEL.value : ""',
+  '/\\}\\//.test("}/") ? party_LABEL.value : ""',
+  '/[}\\/\\\\]/.test("}") ? party_LABEL.value : ""',
+  '12 / 3 / 2 === 2 ? party_LABEL.value : ""',
+  '(12 / /* comment } comment_DECOY */ 3) / (/[}]/.test("}") ? 2 : 1) === 2 ? party_LABEL.value : ""',
+  '(() => { let n=12; n /= 3; return n / 2 === 2 ? party_LABEL.value : ""; })()',
+  '(() => { if (true) /[}]/.test("}"); return party_LABEL.value; })()',
+  '(() => { function noop() {} /[}]/.test("}"); return party_LABEL.value; })()',
+  '((function(){}) / divisor / denominator, party_LABEL.value)',
+  '/[}]/.test("}") ? party_L\\u0041BEL.value : ""',
+]) {
+  test(`RV08: regex and division do not hide template dependencies: ${expression}`, () => {
+    const ids = scriptIdentifiers('`literal_DECOY ${' + expression + '} raw_DECOY`');
+    expect(ids.has('party_LABEL')).toBe(true);
+    for (const decoy of ['literal_DECOY', 'raw_DECOY', 'comment_DECOY'])
+      expect(ids.has(decoy)).toBe(false);
+  });
+}
+
+test('regex text is inert, while division retains both operands and executable diagnostics', () => {
+  expect([...scriptIdentifiers('var n=total / divisor / denominator; n /= divisor;')]).toEqual([
+    'var',
+    'n',
+    'total',
+    'divisor',
+    'denominator',
+  ]);
+  const doc = diagnosticFixture();
+  doc.functions[0]!.scripts.push({
+    id: 'REGEX',
+    name: '',
+    event: '',
+    phase: '',
+    attributes: {},
+    text: [
+      '/instance.callFunction("REGEX_DECOY")|TABLE_FAKE.value|[}]/;',
+      '`literal ${/[}]/.test("}") ? instance.callFunction("CHILD") : ""}`;',
+      'var ratio=12 / 3 / 2; instance.callFunction("AFTER");',
+    ].join('\n'),
+  });
+  expect(
+    definitionUsages(doc)
+      .filter((u) => u.path.includes('scripts[REGEX]'))
+      .map((u) => u.id),
+  ).toEqual(['CHILD', 'AFTER']);
+  expect(definitionDiagnostics(doc).some((d) => /REGEX_DECOY|FAKE/.test(d.message))).toBe(false);
+});
+
+test('grammar-aware tokens preserve comparison operators, decoded literals, offsets and invalid drafts', () => {
+  const doc = diagnosticFixture();
+  const text = [
+    "if (instance.functionID == 'ROOT' && flag) {}",
+    "if (instance.functionID === 'CHILD' || flag) {}",
+    "instance.callFunction('CH\\u{49}LD');",
+    "instance?.callFunction('AFTER');",
+  ].join('\n');
+  doc.functions[0]!.scripts.push({
+    id: 'LEX',
+    name: '',
+    event: '',
+    phase: '',
+    attributes: {},
+    text,
+  });
+  expect(
+    definitionUsages(doc)
+      .filter((u) => u.path.includes('scripts[LEX]'))
+      .map((u) => [u.id, u.path]),
+  ).toEqual([
+    ['ROOT', `scripts[LEX].functionID@${text.indexOf('functionID')}`],
+    ['CHILD', `scripts[LEX].functionID@${text.lastIndexOf('functionID')}`],
+    ['CHILD', `scripts[LEX].callFunction@${text.indexOf('callFunction')}`],
+    ['AFTER', `scripts[LEX].callFunction@${text.lastIndexOf('callFunction')}`],
+  ]);
+  expect(definitionDiagnostics(doc).some((d) => d.path === 'scripts[LEX]')).toBe(false);
+
+  const draft = doc.functions[0]!.scripts.at(-1)!;
+  draft.text = "var incomplete=; instance.callFunction('CHILD');";
+  expect(
+    definitionUsages(doc).some((u) => u.path.includes('scripts[LEX]') && u.id === 'CHILD'),
+  ).toBe(true);
+  expect(definitionDiagnostics(doc)).toContainEqual(
+    expect.objectContaining({
+      kind: 'limited',
+      path: 'scripts[LEX]',
+      message: expect.stringContaining('解析できないスクリプト'),
+    }),
+  );
+  for (const invalid of ['`unclosed ${x', '/* unclosed', '"unclosed', '/[}']) {
+    draft.text = invalid;
+    expect(
+      definitionDiagnostics(doc).some((d) => d.path === 'scripts[LEX]' && d.kind === 'limited'),
+    ).toBe(true);
+  }
 });
 
 test('computed literal prefixes remain unresolved across function, table and field APIs', () => {

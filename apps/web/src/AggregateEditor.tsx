@@ -231,12 +231,11 @@ export function AggregateEditor({
       // The studio keeps this draft mounted while editing/designing. Its local
       // controls and retaining routes are safe; leaving the project is still guarded.
       const target = event.target instanceof Element ? event.target.closest('a,button') : null;
-      // Runtime downloads do not navigate or discard this draft. The shared delivery
-      // helper uses an in-memory blob URL, never an arbitrary server/local path.
+      // Runtime blob and same-origin attachment downloads retain this draft.
       if (
         target instanceof HTMLAnchorElement &&
         target.hasAttribute('download') &&
-        target.protocol === 'blob:'
+        (target.protocol === 'blob:' || target.origin === window.location.origin)
       )
         return;
       if (navigation) {

@@ -1058,59 +1058,69 @@ test('RV-02: batch BC script failure rolls back business/audit/session changes a
   }
 });
 
-test('RV-03: script-only BC/AC identifiers activate hidden reference fields and chained keys, not comments/literals or unrelated events', async () => {
-  const f = await setup('HiddenChain', (f) => {
-    const target = newTable('ChainTarget', 'Chain');
-    target.fields = [newField('ID', 'ID'), newField('NAME', 'NAME')];
-    target.keys = [{ type: 'PK', fields: ['ID'] }];
-    f.document.tables.push(target);
-    f.header.references.push({
-      id: 'chain',
-      target: target.id,
-      alias: 'chained',
-      fields: ['batchCategory.NAME'],
-      targetFields: ['ID'],
-      displayFields: ['NAME'],
-      enforce: false,
-      attributes: { Order: '20' },
+for (const syntax of ['direct', 'regex-template'] as const) {
+  test(`RV-03: script-only BC/AC identifiers activate hidden references/chained keys, not decoys: ${syntax}`, async () => {
+    const f = await setup('HiddenChain', (f) => {
+      const target = newTable('ChainTarget', 'Chain');
+      target.fields = [newField('ID', 'ID'), newField('NAME', 'NAME')];
+      target.keys = [{ type: 'PK', fields: ['ID'] }];
+      f.document.tables.push(target);
+      f.header.references.push({
+        id: 'chain',
+        target: target.id,
+        alias: 'chained',
+        fields: ['batchCategory.NAME'],
+        targetFields: ['ID'],
+        displayFields: ['NAME'],
+        enforce: false,
+        attributes: { Order: '20' },
+      });
+      f.header.references[0]!.attributes.Order = '10';
+      f.header.scripts.push(
+        script(
+          'BC',
+          'AR()',
+          syntax === 'direct'
+            ? "if(chained_NAME.getValue()!=='hidden value') throw Error('hidden chain');"
+            : "if(`${/[}]/.test('}') ? chained_NAME.getValue() : ''}`!=='hidden value') throw Error('hidden chain');",
+        ),
+      );
+      f.header.scripts.push(
+        script(
+          'AC',
+          '',
+          syntax === 'direct'
+            ? "if(batchCategory_NAME.value!=='Alpha') throw Error('hidden AC');"
+            : "if(`${/[}]/.test('}') ? batchCategory_NAME.value : ''}`!=='Alpha') throw Error('hidden AC');",
+        ),
+      );
+      f.seed.scripts[0]!.text +=
+        "var op=instance.createTableOperator('Insert','ChainTarget');op.setValueOf('ID','Alpha');op.setValueOf('NAME','hidden value');op.execute();instance.commit();";
     });
-    f.header.references[0]!.attributes.Order = '10';
-    f.header.scripts.push(
-      script(
-        'BC',
-        'AR()',
-        "if(chained_NAME.getValue()!=='hidden value') throw Error('hidden chain');",
-      ),
-    );
-    f.header.scripts.push(
-      script('AC', '', "if(batchCategory_NAME.value!=='Alpha') throw Error('hidden AC');"),
-    );
-    f.seed.scripts[0]!.text +=
-      "var op=instance.createTableOperator('Insert','ChainTarget');op.setValueOf('ID','Alpha');op.setValueOf('NAME','hidden value');op.execute();instance.commit();";
+    try {
+      expect([
+        ...scriptIdentifiers(
+          "// ignored_NAME\nvar x=actual_NAME.value;var text='literal_NAME'; /* other_NAME */",
+        ),
+      ]).toEqual(['var', 'x', 'actual_NAME', 'value', 'text']);
+      f.db.exec('BEGIN IMMEDIATE');
+      f.grouping.prepare(f.rules);
+      expect(f.rules.states(f.grouping.values).chained_NAME!.value).toBeNull();
+      expect(f.rules.states(f.grouping.values).batchCategory_NAME!.value).toBeNull();
+      expect(f.rules.returnMap().EVENTS).toBeUndefined();
+      const rows = f.rows.filter((row) => row.values[f.table.id + '.GROUP'] === '1');
+      await f.grouping.initialize(rows, f.rules);
+      expect(f.grouping.values['chained.NAME']).toBe('hidden value');
+      expect(f.grouping.values['batchCategory.NAME']).toBe('Alpha');
+      await f.grouping.check(f.rules, rows);
+      await f.grouping.update(f.rules, rows, f.update, async () => ({
+        returnMap: { RETURN_CODE: '00' },
+      }));
+    } finally {
+      f.close();
+    }
   });
-  try {
-    expect([
-      ...scriptIdentifiers(
-        "// ignored_NAME\nvar x=actual_NAME.value;var text='literal_NAME'; /* other_NAME */",
-      ),
-    ]).toEqual(['var', 'x', 'actual_NAME', 'value', 'text']);
-    f.db.exec('BEGIN IMMEDIATE');
-    f.grouping.prepare(f.rules);
-    expect(f.rules.states(f.grouping.values).chained_NAME!.value).toBeNull();
-    expect(f.rules.states(f.grouping.values).batchCategory_NAME!.value).toBeNull();
-    expect(f.rules.returnMap().EVENTS).toBeUndefined();
-    const rows = f.rows.filter((row) => row.values[f.table.id + '.GROUP'] === '1');
-    await f.grouping.initialize(rows, f.rules);
-    expect(f.grouping.values['chained.NAME']).toBe('hidden value');
-    expect(f.grouping.values['batchCategory.NAME']).toBe('Alpha');
-    await f.grouping.check(f.rules, rows);
-    await f.grouping.update(f.rules, rows, f.update, async () => ({
-      returnMap: { RETURN_CODE: '00' },
-    }));
-  } finally {
-    f.close();
-  }
-});
+}
 
 for (const code of ['00', '10', '21', '99'])
   for (const route of ['self', 'MENU'])

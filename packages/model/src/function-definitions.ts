@@ -334,6 +334,32 @@ export function functionDefinitionProblems(
     }
   };
   checkAttributes(fn.attributes);
+  if (fn.type === 'XF290') {
+    for (const name of ['PageSize', 'Direction']) {
+      const value = fn.attributes[name];
+      if (value && !functionAttributeChoices(name, fn.type)!.includes(value))
+        add(name, `${name}: 未対応の値です: ${value}`);
+    }
+    if (fn.attributes.Margins) {
+      const values = fn.attributes.Margins.split(';');
+      if (
+        values.length !== 4 ||
+        values.some(
+          (value) => !value.trim() || !Number.isFinite(Number(value)) || Number(value) < 0,
+        )
+      )
+        add('Margins', 'Margins: 左;右;上;下 の非負数を指定してください。');
+    }
+    if (fn.attributes.KeyFields) {
+      const keys = fn.attributes.KeyFields.split(';').map((value) => value.trim());
+      const table = _document.tables.find((table) => table.id === fn.table);
+      if (
+        new Set(keys).size !== keys.length ||
+        keys.some((key) => !table?.fields.some((field) => field.id === key && !field.virtual))
+      )
+        add('KeyFields', 'PDFの処理キーを確認してください。');
+    }
+  }
   const allowed: Record<string, string[]> = {
     columns: ['XF100', 'XF110', 'XF390'],
     fields: ['XF200', 'XF300', 'XF310'],
@@ -395,6 +421,11 @@ export function functionDefinitionProblems(
   (fn.phrases ?? []).forEach((entry, i) => {
     identity(entry.sourceNodeId ?? entry.id, `phrases[${i + 1}]`);
     checkAttributes(entry.attributes, `phrases[${i + 1}].`);
+    for (const name of ['Alignment', 'FontStyle']) {
+      const value = entry.attributes[name];
+      if (value && !functionAttributeChoices(name, fn.type)!.includes(value))
+        add(`phrases[${i + 1}].${name}`, `${name}: 未対応の値です: ${value}`);
+    }
     if (
       entry.attributes.Block &&
       !functionAttributeChoices('Block', fn.type)!.includes(entry.attributes.Block)

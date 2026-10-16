@@ -1,3 +1,4 @@
+import { parse, tokenizer, tokTypes, type Options, type Token } from 'acorn';
 import { menuEntries } from './menu';
 import { functionDefinitionProblems } from './function-definitions';
 import { referenceProblems } from './reference-editing';
@@ -34,76 +35,57 @@ export type DefinitionUsage = {
   path: string;
 };
 
-/** Lex only syntactic strings, identifiers and punctuation; never evaluate a script. */
+/** Parse only to obtain grammar-aware tokens; never execute a script. Acorn's
+ * onToken (not its standalone tokenizer) disambiguates regex/division using the
+ * actual JS parse context, including templates and function/object expressions. */
 function lex(text: string): { type: string; value: string; offset: number }[] {
-  const out: { type: string; value: string; offset: number }[] = [];
-  let i = 0;
-  while (i < text.length) {
-    const start = i;
-    if (/\s/.test(text[i]!)) {
-      i++;
-      continue;
-    }
-    if (text.startsWith('//', i)) {
-      i = text.indexOf('\n', i + 2);
-      if (i < 0) break;
-      continue;
-    }
-    if (text.startsWith('/*', i)) {
-      const end = text.indexOf('*/', i + 2);
-      if (end < 0) {
-        out.push({ type: 'error', value: 'comment', offset: i });
-        break;
-      }
-      i = end + 2;
-      continue;
-    }
-    const quote = text[i]!;
-    if (quote === '"' || quote === "'" || quote === '`') {
-      i++;
-      let value = '';
-      let closed = false;
-      while (i < text.length) {
-        const ch = text[i++]!;
-        if (ch === quote) {
-          closed = true;
-          break;
-        }
-        if (ch !== '\\') {
-          value += ch;
-          continue;
-        }
-        const escaped = text[i++];
-        if (escaped === undefined) break;
-        if (escaped === '\n') continue;
-        if (escaped === 'u' || escaped === 'x') {
-          const length = escaped === 'u' ? 4 : 2;
-          const digits = text.slice(i, i + length);
-          if (/^[0-9a-f]+$/i.test(digits) && digits.length === length) {
-            value += String.fromCharCode(parseInt(digits, 16));
-            i += length;
-          } else value += '\\' + escaped;
-        } else
-          value += ({ n: '\n', r: '\r', t: '\t' } as Record<string, string>)[escaped] ?? escaped;
-      }
-      out.push({
-        type: closed ? (quote === '`' ? 'template' : 'string') : 'error',
-        value,
-        offset: start,
-      });
-    } else if (/[a-zA-Z_$]/.test(quote)) {
-      i++;
-      while (i < text.length && /[\w$]/.test(text[i]!)) i++;
-      out.push({ type: 'word', value: text.slice(start, i), offset: start });
-    } else {
-      out.push({ type: 'punct', value: quote, offset: start });
-      i++;
+  const tokens: Token[] = [];
+  const options: Options = { ecmaVersion: 'latest', allowReturnOutsideFunction: true };
+  let failure: number | undefined;
+  try {
+    parse(text, { ...options, onToken: tokens });
+  } catch (error) {
+    failure =
+      error instanceof SyntaxError && 'pos' in error && typeof error.pos === 'number'
+        ? error.pos
+        : (tokens.at(-1)?.end ?? 0);
+    // Invalid/incomplete editor drafts still receive best-effort usages, with
+    // an explicit limited diagnostic. No handwritten scan or silent success.
+    tokens.length = 0;
+    try {
+      for (const token of tokenizer(text, options)) tokens.push(token);
+    } catch {
+      // A lexical error stops recovery; the parse failure stays visible below.
     }
   }
+  const out: { type: string; value: string; offset: number }[] = [];
+  for (const token of tokens) {
+    if (token.type === tokTypes.eof) continue;
+    const type =
+      token.type === tokTypes.name || token.type.keyword
+        ? 'word'
+        : token.type === tokTypes.string
+          ? 'string'
+          : [tokTypes.template, tokTypes.invalidTemplate, tokTypes.backQuote].includes(token.type)
+            ? 'template'
+            : token.type === tokTypes.regexp
+              ? 'regexp'
+              : 'punct';
+    out.push({
+      type,
+      value:
+        (type === 'word' || type === 'string') && 'value' in token
+          ? String(token.value)
+          : text.slice(token.start, token.end),
+      offset: token.start,
+    });
+  }
+  if (failure !== undefined) out.push({ type: 'error', value: 'syntax', offset: failure });
   return out;
 }
 
-/** Shared static field-dependency analysis: ignore literal text and comments. */
+/** Shared static field-dependency analysis: ignore literal text and comments,
+ * but include executable expressions inside template interpolation. */
 export function scriptIdentifiers(text: string): Set<string> {
   return new Set(
     lex(text)
@@ -153,6 +135,7 @@ export function definitionInspection(document: ModelDocument): {
   const script = (text: string, location: DiagnosticLocation, path: string) => {
     const tokens = lex(text);
     const operators = new Map<string, string>();
+    const memberAccess = (index: number) => ['.', '?.'].includes(tokens[index]?.value ?? '');
     // A string prefix followed by '+' or another expression is not a literal ID.
     const literal = (index: number, terminators: string[] = [',', ')']) =>
       tokens[index]?.type === 'string' && terminators.includes(tokens[index + 1]?.value ?? '')
@@ -166,7 +149,7 @@ export function definitionInspection(document: ModelDocument): {
       if (t.type === 'word' && tokens[i + 1]?.value === '=') operators.delete(method);
       // Native datasource variables have the form TABLE_FIELD.method; a known table
       // prefix and syntactic property access are required (never scan quoted decoys).
-      if (t.type === 'word' && tokens[i + 1]?.value === '.') {
+      if (t.type === 'word' && memberAccess(i + 1)) {
         const owner = [...tables.keys()]
           .filter((id) => method.startsWith(id + '_'))
           .sort((a, b) => b.length - a.length)[0];
@@ -207,7 +190,7 @@ export function definitionInspection(document: ModelDocument): {
       }
       if (
         t.type === 'word' &&
-        tokens[i - 1]?.value === '.' &&
+        memberAccess(i - 1) &&
         ['createTableOperator', 'createTableEvaluator', 'copyTableRecords'].includes(method) &&
         tokens[i + 1]?.value === '('
       ) {
@@ -234,19 +217,13 @@ export function definitionInspection(document: ModelDocument): {
       if (
         t.type !== 'word' ||
         !['callFunction', 'setPrompter', 'functionID'].includes(method) ||
-        tokens[i - 1]?.value !== '.'
+        !memberAccess(i - 1)
       )
         continue;
       if (method === 'functionID') {
-        const op = tokens[i + 1]?.value;
-        const rhs =
-          op === '=' && tokens[i + 2]?.value === '='
-            ? tokens[i + 3]?.value === '='
-              ? tokens[i + 4]
-              : tokens[i + 3]
-            : undefined;
+        const rhs = ['==', '==='].includes(tokens[i + 1]?.value ?? '') ? tokens[i + 2] : undefined;
         const comparison = rhs
-          ? literal(tokens.indexOf(rhs), [')', ';', '}', '&', '|', ',', ':', ''])
+          ? literal(tokens.indexOf(rhs), [')', ';', '}', '&', '|', '&&', '||', ',', ':', ''])
           : undefined;
         if (comparison !== undefined)
           use('function', comparison, location, `${path}.functionID@${t.offset}`);

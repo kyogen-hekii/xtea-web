@@ -93,7 +93,7 @@ export function migrateAssets(db: DatabaseSync) {
     if (state?.version !== 1) throw new StorageError('未対応のファイル保存形式です', 422);
     return;
   }
-  transaction(db, () => {
+  const migrate = () => {
     db.exec(`CREATE TABLE xtea_asset_state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, revision INTEGER NOT NULL) STRICT;
       INSERT INTO xtea_asset_state VALUES(1,1,0);
       CREATE TABLE xtea_assets (path TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, metadata TEXT NOT NULL, bytes BLOB NOT NULL) STRICT;`);
@@ -109,7 +109,19 @@ export function migrateAssets(db: DatabaseSync) {
           row.bytes as Uint8Array,
         );
     }
-  });
+  };
+  // Report reads use the current caller connection; asset initialization must
+  // neither start a nested transaction nor implicitly commit caller writes.
+  if (db.isTransaction) {
+    db.exec('SAVEPOINT xtea_asset_migration');
+    try {
+      migrate();
+      db.exec('RELEASE xtea_asset_migration');
+    } catch (error) {
+      db.exec('ROLLBACK TO xtea_asset_migration; RELEASE xtea_asset_migration');
+      throw error;
+    }
+  } else transaction(db, migrate);
 }
 export function readAssets(db: DatabaseSync) {
   migrateAssets(db);

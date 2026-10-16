@@ -136,7 +136,7 @@ export const fieldEnvironment = `
     }
     // DB/display transfer stays exact; the script-facing column getter is Long/Double.
     columnReplyValue() { return this.detailNumeric() && this.raw!=null && this.raw!=='' ? this.raw : this.columnValue(); }
-    get oldValue() { return this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.isDetail() ? this.previousOrigin==='read' ? this.detailValue(this.previous,'read') : this.kind==='detail310' && this.previous===null ? this.getNullValue() : this.detailValue(this.previous,'set') : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
+    get oldValue() { return this.report || this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.isDetail() ? this.previousOrigin==='read' ? this.detailValue(this.previous,'read') : this.kind==='detail310' && this.previous===null ? this.getNullValue() : this.detailValue(this.previous,'set') : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
     set oldValue(value) {
       if (!['column','static-header','batch'].includes(this.kind)) {
         this.previous=this.isDetail() || this.kind==='screen' && this.detailNumeric() ? this.detailAssignment(value) : value === undefined ? null : value;
@@ -159,7 +159,7 @@ export const fieldEnvironment = `
       return BigInt(exposed);
     }
     get valueChanged() {
-      if(['column','batch'].includes(this.kind)) return false;
+      if(this.report || ['column','batch'].includes(this.kind)) return false;
       const current=this.value, old=this.oldValue;
       if(['screen','detail110','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
         return this.integerIdentity(this.raw,current)!==this.integerIdentity(this.previous,old);
@@ -208,7 +208,7 @@ export const fieldEnvironment = `
     }
     isNullable() { return this.definition.nullable; }
     isVirtualField() { return !!this.definition.virtual; }
-    isFieldOnPrimaryTable() { return this.kind==='evaluator' && !!this.primary; }
+    isFieldOnPrimaryTable() { return (this.report || this.kind==='evaluator') && !!this.primary; }
     isKey() { return !!this.key; }
     isNoUpdate() { return this.definition.attributes?.NoUpdate==='T'; }
     isAutoDetailRowNumber() { return !!this.detailRowNumber; }
@@ -249,8 +249,8 @@ export const fieldEnvironment = `
     // XF200_Field extends JPanel: visible/isVisible/setVisible are inherited component APIs.
     isVisible() { return this.visible; }
     setVisible(value) { if(!['screen','detail110','batch'].includes(this.kind)) throw new Error('この項目の表示切替は未対応です。'); this.visible=!!value; }
-    isEnabled() { return this.kind==='evaluator' ? true : this.enabled; }
-    setEnabled(value) { if (this.kind!=='evaluator') this.enabled=!!value; }
+    isEnabled() { return this.report || this.kind==='evaluator' ? true : this.enabled; }
+    setEnabled(value) { if (!this.report && this.kind!=='evaluator') this.enabled=!!value; }
     getColor() { return this.color; }
     setColor(value) {
       // XFUtility.convertStringToColor: unknown/case-mismatched names become black.

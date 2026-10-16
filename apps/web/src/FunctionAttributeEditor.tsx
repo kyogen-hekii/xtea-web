@@ -80,9 +80,14 @@ export function FunctionAttributeEditor({
       <p className="muted">
         空欄は未指定です。順序は各一覧の上下操作で編集します。定義の編集対応と実行対応は別です。
       </p>
-      {['XF290', 'XF390'].includes(fn.type) && (
+      {fn.type === 'XF390' && (
         <p role="status">
           この帳票タイプの実行・PDF生成は未対応です。すべての定義を編集・保存できます。
+        </p>
+      )}
+      {fn.type === 'XF290' && (
+        <p role="status">
+          呼出元の処理キーでPDFを生成します。印刷フォントを設定してください。共有編集コード(I08)・画像/図形/バーコード(R16)は接続待ちのため、該当する句は実行時に明示エラーとなります。
         </p>
       )}
       {fn.type === 'XF000' && (

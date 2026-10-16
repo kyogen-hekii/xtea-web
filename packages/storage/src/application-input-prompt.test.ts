@@ -260,7 +260,7 @@ test('mapping validation retains raw metadata and diagnoses mismatched exchange 
   );
 });
 
-test.each(['XF290', 'XF390'] as const)(
+test.each(['XF390'] as const)(
   'InputDialog %s target is an explicit owning-runtime dependency, not executable client-side',
   async (type) => {
     const f = setup();

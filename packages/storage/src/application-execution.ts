@@ -37,6 +37,7 @@ import {
   detailKeyMapping,
   primaryKey,
   sourceField,
+  reportDefinition,
   type BatchDialog,
   type AppRecord,
   type ExecutionState,
@@ -85,6 +86,10 @@ import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
+import { readReportRecord } from './application-runtime';
+import { readAssets } from './project-assets';
+import { renderReportPdf } from './application-report-pdf';
+import { reportTextResolver, type ReportAdapters } from './application-report-text';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -96,7 +101,13 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
-type Boundary = { name: string; session: RuntimeSession; dirty: boolean; active: boolean };
+type Boundary = {
+  name: string;
+  session: RuntimeSession;
+  dirty: boolean;
+  active: boolean;
+  outputs: Set<string>;
+};
 
 /** One VM stack per invocation; a dialog suspends it without repeating previous side effects. */
 export class ScriptExecution {
@@ -135,6 +146,21 @@ export class ScriptExecution {
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
   private batchFrame?: BatchNavigation;
+  private outputs = new Map<
+    string,
+    { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array }
+  >();
+  /** Never expose bytes from a waiting, failed or cancelled invocation. No local temp files. */
+  output(id: string) {
+    const output = this.outputs.get(id);
+    if (
+      this.state.status !== 'completed' ||
+      !this.state.outputs?.some((item) => item.id === id) ||
+      !output
+    )
+      throw new StorageError('出力ファイルが見つかりません。', 404);
+    return output;
+  }
   private boundaries: Boundary[] = [];
   private previewDepth = 0;
   private aggregateParked = false;
@@ -160,6 +186,7 @@ export class ScriptExecution {
       session: structuredClone(this.session),
       dirty: this.dirty,
       active: true,
+      outputs: new Set(this.outputs.keys()),
     };
     this.db.exec('SAVEPOINT ' + boundary.name);
     this.boundaries.push(boundary);
@@ -175,6 +202,7 @@ export class ScriptExecution {
     boundary.active = false;
     this.boundaries.pop();
     if (rollback) {
+      for (const id of this.outputs.keys()) if (!boundary.outputs.has(id)) this.outputs.delete(id);
       recoverNumbering(this.db);
       Object.assign(this.session, structuredClone(boundary.session));
       this.dirty = boundary.dirty;
@@ -186,6 +214,7 @@ export class ScriptExecution {
       if (checkpoint) {
         boundary.session = structuredClone(this.session);
         boundary.dirty = this.dirty;
+        boundary.outputs = new Set(this.outputs.keys());
       }
       this.db.exec('SAVEPOINT ' + boundary.name);
     }
@@ -611,6 +640,7 @@ export class ScriptExecution {
     private adoptPublishedSession?: (session: RuntimeSession) => void,
     /** Borrowed XF310 owner keeps its connection/retained VM after a child closes. */
     private keepDatabaseOpen = false,
+    private reportAdapters: ReportAdapters = {},
   ) {
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
     this.checkpoint = structuredClone(session);
@@ -3000,6 +3030,13 @@ export class ScriptExecution {
         ...this.state,
         status: 'completed',
         result: result.returnMap,
+        outputs:
+          result.returnMap.RETURN_CODE === '99'
+            ? []
+            : [...this.outputs.values()].map(({ bytes, ...meta }) => ({
+                ...meta,
+                size: bytes.length,
+              })),
         pending: undefined,
       };
     } catch (error) {
@@ -3009,6 +3046,7 @@ export class ScriptExecution {
       } catch (recoveryError) {
         failure = recoveryError;
       }
+      this.outputs.clear();
       this.resetSession();
       this.publishSession(structuredClone(this.session), 'rollback');
       this.state = {
@@ -3019,6 +3057,7 @@ export class ScriptExecution {
       };
     } finally {
       clearTimeout(this.timer);
+      if (this.outputs.size) setTimeout(() => this.outputs.clear(), 600000).unref();
       this.selectionRules?.close();
       if (!this.keepDatabaseOpen) this.db.close();
       this.finish();
@@ -3268,6 +3307,85 @@ export class ScriptExecution {
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
+    if (fn.type === 'XF290') {
+      const def = reportDefinition(this.document, fn);
+      const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
+      const parent = this.graphOwner;
+      this.graphOwner = rules;
+      try {
+        let cancelled = false;
+        await rules.enableAsync(
+          (input) => {
+            if (input.action === 'cancel') {
+              cancelled = true;
+              if (input.args[0]) this.state.logs.push(String(input.args[0]));
+              return Promise.resolve(null);
+            }
+            return this.control(input, depth, functionId);
+          },
+          () => {
+            this.dirty = true;
+          },
+        );
+        const scope: RecordValues = {};
+        await readReportRecord(this.db, rules, this.document, fn, def, parameters, scope);
+        this.guard();
+        const returned = rules.returnMap();
+        if (returned.RETURN_CODE === '99' || cancelled) {
+          const result = rules.finalizeReportReturn();
+          capture(result.graph);
+          this.commitReturn(result.returnMap, functionId);
+          return result;
+        }
+        const states = rules.states(scope);
+        const colors = Object.fromEntries(
+          Object.keys(scope).map((source) => [
+            source,
+            states[source.replace('.', '_')]?.color ?? 'black',
+          ]),
+        );
+        const bytes = await renderReportPdf({
+          document: this.document,
+          fn,
+          definition: def,
+          assets: readAssets(this.db).assets,
+          values: { ...scope },
+          text: reportTextResolver(
+            this.db,
+            this.document,
+            fn,
+            scope,
+            colors,
+            this.reportAdapters.format,
+          ),
+          graphics: this.reportAdapters.graphics,
+        });
+        this.guard();
+        if (
+          this.outputs.size >= 20 ||
+          [...this.outputs.values()].reduce((sum, out) => sum + out.bytes.length, bytes.length) >
+            32 * 1024 * 1024
+        )
+          throw new Error('一連のPDF出力の上限(20件/32MB)を超えています。');
+        const id = randomUUID();
+        // FILE_NAME remains a portable output name, never a server filesystem path.
+        const name = 'report-' + id + '.pdf';
+        const result = rules.finalizeReportReturn({ name, id });
+        capture(result.graph);
+        validateReturnMap(result.returnMap, functionId);
+        if (result.returnMap.RETURN_CODE === '99') return result;
+        this.outputs.set(id, { id, name, mime: 'application/pdf', bytes });
+        TableEvaluators.onRollback(this.db, () => this.outputs.delete(id));
+        // XF290.closeFunction:321–324 commits successful report reads/rule effects.
+        // Rendering and all guest serialization must succeed before this checkpoint.
+        // Enlist bytes first so they share that checkpoint (or an Evaluator's owner).
+        this.commitReturn(result.returnMap, functionId);
+        return result;
+      } finally {
+        this.graphOwner = parent;
+        rules.close();
+      }
+    }
     if (fn.type === 'XF200') {
       const result = await this.record(functionId, parameters, depth, transfer, capture);
       return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };

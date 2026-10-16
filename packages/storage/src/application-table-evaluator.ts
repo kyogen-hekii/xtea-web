@@ -27,6 +27,7 @@ import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
 import { compileFixedWhere } from './application-fixed-where';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
+import { onTransactionRollback } from './sqlite';
 
 type Entry = {
   table: ModelTable;
@@ -43,6 +44,7 @@ type Operation = {
   session: RuntimeSession;
   changed: boolean;
   publish: () => void;
+  rollbacks: (() => void)[];
   endNumberingPreview?: () => void;
 };
 
@@ -71,6 +73,14 @@ export class TableEvaluators {
   ) {}
   static inOperation(db: DatabaseSync) {
     return !!atomicOperations.get(db)?.length;
+  }
+  /** Journal non-SQL effects with the connection's atomic owner (including
+   * nested child VMs). Successful work passes to its ancestor or the shared
+   * transaction; only a real checkpoint makes it durable. */
+  static onRollback(db: DatabaseSync, restore: () => void) {
+    const op = atomicOperations.get(db)?.at(-1);
+    if (op) op.rollbacks.push(restore);
+    else onTransactionRollback(db, restore);
   }
   static noteWrite(db: DatabaseSync, publish: () => void) {
     const op = atomicOperations.get(db)?.at(-1);
@@ -125,12 +135,14 @@ export class TableEvaluators {
     const op = this.operations.at(-1)!;
     const shared = atomicOperations.get(this.db)!;
     if (shared.at(-1) !== op) throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
+    let released = false;
     try {
       if (abort || op.checkOnly) {
         this.db.exec('ROLLBACK TO ' + op.savepoint);
         Object.assign(runtimeSession(this.db), op.session);
       }
       this.db.exec('RELEASE ' + op.savepoint);
+      released = true;
     } catch (error) {
       this.fatal = 'TableEvaluatorの保存点の復旧に失敗しました: ' + String(error);
       throw error;
@@ -141,6 +153,11 @@ export class TableEvaluators {
       this.operations.pop();
       shared.pop();
       if (!shared.length) atomicOperations.delete(this.db);
+      if (abort || op.checkOnly || !released) {
+        for (const restore of op.rollbacks.toReversed()) restore();
+      } else {
+        for (const restore of op.rollbacks) TableEvaluators.onRollback(this.db, restore);
+      }
       this.ended.add(op.savepoint);
       try {
         op.endNumberingPreview?.();
@@ -385,6 +402,7 @@ export class TableEvaluators {
         session: structuredClone(runtimeSession(this.db)),
         changed: false,
         publish: this.changed,
+        rollbacks: [],
         endNumberingPreview: arg === true ? beginNumberingPreview(this.db) : undefined,
       };
       this.operations.push(operation);

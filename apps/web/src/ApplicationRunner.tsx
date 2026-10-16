@@ -24,7 +24,7 @@ import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
 import { useFieldChoices } from './FieldChoices';
 import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
-import { ExecutionReturnContext } from './ExecutionReturnContext';
+import { ExecutionReturnContext, ExecutionOutputContext } from './ExecutionReturnContext';
 import { RuntimeHelpContext } from './runtime-controls';
 
 export function ApplicationRunner({
@@ -93,6 +93,7 @@ export function ApplicationRunner({
   const [menuId, setMenuId] = useState('');
   const [error, setError] = useState('');
   const [menuMessage, setMenuMessage] = useState('');
+  const [outputRun, setOutputRun] = useState<ExecutionState>();
   useEffect(() => {
     if (!activeRevision) return;
     if (ended) return;
@@ -290,6 +291,28 @@ export function ApplicationRunner({
             </button>
           </div>
         </div>
+        {!!outputRun?.outputs?.length && (
+          <nav aria-label="出力ファイル" className="toolbar">
+            {outputRun.outputs.map((output, index) => (
+              <a
+                key={output.id}
+                className="button secondary"
+                download
+                href={
+                  '/api/projects/' +
+                  encodeURIComponent(id) +
+                  '/execute/runs/' +
+                  outputRun.id +
+                  '/outputs/' +
+                  output.id
+                }
+              >
+                PDFをダウンロード{outputRun.outputs!.length > 1 ? ` (${index + 1})` : ''}
+              </a>
+            ))}
+            <small className="muted">出力は10分間有効です。</small>
+          </nav>
+        )}
         <div className="runner-layout" inert={!!stale}>
           <aside className="function-browser">
             <select
@@ -375,6 +398,7 @@ export function ApplicationRunner({
                 fn.type === 'XF000' ||
                 fn.type === 'XF100' ||
                 fn.type === 'XF110' ||
+                fn.type === 'XF290' ||
                 (fn.type !== 'XF310' && active.execution?.functionId === fn.id) ? (
                 <ScriptLauncher
                   key={fn.id}
@@ -455,7 +479,9 @@ export function ApplicationRunner({
       <RuntimeNavigationContext.Provider
         value={{ ...navigation, visible: navigation?.visible ?? true, suspended: !!stale }}
       >
-        {content}
+        <ExecutionOutputContext.Provider value={setOutputRun}>
+          {content}
+        </ExecutionOutputContext.Provider>
       </RuntimeNavigationContext.Provider>
     </RuntimeHelpContext.Provider>
   );
