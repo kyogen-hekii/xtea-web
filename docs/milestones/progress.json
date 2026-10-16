@@ -756,8 +756,14 @@
             "packages/storage/src/application-batch-navigation.test.ts",
             "tests/e2e/batch-list.spec.ts"
           ],
-          "commits": ["503b793", "4ae303f", "9edc0a8"],
-          "notes": ["2026-10-07: R09選択/編集/NEXT/PREV/条件復帰を統合。参照イベント/旧値、200件超と3種対話の再入場を実装・独立レビュー。full gate .scratch/gate/9edc0a8668a8.json。検査/保存はR11、バッチ項目はR10待ちでG03.1全体は未完了。原版GUI/Mac比較は未検証。"]
+          "commits": [
+            "503b793",
+            "4ae303f",
+            "9edc0a8"
+          ],
+          "notes": [
+            "2026-10-07: R09選択/編集/NEXT/PREV/条件復帰を統合。参照イベント/旧値、200件超と3種対話の再入場を実装・独立レビュー。full gate .scratch/gate/9edc0a8668a8.json。検査/保存はR11、バッチ項目はR10待ちでG03.1全体は未完了。原版GUI/Mac比較は未検証。"
+          ]
         },
         {
           "id": "G03.2",
@@ -973,26 +979,54 @@
         {
           "id": "G06.1",
           "summary": "XF290の単票PDFを、ページ設定・日本語フォント・Text/DataSource/SystemVariant/Date/DateTime・対象読取/出力イベントから生成し、FILE_NAMEを呼出元へ返す。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "docs/review/reports/R15-74a2fe08.md",
+            "packages/storage/src/application-report-pdf.test.ts",
+            "tests/e2e/report-pdf.spec.ts"
+          ],
+          "commits": [
+            "0a97e36",
+            "e52ebdc"
+          ],
+          "notes": [
+            "実装と独立レビューを統合。full gate: .scratch/gate/e52ebdc33316.json。原版配布版・Windows/Mac比較は未検証。"
+          ]
         },
         {
           "id": "G06.2",
           "summary": "Line/Rect/Image/DataSourceImage/Barcodeの単票句と、単票で使う書式を扱う。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "docs/review/reports/R16-c96dce32.md",
+            "docs/review/reports/I08-6a673334.md",
+            "tests/e2e/report-graphics.spec.ts",
+            "tests/e2e/edit-codes.spec.ts"
+          ],
+          "commits": [
+            "d78dea1",
+            "e52ebdc"
+          ],
+          "notes": [
+            "実PDF構造・画像・6種バーコードの独立decodeと既定adapter接続を検査。原版実測・旧非ASCII PDF417比較は未検証。"
+          ]
         },
         {
           "id": "G06.3",
           "summary": "XF100/110の一覧とXF200の単票をOUTPUTからExcelへ出力する。",
-          "status": "pending",
-          "evidence": [],
-          "commits": [],
-          "notes": []
+          "status": "in_progress",
+          "evidence": [
+            "docs/review/reports/R32-0b396ab4.md",
+            "packages/storage/src/application-excel-output.test.ts",
+            "tests/e2e/excel-output.spec.ts"
+          ],
+          "commits": [
+            "d6514bd",
+            "e52ebdc"
+          ],
+          "notes": [
+            "XF100/110/200/300/310の現在表示・未保存値を実XLSXに出力。実Excelアプリ・原版配布版比較は未検証。"
+          ]
         },
         {
           "id": "G06.4",
@@ -1000,7 +1034,9 @@
           "status": "pending",
           "evidence": [],
           "commits": [],
-          "notes": []
+          "notes": [
+            "実ファイル検査基盤は統合済みだが原版との比較完了ではない。実装gateや独立レビューを原版比較へ換算しない。"
+          ]
         }
       ]
     },
