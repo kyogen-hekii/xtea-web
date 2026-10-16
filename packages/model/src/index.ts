@@ -105,6 +105,7 @@ export * from './batch-navigation';
 export * from './batch-grouping';
 export * from './function-keys';
 export * from './execution';
+export * from './excel-output';
 export * from './record-buttons';
 export * from './aggregate-operations';
 export * from './record-controls';

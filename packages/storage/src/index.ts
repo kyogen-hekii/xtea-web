@@ -727,6 +727,14 @@ export class ProjectStore {
   awaitExecutionState(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).nextState();
   }
+  outputExecutionExcel(
+    id: string,
+    executionId: string,
+    input: import('@xtea/model').ExcelOutputInput,
+    client?: string,
+  ) {
+    return this.execution(id, executionId, client).outputExcel(input);
+  }
   replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
     return this.execution(id, executionId, client).reply(input);
   }

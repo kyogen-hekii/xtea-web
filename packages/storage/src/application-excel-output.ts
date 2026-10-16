@@ -1,0 +1,438 @@
+import {
+  fieldChoiceLabel,
+  batchFields,
+  optionTokens,
+  recordDisplayValue,
+  recordInternalValue,
+  screenColumnLayout,
+  screenItemLayout,
+  sourceField,
+  type AppPage,
+  type AppRecord,
+  type ExcelOutputInput,
+  type ModelDocument,
+  type ModelField,
+  type RecordValues,
+  type ScreenField,
+  type ScriptDialog,
+} from '@xtea/model';
+import { StorageError } from './errors';
+import { excelColumn, excelWorkbook, type ExcelCell, type ExcelSheet } from './excel-workbook';
+import type { OutputAsset, OutputAssetResolver } from './runtime-output-assets';
+
+export const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/** I08 integration hook: close over its explicit timezone/clock context; dates stay source-backed text. */
+export type ExcelDateFormatter = (value: string, code: string) => string;
+/** Pure projection of the live frame; deliberately has no DB/session/file handle. */
+export function applicationExcelOutput(
+  document: ModelDocument,
+  dialog: ScriptDialog,
+  input: ExcelOutputInput,
+  selectionPage?: AppPage,
+  resolveImage?: OutputAssetResolver,
+  formatDate?: ExcelDateFormatter,
+) {
+  if (
+    !['selection', 'record', 'header', 'aggregate', 'batch'].includes(dialog.kind) ||
+    !('functionId' in dialog)
+  )
+    throw new StorageError('この画面ではExcel出力を利用できません。', 422);
+  const fn = document.functions.find((f) => f.id === dialog.functionId);
+  if (!fn || !['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn.type))
+    throw new StorageError('この機能タイプのOUTPUTは未対応です。', 422);
+  const buttons = 'buttons' in dialog ? dialog.buttons : undefined;
+  const button = buttons?.find((b) => b.id === input.source);
+  if (!button || !button.enabled || !['OUTPUT', 'output'].includes(button.action ?? ''))
+    throw new StorageError('利用できないOUTPUTボタンです。', 409);
+  if (dialog.kind === 'selection' && dialog.referenceId)
+    throw new StorageError('参照選択のOUTPUTは未対応です。', 422);
+  const warnings = new Set<string>();
+  const imageCache = new Map<string, OutputAsset>();
+  let imageBytes = 0,
+    imageCount = 0;
+  const sheet: ExcelSheet = {
+    name: fn.name,
+    font: document.attributes.SystemFont || undefined,
+    widths: [],
+    rows: [],
+    merges: [],
+    heights: {},
+  };
+  const metadata = new Map<string, { field: ModelField; types: string[]; tokens: string[] }>();
+  const record = (values: RecordValues): AppRecord => ({ key: {}, revision: '', values });
+  const scoped = (table: string, values: RecordValues) =>
+    Object.fromEntries(
+      Object.entries(values).map(([source, value]) => [
+        source.includes('.') ? source : table + '.' + source,
+        value,
+      ]),
+    );
+  const key = (values: RecordValues | undefined) =>
+    JSON.stringify(Object.entries(values ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+  function filterRemarks(filters: RecordValues) {
+    sheet.rows.push([
+      {
+        value:
+          '検索条件: ' +
+          fn!.filters
+            .filter((item) => screenItemLayout(document, fn!.table, item).visible)
+            .map(
+              (item) =>
+                `${screenItemLayout(document, fn!.table, item).caption}: ${filters[item.source] ?? ''}`,
+            )
+            .join('、'),
+      },
+    ]);
+  }
+  function cell(item: ScreenField, tableId: string, row: AppRecord): ExcelCell {
+    const cacheKey = tableId + '\0' + item.source + '\0' + item.options;
+    let meta = metadata.get(cacheKey);
+    if (!meta) {
+      const table = document.tables.find((t) => t.id === tableId),
+        field = table && sourceField(document, table, item.source)?.field;
+      if (!field) throw new StorageError('Excel出力項目が見つかりません: ' + item.source, 422);
+      const types = optionTokens(field.attributes.TypeOptions ?? '');
+      meta = { field, types, tokens: [...types, ...optionTokens(item.options)] };
+      metadata.set(cacheKey, meta);
+    }
+    const { field, types, tokens } = meta;
+    if (
+      tokens.some((t) => /^(BYTEA|BINARY)(?:\(|$)/.test(t)) ||
+      /BLOB|BYTEA|BINARY/.test(field.type)
+    )
+      throw new StorageError('Excelのバイナリ値出力は未対応です: ' + item.source, 422);
+    if (field.attributes.EditCode || tokens.some((t) => /^(EDIT_CODE|BARCODE)(?:\(|$)/.test(t)))
+      throw new StorageError(
+        'Excel出力のEditCode・バーコードは共有書式アダプター待ちです: ' + item.source,
+        422,
+      );
+    const value = row.values[item.source] ?? null;
+    const color = row.fieldStates?.[item.source]?.color;
+    if (value === null || value === '') return { value, color };
+    if (field.type === 'DATE' && document.attributes.DateFormat) {
+      if (!formatDate)
+        throw new StorageError(
+          'I08: 指定日付書式のExcel出力は共有EditCodesアダプターの統合待ちです: ' +
+            document.attributes.DateFormat,
+          422,
+        );
+      return { value: formatDate(String(value), document.attributes.DateFormat), color };
+    }
+    if (types.includes('IMAGE')) {
+      if (!resolveImage)
+        throw new StorageError('Excel画像のプロジェクトファイル配送がありません。', 422);
+      if (++imageCount > 1000) throw new StorageError('Excel画像は1000個以内です。', 422);
+      const cacheKey = String(value),
+        folder = document.attributes.ImageFileFolder ?? '';
+      let asset = imageCache.get(cacheKey);
+      if (!asset) {
+        asset = resolveImage(cacheKey, folder);
+        imageBytes += asset.bytes.length;
+        if (
+          !asset.bytes.length ||
+          asset.bytes.length > 8 * 1024 * 1024 ||
+          imageBytes > 16 * 1024 * 1024
+        )
+          throw new StorageError('Excel画像は各8MiB・合計16MiB以内です。', 422);
+        imageCache.set(cacheKey, asset);
+      }
+      const bytes = asset.bytes;
+      const format =
+        asset.mime === 'image/png' && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+          ? 'png'
+          : asset.mime === 'image/jpeg' && bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+            ? 'jpeg'
+            : asset.mime === 'image/gif' && /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString())
+              ? 'gif'
+              : asset.mime === 'image/bmp' && bytes.subarray(0, 2).toString() === 'BM'
+                ? 'bmp'
+                : undefined;
+      if (!format)
+        throw new StorageError(
+          'Excel画像はPNG/JPEG/GIF/BMPのみです（画像署名も確認してください）。',
+          422,
+        );
+      return { value: null, color, image: { bytes, format } };
+    }
+    const choice = row.fieldChoices?.[item.source];
+    if (choice || types.some((t) => ['MSEQ', 'FYEAR'].includes(t)))
+      return { value: String(fieldChoiceLabel(choice, value) ?? value), color };
+    const numeric =
+      /^(?:INTEGER|INT|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)(?:\b|\()/i.test(
+        field.type,
+      );
+    if (!numeric) return { value, color };
+    // A function key does not blur the focused editor. Use its shared string-only
+    // conversion without changing the draft, retained offer, or exact stored scalar.
+    const raw = recordInternalValue(field, item, String(value)) ?? '';
+    if (types.includes('NO_EDIT') || types.includes('HH_MM'))
+      return { value: recordDisplayValue(field, raw), color, numeric: true };
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw))
+      throw new StorageError('Excel出力の数値を解釈できません: ' + item.source, 422);
+    // Excel numbers have only 15 significant digits. Retain exact decimals as text, explicitly reported.
+    const significant = raw
+      .replace(/^[+-]/, '')
+      .replace('.', '')
+      .replace(/^0+/, '')
+      .replace(/0+$/, '').length;
+    if (
+      significant > 15 ||
+      !Number.isFinite(Number(raw)) ||
+      (Number(raw) === 0 && /[1-9]/.test(raw))
+    ) {
+      warnings.add('Excelの15桁精度を超える数値は正確な文字列として保持しました。');
+      return { value: raw, color, format: '@', numeric: true };
+    }
+    const scale = Math.min(field.scale, 100);
+    const format = types.includes('PERCENT')
+      ? '0%'
+      : types.includes('ZERO_SUPPRESS')
+        ? 'General'
+        : '#,##0' + (scale ? '.' + '0'.repeat(scale) : '');
+    return {
+      value: Number(raw) / (types.includes('PERCENT') ? 100 : 1),
+      color,
+      format,
+      numeric: true,
+    };
+  }
+  const alignment = (value?: string): ExcelCell['align'] =>
+    value === 'LEFT'
+      ? 'left'
+      : value === 'RIGHT'
+        ? 'right'
+        : value === 'CENTER'
+          ? 'center'
+          : undefined;
+  function fields(
+    items: ScreenField[],
+    table: string,
+    row: AppRecord,
+    end: number,
+    visible?: (item: ScreenField) => boolean,
+    captions?: Record<string, string>,
+  ) {
+    for (const item of items) {
+      const layout = screenItemLayout(document, table, item);
+      if (!layout.visible || (visible && !visible(item))) continue;
+      const start = sheet.rows.length + 1;
+      const line: ExcelCell[] = Array.from({ length: end + 1 }, () => ({ value: null }));
+      line[0] = {
+        value: layout.noCaption ? '' : captions?.[item.source] || layout.caption,
+        heading: true,
+      };
+      line[1] = { value: null, heading: true };
+      line[2] = cell(item, table, row);
+      line[2].align = alignment(layout.alignment);
+      if (line[2].image) {
+        line[2].value = row.values[item.source] ?? null;
+        line[2].image.columns = end - 1;
+      }
+      sheet.rows.push(line);
+      sheet.heights![start - 1] = Math.min(400, Math.max(20, layout.rows * 20));
+      sheet.merges!.push(`A${start}:B${start}`, `C${start}:${excelColumn(end)}${start}`);
+      if (!sheet.widths.length) sheet.widths = Array.from({ length: end + 1 }, () => 70);
+    }
+  }
+  function list(
+    items: ScreenField[],
+    table: string,
+    rows: AppRecord[],
+    choices?: AppPage['fieldChoices'],
+    selected?: RecordValues[],
+  ) {
+    // Resolve in live definition order and keep each occurrence with its width.
+    // A DataSource can back several distinct columns with different presentation.
+    let columns = screenColumnLayout(document, table, items).cells;
+    if (input.columns) {
+      if (
+        input.columns.length !== columns.length ||
+        new Set(input.columns).size !== columns.length ||
+        input.columns.some((source) => !columns.some((c) => c.item.source === source))
+      )
+        throw new StorageError('表示列の構成が変わりました。', 409);
+      columns = input.columns.map((source) => columns.find((c) => c.item.source === source)!);
+    }
+    const layouts = columns.map(({ item }) => screenItemLayout(document, table, item, true));
+    const count = columns.length + 1 + Number(!!selected);
+    if (
+      rows.length + sheet.rows.length > 100000 ||
+      count > 512 ||
+      rows.length * count + sheet.rows.reduce((sum, row) => sum + row.length, 0) > 500000
+    )
+      throw new StorageError('Excel出力の上限（10万行・50万セル・512列）を超えています。', 422);
+    sheet.widths = [42, ...(selected ? [42] : []), ...columns.map(({ width }) => width)];
+    sheet.rows.push([
+      { value: 'No.', heading: true },
+      ...(selected ? [{ value: '選択', heading: true }] : []),
+      ...columns.map(({ item }, i) => {
+        const owner = document.tables.find((t) => t.id === table),
+          field = owner && sourceField(document, owner, item.source)?.field;
+        const types = optionTokens(field?.attributes.TypeOptions ?? '');
+        return {
+          value: layouts[i]!.caption,
+          heading: true,
+          numeric:
+            !!field &&
+            /^(INTEGER|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)$/.test(field.type) &&
+            !types.some((t) => ['MSEQ', 'FYEAR'].includes(t)),
+          align: alignment(layouts[i]!.alignment),
+        };
+      }),
+    ]);
+    const marks = new Set(selected?.map(key));
+    rows.forEach((row, i) => {
+      const displayed = { ...row, fieldChoices: { ...choices, ...row.fieldChoices } };
+      sheet.rows.push([
+        { value: i + 1, format: '0' },
+        ...(selected ? [{ value: marks.has(key(row.key)) ? 'v' : '' }] : []),
+        ...columns.map(({ item }, i) => ({
+          ...cell(item, table, displayed),
+          align: alignment(layouts[i]!.alignment),
+        })),
+      ]);
+    });
+  }
+  if (dialog.kind === 'record') {
+    const values = { ...dialog.values, ...input.values };
+    fields(
+      fn.fields,
+      fn.table,
+      {
+        ...record(values),
+        fieldChoices: dialog.choices,
+        fieldStates: Object.fromEntries(
+          Object.entries(dialog.controls).map(([k, v]) => [
+            k,
+            { ...v, invalid: !!v.invalid, valueList: null },
+          ]),
+        ),
+      },
+      8,
+      (item) =>
+        dialog.controls[item.source]?.visible !== false && (!item.tab || item.tab === dialog.tab),
+      dialog.captions,
+    );
+  } else if (dialog.kind === 'header') {
+    const detail = fn.details.find((d) => d.id === dialog.tab);
+    if (!detail || !dialog.tabs.some((t) => t.id === detail.id && t.enabled))
+      throw new StorageError('出力する明細タブがありません。', 409);
+    fields(fn.fields, fn.table, dialog.header, 6);
+    sheet.rows.push([]);
+    list(detail.columns, detail.table, dialog.page?.records ?? [], dialog.page?.fieldChoices);
+  } else if (dialog.kind === 'aggregate') {
+    const snapshot = dialog.snapshot,
+      draft = input.aggregate ?? dialog.input;
+    if (
+      draft &&
+      (key(draft.key) !== key(snapshot.header.key) ||
+        draft.revision !== snapshot.revision ||
+        draft.definitionRevision !== snapshot.definitionRevision ||
+        (snapshot.offerRevision && draft.offerRevision !== snapshot.offerRevision))
+    )
+      throw new StorageError('Excel出力対象の入力版が変わりました。', 409);
+    const detail = fn.details.find((d) => d.id === snapshot.detailId);
+    if (!detail) throw new StorageError('出力する明細がありません。', 409);
+    fields(
+      fn.fields.slice(0, 24),
+      fn.table,
+      {
+        ...snapshot.header,
+        values: { ...snapshot.header.values, ...(draft && scoped(fn.table, draft.header)) },
+        fieldChoices: dialog.choices.header,
+      },
+      6,
+    );
+    sheet.rows.push([]);
+    const rows = draft
+      ? draft.rows
+          .filter((r) => r.operation !== 'delete')
+          .map((r) => {
+            const original = snapshot.rows.find((s) => key(s.key) === key(r.key));
+            const preview = r.rowId ? dialog.previews[r.rowId] : undefined;
+            return {
+              ...record(r.values),
+              ...original,
+              ...preview,
+              values: {
+                ...original?.values,
+                ...preview?.values,
+                ...scoped(detail.table, r.values),
+              },
+            };
+          })
+      : snapshot.rows;
+    list(detail.columns, detail.table, rows, dialog.choices.details[detail.id]);
+  } else if (dialog.kind === 'batch') {
+    if (dialog.stage === 'edit' && dialog.batch) {
+      fields(
+        batchFields(document, fn).slice(0, 24),
+        fn.attributes.BatchTable ?? '',
+        {
+          ...record({ ...dialog.batch.values, ...input.batchValues }),
+          fieldChoices: dialog.batch.choices,
+          fieldStates: dialog.batch.fieldStates,
+        },
+        6,
+        undefined,
+        dialog.batch.captions,
+      );
+      sheet.rows.push([]);
+    }
+    let rows =
+      dialog.stage === 'main'
+        ? (dialog.page?.records ?? [])
+        : dialog.rows.slice(dialog.editOffset, dialog.editOffset + 50);
+    if (dialog.stage === 'edit' && input.edits) {
+      if (
+        new Set(input.edits.map((e) => key(e.key))).size !== input.edits.length ||
+        input.edits.some(
+          (e) => !rows.some((r) => key(r.key) === key(e.key) && r.revision === e.revision),
+        )
+      )
+        throw new StorageError('Excel出力対象の行が変わりました。', 409);
+      rows = rows.map((r) => ({
+        ...r,
+        values: {
+          ...r.values,
+          ...input.edits?.find((e) => key(e.key) === key(r.key))?.values,
+        },
+      }));
+    }
+    list(
+      fn.columns,
+      fn.table,
+      rows,
+      dialog.choices,
+      dialog.stage === 'main' ? dialog.selected.map((s) => s.key) : undefined,
+    );
+    if (dialog.stage === 'main') filterRemarks({ ...dialog.filters, ...input.values });
+  } else if (dialog.kind === 'selection') {
+    const page = selectionPage ?? dialog.page;
+    if (!page) throw new StorageError('Excel出力の前に一覧を検索してください。', 409);
+    list(fn.columns, fn.table, page.records, page.fieldChoices);
+    const filters = {
+      ...page.filterDefaults,
+      ...(dialog.lastQuery?.filters && JSON.parse(dialog.lastQuery.filters)),
+      ...input.values,
+    };
+    filterRemarks(filters);
+  }
+  const bytes = excelWorkbook(sheet);
+  // Never reflect a path or a client-controlled filename in Content-Disposition.
+  // UTF-8 roundtrip repairs lone UTF-16 surrogates before URI/header encoding.
+  // Truncate code points (not surrogate halves), and avoid Windows device names.
+  const stem =
+    Array.from(
+      Buffer.from(fn.name)
+        .toString('utf8')
+        // eslint-disable-next-line no-control-regex -- filename/path safety
+        .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_'),
+    )
+      .slice(0, 100)
+      .join('')
+      .replace(/^[. ]+|[. ]+$/g, '') || 'Output';
+  const filename =
+    (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(stem) ? '_' : '') + stem + '.xlsx';
+  return { bytes, filename, warnings: [...warnings] };
+}

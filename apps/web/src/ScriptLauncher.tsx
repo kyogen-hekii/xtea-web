@@ -25,6 +25,9 @@ import { AggregateEditor } from './AggregateEditor';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeFocusProvider, RuntimeHelp } from './runtime-controls';
 import { recoverTerminalAggregateChild } from './aggregate-child-recovery';
+import { downloadRuntimeFile } from './runtime-download';
+import './runtime-output.css';
+import type { ExcelOutputInput } from '@xtea/model';
 
 export function ScriptLauncher({
   id,
@@ -56,6 +59,8 @@ export function ScriptLauncher({
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
   const [busy, setBusy] = useState(!!initialState || autoStart);
   const [error, setError] = useState('');
+  const [outputMessage, setOutputMessage] = useState('');
+  const outputRequest = useRef<AbortController | undefined>(undefined);
   const [values, setValues] = useState<ScriptParameters>({});
   const [inputItems, setInputItems] = useState<Record<string, number>>({});
   const mounted = useRef(false);
@@ -161,6 +166,7 @@ export function ScriptLauncher({
       });
     return () => {
       mounted.current = false;
+      outputRequest.current?.abort();
       const run = current.current;
       // React StrictMode immediately mounts again; only a real departure cancels the run.
       setTimeout(() => {
@@ -176,8 +182,51 @@ export function ScriptLauncher({
     // One mounted launcher owns this run. Switching functions ends it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, fn.id]);
+  async function outputExcel(input: Omit<ExcelOutputInput, 'stepId'>) {
+    const run = current.current;
+    if (busy || !run?.pending) return;
+    setBusy(true);
+    setError('');
+    setOutputMessage('');
+    const controller = new AbortController();
+    outputRequest.current = controller;
+    try {
+      const warning = await downloadRuntimeFile(
+        base + '/runs/' + run.id + '/output/excel',
+        { ...input, stepId: run.pending.stepId },
+        controller.signal,
+      );
+      if (mounted.current)
+        setOutputMessage('Excelファイルを出力しました。' + (warning ? ' ' + warning : ''));
+    } catch (cause) {
+      if (mounted.current && !controller.signal.aborted) setError(errorMessage(cause));
+    } finally {
+      if (outputRequest.current === controller) outputRequest.current = undefined;
+      if (mounted.current) setBusy(false);
+    }
+  }
   async function act(path: string, method: string, body: unknown) {
     if (busy) return;
+    const reply = body as Partial<ExecutionReply> | undefined;
+    const dialog = current.current?.pending?.dialog;
+    if (
+      path.endsWith('/reply') &&
+      reply?.action?.endsWith('Button') &&
+      dialog &&
+      'buttons' in dialog
+    ) {
+      const button = dialog.buttons?.find((b) => b.id === reply.source);
+      if (button && ['OUTPUT', 'output'].includes(button.action ?? '')) {
+        await outputExcel({
+          source: button.id,
+          values: (reply.values ?? {}) as RecordValues,
+          edits: reply.edits,
+          batchValues: reply.batchValues,
+        });
+        return;
+      }
+    }
+    setOutputMessage('');
     setBusy(true);
     setError('');
     try {
@@ -303,6 +352,11 @@ export function ScriptLauncher({
         selection: { key: row.key, revision: row.revision },
       });
   };
+  const outputNotice = outputMessage ? (
+    <p role="status" aria-atomic="true" className="success-notice runtime-output-notice">
+      {outputMessage}
+    </p>
+  ) : undefined;
   const content = (
     <div className="function-runtime script-launcher">
       {!embedded && (
@@ -372,6 +426,7 @@ export function ScriptLauncher({
           )!;
           const editor = (
             <>
+              {outputNotice}
               {error && <Notice>{error}</Notice>}
               <AggregateEditor
                 id={id}
@@ -381,6 +436,9 @@ export function ScriptLauncher({
                 retained={{
                   dialog,
                   busy,
+                  output: (aggregate, source) => {
+                    void outputExcel({ source, values: {}, aggregate });
+                  },
                   close: (menu) => {
                     if (!busy) reply(true, undefined, undefined, menu ? 'MENU' : undefined);
                   },
@@ -534,6 +592,7 @@ export function ScriptLauncher({
           dialog={pending.dialog}
           busy={busy}
           error={error}
+          outputNotice={outputNotice}
           onReply={(reply) => {
             if (!busy)
               void act('/runs/' + state!.id + '/reply', 'POST', {
@@ -595,6 +654,7 @@ export function ScriptLauncher({
           }}
           busy={busy}
           externalError={error || selection.actionError}
+          outputNotice={outputNotice}
           onClose={() => {
             if (!busy) reply(true);
           }}
@@ -648,6 +708,7 @@ export function ScriptLauncher({
           values={values}
           busy={busy}
           error={error}
+          outputNotice={outputNotice}
           onChange={setValues}
           onAction={(action, source) => reply(false, undefined, action, source)}
           onSelect={(action, source) => reply(false, undefined, action, source)}
@@ -682,6 +743,7 @@ export function ScriptLauncher({
           dialog={header}
           busy={busy}
           error={error}
+          outputNotice={outputNotice}
           onQuery={queryHeader}
           onPrompt={(source, values) => {
             if (!busy)

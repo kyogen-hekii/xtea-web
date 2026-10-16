@@ -117,7 +117,7 @@ const script = (text: string) => [
   { id: 'child', name: 'child', event: 'execute', phase: '', attributes: {}, text },
 ];
 
-test('source action inventory, slot resolution, CALL tokenizer and visible R32 dependency', () => {
+test('source action inventory, slot resolution, CALL tokenizer and enabled OUTPUT delivery', () => {
   const f = setup();
   expect(listButtons(f.doc, f.list).map((button) => button.id)).toEqual([
     '1',
@@ -129,8 +129,7 @@ test('source action inventory, slot resolution, CALL tokenizer and visible R32 d
     '0',
   ]);
   expect(listButtons(f.doc, f.list).find((button) => button.action === 'OUTPUT')).toMatchObject({
-    enabled: false,
-    reason: expect.stringContaining('R32'),
+    enabled: true,
   });
   expect(listCallTarget('CALL(Other,,A:one;;A:two;BAD:x:y;EMPTY:;:kept:yes,IGNORED:x)')).toEqual({
     functionId: 'Other',

@@ -1,4 +1,5 @@
 import type { ModelDocument, RecordDialog, RecordValues, ScriptParameters } from '@xtea/model';
+import type { ReactNode } from 'react';
 import {
   sourceField,
   autoNumberId,
@@ -26,6 +27,7 @@ export function ExecutionRecord({
   values,
   busy,
   error,
+  outputNotice,
   onChange,
   onAction,
   onSelect,
@@ -38,6 +40,7 @@ export function ExecutionRecord({
   values: ScriptParameters;
   busy: boolean;
   error: string;
+  outputNotice?: ReactNode;
   onChange: (values: RecordValues) => void;
   onAction: (action: RecordDialog['actions'][number], source?: string) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
@@ -63,6 +66,7 @@ export function ExecutionRecord({
       buttonKeys={recordButtonKeys(document, fn, dialog)}
     >
       <RuntimeHelp />
+      {outputNotice}
       {dialog.message &&
         (dialog.messageKind === 'success' ? (
           <p className="success-notice" role="status">
@@ -335,6 +339,7 @@ export function ExecutionRecord({
                   ? undefined
                   : () => {
                       if (button.action === 'close') onClose();
+                      else if (button.action === 'output') onControl('recordButton', button.id);
                       else if (button.action) onAction(button.action, button.id);
                     }
               }

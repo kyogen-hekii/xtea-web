@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   sourceField,
@@ -36,6 +36,7 @@ import { useFieldChoices } from './FieldChoices';
 import { ScriptLauncher } from './ScriptLauncher';
 import { FieldDisplay } from './FieldPresentation';
 import { runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
+import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 
 const PromptDepth = createContext(0);
 
@@ -188,6 +189,7 @@ export function FunctionPrompt({
   message,
   busy = false,
   externalError,
+  outputNotice,
 }: {
   id: string;
   document: ModelDocument;
@@ -226,6 +228,7 @@ export function FunctionPrompt({
   message?: string;
   busy?: boolean;
   externalError?: string;
+  outputNotice?: ReactNode;
 }) {
   const parameterKey = JSON.stringify(parameters);
   const rowMode = xf100SelectionMode(fn);
@@ -335,6 +338,7 @@ export function FunctionPrompt({
   const actionDisabled = (button: HeaderDialog['buttons'][number]) =>
     busy ||
     !button.enabled ||
+    (button.action === 'OUTPUT' && searched && !page) ||
     (button.action === 'RETURN_ROWS' &&
       (!onSelectRows || !page || !selectedRows.length || selectedRows.length > 200)) ||
     (!onButton && !['EXIT', 'NULL', 'RETURN_ROWS'].includes(button.action));
@@ -379,6 +383,7 @@ export function FunctionPrompt({
       )}
     >
       <RuntimeHelp />
+      {outputNotice}
       <fieldset
         className="function-prompt"
         disabled={busy}
@@ -470,148 +475,161 @@ export function FunctionPrompt({
         {!searched && <p role="status">検索を押すまで一覧は読み込みません。</p>}
         {page && (
           <>
-            <ScreenTable
-              document={document}
-              table={table.id}
-              columns={columns}
-              trailing={1}
-              className="table-wrap"
+            <RuntimeOutputMenu
+              actions={actions
+                .filter((action) => action.action === 'OUTPUT')
+                .map((action) => ({ ...action, enabled: !actionDisabled(action) }))}
+              busy={busy}
+              onOutput={(source) => {
+                const action = actions.find((action) => action.id === source);
+                if (action) activate(action);
+              }}
             >
-              <table onKeyDown={runtimeRowKeyDown}>
-                <thead>
-                  <tr>
-                    {columns.map((column, index) => (
-                      <th
-                        key={index}
-                        style={{ width: screenItemLayout(document, table.id, column, true).width }}
-                      >
-                        <button
-                          type="button"
-                          className="text-button"
-                          onClick={() => {
-                            setSort(column.source);
-                            setDirection(
-                              sort === column.source && direction === 'asc' ? 'desc' : 'asc',
-                            );
-                            setOffset(0);
-                            setSelectedRows([]);
-                          }}
-                        >
-                          {screenItemLayout(document, table.id, column, true).caption}
-                          {sort === column.source ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}
-                        </button>
-                      </th>
-                    ))}
-                    <th className="prompt-selection">選択</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {page.records.map((record) => (
-                    <tr key={JSON.stringify(record.key)}>
+              <ScreenTable
+                document={document}
+                table={table.id}
+                columns={columns}
+                trailing={1}
+                className="table-wrap"
+              >
+                <table onKeyDown={runtimeRowKeyDown}>
+                  <thead>
+                    <tr>
                       {columns.map((column, index) => (
-                        <td
+                        <th
                           key={index}
                           style={{
-                            whiteSpace:
-                              screenItemLayout(document, table.id, column, true).rows > 1
-                                ? 'pre-wrap'
-                                : undefined,
+                            width: screenItemLayout(document, table.id, column, true).width,
                           }}
                         >
-                          {linked(column.options).call || linked(column.options).error ? (
-                            <button
-                              type="button"
-                              className="text-button"
-                              aria-label={
-                                'リンク ' +
-                                (column.caption || column.source) +
-                                ' ' +
-                                Object.values(record.key).join(' / ')
-                              }
-                              disabled={busy || !onLink || !!linked(column.options).error}
-                              title={linked(column.options).error || undefined}
-                              onClick={() =>
-                                onLink?.(
-                                  column.source,
-                                  record,
-                                  filters,
-                                  multiple ? selectedRows : [],
-                                )
-                              }
-                            >
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => {
+                              setSort(column.source);
+                              setDirection(
+                                sort === column.source && direction === 'asc' ? 'desc' : 'asc',
+                              );
+                              setOffset(0);
+                              setSelectedRows([]);
+                            }}
+                          >
+                            {screenItemLayout(document, table.id, column, true).caption}
+                            {sort === column.source ? (direction === 'asc' ? ' ↑' : ' ↓') : ''}
+                          </button>
+                        </th>
+                      ))}
+                      <th className="prompt-selection">選択</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {page.records.map((record) => (
+                      <tr key={JSON.stringify(record.key)}>
+                        {columns.map((column, index) => (
+                          <td
+                            key={index}
+                            style={{
+                              whiteSpace:
+                                screenItemLayout(document, table.id, column, true).rows > 1
+                                  ? 'pre-wrap'
+                                  : undefined,
+                            }}
+                          >
+                            {linked(column.options).call || linked(column.options).error ? (
+                              <button
+                                type="button"
+                                className="text-button"
+                                aria-label={
+                                  'リンク ' +
+                                  (column.caption || column.source) +
+                                  ' ' +
+                                  Object.values(record.key).join(' / ')
+                                }
+                                disabled={busy || !onLink || !!linked(column.options).error}
+                                title={linked(column.options).error || undefined}
+                                onClick={() =>
+                                  onLink?.(
+                                    column.source,
+                                    record,
+                                    filters,
+                                    multiple ? selectedRows : [],
+                                  )
+                                }
+                              >
+                                <FieldDisplay
+                                  field={sourceField(document, table, column.source)?.field}
+                                  value={record.values[column.source] ?? null}
+                                  choices={page.fieldChoices?.[column.source]}
+                                  dateFormat={document.attributes.DateFormat}
+                                />
+                              </button>
+                            ) : (
                               <FieldDisplay
                                 field={sourceField(document, table, column.source)?.field}
                                 value={record.values[column.source] ?? null}
                                 choices={page.fieldChoices?.[column.source]}
                                 dateFormat={document.attributes.DateFormat}
                               />
-                            </button>
-                          ) : (
-                            <FieldDisplay
-                              field={sourceField(document, table, column.source)?.field}
-                              value={record.values[column.source] ?? null}
-                              choices={page.fieldChoices?.[column.source]}
-                              dateFormat={document.attributes.DateFormat}
-                            />
-                          )}
-                        </td>
-                      ))}
-                      <td className="prompt-selection">
-                        {multiple ? (
-                          <input
-                            type="checkbox"
-                            data-row-control
-                            aria-label={'行を選択 ' + Object.values(record.key).join(' / ')}
-                            disabled={busy || !onSelectRows}
-                            checked={selectedRows.some(
-                              (row) => rowKey(row.key) === rowKey(record.key),
                             )}
-                            onChange={(event) =>
-                              setSelectedRows((previous) =>
-                                event.target.checked
-                                  ? [
-                                      ...previous.filter(
+                          </td>
+                        ))}
+                        <td className="prompt-selection">
+                          {multiple ? (
+                            <input
+                              type="checkbox"
+                              data-row-control
+                              aria-label={'行を選択 ' + Object.values(record.key).join(' / ')}
+                              disabled={busy || !onSelectRows}
+                              checked={selectedRows.some(
+                                (row) => rowKey(row.key) === rowKey(record.key),
+                              )}
+                              onChange={(event) =>
+                                setSelectedRows((previous) =>
+                                  event.target.checked
+                                    ? [
+                                        ...previous.filter(
+                                          (row) => rowKey(row.key) !== rowKey(record.key),
+                                        ),
+                                        { key: record.key, revision: record.revision },
+                                      ]
+                                    : previous.filter(
                                         (row) => rowKey(row.key) !== rowKey(record.key),
                                       ),
-                                      { key: record.key, revision: record.revision },
-                                    ]
-                                  : previous.filter(
-                                      (row) => rowKey(row.key) !== rowKey(record.key),
-                                    ),
-                              )
-                            }
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            data-row-control
-                            aria-label="この行を選択"
-                            className="button secondary small"
-                            disabled={
-                              busy || rowMode === 'none' || (rowMode === 'detail' && !onSelect)
-                            }
-                            onClick={async () => {
-                              try {
-                                if (onSelect) await onSelect(record);
-                                else
-                                  onReturn(
-                                    selectionReturn(fn, table, record, parameters, document),
-                                  );
-                              } catch (error) {
-                                setError(errorMessage(error));
+                                )
                               }
-                            }}
-                          >
-                            選択
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!page.records.length && <p className="table-empty">候補がありません。</p>}
-            </ScreenTable>
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              data-row-control
+                              aria-label="この行を選択"
+                              className="button secondary small"
+                              disabled={
+                                busy || rowMode === 'none' || (rowMode === 'detail' && !onSelect)
+                              }
+                              onClick={async () => {
+                                try {
+                                  if (onSelect) await onSelect(record);
+                                  else
+                                    onReturn(
+                                      selectionReturn(fn, table, record, parameters, document),
+                                    );
+                                } catch (error) {
+                                  setError(errorMessage(error));
+                                }
+                              }}
+                            >
+                              選択
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!page.records.length && <p className="table-empty">候補がありません。</p>}
+              </ScreenTable>
+            </RuntimeOutputMenu>
             {page.hasMore && !declinedMore && (
               <button
                 type="button"

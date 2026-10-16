@@ -82,6 +82,9 @@ import { consumeInitialMessage, validateReturnMap } from './application-argument
 import type { MapTransfer } from './application-map-transfer';
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
+import { applicationExcelOutput } from './application-excel-output';
+import { resolveOutputAsset } from './runtime-output-assets';
+import type { ExcelOutputInput } from '@xtea/model';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -202,6 +205,24 @@ export class ScriptExecution {
 
   private rowKey(key: AppRecord['key']) {
     return JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
+  }
+
+  outputExcel(input: ExcelOutputInput) {
+    const pending = this.state.pending;
+    if (
+      this.stopped ||
+      this.state.status !== 'waiting' ||
+      !pending ||
+      pending.stepId !== input.stepId
+    )
+      throw new StorageError('この出力要求は終了しています。', 409);
+    return applicationExcelOutput(
+      this.document,
+      pending.dialog,
+      input,
+      pending.dialog.kind === 'selection' ? this.selectionPage : undefined,
+      (reference, folder) => resolveOutputAsset(this.db, reference, folder),
+    );
   }
 
   query(stepId: string, query: Parameters<typeof applicationList>[2]) {
@@ -622,6 +643,19 @@ export class ScriptExecution {
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
+    if (
+      !input.cancel &&
+      input.action?.endsWith('Button') &&
+      'buttons' in dialog &&
+      dialog.buttons?.some(
+        (button) =>
+          button.id === input.source && ['OUTPUT', 'output'].includes(button.action ?? ''),
+      )
+    )
+      throw new StorageError(
+        'OUTPUTは /output/excel のファイル配送を使用してください。画面は保持されています。',
+        422,
+      );
     const values: ScriptParameters = {};
     if (dialog.kind === 'headerRead') {
       if (

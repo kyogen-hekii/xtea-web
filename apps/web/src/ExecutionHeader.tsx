@@ -13,9 +13,10 @@ import {
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { DetailTable } from './HeaderDetailRunner';
+import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 import { ScreenStructure } from './ScreenLayout';
 import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { runtimeTabKeyDown, RuntimeHelp } from './runtime-controls';
 import './record-controls.css';
 
@@ -25,6 +26,7 @@ export function ExecutionHeader({
   dialog,
   busy,
   error,
+  outputNotice,
   onQuery,
   onPrompt,
   onTab,
@@ -40,6 +42,7 @@ export function ExecutionHeader({
   dialog: HeaderDialog;
   busy: boolean;
   error: string;
+  outputNotice?: ReactNode;
   onQuery: (query: ExecuteQuery) => void;
   onPrompt: (source: string, values: RecordValues) => void;
   onTab: (tab: string) => void;
@@ -90,6 +93,7 @@ export function ExecutionHeader({
     >
       <div ref={container} className="execution-header">
         <RuntimeHelp />
+        {outputNotice}
         {error && <Notice>{error}</Notice>}
         {dialog.message && <p role="status">{dialog.message}</p>}
         <ScreenStructure document={document} fn={fn}>
@@ -183,26 +187,32 @@ export function ExecutionHeader({
                     </button>
                   ))}
                 </div>
-                <DetailTable
-                  id={id}
-                  document={document}
-                  fn={fn}
-                  detail={detail}
-                  headerKey={dialog.header.key}
-                  executionPage={dialog.page}
-                  onQuery={search}
-                  onPrompt={onPrompt}
-                  initialQuery={dialog.query}
-                  openWhen={dialog.rowMode !== 'none' && !selectable}
-                  openLabel={dialog.rowMode === 'call' ? '行の処理を開く' : 'この行で閉じて戻る'}
-                  onOpen={(record) => {
-                    if (dialog.rowMode !== 'none') onRow(record);
-                  }}
-                  onLink={onLink}
-                  selectable={selectable}
-                  checked={checked}
-                  onToggle={toggle}
-                />
+                <RuntimeOutputMenu
+                  actions={dialog.buttons.filter((button) => button.action === 'OUTPUT')}
+                  busy={busy}
+                  onOutput={onButton}
+                >
+                  <DetailTable
+                    id={id}
+                    document={document}
+                    fn={fn}
+                    detail={detail}
+                    headerKey={dialog.header.key}
+                    executionPage={dialog.page}
+                    onQuery={search}
+                    onPrompt={onPrompt}
+                    initialQuery={dialog.query}
+                    openWhen={dialog.rowMode !== 'none' && !selectable}
+                    openLabel={dialog.rowMode === 'call' ? '行の処理を開く' : 'この行で閉じて戻る'}
+                    onOpen={(record) => {
+                      if (dialog.rowMode !== 'none') onRow(record);
+                    }}
+                    onLink={onLink}
+                    selectable={selectable}
+                    checked={checked}
+                    onToggle={toggle}
+                  />
+                </RuntimeOutputMenu>
               </div>
             ) : (
               <Notice>選択できる明細タブがありません。</Notice>

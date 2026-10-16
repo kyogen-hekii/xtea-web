@@ -116,11 +116,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await page.goto('/#/projects/' + project.id + '/run');
   let listing = page.getByRole('dialog', { name: list.name, exact: true });
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
-  await expect(listing.getByRole('button', { name: 'Excel出力（未対応）' })).toBeDisabled();
-  await expect(listing.getByRole('button', { name: 'Excel出力（未対応）' })).toHaveAttribute(
-    'title',
-    /R32/,
-  );
+  await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeEnabled();
   await expect(listing.getByRole('button', { name: '新規詳細' })).toBeEnabled();
   const initialReads = reads;
   await listing.getByRole('button', { name: '新規詳細' }).focus();

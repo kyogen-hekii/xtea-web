@@ -65,9 +65,11 @@ export function recordButtons(
               ? 'delete'
               : button.action === 'EXIT'
                 ? 'close'
-                : /^CALL\(.+\)$/.test(button.action)
-                  ? 'call'
-                  : undefined;
+                : button.action === 'OUTPUT'
+                  ? 'output'
+                  : /^CALL\(.+\)$/.test(button.action)
+                    ? 'call'
+                    : undefined;
       const unavailable = !action;
       const restricted = disabled.has(button.number ?? '');
       return {
@@ -75,16 +77,16 @@ export function recordButtons(
         caption:
           button.action === 'EDIT' && ['ADD', 'COPY'].includes(mode)
             ? '登録する'
-            : button.caption || (action && action !== 'call' ? captions[action] : button.action),
+            : button.caption ||
+              (action && action !== 'call' && action !== 'output'
+                ? captions[action]
+                : button.action),
         action,
         number: button.number,
         enabled: !unavailable && !restricted,
         ...(unavailable
           ? {
-              reason:
-                button.action === 'OUTPUT'
-                  ? 'R32: 単票Excel出力・出力ファイル返却は未対応（共通アダプター未実装）です。'
-                  : 'この操作は共通実行で未対応です: ' + button.action,
+              reason: 'この操作は共通実行で未対応です: ' + button.action,
             }
           : restricted
             ? { reason: '呼び出し元がボタン番号 ' + button.number + ' を無効にしています。' }

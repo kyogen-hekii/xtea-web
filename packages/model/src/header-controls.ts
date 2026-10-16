@@ -167,7 +167,7 @@ export function headerButtons(
   const slots = new Map<number, HeaderDialog['buttons'][number]>();
   for (const [i, button] of definitions.entries()) {
     const supported =
-      ['EXIT', 'HEADER', 'ADD', 'RETURN_ROWS'].includes(button.action) ||
+      ['EXIT', 'HEADER', 'ADD', 'RETURN_ROWS', 'OUTPUT'].includes(button.action) ||
       /^CALL\([^()]+\)$/.test(button.action);
     const blocked = disabled.has(button.number ?? '');
     slots.set(button.position ?? i, {
@@ -178,10 +178,7 @@ export function headerButtons(
       enabled: supported && !blocked,
       ...(!supported
         ? {
-            reason:
-              button.action === 'OUTPUT'
-                ? 'R32: 一覧Excel出力・出力ファイル返却は未対応（共通アダプター未実装）です。'
-                : 'この操作は共通実行で未対応です: ' + button.action,
+            reason: 'この操作は共通実行で未対応です: ' + button.action,
           }
         : blocked
           ? { reason: '呼出元がボタン番号 ' + button.number + ' を無効にしています。' }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   executeQuerySchema,
   batchButtonKeys,
@@ -30,6 +30,7 @@ export function ExecutionBatch({
   dialog,
   busy,
   error,
+  outputNotice,
   onReply: rawReply,
 }: {
   id: string;
@@ -37,6 +38,7 @@ export function ExecutionBatch({
   dialog: BatchDialog;
   busy: boolean;
   error: string;
+  outputNotice?: ReactNode;
   onReply: (reply: Omit<ExecutionReply, 'stepId'>) => void;
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
@@ -170,6 +172,7 @@ export function ExecutionBatch({
         }}
       >
         <RuntimeHelp />
+        {outputNotice}
         <h3>{edit ? '選択した対象の確認・編集' : '編集する対象を選択'}</h3>
         {(error || dialog.metadata.diagnostic) && (
           <Notice>{error || dialog.metadata.diagnostic}</Notice>

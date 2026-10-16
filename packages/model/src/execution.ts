@@ -104,7 +104,7 @@ export type RecordAction = 'edit' | 'copy' | 'delete' | 'check' | 'save' | 'call
 export type RecordButton = {
   id: string;
   caption: string;
-  action?: RecordAction | 'close' | 'call';
+  action?: RecordAction | 'close' | 'call' | 'output';
   number?: string;
   enabled: boolean;
   reason?: string;

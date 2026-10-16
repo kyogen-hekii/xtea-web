@@ -67,7 +67,10 @@ test('aggregate final slots share exact disabled Numbers; unknown/dependent oper
     action: 'DELETE',
     enabled: true,
   });
-  expect(buttons.find((button) => button.id === '4')?.reason).toContain('R32');
+  expect(buttons.find((button) => button.id === '4')).toMatchObject({
+    action: 'OUTPUT',
+    enabled: true,
+  });
   expect(buttons.find((button) => button.id === '5')?.reason).toContain('R21');
   expect(buttons.find((button) => button.id === '5')?.enabled).toBe(false);
   expect(definitionButtonKeys(fn.buttons)).toMatchObject({ F2: '1', F10: '1' });

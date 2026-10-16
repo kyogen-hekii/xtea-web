@@ -24,7 +24,7 @@ export function ButtonEditor({
       {functionType === 'XF100' && (
         <p className="muted">
           EXIT / ADD（明細機能へ空引数）/ CALL(機能ID,名前:値;名前:値) / NULL / RETURN_ROWS。
-          CALLは指定した引数だけを渡します。OUTPUTはR32の共通Excel出力待ちです。
+          CALLは指定した引数だけを渡します。OUTPUTは現在の画面をExcelへ出力します。
           列のオプションにはLINKED_CALL(機能ID),LINKED_CALL_TO_PUT(送信列;送信列),LINKED_CALL_TO_PUT_TO(引数;引数)を設定できます。
         </p>
       )}

@@ -1680,7 +1680,11 @@ export class RecordInvocation {
       actions: [
         ...new Set(
           buttons.flatMap((button) =>
-            button.enabled && button.action && button.action !== 'close' && button.action !== 'call'
+            button.enabled &&
+            button.action &&
+            button.action !== 'close' &&
+            button.action !== 'call' &&
+            button.action !== 'output'
               ? [button.action]
               : [],
           ),

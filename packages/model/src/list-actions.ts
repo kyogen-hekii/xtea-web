@@ -28,9 +28,7 @@ export function listButtons(document: ModelDocument, fn: ModelFunction): HeaderD
     if ((button.position ?? i) > 6)
       throw new Error('XF100 のボタン配置位置は0〜6です。Editorで位置を設定してください。');
     let reason = '';
-    if (button.action === 'OUTPUT')
-      reason = 'R32: 一覧Excel出力・出力ファイル返却の共通アダプターが未実装です。';
-    else if (button.action === 'ADD' || button.action.startsWith('CALL')) {
+    if (button.action === 'ADD' || button.action.startsWith('CALL')) {
       try {
         const target =
           button.action === 'ADD'
@@ -43,7 +41,7 @@ export function listButtons(document: ModelDocument, fn: ModelFunction): HeaderD
       } catch (error) {
         reason = (error as Error).message;
       }
-    } else if (!['EXIT', 'NULL', 'RETURN_ROWS'].includes(button.action))
+    } else if (!['EXIT', 'NULL', 'RETURN_ROWS', 'OUTPUT'].includes(button.action))
       reason = '未対応の一覧操作です: ' + button.action;
     if (button.action === 'RETURN_ROWS' && xf100SelectionMode(fn) !== 'multiple')
       reason = 'この一覧ではチェック行の返信が無効です。';

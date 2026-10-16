@@ -1,0 +1,519 @@
+import { afterEach, expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { excelOutputFixture } from '../../../tests/fixtures/excel-output';
+import { readXlsx, readXlsxEntries, readXlsxStrings } from '../../../tests/fixtures/read-xlsx';
+import { nativeExcelOutputFixture } from '../../../tests/fixtures/native-excel-output';
+import { excelOutputSchema, type AggregateWrite, type ProjectAsset } from '@xtea/model';
+import { ProjectStore } from './index';
+import { excelWorkbook } from './excel-workbook';
+import { applicationExcelOutput } from './application-excel-output';
+const stores: { store: ProjectStore; path: string; id?: string; execution?: string }[] = [];
+afterEach(async () => {
+  for (const entry of stores.splice(0)) {
+    if (entry.id && entry.execution)
+      await entry.store.cancelExecution(entry.id, entry.execution, 'owner');
+    rmSync(entry.path, { recursive: true, force: true });
+  }
+});
+async function setup(
+  type: string,
+  prefix = 'Catalog',
+  configure?: (model: ReturnType<typeof excelOutputFixture>) => void,
+  assets: ProjectAsset[] = [],
+) {
+  const m = excelOutputFixture(prefix, type),
+    path = mkdtempSync(join(tmpdir(), 'xtea-excel-'));
+  configure?.(m);
+  const store = new ProjectStore(path);
+  const cleanup = { store, path, id: '', execution: '' };
+  stores.push(cleanup);
+  const id = store.create({ name: prefix }).id;
+  store.saveApplication(id, 0, m.definition);
+  store.applyApplication(id, 1, m.document.id);
+  assets.forEach((asset, revision) => store.putAsset(id, revision, asset));
+  for (const values of m.headers)
+    store.writeApplicationRecord(id, m.form.id, 'create', { definitionRevision: 1, values });
+  for (const values of m.lines)
+    store.writeApplicationRecord(id, m.lineForm.id, 'create', { definitionRevision: 1, values });
+  let state = await store.startExecution(
+    id,
+    m.root.id,
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+  cleanup.id = id;
+  cleanup.execution = state.id;
+  if (type === 'XF100') store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
+  const output = (input = {}) =>
+    store.outputExecutionExcel(
+      id,
+      state.id,
+      excelOutputSchema.parse({
+        stepId: state.pending!.stepId,
+        source: type === 'XF200' ? 'definition-0' : '0',
+        values: {},
+        ...input,
+      }),
+      'owner',
+    );
+  const reply = async (input = {}) => {
+    state = await store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, values: {}, cancel: false, ...input },
+      'owner',
+    );
+    return state;
+  };
+  return { ...m, id, store, output, reply, state: () => state };
+}
+
+test.each(['XF100', 'XF200', 'XF300', 'XF310', 'XF110'])(
+  'real XLSX from retained %s: Unicode, structure, exact values, no formula, no commit, repeat and parent survival',
+  async (type) => {
+    const m = await setup(type);
+    const state = structuredClone(m.state());
+    const output = m.output();
+    const files = readXlsx(output.bytes),
+      sheet = files['xl/worksheets/sheet1.xml']!;
+    expect(files['[Content_Types].xml']).toContain('spreadsheetml.sheet.main+xml');
+    expect(files['xl/workbook.xml']).toContain(type + ' 出力確認');
+    expect(sheet).not.toContain('hidden-one');
+    expect(sheet).not.toContain('非表示');
+    if (['XF300', 'XF310'].includes(type)) {
+      expect(sheet).toContain('日本語\n二行目');
+      expect(sheet).toContain('明細名');
+      expect(sheet.indexOf('+CMD|unsafe')).toBeLessThan(sheet.indexOf('一番'));
+      expect(sheet).toContain('mergeCell ref="A1:B1"');
+    } else {
+      expect(sheet).toContain('999999999999999999.99');
+      expect(sheet).toContain('2026-10-01');
+      if (type !== 'XF200') {
+        expect(sheet).toContain('=HYPERLINK(&quot;https://evil.test&quot;,&quot;click&quot;)');
+        expect(sheet.indexOf('002')).toBeLessThan(sheet.indexOf('001'));
+        expect(sheet).toContain('t="n"><v>1234.5</v>');
+        expect(sheet).toContain('width="30"');
+      } else expect(sheet).toContain('mergeCell ref="C1:I1"');
+    }
+    expect(Object.values(files).join('')).not.toMatch(/<f[ >]|<hyperlink|TargetMode="External"/);
+    if (type !== 'XF200') expect(files['xl/styles.xml']).toContain('#,##0.00');
+    expect(m.output().bytes).toEqual(output.bytes);
+    expect(m.state()).toEqual(state);
+    expect(m.state().commits).toBe(0);
+    const completed = await m.reply({ cancel: true });
+    expect(completed.status, completed.error).toBe('completed');
+    expect(completed.result?.SURVIVES).toBe('yes');
+    expect(() =>
+      m.store.outputExecutionExcel(
+        m.id,
+        completed.id,
+        { stepId: state.pending!.stepId, source: '0', values: {} },
+        'owner',
+      ),
+    ).toThrow('終了');
+  },
+);
+
+test.each(['Stockroom', 'Volunteer'])(
+  'unrelated definitions export unsaved XF200 input, dynamic presentation, not stale SQL: %s',
+  async (prefix) => {
+    const m = await setup('XF200', prefix),
+      before = structuredClone(m.state());
+    const dialog = m.state().pending!.dialog;
+    if (dialog.kind !== 'record') throw new Error('record expected');
+    // Rule presentation is part of the retained offer, not read from the database at OUTPUT time.
+    dialog.controls[m.header.id + '.TITLE']!.color = 'red';
+    dialog.captions = { [m.header.id + '.TITLE']: '現在の見出し' };
+    const values = { [m.header.id + '.ID']: '00009', [m.header.id + '.TITLE']: '@SUM(1)\n未保存' };
+    const result = m.output({ values });
+    const files = readXlsx(result.bytes),
+      xml = files['xl/worksheets/sheet1.xml']!;
+    expect(xml).toContain('00009');
+    expect(xml).toContain('@SUM(1)\n未保存');
+    expect(xml).toContain('現在の見出し');
+    expect(files['xl/styles.xml']).toContain('FFFF0000');
+    expect(result.warnings).toHaveLength(1);
+    expect(dialog.values).toEqual((before.pending!.dialog as typeof dialog).values);
+    await m.reply({ cancel: true });
+    expect(
+      m.store.applicationRecord(m.id, m.form.id, { ID: '001' }, 'owner').values[
+        m.header.id + '.TITLE'
+      ],
+    ).toBe('日本語\n二行目');
+  },
+);
+
+test('ownership, project, button and stale-step checks fail closed; serializer errors leave the frame intact', async () => {
+  const m = await setup('XF200'),
+    state = m.state(),
+    input = { stepId: state.pending!.stepId, source: 'definition-0', values: {} };
+  expect(() => m.store.outputExecutionExcel(m.id, state.id, input, 'foreign')).toThrow(
+    '見つかりません',
+  );
+  const other = m.store.create({ name: 'other' }).id;
+  expect(() => m.store.outputExecutionExcel(other, state.id, input, 'owner')).toThrow(
+    '見つかりません',
+  );
+  expect(() => m.output({ stepId: randomUUID() })).toThrow('終了');
+  expect(() => m.output({ source: 'forged' })).toThrow('OUTPUT');
+  expect(() => m.output({ values: { [m.header.id + '.TITLE']: 'x'.repeat(32768) } })).toThrow(
+    '文字数',
+  );
+  expect(() => m.output({ values: { [m.header.id + '.AMOUNT']: 'not numeric' } })).toThrow('数値');
+  expect(m.state()).toBe(state);
+  expect(m.output().bytes.subarray(0, 2).toString()).toBe('PK');
+  await m.store.cancelExecution(m.id, state.id, 'owner');
+  expect(() => m.output()).toThrow();
+});
+
+test('XF100 exports the currently offered page/order only and accepts only visible-column permutations', async () => {
+  const m = await setup('XF100');
+  m.store.queryExecution(
+    m.id,
+    m.state().id,
+    m.state().pending!.stepId,
+    { search: '日本語' },
+    'owner',
+  );
+  const columns = m.target.columns
+    .filter((c) => c.visible)
+    .map((c) => c.source)
+    .reverse();
+  const sheet = readXlsx(m.output({ columns }).bytes)['xl/worksheets/sheet1.xml']!;
+  expect(sheet).toContain('001');
+  expect(sheet).not.toContain('002');
+  expect(sheet.indexOf('日付')).toBeLessThan(sheet.indexOf('日本語の名前'));
+  expect(() => m.output({ columns: [m.header.id + '.SECRET'] })).toThrow('表示列');
+  await m.reply({ cancel: true });
+});
+
+test('XF310 exports current unsaved header, edited and added details while omitting pending deletions', async () => {
+  const m = await setup('XF310'),
+    dialog = m.state().pending!.dialog;
+  if (dialog.kind !== 'aggregate') throw new Error('aggregate expected');
+  const s = dialog.snapshot;
+  const aggregate: AggregateWrite = {
+    definitionRevision: s.definitionRevision,
+    key: s.header.key,
+    revision: s.revision,
+    offerRevision: s.offerRevision,
+    header: { TITLE: '未保存の親' },
+    rows: s.rows.map((r, i) => ({
+      operation: i === 0 ? ('delete' as const) : ('update' as const),
+      key: r.key,
+      revision: r.revision,
+      values: { TEXT: '未保存の明細' },
+    })),
+  };
+  aggregate.rows.push({
+    operation: 'create',
+    rowId: randomUUID(),
+    values: { OWNER: '001', SEQ: '3', TEXT: '=danger', PRICE: '3.45' },
+  });
+  const xml = readXlsx(m.output({ aggregate }).bytes)['xl/worksheets/sheet1.xml']!;
+  expect(xml).toContain('未保存の親');
+  expect(xml).toContain('未保存の明細');
+  expect(xml).toContain('=danger');
+  expect(xml).not.toContain('+CMD|unsafe');
+  expect(() => m.output({ aggregate: { ...aggregate, revision: '0'.repeat(64) } })).toThrow(
+    '入力版',
+  );
+  await m.reply({ cancel: true });
+});
+
+test('bounded serializer sanitizes names, rejects overlarge outputs and unknown colors, retains null/text/boolean without links', () => {
+  const bytes = excelWorkbook({
+    name: '../../unsafe:[name]',
+    widths: [100, 120],
+    rows: [
+      [{ value: null }, { value: true }],
+      [{ value: '=1+1' }, { value: 'https://evil.test' }],
+    ],
+  });
+  const files = readXlsx(bytes);
+  expect(files['xl/workbook.xml']).not.toContain('unsafe:[name]');
+  expect(files['xl/worksheets/sheet1.xml']).toContain('t="b"><v>1</v>');
+  expect(files['xl/worksheets/sheet1.xml']).toContain('t="inlineStr"');
+  expect(() =>
+    excelWorkbook({ name: 'a', widths: [], rows: [[{ value: 'x', color: 'url(evil)' }]] }),
+  ).toThrow('文字色');
+  expect(() =>
+    excelWorkbook({ name: 'a', widths: [], rows: Array.from({ length: 100001 }, () => []) }),
+  ).toThrow('上限');
+  expect(() => excelWorkbook({ name: 'a', widths: [], rows: [[{ value: '\u0001' }]] })).toThrow(
+    '制御文字',
+  );
+  expect(
+    readXlsx(
+      excelWorkbook({ name: 'Unicode 😀', widths: [], rows: [[{ value: '改行\r\n次行\t😀' }]] }),
+    )['xl/worksheets/sheet1.xml'],
+  ).toContain('改行&#13;\n次行\t😀');
+});
+
+test('XF110 selected marks and edit-stage unsaved cells export without UPDATE or stage changes', async () => {
+  const m = await setup('XF110', 'BatchOutput', (model) => {
+    model.target.attributes.BatchTable = model.detail.id;
+    model.target.batchFields = [
+      { source: model.detail.id + '.TEXT', caption: 'バッチ見出し', options: '', visible: true },
+    ];
+  });
+  const first = m.state().pending!.dialog;
+  if (first.kind !== 'batch' || !first.page) throw new Error('batch expected');
+  await m.reply({
+    action: 'batchSelect',
+    selectionDelta: {
+      select: true,
+      rows: first.page.records.map((r) => ({ key: r.key, revision: r.revision })),
+    },
+  });
+  expect(readXlsx(m.output().bytes)['xl/worksheets/sheet1.xml']).toContain('>v</t>');
+  await m.reply({ action: 'batchButton', source: '1' });
+  const dialog = m.state().pending!.dialog;
+  if (dialog.kind !== 'batch') throw new Error('batch expected');
+  expect(dialog.stage).toBe('edit');
+  const edits = [
+    {
+      key: dialog.rows[0]!.key,
+      revision: dialog.rows[0]!.revision,
+      values: { [m.header.id + '.TITLE']: '未保存の確認リスト' },
+    },
+  ];
+  const state = structuredClone(m.state());
+  const sheet = readXlsx(
+    m.output({ edits, batchValues: { [m.detail.id + '.TEXT']: '未保存のバッチ値' } }).bytes,
+  )['xl/worksheets/sheet1.xml']!;
+  expect(sheet).toContain('未保存の確認リスト');
+  expect(sheet).toContain('未保存のバッチ値');
+  expect(sheet).toContain('mergeCell ref="C1:G1"');
+  expect(() => m.output({ edits: [{ ...edits[0], revision: 'stale' }] })).toThrow('行');
+  expect(m.state()).toEqual(state);
+  expect(m.state().commits).toBe(0);
+  await m.reply({ cancel: true });
+});
+
+test.each([false, true])(
+  'native imported OUTPUT preserves current order and per-column widths (repeated DataSource: %s)',
+  async (repeatLabel) => {
+    const definition = nativeExcelOutputFixture(repeatLabel);
+    const path = mkdtempSync(join(tmpdir(), 'xtea-excel-native-')),
+      store = new ProjectStore(path),
+      id = store.create({ name: 'native' }).id;
+    const cleanup = { path, store, id, execution: '' };
+    stores.push(cleanup);
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, definition.documents[0]!.id);
+    for (const CODE of ['0001', '0002'])
+      store.writeApplicationRecord(id, 'Entry', 'create', {
+        definitionRevision: 1,
+        values: { CODE, LABEL: '日本語' },
+      });
+    const state = await store.startExecution(
+      id,
+      'Export',
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    cleanup.execution = state.id;
+    store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
+    const output = store.outputExecutionExcel(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, source: '0', values: {} },
+      'owner',
+    );
+    const sheet = readXlsx(output.bytes)['xl/worksheets/sheet1.xml']!;
+    expect(sheet.indexOf('0002')).toBeLessThan(sheet.indexOf('0001'));
+    const widths = [...sheet.matchAll(/<col\b[^>]*width="([^"]+)"/g)].map((match) =>
+      Number(match[1]),
+    );
+    expect(widths).toEqual(
+      repeatLabel ? [42 / 7, 210 / 7, 350 / 7, 192 / 7] : [42 / 7, 210 / 7, 192 / 7],
+    );
+    const strings = readXlsxStrings(output.bytes);
+    expect(strings.B1).toBe('見出し');
+    if (repeatLabel) {
+      expect(strings.C1).toBe('別の見出し');
+      expect(strings.B2).toBe('日本語');
+      expect(strings.C2).toBe('日本語');
+    }
+    expect(sheet.indexOf('見出し')).toBeLessThan(sheet.indexOf('CODE'));
+    expect(state.commits).toBe(0);
+  },
+);
+
+const pixel =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+test.each(['XF100', 'XF200'])(
+  'project-owned images embed as actual XLSX drawing/media with no local/network reads: %s',
+  async (type) => {
+    const m = await setup(
+      type,
+      'Images' + type,
+      (model) => {
+        model.header.fields.find((f) => f.id === 'TITLE')!.attributes.TypeOptions = 'IMAGE';
+        model.headers.forEach((row) => {
+          row.TITLE = 'pixel.png';
+        });
+        model.document.attributes.ImageFileFolder = '<CURRENT>/images';
+      },
+      [
+        {
+          path: 'images/pixel.png',
+          name: 'pixel.png',
+          kind: 'image',
+          mime: 'image/png',
+          metadata: {},
+          base64: pixel,
+        },
+      ],
+    );
+    const files = readXlsxEntries(m.output().bytes);
+    expect(files['xl/media/image1.png']!.toString('base64')).toBe(pixel);
+    expect(files['xl/drawings/drawing1.xml']!.toString()).toContain('<a:blip r:embed="rId1"/>');
+    expect(files['xl/worksheets/_rels/sheet1.xml.rels']!.toString()).toContain(
+      '../drawings/drawing1.xml',
+    );
+    expect(files['[Content_Types].xml']!.toString()).toContain('image/png');
+    expect(m.state().commits).toBe(0);
+    if (type === 'XF200') {
+      for (const name of ['../pixel.png', 'C:/secret.png', 'https://evil.test/x.png', 'absent.png'])
+        expect(() => m.output({ values: { [m.header.id + '.TITLE']: name } })).toThrow('解決');
+    }
+  },
+);
+
+test('current form tab/dynamic visibility, type formatting, disabled actions and unsupported dependencies are explicit', async () => {
+  const m = await setup('XF200', 'Presentation', (model) => {
+    model.header.fields.find((f) => f.id === 'AMOUNT')!.attributes.TypeOptions = 'NO_EDIT';
+    model.target.tabs = [{ id: 'other', caption: '別タブ', attributes: {} }];
+    model.target.fields.find((f) => f.source.endsWith('.DAY'))!.tab = 'other';
+  });
+  const dialog = m.state().pending!.dialog;
+  if (dialog.kind !== 'record') throw new Error('record expected');
+  dialog.tab = undefined;
+  const xml = readXlsx(m.output({ values: { [m.header.id + '.AMOUNT']: '12.30' } }).bytes)[
+    'xl/worksheets/sheet1.xml'
+  ]!;
+  expect(xml).toContain('000000000000000000000012.30');
+  expect(xml).not.toContain('2026-10-01');
+  dialog.controls[m.header.id + '.TITLE']!.visible = false;
+  expect(readXlsx(m.output().bytes)['xl/worksheets/sheet1.xml']).not.toContain('二行目');
+  dialog.buttons.find((b) => b.action === 'output')!.enabled = false;
+  expect(() => m.output()).toThrow('OUTPUT');
+  dialog.buttons.find((b) => b.action === 'output')!.enabled = true;
+  m.target.fields[0]!.options = 'BARCODE(128)';
+  // The runtime uses its validated definition snapshot, not later editor mutations.
+  expect(m.output().bytes.length).toBeGreaterThan(0);
+  expect(() =>
+    m.store.replyExecution(
+      m.id,
+      m.state().id,
+      {
+        stepId: m.state().pending!.stepId,
+        values: {},
+        action: 'recordButton',
+        source: 'definition-0',
+        cancel: false,
+      },
+      'owner',
+    ),
+  ).toThrow('/output/excel');
+});
+
+test.each([
+  ['', '1,234.50', '1234.5'],
+  ['PERCENT', '12.50%', '0.125'],
+  ['HH_MM', '01:30', '01:30'],
+  ['NO_EDIT', '000012.30', '000000000000000000000012.30'],
+  ['', '999,999,999,999,999,999.99', '999999999999999999.99'],
+])(
+  'OUTPUT converts current numeric input without blur or mutation: %s %s',
+  async (options, input, expected) => {
+    const m = await setup('XF200', 'FocusedNumeric', (model) => {
+      model.header.fields.find((f) => f.id === 'AMOUNT')!.attributes.TypeOptions = options;
+    });
+    const state = structuredClone(m.state()),
+      values = { [m.header.id + '.AMOUNT']: input };
+    const file = m.output({ values }),
+      xml = readXlsx(file.bytes)['xl/worksheets/sheet1.xml']!;
+    expect(xml).toContain('>' + expected + '<');
+    expect(values[m.header.id + '.AMOUNT']).toBe(input);
+    expect(m.state()).toEqual(state);
+    await m.reply({ cancel: true });
+    expect(
+      m.store.applicationRecord(m.id, m.form.id, { ID: '001' }, 'owner').values[
+        m.header.id + '.AMOUNT'
+      ],
+    ).toBe('999999999999999999.99');
+  },
+);
+
+test('SpreadsheetML readback preserves literal escape tokens, overlap, Unicode and formula-like strings', () => {
+  const values = [
+    '_x0041_',
+    '_x000D_',
+    '_x0000_',
+    '_xD800_',
+    '&amp;_x0041_&#13;',
+    '_x005F_',
+    '_x005F_x0041_',
+    '_x0041__x000D_',
+    '_X0041_',
+    '_xD83D__xDE00_',
+    '😀\r\n<&>"',
+    '=1+1',
+    '+@unsafe',
+    '_xGGGG_',
+  ];
+  const file = excelWorkbook({
+    name: '_x0041_',
+    widths: [192],
+    rows: values.map((value) => [{ value }]),
+  });
+  expect(Object.values(readXlsxStrings(file))).toEqual(values);
+  expect(Object.values(readXlsx(file)).join('')).not.toMatch(
+    /<f[ >]|<hyperlink|TargetMode="External"/,
+  );
+});
+
+test('unspecified and specified list widths match the shared live screen layout', async () => {
+  const m = await setup('XF100');
+  const xml = readXlsx(m.output().bytes)['xl/worksheets/sheet1.xml']!;
+  const widths = [...xml.matchAll(/<col\b[^>]*width="([^"]+)"/g)].map((match) => Number(match[1]));
+  expect(widths.slice(0, 4)).toEqual([42 / 7, 192 / 7, 210 / 7, 192 / 7]);
+  const columns = m.target.columns
+    .filter((c) => c.visible)
+    .map((c) => c.source)
+    .reverse();
+  const permutedXml = readXlsx(m.output({ columns }).bytes)['xl/worksheets/sheet1.xml']!;
+  const permutedWidths = [...permutedXml.matchAll(/<col\b[^>]*width="([^"]+)"/g)].map((match) =>
+    Number(match[1]),
+  );
+  expect(permutedWidths).toEqual([42 / 7, ...widths.slice(1).reverse()]);
+});
+
+test('configured native date editing is an explicit I08 dependency with a deterministic shared formatter seam', async () => {
+  const m = await setup('XF200', 'DateCodes', (model) => {
+    model.document.attributes.DateFormat = 'jp21';
+  });
+  expect(() => m.output()).toThrow('I08');
+  const calls: string[][] = [],
+    state = structuredClone(m.state());
+  const output = applicationExcelOutput(
+    m.document,
+    m.state().pending!.dialog,
+    { stepId: m.state().pending!.stepId, source: 'definition-0', values: {} },
+    undefined,
+    undefined,
+    (value, code) => {
+      calls.push([value, code]);
+      return 'shared date text';
+    },
+  );
+  expect(calls).toEqual([['2026-10-01', 'jp21']]);
+  expect(readXlsx(output.bytes)['xl/worksheets/sheet1.xml']).toContain('shared date text');
+  expect(m.state()).toEqual(state);
+});

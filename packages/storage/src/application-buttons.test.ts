@@ -172,7 +172,7 @@ test('read rules can supply the disabled list; number and slot differ, whitespac
     )!.enabled,
   ).toBe(true);
 });
-test('colliding positions use the final visible definition and unsupported actions are visible but unavailable', () => {
+test('colliding positions use the final visible definition and OUTPUT uses file delivery', () => {
   const { form } = buttonsFixture();
   form.buttons.push(
     { caption: '別の変更', action: 'EDIT', number: '12', position: 4 },
@@ -185,8 +185,8 @@ test('colliding positions use the final visible definition and unsupported actio
     enabled: true,
   });
   expect(buttons.find((button) => button.caption === '出力')).toMatchObject({
-    enabled: false,
-    reason: expect.stringContaining('未対応'),
+    enabled: true,
+    action: 'output',
   });
 });
 

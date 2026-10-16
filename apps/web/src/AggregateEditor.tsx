@@ -63,6 +63,7 @@ export function AggregateEditor({
     busy: boolean;
     submit: (input: AggregateWrite, check: boolean) => void;
     delete: (input: AggregateWrite, button: string) => void;
+    output?: (input: AggregateWrite, button: string) => void;
     reload: () => void;
     close: (menu?: boolean) => void;
     addition: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
@@ -230,6 +231,14 @@ export function AggregateEditor({
       // The studio keeps this draft mounted while editing/designing. Its local
       // controls and retaining routes are safe; leaving the project is still guarded.
       const target = event.target instanceof Element ? event.target.closest('a,button') : null;
+      // Runtime downloads do not navigate or discard this draft. The shared delivery
+      // helper uses an in-memory blob URL, never an arbitrary server/local path.
+      if (
+        target instanceof HTMLAnchorElement &&
+        target.hasAttribute('download') &&
+        target.protocol === 'blob:'
+      )
+        return;
       if (navigation) {
         if (
           target instanceof HTMLAnchorElement &&
@@ -644,6 +653,7 @@ export function AggregateEditor({
                     else if (button.action === 'ADD_ROW') add();
                     else if (button.action === 'REMOVE_ROW') requestRemoval(button.id);
                     else if (button.action === 'DELETE') retained.delete(input(), button.id);
+                    else if (button.action === 'OUTPUT') retained.output?.(input(), button.id);
                     else if (button.action === 'EXIT') retained.close();
                   }}
                 >

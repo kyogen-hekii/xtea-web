@@ -1,0 +1,32 @@
+.runtime-output-notice {
+  max-width: 100%;
+  margin: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface, #fff);
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.runtime-output-menu {
+  position: fixed;
+  z-index: 10001;
+  display: grid;
+  min-width: min(15rem, calc(100vw - 1rem));
+  max-width: calc(100vw - 1rem);
+  padding: 0.35rem;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #ccc);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem #0003;
+}
+.runtime-output-menu button {
+  padding: 0.6rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.runtime-output-menu button:focus-visible {
+  outline: 2px solid currentColor;
+}

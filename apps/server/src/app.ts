@@ -25,6 +25,7 @@ import {
   aggregateAdditionSchema,
   startExecutionSchema,
   executionQuerySchema,
+  excelOutputSchema,
   executionReplySchema,
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
@@ -133,7 +134,9 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             ? dataLimit(c, next)
             : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate(?:\/check)?$/.test(c.req.path) &&
                   ['PUT', 'POST'].includes(c.req.method)) ||
-                (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/reply$/.test(c.req.path) &&
+                (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/(?:reply|output\/excel)$/.test(
+                  c.req.path,
+                ) &&
                   c.req.method === 'POST')
               ? aggregateLimit(c, next)
               : c.req.path === '/api/script-syntax' && c.req.method === 'POST'
@@ -275,6 +278,31 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
             c.get('runtimeClient'),
           ),
         ),
+    )
+    .post(
+      '/api/projects/:id/execute/runs/:executionId/output/excel',
+      jsonBody(excelOutputSchema),
+      (c) => {
+        const output = store.outputExecutionExcel(
+          c.req.param('id'),
+          c.req.param('executionId'),
+          c.req.valid('json'),
+          c.get('runtimeClient'),
+        );
+        c.header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        c.header(
+          'Content-Disposition',
+          `attachment; filename="Output.xlsx"; filename*=UTF-8''${encodeURIComponent(output.filename)}`,
+        );
+        c.header('Cache-Control', 'no-store');
+        c.header('X-Content-Type-Options', 'nosniff');
+        if (output.warnings.length)
+          c.header('X-Xtea-Output-Warning', encodeURIComponent(output.warnings.join('\n')));
+        return c.body(new Uint8Array(output.bytes));
+      },
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/query',
