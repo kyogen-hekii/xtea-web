@@ -3,12 +3,10 @@ import {
   executeQuerySchema,
   batchButtonKeys,
   batchFields,
-  fieldChoiceLabel,
   screenDialogSize,
   screenItemLayout,
   screenItemRows,
   optionTokens,
-  recordDisplayValue,
   recordFieldVisible,
   sourceField,
   type BatchDialog,
@@ -20,7 +18,7 @@ import { Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { RecordInput } from './RecordInput';
 import { ScreenTable } from './ScreenLayout';
-import { fieldColor, FieldStateMessages } from './FieldPresentation';
+import { FieldDisplay, fieldColor, FieldStateMessages } from './FieldPresentation';
 import { acceptsRuntimeKey, runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
 import './batch-list.css';
 
@@ -513,14 +511,12 @@ export function ExecutionBatch({
                                   state?.color ? { color: fieldColor(state.color) } : undefined
                                 }
                               >
-                                {fieldChoiceLabel(
-                                  dialog.choices[column.source],
-                                  row.values[column.source] ?? row.values[field.id] ?? null,
-                                ) ??
-                                  recordDisplayValue(
-                                    field,
-                                    row.values[column.source] ?? row.values[field.id] ?? null,
-                                  )}
+                                <FieldDisplay
+                                  field={field}
+                                  value={row.values[column.source] ?? row.values[field.id] ?? null}
+                                  choices={dialog.choices[column.source]}
+                                  dateFormat={document.attributes.DateFormat}
+                                />
                               </span>
                             </>
                           )}

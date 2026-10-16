@@ -4,6 +4,7 @@ import { decodeLegacyEol } from './system-content';
 import type { ModelDocument } from './application';
 import type { XmlNode } from './legacy';
 import { liveDefinitionSourceTree } from './definition-source';
+import { isDateEditCode } from './edit-codes';
 
 // Editor 1.3.36 Editor.java 16284-16445, 19864-20065; SubDB and PrintFont
 // are System children, not comma-separated System attributes.
@@ -131,6 +132,8 @@ export function systemEditError(document: ModelDocument): string | undefined {
     )
       return `${key}: 数値が無効です。`;
   }
+  if (!isDateEditCode(document.attributes.DateFormat ?? ''))
+    return 'DateFormat: 日付の表示形式を確認してください。';
   const hash = document.attributes.HashFormat;
   if (
     hash &&

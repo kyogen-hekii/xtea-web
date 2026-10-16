@@ -211,7 +211,14 @@ test('draft inspection navigates owners without save/apply, on narrow viewport',
     .getByRole('button', { name: '定義へ移動' })
     .click();
   await expect(page.locator('#definition-function-editor')).toContainText('ROOT');
+  // Navigation focuses its target after rendering/scrolling. Wait for that focus
+  // before typing elsewhere, or it can redirect fill's keystrokes mid-action.
+  await expect(page.getByLabel('機能属性 DetailFunction', { exact: true })).toBeFocused();
   await page.getByLabel('機能名').fill('Edited but not saved');
+  await expect(page.getByLabel('機能名')).toHaveValue('Edited but not saved');
+  await expect(page.getByLabel('機能属性 DetailFunction', { exact: true })).toHaveValue(
+    'MISSING_CHILD',
+  );
   await expect(inspector).toContainText('MISSING_CHILD');
   await page.getByLabel('一覧から開く機能').selectOption('CHILD');
   await expect(inspector).not.toContainText('MISSING_CHILD');

@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import {
-  fieldChoiceLabel,
   launchFunction,
   menuEntries,
   listChildMessage,
@@ -24,7 +23,7 @@ import { ScreenTable } from './ScreenLayout';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RecordForm } from './RecordForm';
 import { useFieldChoices } from './FieldChoices';
-import { FieldPresentation, fieldColor } from './FieldPresentation';
+import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
 import { ExecutionReturnContext } from './ExecutionReturnContext';
 import { RuntimeHelpContext } from './runtime-controls';
 
@@ -717,10 +716,12 @@ function FunctionRunner({
                         key={index}
                         style={{ color: fieldColor(record.fieldStates?.[column.source]?.color) }}
                       >
-                        {fieldChoiceLabel(
-                          page.fieldChoices?.[column.source],
-                          record.values[column.source] ?? null,
-                        ) ?? '—'}
+                        <FieldDisplay
+                          field={sourceField(document, table, column.source)?.field}
+                          value={record.values[column.source] ?? null}
+                          choices={page.fieldChoices?.[column.source]}
+                          dateFormat={document.attributes.DateFormat}
+                        />
                         <FieldPresentation record={record} source={column.source} />
                       </td>
                     ))}

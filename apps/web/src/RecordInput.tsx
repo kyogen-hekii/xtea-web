@@ -1,7 +1,7 @@
-import { useState, type InputHTMLAttributes } from 'react';
+import { useId, useState, type InputHTMLAttributes } from 'react';
 import {
   recordInput,
-  recordDisplayValue,
+  recordDisplayPresentation,
   recordInternalValue,
   type ModelField,
   type ScreenField,
@@ -36,6 +36,7 @@ export function RecordInput({
   onChange: (value: string | null) => void;
 }) {
   const [focused, setFocused] = useState(false);
+  const displayErrorId = useId();
   const input = recordInput(field, item);
   const empty = (text: string) => (text === '' && field.nullable ? null : text);
   if (input.promptCodeText)
@@ -108,12 +109,19 @@ export function RecordInput({
       />
     );
   const safeUrl = value && /^https?:\/\//i.test(value) ? value : undefined;
+  const display = recordDisplayPresentation(field, value);
   return (
     <>
       <input
         {...props}
         type={input.kind === 'date' ? 'date' : 'text'}
-        value={focused ? (value ?? '') : recordDisplayValue(field, value)}
+        value={focused ? (value ?? '') : display.text}
+        aria-invalid={display.error ? true : props['aria-invalid']}
+        aria-describedby={
+          [props['aria-describedby'], display.error ? displayErrorId : undefined]
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
         lang={
           input.types.includes('KANJI') ||
           input.types.includes('KATAKANA') ||
@@ -146,6 +154,11 @@ export function RecordInput({
         }
         onChange={(event) => onChange(empty(event.target.value))}
       />
+      {display.error && (
+        <small id={displayErrorId} role="alert">
+          {display.error}
+        </small>
+      )}
       {input.kind === 'url' && safeUrl && (
         <a
           className="button secondary small"

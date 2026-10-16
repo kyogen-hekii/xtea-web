@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  fieldChoiceLabel,
   screenItemLayout,
   primaryKey,
   sourceField,
@@ -20,7 +19,7 @@ import { Loading, Notice } from './components';
 import { AggregateEditor } from './AggregateEditor';
 import { ScreenTable } from './ScreenLayout';
 import { MetadataFilters } from './MetadataFilters';
-import { FieldPresentation, fieldColor } from './FieldPresentation';
+import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeRowKeyDown } from './runtime-controls';
 
 export function HeaderDetailRunner({
@@ -434,10 +433,12 @@ export function DetailTable({
                           record={record}
                           columnIndex={detail.columns.indexOf(column)}
                           label={
-                            fieldChoiceLabel(
-                              page.fieldChoices?.[column.source],
-                              record.values[column.source] ?? null,
-                            ) ?? '—'
+                            <FieldDisplay
+                              field={sourceField(document, table, column.source)?.field}
+                              value={record.values[column.source] ?? null}
+                              choices={page.fieldChoices?.[column.source]}
+                              dateFormat={document.attributes.DateFormat}
+                            />
                           }
                           onLink={onLink}
                         />
@@ -495,7 +496,7 @@ function DetailCell({
   detail: ModelDetail;
   record: AppRecord;
   columnIndex: number;
-  label: string;
+  label: ReactNode;
   onLink?: (record: AppRecord, source: string) => void;
 }) {
   const column = detail.columns[columnIndex]!;

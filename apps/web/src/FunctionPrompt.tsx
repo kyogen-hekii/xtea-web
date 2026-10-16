@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  fieldChoiceLabel,
+  sourceField,
   screenDialogSize,
   screenItemLayout,
   promptCall,
@@ -34,6 +34,7 @@ import { MetadataFilters } from './MetadataFilters';
 import { ScreenTable } from './ScreenLayout';
 import { useFieldChoices } from './FieldChoices';
 import { ScriptLauncher } from './ScriptLauncher';
+import { FieldDisplay } from './FieldPresentation';
 import { runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
 
 const PromptDepth = createContext(0);
@@ -538,16 +539,20 @@ export function FunctionPrompt({
                                 )
                               }
                             >
-                              {fieldChoiceLabel(
-                                page.fieldChoices?.[column.source],
-                                record.values[column.source] ?? null,
-                              ) ?? '—'}
+                              <FieldDisplay
+                                field={sourceField(document, table, column.source)?.field}
+                                value={record.values[column.source] ?? null}
+                                choices={page.fieldChoices?.[column.source]}
+                                dateFormat={document.attributes.DateFormat}
+                              />
                             </button>
                           ) : (
-                            (fieldChoiceLabel(
-                              page.fieldChoices?.[column.source],
-                              record.values[column.source] ?? null,
-                            ) ?? '—')
+                            <FieldDisplay
+                              field={sourceField(document, table, column.source)?.field}
+                              value={record.values[column.source] ?? null}
+                              choices={page.fieldChoices?.[column.source]}
+                              dateFormat={document.attributes.DateFormat}
+                            />
                           )}
                         </td>
                       ))}

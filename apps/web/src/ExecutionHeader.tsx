@@ -1,5 +1,5 @@
 import {
-  fieldChoiceLabel,
+  sourceField,
   screenDialogSize,
   screenItemLayout,
   recordFieldRows,
@@ -14,7 +14,7 @@ import {
 import { Modal, Notice } from './components';
 import { DetailTable } from './HeaderDetailRunner';
 import { ScreenStructure } from './ScreenLayout';
-import { FieldPresentation, fieldColor } from './FieldPresentation';
+import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { runtimeTabKeyDown, RuntimeHelp } from './runtime-controls';
 import './record-controls.css';
@@ -120,10 +120,12 @@ export function ExecutionHeader({
                           whiteSpace: layout.rows > 1 ? 'pre-wrap' : undefined,
                         }}
                       >
-                        {fieldChoiceLabel(
-                          dialog.header.fieldChoices?.[field.source],
-                          dialog.header.values[field.source] ?? null,
-                        ) ?? '—'}
+                        <FieldDisplay
+                          field={sourceField(document, table, field.source)?.field}
+                          value={dialog.header.values[field.source] ?? null}
+                          choices={dialog.header.fieldChoices?.[field.source]}
+                          dateFormat={document.attributes.DateFormat}
+                        />
                         <FieldPresentation record={dialog.header} source={field.source} />
                       </dd>
                       {layout.comment && <small>{layout.comment}</small>}

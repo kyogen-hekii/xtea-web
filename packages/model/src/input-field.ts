@@ -1,5 +1,5 @@
 import type { ScriptDialogField } from './execution';
-import { inputNumericText } from './input-prompt';
+import { inputNumericText } from './numeric-text';
 import { isLongTransfer } from './prompt';
 
 /** Self-contained factory installed in QuickJS; dependency injection survives bundler renaming. */

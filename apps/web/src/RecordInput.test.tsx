@@ -1,10 +1,56 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { useState } from 'react';
 import { newField, type FieldChoices } from '@xtea/model';
 import { RecordInput } from './RecordInput';
+import { FieldDisplay } from './FieldPresentation';
 
 afterEach(cleanup);
+const percentField = {
+  ...newField('AMOUNT', '比率'),
+  type: 'DECIMAL',
+  size: 24,
+  scale: 2,
+  attributes: { TypeOptions: 'PERCENT,ACCEPT_MINUS' },
+};
+test('RV-03 oversized PERCENT blur retains exact draft and exposes associated local diagnostic', () => {
+  function Draft() {
+    const [value, setValue] = useState<string | null>('2.675');
+    return (
+      <RecordInput
+        field={percentField}
+        item={{ ...item, options: '' }}
+        value={value}
+        props={{ 'aria-label': '比率', 'aria-invalid': false }}
+        onChange={setValue}
+      />
+    );
+  }
+  const view = render(<Draft />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  expect(input.getAttribute('aria-invalid')).toBe('false');
+  fireEvent.focus(input);
+  const oversized = '9'.repeat(10001);
+  fireEvent.change(input, { target: { value: oversized } });
+  fireEvent.blur(input);
+  expect(input.value).toBe(oversized);
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(view.getByRole('alert').textContent).toContain('10000');
+  expect(input.getAttribute('aria-describedby')).toBe(view.getByRole('alert').id);
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: '9007199254740993.00' } });
+  fireEvent.blur(input);
+  expect(input.value).toBe('9,007,199,254,740,993.00%');
+  expect(input.getAttribute('aria-invalid')).toBe('false');
+  expect(view.queryByRole('alert')).toBeNull();
+});
+test('RV-03 read-only PERCENT cell also displays raw over-limit value and a local diagnostic', () => {
+  const oversized = '9'.repeat(10001);
+  const view = render(<FieldDisplay field={percentField} value={oversized} />);
+  expect(view.container.textContent).toContain(oversized);
+  expect(view.getByRole('alert').textContent).toContain('10000');
+});
 const choices: FieldChoices = {
   kind: 'kubun',
   items: [

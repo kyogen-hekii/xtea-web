@@ -7,6 +7,7 @@ import {
   type ModelFunction,
 } from './application';
 import type { ScriptParameters } from './execution';
+import { formatEditNumber } from './edit-codes';
 
 // These SQL types already use the shared Base64 scalar ↔ BLOB adapter, not file services.
 const base64ScalarTypes = new Set([
@@ -206,7 +207,7 @@ export function recordInput(field: ModelField, item: ScreenField) {
 
 /** String-only formatting: never round a decimal/long through Number. TypeOptions.NO_EDIT
  * means zero-filled numeric presentation, NOT a write protection (unlike FieldOptions.NO_EDIT). */
-export function recordDisplayValue(field: ModelField, value: string | null): string {
+function formatRecordDisplayValue(field: ModelField, value: string | null): string {
   if (value == null || value === '') return value ?? '';
   const tokens = optionTokens(field.attributes.TypeOptions ?? '');
   if (
@@ -224,11 +225,29 @@ export function recordDisplayValue(field: ModelField, value: string | null): str
   if (tokens.includes('HH_MM'))
     return minus + whole.padStart(4, '0').slice(0, -2) + ':' + whole.padStart(2, '0').slice(-2);
   return tokens.includes('PERCENT')
-    ? minus +
-        whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') +
-        (fraction === undefined ? '' : '.' + fraction) +
-        '%'
+    ? formatEditNumber(value, 'a1', {
+        kind: fraction === undefined ? 'integer' : 'decimal',
+        scale: fraction?.length,
+        scaleMode: 'exact-display',
+      }) + '%'
     : value;
+}
+export type RecordDisplayPresentation = { text: string; error?: string };
+/** Rendering is not validation: an invalid/oversized draft must remain editable.
+ * Never let a presentation limit throw through React or replace the retained raw value. */
+export function recordDisplayPresentation(
+  field: ModelField,
+  value: string | null,
+): RecordDisplayPresentation {
+  try {
+    return { text: formatRecordDisplayValue(field, value) };
+  } catch (error) {
+    return { text: value ?? '', error: error instanceof Error ? error.message : String(error) };
+  }
+}
+/** String-only legacy callers also retain raw drafts; UIs use recordDisplayPresentation for diagnostics. */
+export function recordDisplayValue(field: ModelField, value: string | null): string {
+  return recordDisplayPresentation(field, value).text;
 }
 /** Native dial/zip/numeric components expose their internal (unformatted) value. */
 export function recordInternalValue(

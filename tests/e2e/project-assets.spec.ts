@@ -105,6 +105,9 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
       response.request().method() === 'POST',
   );
   page.once('dialog', (dialog) => dialog.accept());
+  // The import handler reloads after finish; API persistence can be observed
+  // before that navigation. Await it before requesting another explicit reload.
+  const importedReload = page.waitForEvent('load');
   await page
     .getByLabel('可搬パッケージを取り込む')
     .setInputFiles({ name: 'project-assets.json', mimeType: 'application/json', buffer: exported });
@@ -118,6 +121,7 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
   await expect
     .poll(async () => (await page.request.get(`/api/projects/${second}/assets/portable`)).json())
     .toEqual(bundle);
+  await importedReload;
   await page.reload();
   await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
   await expect(inventory.getByRole('listitem')).toHaveCount(3);

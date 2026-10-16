@@ -4,6 +4,9 @@ import {
   assignSubsystem,
   credentialFields,
   definitionSearchKey,
+  dateEditCodes,
+  formatEditDate,
+  isDateEditCode,
   editorSystemOf,
   removeSubsystem,
   removeSystemChild,
@@ -211,31 +214,18 @@ export function EditorSystemInspector({
                   >
                     <option value="">未設定</option>
                     {value.attributes.DateFormat &&
-                      !/^(en(00|01|10|11)|jp([0-5][01]))$/.test(value.attributes.DateFormat) && (
+                      !isDateEditCode(value.attributes.DateFormat) && (
                         <option value={value.attributes.DateFormat}>
                           未検証の旧形式: {value.attributes.DateFormat}
                         </option>
                       )}
-                    {[
-                      'en00',
-                      'en01',
-                      'en10',
-                      'en11',
-                      'jp00',
-                      'jp01',
-                      'jp10',
-                      'jp11',
-                      'jp20',
-                      'jp21',
-                      'jp30',
-                      'jp31',
-                      'jp40',
-                      'jp41',
-                      'jp50',
-                      'jp51',
-                    ].map((format) => (
+                    {dateEditCodes.map((format) => (
                       <option key={format} value={format}>
-                        {format}
+                        {format} —{' '}
+                        {formatEditDate('2010-06-17', format, {
+                          now: () => new Date(0),
+                          offsetMinutes: 0,
+                        })}
                       </option>
                     ))}
                   </select>
