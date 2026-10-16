@@ -90,6 +90,7 @@ import { readReportRecord } from './application-runtime';
 import { readAssets } from './project-assets';
 import { renderReportPdf } from './application-report-pdf';
 import { reportTextResolver, type ReportAdapters } from './application-report-text';
+import { defaultReportAdapters } from './application-report-adapters';
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -642,6 +643,7 @@ export class ScriptExecution {
     private keepDatabaseOpen = false,
     private reportAdapters: ReportAdapters = {},
   ) {
+    this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
     this.checkpoint = structuredClone(session);
     bindSession(db, session, document);
@@ -3344,20 +3346,22 @@ export class ScriptExecution {
             states[source.replace('.', '_')]?.color ?? 'black',
           ]),
         );
+        const text = reportTextResolver(
+          this.db,
+          this.document,
+          fn,
+          scope,
+          colors,
+          this.reportAdapters.format,
+        );
         const bytes = await renderReportPdf({
           document: this.document,
           fn,
           definition: def,
           assets: readAssets(this.db).assets,
           values: { ...scope },
-          text: reportTextResolver(
-            this.db,
-            this.document,
-            fn,
-            scope,
-            colors,
-            this.reportAdapters.format,
-          ),
+          text,
+          externalValue: text.externalValue,
           graphics: this.reportAdapters.graphics,
         });
         this.guard();

@@ -16,6 +16,8 @@ export type ReportText = { text: string; color?: string };
 export type ReportGraphic = {
   width: number;
   height: number;
+  ascent?: number;
+  descent?: number;
   /** PDF bottom-left coordinates; a native image chunk's (x;y) offsets are relative to this baseline. */
   draw: (page: PDFPage, x: number, y: number) => void;
 };
@@ -23,12 +25,15 @@ export type ReportGraphic = {
  * Line/Rect use absolute PDF coordinates and should return zero width/height. */
 export type ReportGraphicRenderer = (input: {
   pdf: PDFDocument;
+  font: PDFFont;
   token: ReportToken;
   phrase: ReportPhrase;
   assets: readonly ProjectAsset[];
   document: ModelDocument;
   fn: ModelFunction;
   values: Readonly<RecordValues>;
+  /** Same XF290 external-value adapter as DataSource text, without blank padding. */
+  externalValue: (source: string) => string;
 }) => Promise<ReportGraphic>;
 export type RenderReportInput = {
   document: ModelDocument;
@@ -37,10 +42,17 @@ export type RenderReportInput = {
   assets: readonly ProjectAsset[];
   text: (token: ReportToken) => ReportText;
   values?: Readonly<RecordValues>;
+  externalValue?: (source: string) => string;
   graphics?: ReportGraphicRenderer;
 };
 type Atom = { text?: string; graphic?: ReportGraphic; width: number; color?: string };
-type Prepared = { phrase: ReportPhrase; font: PDFFont; lines: Atom[][]; leading: number };
+type Prepared = {
+  phrase: ReportPhrase;
+  font: PDFFont;
+  lines: Atom[][];
+  leading: number;
+  ascent: number;
+};
 
 /** Session:671–682 font-ID resolution, without its silent Times-Roman fallback.
  * Embedded Unicode fonts retain ToUnicode maps; missing glyphs fail before any commit. */
@@ -169,12 +181,18 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         if (!input.graphics) throw new Error('PDF描画アダプター未接続 (R16): ' + token.kind);
         const graphic = await input.graphics({
           pdf,
+          font,
           token,
           phrase,
           assets: input.assets,
           document: input.document,
           fn: input.fn,
           values: input.values ?? {},
+          externalValue:
+            input.externalValue ??
+            (() => {
+              throw new Error('PDFデータソース外部表現アダプター未接続');
+            }),
         });
         if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
           throw new Error('PDF描画サイズが不正です。');
@@ -198,12 +216,12 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
       phrase.block === 'HEADER'
         ? bodyWidth / (headerCount > 1 ? 2 : 1) - 4
         : bodyWidth - phrase.left - phrase.right;
-    prepared.push({
-      phrase,
-      font,
-      lines: wrap(atoms, width),
-      leading: Math.max(phrase.fontSize * 1.5, ...atoms.map((a) => a.graphic?.height ?? 0)),
-    });
+    const ascent = Math.max(
+      phrase.fontSize,
+      ...atoms.map((a) => a.graphic?.ascent ?? a.graphic?.height ?? 0),
+    );
+    const descent = Math.max(phrase.fontSize * 0.5, ...atoms.map((a) => a.graphic?.descent ?? 0));
+    prepared.push({ phrase, font, lines: wrap(atoms, width), leading: ascent + descent, ascent });
   }
   const headers = prepared.filter((p) => p.phrase.block === 'HEADER');
   const rows: { cells: Prepared[]; height: number }[] = [];
@@ -287,7 +305,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
             p,
             line,
             left + column * width + 2,
-            y - p.phrase.fontSize - index * p.leading,
+            y - p.ascent - index * p.leading,
             width - 4,
           ),
         );
@@ -325,7 +343,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         p,
         line,
         left + p.phrase.left,
-        y - p.phrase.fontSize,
+        y - p.ascent,
         bodyWidth - p.phrase.left - p.phrase.right,
       );
       y -= p.leading;

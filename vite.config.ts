@@ -32,13 +32,14 @@ export default defineConfig({
     format: 'esm',
     platform: 'node',
     deps: {
-      neverBundle: ['quickjs-emscripten'],
+      neverBundle: ['quickjs-emscripten', 'sharp'],
       onlyBundle: [
         'hono',
         '@hono/node-server',
         '@hono/zod-validator',
         'zod',
         'acorn',
+        'bwip-js',
         'saxes',
         'xmlchars',
         'node-sql-parser',

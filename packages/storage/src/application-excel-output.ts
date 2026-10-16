@@ -1,5 +1,6 @@
 import {
   fieldChoiceLabel,
+  formatEditDate,
   batchFields,
   optionTokens,
   recordDisplayValue,
@@ -30,7 +31,13 @@ export function applicationExcelOutput(
   input: ExcelOutputInput,
   selectionPage?: AppPage,
   resolveImage?: OutputAssetResolver,
-  formatDate?: ExcelDateFormatter,
+  formatDate: ExcelDateFormatter = (value, code) =>
+    formatEditDate(value, code, {
+      offsetMinutes: 0,
+      now: () => {
+        throw new Error('Civil Excel fields must not read the clock.');
+      },
+    }),
 ) {
   if (
     !['selection', 'record', 'header', 'aggregate', 'batch'].includes(dialog.kind) ||
@@ -103,21 +110,14 @@ export function applicationExcelOutput(
       throw new StorageError('Excelのバイナリ値出力は未対応です: ' + item.source, 422);
     if (field.attributes.EditCode || tokens.some((t) => /^(EDIT_CODE|BARCODE)(?:\(|$)/.test(t)))
       throw new StorageError(
-        'Excel出力のEditCode・バーコードは共有書式アダプター待ちです: ' + item.source,
+        'ExcelセルのEditCode・バーコード指定は未対応です: ' + item.source,
         422,
       );
     const value = row.values[item.source] ?? null;
     const color = row.fieldStates?.[item.source]?.color;
     if (value === null || value === '') return { value, color };
-    if (field.type === 'DATE' && document.attributes.DateFormat) {
-      if (!formatDate)
-        throw new StorageError(
-          'I08: 指定日付書式のExcel出力は共有EditCodesアダプターの統合待ちです: ' +
-            document.attributes.DateFormat,
-          422,
-        );
-      return { value: formatDate(String(value), document.attributes.DateFormat), color };
-    }
+    if (field.type === 'DATE')
+      return { value: formatDate(String(value), document.attributes.DateFormat ?? ''), color };
     if (types.includes('IMAGE')) {
       if (!resolveImage)
         throw new StorageError('Excel画像のプロジェクトファイル配送がありません。', 422);

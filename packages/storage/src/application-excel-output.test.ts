@@ -495,11 +495,11 @@ test('unspecified and specified list widths match the shared live screen layout'
   expect(permutedWidths).toEqual([42 / 7, ...widths.slice(1).reverse()]);
 });
 
-test('configured native date editing is an explicit I08 dependency with a deterministic shared formatter seam', async () => {
+test('configured native date editing uses I08 by default and retains a deterministic formatter seam', async () => {
   const m = await setup('XF200', 'DateCodes', (model) => {
     model.document.attributes.DateFormat = 'jp21';
   });
-  expect(() => m.output()).toThrow('I08');
+  expect(readXlsx(m.output().bytes)['xl/worksheets/sheet1.xml']).toContain('2026年10月01日(木)');
   const calls: string[][] = [],
     state = structuredClone(m.state());
   const output = applicationExcelOutput(

@@ -77,6 +77,9 @@ import {
 import { evaluateLoginScript } from './application-rules';
 import { ScriptExecution } from './application-execution';
 import type { ReportAdapters } from './application-report-text';
+import { defaultReportAdapters } from './application-report-adapters';
+export { defaultReportAdapters, formatReportData } from './application-report-adapters';
+export { renderReportGraphic } from './application-report-graphics';
 export type { ReportAdapters, ReportFormatProvider } from './application-report-text';
 export { renderReportPdf, resolveReportFont } from './application-report-pdf';
 export type {
@@ -171,6 +174,7 @@ export class ProjectStore {
     private readonly resolveUser?: (project: string, client: string) => RuntimeUser | undefined,
     private readonly reportAdapters: ReportAdapters = {},
   ) {
+    this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
   }
 

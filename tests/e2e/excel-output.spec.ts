@@ -60,7 +60,9 @@ for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {
     async ({ page }) => {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      const m = await setup(page, type, 'Export' + type);
+      const m = await setup(page, type, 'Export' + type, (m) => {
+        m.document.attributes.DateFormat = 'jp21';
+      });
       const dialog = page.getByRole('dialog', { name: m.target.name, exact: true });
       await expect(dialog.getByRole('button', { name: /^Excelへ出力/ })).toBeEnabled();
       if (['XF100', 'XF110'].includes(type))
@@ -108,6 +110,9 @@ for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {
           expect(sheet.indexOf('+CMD|unsafe')).toBeLessThan(sheet.indexOf('一番'));
         }
         expect(sheet).toContain('999999999999999999.99');
+        expect(sheet).toContain('2026年10月01日(木)');
+        if (['XF100', 'XF110'].includes(type))
+          await expect(dialog.getByText('2026年10月01日(木)', { exact: true })).toBeVisible();
         const notice = dialog
           .getByRole('status')
           .filter({ hasText: 'Excelファイルを出力しました。' });

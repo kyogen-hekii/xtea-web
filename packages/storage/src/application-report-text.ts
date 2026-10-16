@@ -1,6 +1,8 @@
 import {
   fieldOptionDefinition,
+  formatEditDate,
   sourceField,
+  type EditCodeContext,
   type ModelDocument,
   type ModelFunction,
   type ModelField,
@@ -11,9 +13,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { sessionApi } from './application-session';
 import type { ReportGraphicRenderer, ReportText } from './application-report-pdf';
 
-/** I08 shared formatter integration boundary. No report-local EditCodes implementation.
- * Called for every DataSource token, including the empty/default format; value is
- * the final BR/AR field value, not a second independent SQL read. */
+/** I08 shared formatter integration boundary. Used by DataSource, Barcode and
+ * DataSourceImage, including the empty/default format; value is the final BR/AR
+ * field value, never a second independent SQL read. */
 export type ReportFormatProvider = (input: {
   db: DatabaseSync;
   document: ModelDocument;
@@ -22,6 +24,7 @@ export type ReportFormatProvider = (input: {
   field: ModelField;
   value: string | null;
   format: string;
+  context: EditCodeContext;
 }) => string;
 export type ReportAdapters = { format?: ReportFormatProvider; graphics?: ReportGraphicRenderer };
 export function reportTextResolver(
@@ -33,46 +36,48 @@ export function reportTextResolver(
   provider?: ReportFormatProvider,
 ) {
   const session = sessionApi(db, document);
+  // One explicit instant/offset for all Date/DateTime and data edits in this invocation.
+  const now = new Date();
+  const context: EditCodeContext = { now: () => now, offsetMinutes: -now.getTimezoneOffset() };
   const table = document.tables.find((table) => table.id === fn.table)!;
-  return (token: ReportToken): ReportText => {
+  // XF290.getExternalStringValueOfFieldByName is shared by all three consumers.
+  // Keep text-only blank padding out of image filenames and barcode payloads.
+  const externalValue = (source: string, format = ''): string => {
+    const resolved = sourceField(document, table, source);
+    if (!resolved) return ''; // native unknown-source keyword exclusion
+    const field = resolved.field;
+    const value = scope[source] ?? null;
+    if (provider) return provider({ db, document, fn, source, field, value, format, context });
+    if (
+      format ||
+      !['CHAR', 'VARCHAR', 'LONGVARCHAR', 'LONG VARCHAR', 'TEXT', 'CLOB'].includes(field.type) ||
+      fieldOptionDefinition(field) ||
+      /(?:^|,)\s*(?:YMONTH|FYEAR|MSEQ|IMAGE|BINARY)(?:,|$)/.test(field.attributes.TypeOptions ?? '')
+    )
+      throw new Error(
+        'PDF共有フォーマッター未接続 (I08): ' + source + (format ? ';' + format : ''),
+      );
+    return value ?? '';
+  };
+  const text = (token: ReportToken): ReportText => {
     const arg = token.args[0] ?? '';
     switch (token.kind) {
       case 'Text':
         return { text: arg };
       case 'SystemVariant':
         return { text: String(session.getSystemVariantString!(arg)) };
+      // Session.getToday/getTodayTime forward the explicit empty format unchanged.
+      // System DateFormat fallback belongs ONLY to DataSource DATE scalar editing.
       case 'Date':
-        return { text: String(session.getToday!(arg)) };
+        return { text: formatEditDate(null, arg, context) };
       case 'DateTime':
-        return { text: String(session.getTodayTime!(arg)) };
-      case 'DataSource': {
-        const resolved = sourceField(document, table, arg);
-        if (!resolved) throw new Error('PDFのデータソースがありません: ' + arg);
-        const field = resolved.field;
-        const value = scope[arg] ?? null;
-        const format = token.args[1] ?? '';
-        let text: string;
-        if (provider) text = provider({ db, document, fn, source: arg, field, value, format });
-        else {
-          if (
-            format ||
-            !['CHAR', 'VARCHAR', 'LONGVARCHAR', 'LONG VARCHAR', 'TEXT', 'CLOB'].includes(
-              field.type,
-            ) ||
-            fieldOptionDefinition(field) ||
-            /(?:^|,)\s*(?:YMONTH|FYEAR|MSEQ|IMAGE|BINARY)(?:,|$)/.test(
-              field.attributes.TypeOptions ?? '',
-            )
-          )
-            throw new Error(
-              'PDF共有フォーマッター未接続 (I08): ' + arg + (format ? ';' + format : ''),
-            );
-          text = value ?? '';
-        }
-        return { text: text || ' ', color: colors[arg] };
-      }
+        return { text: formatEditDate(null, arg, context, true) };
+      case 'DataSource':
+        if (!sourceField(document, table, arg)) return { text: '' };
+        return { text: externalValue(arg, token.args[1] ?? '') || ' ', color: colors[arg] };
       default:
         throw new Error('テキスト以外のPDFキーワードです: ' + token.kind);
     }
   };
+  return Object.assign(text, { externalValue });
 }

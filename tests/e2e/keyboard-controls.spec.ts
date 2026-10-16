@@ -1,4 +1,6 @@
 import { test, expect, type Page, type Request } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { readXlsx } from '../fixtures/read-xlsx';
 import { buttonsFixture } from '../fixtures/buttons';
 import { headerExecutionFixture } from '../fixtures/header-execution';
 import { promptFixture } from '../fixtures/prompt';
@@ -244,11 +246,18 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
   await expect(owner).toBeFocused();
   await owner.press('Shift+Enter');
   await expect(prompt).toBeVisible();
-  await expect(prompt.getByRole('button', { name: '出力（未対応）' })).toBeDisabled();
+  // R32 makes definition-owned OUTPUT executable without closing the prompt.
+  await expect(prompt.getByRole('button', { name: '出力', exact: true })).toBeEnabled();
+  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  const exported = page.waitForEvent('download');
   await page.keyboard.press('F8');
+  const workbook = readXlsx(await readFile((await (await exported).path())!));
+  expect(workbook['xl/worksheets/sheet1.xml']).toContain('A計画');
   await expect(prompt).toBeVisible();
   await page.keyboard.press('F2'); // alias of overwritten Position 4, not a stale action
   await expect(prompt).toHaveCount(0);
+  await expect(owner).toHaveValue('A');
   await expect(owner).toBeFocused();
   await owner.press('Escape');
   await expect(record).toHaveCount(0);
@@ -329,8 +338,13 @@ test('XF110 Number/Position aliases, checkbox Enter/arrows, search, edit CHECK a
   await expect(note).toHaveValue('edit-ready'); // The fixture's BU rule calculates NOTE on CHECK.
   await expect(dialog.getByLabel('1行 数量', { exact: true })).toHaveValue('9');
   await expect(dialog.getByLabel('1行 分類', { exact: true })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: '出力', exact: true })).toBeEnabled();
+  const exported = page.waitForEvent('download');
   await page.keyboard.press('F8');
-  await expect(dialog.getByRole('button', { name: '出力', exact: true })).toBeDisabled();
+  const workbook = readXlsx(await readFile((await (await exported).path())!));
+  expect(workbook['xl/worksheets/sheet1.xml']).toContain('edit-ready');
+  await expect(dialog.getByLabel('1行 数量', { exact: true })).toHaveValue('9');
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('F5');
   await expect(filter).toBeFocused();
   await filter.fill('Alpha');

@@ -16,6 +16,7 @@ import {
   functionAttributeMatrix,
   editFunctionAttribute,
   functionDefinitionProblems,
+  reportExpressionProblems,
   batchFields,
   menuEntries,
   editableMenuEntries,
@@ -817,6 +818,16 @@ export function DefinitionEditor({
               </label>
             </div>
             <FunctionAttributeEditor fn={fn} onChange={replace} />
+            {reportExpressionProblems(document, fn).length > 0 && (
+              <section aria-label="PDF句の実行診断">
+                <h3>PDF句の実行診断（定義は保持されます）</h3>
+                {reportExpressionProblems(document, fn).map((problem) => (
+                  <p key={problem.path}>
+                    {problem.path}: {problem.message}
+                  </p>
+                ))}
+              </section>
+            )}
             {functionDefinitionProblems(document, fn).length > 0 && (
               <section aria-label="不正な定義の修正">
                 <h3>不正な定義の修正</h3>

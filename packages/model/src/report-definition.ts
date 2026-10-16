@@ -1,7 +1,8 @@
 import type { ModelDocument, ModelFunction } from './application';
-import { sourceField, primaryKey } from './application';
+import { primaryKey } from './application';
 import { functionPhrases } from './function-definitions';
 import { scriptIdentifiers } from './definition-diagnostics';
+import { isDateEditCode } from './edit-codes';
 
 /** iText PageSize constants used by XFUtility.getPageSize; units are PDF points. */
 export const reportPageSizes: Readonly<Record<string, readonly [number, number]>> = {
@@ -50,6 +51,57 @@ export function reportTokens(value: string): ReportToken[] {
         raw,
       };
     });
+}
+export function validateReportToken(token: ReportToken) {
+  const { kind, args, raw } = token;
+  const maximum = {
+    Text: 1,
+    DataSource: 2,
+    SystemVariant: 1,
+    Date: 1,
+    DateTime: 1,
+    Line: 4,
+    Rect: 4,
+    Image: 5,
+    DataSourceImage: 5,
+    Barcode: 2,
+  }[kind];
+  if (!maximum || args.length > maximum || (['Line', 'Rect'].includes(kind) && args.length !== 4))
+    throw new Error('PDFキーワードの引数が不正です: ' + raw);
+  if (!['Text', 'Date', 'DateTime'].includes(kind) && !args[0])
+    throw new Error('PDFキーワードの名前・座標がありません: ' + raw);
+  const coordinates = ['Line', 'Rect'].includes(kind)
+    ? args
+    : ['Image', 'DataSourceImage'].includes(kind)
+      ? args.slice(1)
+      : [];
+  if (
+    coordinates.some(
+      (arg) => !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(arg) || !Number.isFinite(Number(arg)),
+    )
+  )
+    throw new Error('PDFキーワードの座標が不正です: ' + raw);
+  if (['Date', 'DateTime'].includes(kind) && !isDateEditCode(args[0]))
+    throw new Error('PDF日付編集コードが不正です: ' + raw);
+  if (
+    kind === 'Barcode' &&
+    args[1] &&
+    !['EAN8', 'EAN13', '39', '128', 'NW7', 'PDF417'].includes(args[1])
+  )
+    throw new Error('PDFバーコード種類が不正です: ' + raw);
+}
+/** Non-destructive editor diagnostics. Runtime parsing is strict, but design-only/native
+ * opaque drafts must remain copyable/exportable before they become executable. */
+export function reportExpressionProblems(document: ModelDocument, fn: ModelFunction) {
+  if (fn.type !== 'XF290') return [];
+  return functionPhrases(document, fn).flatMap((phrase, index) => {
+    try {
+      reportTokens(phrase.attributes.Value ?? '').forEach(validateReportToken);
+      return [];
+    } catch (error) {
+      return [{ path: `phrases[${index + 1}].Value`, message: String(error) }];
+    }
+  });
 }
 export function reportDefinition(document: ModelDocument, fn: ModelFunction) {
   const size = reportPageSizes[fn.attributes.PageSize || 'A4'];
@@ -100,31 +152,7 @@ export function reportDefinition(document: ModelDocument, fn: ModelFunction) {
     if (page[0] - margins[0]! - margins[1]! - left - right <= 0)
       throw new Error('PDF句の印字幅がありません。');
     const tokens = reportTokens(a.Value ?? '');
-    for (const token of tokens) {
-      const count = {
-        Text: 1,
-        DataSource: 2,
-        SystemVariant: 1,
-        Date: 1,
-        DateTime: 1,
-        Line: 4,
-        Rect: 4,
-        Image: 5,
-        DataSourceImage: 5,
-        Barcode: 2,
-      }[token.kind]!;
-      if (
-        token.args.length > count ||
-        (['Line', 'Rect', 'Image', 'DataSourceImage'].includes(token.kind) &&
-          token.args.length !== count)
-      )
-        throw new Error('PDFキーワードの引数が不正です: ' + token.raw);
-      if (
-        ['DataSource', 'DataSourceImage', 'Barcode'].includes(token.kind) &&
-        !sourceField(document, table, token.args[0] ?? '')
-      )
-        throw new Error('PDFのデータソースがありません: ' + token.args[0]);
-    }
+    for (const token of tokens) validateReportToken(token);
     return {
       id: phrase.id,
       block: a.Block,
