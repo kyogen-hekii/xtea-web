@@ -2,6 +2,13 @@ import { expect, test } from '@playwright/test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
 import { optionOwnerFixture } from '../fixtures/option-owners';
 import {
+  optionReportFixture,
+  optionReportStages,
+  optionReportTitles,
+  type OptionReportMode,
+  type OptionReportStage,
+} from '../fixtures/option-report';
+import {
   optionDeleteFixture,
   optionDeleteTitles,
   type OptionDeleteMode,
@@ -598,5 +605,262 @@ for (const alternate of [false, true])
           : undefined,
       );
       expect(attributes.OptionDeleteLater).toBeUndefined();
+      expect(errors).toEqual([]);
+    });
+
+const reportCases: {
+  mode: OptionReportMode;
+  outcome: 'finish' | 'decline' | 'failure' | 'cancel';
+  direct?: boolean;
+  stop?: OptionReportStage;
+}[] = [
+  { mode: 'ordinary', outcome: 'finish', direct: true },
+  { mode: 'ordinary', outcome: 'finish' },
+  { mode: 'ordinary', outcome: 'decline', stop: 'second' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'third' },
+  { mode: 'ordinary', outcome: 'cancel', stop: 'nested' },
+  { mode: 'checkpoint', outcome: 'cancel', stop: 'third' },
+  { mode: 'rollback', outcome: 'finish' },
+  { mode: 'check', outcome: 'finish' },
+];
+for (const alternate of [false, true])
+  for (const { mode, outcome, direct = false, stop } of reportCases)
+    test(`XF290 options ${alternate ? 'imported compound' : 'Web single'} ${mode} ${direct ? 'direct' : 'common child'} ${outcome}: repeat, nested, widths, restore and shared checkpoints`, async ({
+      page,
+    }) => {
+      const f = optionReportFixture(alternate, mode);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: f.prefix } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+            data: { definitionRevision: 1, values: { ...f.key, TITLE: 'Option report record' } },
+          })
+        ).ok(),
+      ).toBe(true);
+      const observe = () => {
+        const db = new DatabaseSync(
+          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+          { readOnly: true },
+        );
+        try {
+          return {
+            tables: f.document.tables.map((t) =>
+              db
+                .prepare(
+                  'SELECT * FROM ' +
+                    quote(physicalTable(db, f.document.id, t.id)) +
+                    ' ORDER BY rowid',
+                )
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const attributes = async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes;
+      const baseline = observe();
+      let committed = baseline;
+      const started = await (
+        await page.request.post(
+          base + '/execute/' + (direct ? f.report.id : f.root.id) + '/start',
+          {
+            data: {
+              requestId: crypto.randomUUID(),
+              definitionRevision: 1,
+              parameters: { ...f.key, OUTCOME: outcome, STOP: stop ?? '' },
+            },
+          },
+        )
+      ).json();
+      expect(started.status, started.error).toBe('waiting');
+      const replyURL = base + '/execute/runs/' + started.id + '/reply';
+      const state = async () =>
+        await (await page.request.get(base + '/execute/runs/' + started.id)).json();
+      await page.goto('/#/projects/' + project.id + '/run');
+      for (let i = 0; i < optionReportStages.length; i++) {
+        const stage = optionReportStages[i]!;
+        const dialog = page.getByRole('dialog', { name: optionReportTitles[i], exact: true });
+        await expect(dialog).toBeVisible();
+        if (mode === 'checkpoint' && stage === 'third') {
+          committed = observe();
+          expect(committed.tables[1]!.map((r) => r.CODE)).toEqual([
+            'PARENT',
+            'REPORT_BEFORE',
+            'REPORT_AFTER',
+            'CHILD',
+          ]);
+          expect(committed.history.length - baseline.history.length).toBe(4);
+          expect(committed.versions.length - baseline.versions.length).toBe(4);
+          expect(await attributes()).toMatchObject({
+            optionParent: 'pending',
+            optionReport: 'pending',
+            optionChild: 'pending',
+          });
+        }
+        expect(observe()).toEqual(committed);
+        const pending = await state();
+        await page.reload();
+        const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
+        await expect(options).toHaveCount([3, 4, 2, 4][i]!);
+        await expect(options.nth(0)).toHaveText('Same');
+        await expect(options.nth(1)).toHaveText('Same');
+        await expect(options.nth(0)).toBeFocused();
+        await expect(options.nth(0)).toHaveAttribute('aria-pressed', 'true');
+        expect((await state()).pending.stepId).toBe(pending.pending.stepId);
+        expect((await state()).pending.dialog.width).toBe([62, 62, 360, 620][i]);
+        const width = await dialog.evaluate((el) => el.getBoundingClientRect().width);
+        expect(width).toBeCloseTo([220, 220, 360, 620][i]!, 0);
+        if (stage === 'third') {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await expect
+            .poll(() => dialog.evaluate((el) => el.getBoundingClientRect().width))
+            .toBeLessThanOrEqual(358);
+          expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+        }
+        for (const patch of [
+          { choice: 99 },
+          { choice: 1, values: { invented: 'x' } },
+          { choice: 1, action: 'save' },
+          { cancel: true, choice: 1 },
+          { choice: 1, stepId: crypto.randomUUID() },
+        ]) {
+          expect(
+            (
+              await page.request.post(replyURL, {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, ...patch },
+              })
+            ).ok(),
+          ).toBe(false);
+          expect(await state()).toEqual(pending);
+          expect(observe()).toEqual(committed);
+        }
+        if (stage === stop && outcome === 'cancel') {
+          expect(
+            (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
+          ).toBe(true);
+          expect(
+            (
+              await page.request.post(replyURL, {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, choice: 1 },
+              })
+            ).ok(),
+          ).toBe(false);
+          await page.reload();
+          break;
+        }
+        const responded = page.waitForResponse(
+          (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+        );
+        if (stage === stop && outcome === 'decline')
+          await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+        else if (stage === 'second' && outcome === 'finish') await dialog.press('Escape'); // -1 resumes this same report, not run cancellation.
+        else {
+          await options.nth(0).press('ArrowDown');
+          if (stage === 'third') await options.nth(1).press('ArrowDown');
+          await options.nth(stage === 'third' ? 2 : 1).press('Enter');
+        }
+        const response = await responded;
+        expect(response.ok()).toBe(true);
+        const next = await response.json();
+        const answer = response.request().postDataJSON();
+        const replay = await page.request.post(replyURL, { data: answer });
+        expect(replay.ok()).toBe(true);
+        expect(await replay.json()).toEqual(next);
+        expect(
+          (
+            await page.request.post(replyURL, { data: { ...answer, cancel: false, choice: 0 } })
+          ).status(),
+        ).toBe(409);
+        if (stage === stop) break;
+      }
+      let done = await state();
+      if (outcome === 'finish') {
+        if (mode === 'check') {
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({ CHECK: 0 });
+          expect(done.commits).toBe(1);
+          expect(done.outputs ?? []).toEqual([]);
+          expect(observe()).toEqual(baseline);
+          expect((await attributes()).optionReport).toBeUndefined();
+        } else {
+          const checkpoint = observe();
+          const codes =
+            mode === 'rollback'
+              ? ['REPORT_TAIL']
+              : [
+                  ...(direct ? [] : ['PARENT']),
+                  'REPORT_BEFORE',
+                  'REPORT_AFTER',
+                  'CHILD',
+                  'REPORT_TAIL',
+                ];
+          expect(checkpoint.tables[1]!.map((r) => r.CODE)).toEqual(codes);
+          expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
+          expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
+          expect(done.commits).toBe(1);
+          if (!direct) {
+            const caller = page.getByRole('dialog', { name: 'Caller after report', exact: true });
+            await expect(caller).toBeVisible();
+            await page.reload();
+            expect(observe()).toEqual(checkpoint);
+            expect((await attributes()).optionCallerAfter).toBeUndefined();
+            await caller.getByRole('button', { name: 'Finish', exact: true }).click();
+            await expect(caller).toHaveCount(0);
+            done = await state();
+            expect(done.commits).toBe(2);
+            const after = observe();
+            expect(after.tables[1]).toHaveLength(codes.length + 1);
+            expect(after.history.length - checkpoint.history.length).toBe(1);
+            expect(after.versions.length - checkpoint.versions.length).toBe(1);
+          }
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({
+            FIRST: 1,
+            SECOND: -1,
+            NESTED: 1,
+            THIRD: 2,
+            COUNT: 4,
+          });
+          expect(done.outputs).toHaveLength(1);
+          expect((await attributes()).optionReport).toBe(
+            mode === 'rollback' ? undefined : 'pending',
+          );
+        }
+      } else {
+        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+        if (outcome !== 'cancel')
+          expect(done.error).toContain(
+            `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+          );
+        expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
+        expect(done.outputs ?? []).toEqual([]);
+        expect(observe()).toEqual(committed);
+      }
       expect(errors).toEqual([]);
     });
