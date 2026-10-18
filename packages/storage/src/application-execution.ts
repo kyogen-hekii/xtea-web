@@ -3052,7 +3052,10 @@ export class ScriptExecution {
         status: 'completed',
         result: result.returnMap,
         outputs:
-          result.returnMap.RETURN_CODE === '99'
+          // XF290.execute renders an ordinary99 before returning normally. Other
+          // callers'99 completion still suppresses their enclosing output set.
+          result.returnMap.RETURN_CODE === '99' &&
+          this.document.functions.find((fn) => fn.id === this.state.functionId)?.type !== 'XF290'
             ? []
             : [...this.outputs.values()].map(({ bytes, ...meta }) => ({
                 ...meta,
@@ -3383,7 +3386,7 @@ export class ScriptExecution {
           // return-code test, prevents rendering. closeFunction still uses its
           // final code to decide commit; preserve that existing transaction path.
           this.commitReturn(result.returnMap, functionId);
-          return result;
+          return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
         }
         const states = rules.states(scope);
         const colors = Object.fromEntries(
@@ -3428,7 +3431,8 @@ export class ScriptExecution {
         // A normal 99 suppresses commit and caller GET, not native PDF generation.
         // Publish after invokeFunction's existing child-local rollback; exceptions
         // never reach this point. Do not expose internal bytes through the guest Map.
-        if (result.returnMap.RETURN_CODE === '99') return { ...result, renderedReport: output };
+        if (result.returnMap.RETURN_CODE === '99')
+          return { ...result, renderedReport: output, normalErrorReturn: true };
         this.outputs.set(id, output);
         TableEvaluators.onRollback(this.db, () => this.outputs.delete(id));
         // XF290.closeFunction:321–324 commits successful report reads/rule effects.

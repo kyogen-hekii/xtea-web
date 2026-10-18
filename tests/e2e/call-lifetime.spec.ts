@@ -12,9 +12,263 @@ import {
 } from '../fixtures/aggregate-call-lifetime';
 import { callLifetimeFixture } from '../fixtures/call-lifetime';
 import {
+  reportCallLifetimeFixture,
+  type ReportChildEnding,
+  type ReportParentEnding,
+} from '../fixtures/report-call-lifetime';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+import {
   configureAggregateCancellation,
   retainedOwnerLifetimeFixture,
 } from '../fixtures/retained-owner-lifetime';
+
+async function setupReportLifetime(
+  page: Page,
+  ending: ReportChildEnding,
+  parentEnding: ReportParentEnding = 'success',
+) {
+  const f = reportCallLifetimeFixture(
+    'BrowserReport' + ending.replaceAll('-', '') + parentEnding,
+    ending,
+    parentEnding,
+    ending === '99',
+  );
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: f.prefix } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + f.record.id + '/records', {
+        data: { definitionRevision: 1, values: { TENANT: '2026', KEY: 'one', TITLE: 'before' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  const raw = () => {
+    const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+    try {
+      return {
+        tables: [f.table, f.lookup].map((t) =>
+          db
+            .prepare(
+              'SELECT * FROM ' + quote(physicalTable(db, f.document.id, t.id)) + ' ORDER BY 1,2',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const open = async (fn = f.report) => {
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: new RegExp(fn.name) }).click();
+    if (fn.type === 'XF200') await page.getByRole('button', { name: '編集', exact: true }).click();
+    else await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  };
+  const child = async () => {
+    if (ending === 'save' || ending === 'cancel') {
+      const dialog = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
+      await expect(dialog).toBeVisible();
+      await page.reload();
+      await expect(dialog.getByLabel('Code', { exact: true })).toBeEnabled();
+      if (ending === 'save') {
+        await dialog.getByLabel('Code', { exact: true }).fill('SAVED');
+        await dialog.getByLabel('Label', { exact: true }).fill('durable');
+        await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+      } else await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    } else {
+      const dialog = page.getByRole('dialog', { name: 'Lifetime child wait', exact: true });
+      await expect(dialog).toBeVisible();
+      await page.reload();
+      await expect(dialog.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+      await dialog.getByRole('button', { name: '確定', exact: true }).click();
+    }
+  };
+  return { f, base, raw, open, child };
+}
+
+async function answerReportLifetime(page: Page) {
+  const input = page.getByRole('dialog', { name: 'Report lifetime input', exact: true });
+  await expect(input).toBeVisible();
+  await page.reload();
+  await expect(input.getByLabel('Lifetime answer', { exact: true })).toBeEnabled();
+  await input.getByLabel('Lifetime answer', { exact: true }).fill('browser answer');
+  await input.getByRole('button', { name: '確定', exact: true }).click();
+}
+
+async function finishReportLifetime(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Report lifetime continuation', exact: true });
+  await expect(dialog).toBeVisible();
+  await page.reload();
+  await expect(dialog.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+  const response = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' && /\/runs\/[^/]+\/reply$/.test(new URL(r.url()).pathname),
+  );
+  await dialog.getByRole('button', { name: '確定', exact: true }).click();
+  return (await response).json();
+}
+
+for (const ending of ['save', 'cancel', '99', 'committed-error'] as const)
+  test(`R29 ordinary XF290 ${ending}: reload at input, nested child and continuation retains the VM and real shared checkpoints`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const t = await setupReportLifetime(page, ending);
+    const before = t.raw();
+    await t.open();
+    await answerReportLifetime(page);
+    await t.child();
+    const continuation = page.getByRole('dialog', {
+      name: 'Report lifetime continuation',
+      exact: true,
+    });
+    await expect(continuation).toBeVisible();
+    const checkpoint = t.raw();
+    if (ending === 'cancel' || ending === '99') expect(checkpoint).toEqual(before);
+    else
+      expect(checkpoint.tables[1]!.map((r) => r.CODE)).toEqual(
+        ending === 'save'
+          ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'SAVED']
+          : ['CHILD_BEFORE', 'REPORT_BEFORE'],
+      );
+    const done = await finishReportLifetime(page);
+    if (ending === 'committed-error') {
+      expect(done.status).toBe('failed');
+      expect(t.raw()).toEqual(checkpoint);
+      await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(
+        0,
+      );
+    } else {
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '00',
+        TURNS: 1,
+        HELD: 'retained draft',
+        ANSWER: 'browser answer',
+        CHILD_CODE: ending === 'save' ? '10' : ending === 'cancel' ? '11' : '99',
+      });
+      const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+      await expect(link).toBeVisible();
+      const pdf = await page.request.get((await link.getAttribute('href'))!);
+      expect((await inspectPdf(await pdf.body())).text).toContain('retained draft');
+      const after = t.raw();
+      expect(after.tables[0]).toEqual(before.tables[0]);
+      expect(after.tables[1]!.map((r) => r.CODE)).toEqual(
+        ending === 'save'
+          ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL', 'SAVED']
+          : ending === 'cancel'
+            ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'REPORT_TAIL']
+            : ['REPORT_TAIL'],
+      );
+      expect(after.history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+      expect(after.versions.slice(0, checkpoint.versions.length)).toEqual(checkpoint.versions);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    expect(errors).toEqual([]);
+  });
+
+test('R29 ordinary report normal99 after a saved nested child returns normally with its rendered PDF, without another commit', async ({
+  page,
+}) => {
+  const t = await setupReportLifetime(page, 'save', '99');
+  await t.open();
+  await answerReportLifetime(page);
+  await t.child();
+  await expect(
+    page.getByRole('dialog', { name: 'Report lifetime continuation', exact: true }),
+  ).toBeVisible();
+  const checkpoint = t.raw();
+  const done = await finishReportLifetime(page);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '99', TURNS: 1, ANSWER: 'browser answer' });
+  expect(done.commits).toBe(1);
+  expect(t.raw()).toEqual(checkpoint);
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toBeVisible();
+  expect(
+    (await inspectPdf(await (await page.request.get((await link.getAttribute('href'))!)).body()))
+      .text,
+  ).toContain('retained draft');
+});
+
+test('R29 ordinary XF000 caller cancellation after recovered report close preserves child/report checkpoints but discards its uncommitted tail', async ({
+  page,
+}) => {
+  const t = await setupReportLifetime(page, 'save');
+  await t.open(t.f.root);
+  await answerReportLifetime(page);
+  await t.child();
+  const parent = await finishReportLifetime(page);
+  expect(parent.pending?.dialog.title, parent.error).toBe('Caller after report');
+  expect(parent.commits).toBe(2);
+  const checkpoint = t.raw();
+  await page.reload();
+  const caller = page.getByRole('dialog', { name: 'Caller after report', exact: true });
+  await expect(caller.getByRole('button', { name: 'キャンセル', exact: true })).toBeEnabled();
+  // Use the active modal's cancellation; the outside stop control is behind it.
+  // The fixture's caller explicitly converts this answer to a normal99 return.
+  const stopped = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' && /\/runs\/[^/]+\/reply$/.test(new URL(r.url()).pathname),
+  );
+  await caller.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  const done = await (await stopped).json();
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result.RETURN_CODE).toBe('99');
+  expect(done.commits).toBe(2);
+  expect(t.raw()).toEqual(checkpoint);
+  const active = await (await page.request.get(t.base + '/execute')).json();
+  expect(active.session.attributes.callerBefore).toBe('pending');
+  expect(active.session.attributes.reportTail).toBe('pending');
+  expect(active.session.attributes.callerTail).toBeUndefined();
+  await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
+});
+
+for (const ending of ['cancel', 'committed-error'] as const)
+  test(`R29 ordinary record button → report ${ending}: recovery returns to accepted parent draft without reread`, async ({
+    page,
+  }) => {
+    const t = await setupReportLifetime(page, ending);
+    await t.open(t.f.record);
+    const parent = page.getByRole('dialog', {
+      name: new RegExp('^' + t.f.record.name + '(?:を編集)?$'),
+    });
+    await parent.getByLabel('Title', { exact: true }).fill('accepted record draft');
+    await parent.getByRole('button', { name: 'Call lifetime report', exact: true }).click();
+    await answerReportLifetime(page);
+    await t.child();
+    const returned = await finishReportLifetime(page);
+    expect(returned.pending?.dialog.kind, returned.error).toBe('record');
+    await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('accepted record draft');
+    await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('accepted record draft');
+    const checkpoint = t.raw();
+    await parent.getByRole('button', { name: '閉じる', exact: true }).last().click();
+    await expect(parent).toBeHidden();
+    expect(t.raw()).toEqual(checkpoint);
+  });
 
 async function setup(
   page: Page,
