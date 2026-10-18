@@ -1041,6 +1041,223 @@ test('field API exposes virtual and reference fields, warnings, old values and n
   }
 });
 
+for (const type of ['CHAR', 'INTEGER'] as const)
+  test(`RV-S08-1016-03: actual SQL NULL ${type} reference reads continue without target write validation`, () => {
+    const f = setup('NullRef', '*NONE', (document, table) => {
+      table.fields.push({ ...newField('OWNER', 'Owner'), type, size: 8, nullable: true });
+      const target = newTable('NullTarget', 'Null target');
+      target.fields = [
+        { ...newField('ID', 'ID'), type, size: 8, nullable: false },
+        newField('NAME', 'Name'),
+      ];
+      target.keys = [{ type: 'PK', fields: ['ID'] }];
+      document.tables.push(target);
+      table.references = [
+        {
+          id: 'owner',
+          alias: 'owner',
+          target: target.id,
+          fields: ['OWNER'],
+          targetFields: ['ID'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      for (const phase of ['BR(owner)', 'AR(owner)'])
+        table.scripts.push({
+          id: phase,
+          name: '',
+          event: 'AR',
+          phase,
+          attributes: {},
+          text: `trace.push('AR/${phase}');`,
+        });
+    });
+    try {
+      const key = type === 'CHAR' ? 'X'.padEnd(8) : 7;
+      f.db
+        .prepare(
+          'INSERT INTO ' +
+            quote(physicalTable(f.db, f.document.id, 'NullTarget')) +
+            ' (ID,NAME) VALUES (?,?)',
+        )
+        .run(key, 'Found');
+      for (const [id, owner] of [
+        ['A', key],
+        ['B', null],
+        ['C', key],
+      ] as const)
+        f.db
+          .prepare('INSERT INTO ' + f.physical + ' (ID,QUANTITY,LABEL,OWNER) VALUES (?,?,?,?)')
+          .run(id.padEnd(8), 1, 'row', owner);
+      const before = f.rows();
+      expect(before[1]!.OWNER).toBeNull();
+      f.db.exec('BEGIN IMMEDIATE');
+      const result = f.run(`
+        ev.setOrderBy('ID');const count=ev.select(),reads=[];let sql='';
+        while(ev.next()) {
+          if(ev.getValueOf('NullRef_ID')==='B') sql=ev.getReferTableList()[0].getSelectSQL();
+          reads.push({id:ev.getValueOf('NullRef_ID'),owner:ev.getValueOf('NullRef_OWNER'),
+            old:ev.getFieldOf('NullRef_OWNER').getOldValue(),name:ev.getValueOf('owner_NAME'),trace:Array.from(trace)});
+          trace=[];
+        }
+        session.setAttribute('Result',JSON.stringify({count,reads,sql}));
+      `) as { count: number; reads: unknown[]; sql: string };
+      const found = type === 'CHAR' ? 'X' : 7;
+      expect(result.count).toBe(3);
+      expect(result.reads).toEqual([
+        {
+          id: 'A',
+          owner: found,
+          old: found,
+          name: 'Found',
+          trace: ['BR/', 'AR/BR()', 'AR/BR(owner)', 'AR/AR(owner)', 'AR/AR()'],
+        },
+        {
+          id: 'B',
+          owner: type === 'CHAR' ? '' : 0,
+          old: type === 'CHAR' ? '' : 0,
+          name: '',
+          trace: ['AR/BR()', 'AR/BR(owner)', 'AR/AR()'],
+        },
+        {
+          id: 'C',
+          owner: found,
+          old: found,
+          name: 'Found',
+          trace: ['AR/BR()', 'AR/BR(owner)', 'AR/AR(owner)', 'AR/AR()'],
+        },
+      ]);
+      expect(result.sql).toContain('"ID" = NULL');
+      expect(f.db.prepare(result.sql).all()).toEqual([]);
+      expect(f.rows()).toEqual(before);
+      expect(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
+    } finally {
+      if (f.db.isTransaction) f.db.exec('ROLLBACK');
+      f.db.close();
+    }
+  });
+
+for (const nullable of [false, true])
+  test(`RV-S08-1016-01: numeric zero references are read in AR and skipped in BC only when nullable=${nullable}`, () => {
+    const f = setup('ZeroRef', '*NONE', (document, table) => {
+      table.fields.find((field) => field.id === 'QUANTITY')!.nullable = nullable;
+      const target = newTable('ZeroTarget', 'Zero target');
+      target.fields = [
+        { ...newField('KEY', 'Key'), type: 'INTEGER', nullable: false },
+        newField('NAME', 'Name'),
+      ];
+      target.keys = [{ type: 'PK', fields: ['KEY'] }];
+      document.tables.push(target);
+      table.references = [
+        {
+          id: 'zero',
+          alias: 'zero',
+          target: target.id,
+          fields: ['QUANTITY'],
+          targetFields: ['KEY'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      for (const event of ['AR', 'BC'])
+        for (const phase of ['BR(zero)', 'AR(zero)'])
+          table.scripts.push({
+            id: event + phase,
+            name: '',
+            event,
+            phase,
+            attributes: {},
+            text: `trace.push('${event}:${phase}');`,
+          });
+    });
+    try {
+      f.db
+        .prepare(
+          'INSERT INTO ' +
+            quote(physicalTable(f.db, f.document.id, 'ZeroTarget')) +
+            ' (KEY,NAME) VALUES (?,?)',
+        )
+        .run(0, 'Zero found');
+      f.db
+        .prepare('INSERT INTO ' + f.physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)')
+        .run('A'.padEnd(8), 0, 'existing');
+      f.db.exec('BEGIN IMMEDIATE');
+      expect(
+        f.run(`
+        ev.addKeyValue('ID','A');if(!ev.next())throw Error('missing row');
+        const read=ev.getValueOf('zero_NAME'), readEvents=trace.filter(e=>e.includes(':'));
+        trace=[];ev.clear();ev.setValueOf('ZeroRef_ID','B');ev.setValueOf('ZeroRef_QUANTITY',0);ev.setValueOf('ZeroRef_LABEL','new');
+        const preview=ev.insert(true), previewName=ev.getValueOf('zero_NAME'), previewEvents=trace.filter(e=>e.includes(':'));
+        trace=[];const inserted=ev.insert();
+        session.setAttribute('Result',JSON.stringify({read,readEvents,preview,previewName,previewEvents,inserted,name:ev.getValueOf('zero_NAME'),events:trace.filter(e=>e.includes(':')),error:ev.getFieldOf('ZeroRef_QUANTITY').getError()}));
+      `),
+      ).toEqual({
+        read: 'Zero found',
+        readEvents: ['AR:BR(zero)', 'AR:AR(zero)'],
+        preview: 0,
+        previewName: nullable ? '' : 'Zero found',
+        previewEvents: nullable ? [] : ['BC:BR(zero)', 'BC:AR(zero)'],
+        inserted: 1,
+        name: nullable ? '' : 'Zero found',
+        events: nullable ? [] : ['BC:BR(zero)', 'BC:AR(zero)'],
+        error: '',
+      });
+      expect(f.rows()).toHaveLength(2);
+      expect(f.db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(1);
+    } finally {
+      if (f.db.isTransaction) f.db.exec('ROLLBACK');
+      f.db.close();
+    }
+  });
+
+for (const type of ['SMALLINT', 'BIGINT'] as const)
+  test(`RV-S08-1016-02: ${type} detail API, metadata, diagnostics and transactional parent numbering agree`, () => {
+    const f = setup('IntegerDetail', '*NONE', (_document, table) => {
+      table.fields = [
+        { ...newField('ID', 'Parent'), type: 'CHAR', size: 8, nullable: false },
+        { ...newField('ROW', 'Row'), type, size: 8, nullable: false },
+        { ...newField('LABEL', 'Label'), nullable: false },
+      ];
+      table.keys = [{ type: 'PK', fields: ['ID', 'ROW'] }];
+      table.attributes.DetailRowNumberAuto = 'T';
+    });
+    try {
+      f.db.exec('BEGIN IMMEDIATE');
+      const result = f.run(`
+        const metadata=[ev.getDetailRowNoID(),ev.getFieldOf('IntegerDetail_ROW').getBasicType(),ev.getFieldOf('IntegerDetail_ROW').isAutoDetailRowNumber(),ev.getFieldOf('IntegerDetail_ID').isAutoDetailRowNumber()];
+        const counts=[];
+        for(const parent of ['A','A','B','A']) {
+          ev.setValueOf('IntegerDetail_ID',parent);ev.setValueOf('IntegerDetail_LABEL','row');
+          counts.push([ev.insert(true),ev.insert(),ev.getValueOf('IntegerDetail_ROW')]);
+        }
+        session.setAttribute('Result',JSON.stringify({metadata,counts,sql:ev.getSQLToGetLastDetailRowNumberValue()}));
+      `) as { metadata: unknown; counts: unknown; sql: string };
+      expect(result.metadata).toEqual(['ROW', 'INTEGER', true, false]);
+      expect(result.counts).toEqual([
+        [0, 1, '1'],
+        [0, 1, '2'],
+        [0, 1, '1'],
+        [0, 1, '3'],
+      ]);
+      expect(result.sql).toContain('ORDER BY "ROW" DESC');
+      expect(f.db.prepare(result.sql).all()).toEqual([{ ROW: 3 }, { ROW: 2 }, { ROW: 1 }]);
+      expect(f.rows()).toHaveLength(4);
+      f.db.exec('ROLLBACK');
+      expect(f.rows()).toEqual([]);
+      f.db.exec('BEGIN IMMEDIATE');
+      expect(
+        f.run(`ev.setValueOf('IntegerDetail_ID','A');ev.setValueOf('IntegerDetail_LABEL','retry');
+        const count=ev.insert();session.setAttribute('Result',JSON.stringify([count,ev.getValueOf('IntegerDetail_ROW')]));`),
+      ).toEqual([1, '1']);
+    } finally {
+      if (f.db.isTransaction) f.db.exec('ROLLBACK');
+      f.db.close();
+    }
+  });
+
 test('detail row numbers are scoped to parent keys, previewed without reserving, and rolled back with their rows', () => {
   const { db, physical, run, rows } = setup('DetailScope', '*NONE', (_document, table) => {
     table.fields = [

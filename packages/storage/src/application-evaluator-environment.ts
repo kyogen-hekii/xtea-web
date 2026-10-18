@@ -53,8 +53,8 @@ export const evaluatorEnvironment = `
       this.id=result.id; this.table=result.table; this.keys=[]; this.order=''; this.selected=false;
       this.cells=Object.create(null);
       const pk=this.table.keys.find(key=>key.type==='PK')?.fields || [];
-      const detail=this.table.attributes.DetailRowNumberAuto==='T'
-        ? pk.filter(id=>this.table.fields.find(field=>field.id===id)?.type==='INTEGER').at(-1) : null;
+      // Host selection also drives persistence/SQL, using the native INTEGER basic type.
+      const detail=this.detailRowNoID=result.detailRowNoID;
       for (const field of this.table.fields) {
         const cell=new EvaluatorField(field,this.table.id,this.table.id);
         cell.evaluator=this; cell.primary=true; cell.key=pk.includes(field.id); cell.detailRowNumber=field.id===detail;
@@ -69,8 +69,7 @@ export const evaluatorEnvironment = `
     }
     request(action,...args) { return JSON.parse(__evaluator(JSON.stringify({id:this.id,action,args}))); }
     getTableID() { return this.table.id; } getTableName() { return this.table.name; }
-    getDetailRowNoID() { return this.table.attributes.DetailRowNumberAuto==='T'
-      ? (this.table.keys.find(key=>key.type==='PK')?.fields || []).filter(id=>this.table.fields.find(field=>field.id===id)?.type==='INTEGER').at(-1) || '' : ''; }
+    getDetailRowNoID() { return this.detailRowNoID; }
     getInstance() { return instance; }
     getSession() { return session; }
     getKeyFieldList() { return Array.from(this.table.keys.find(key=>key.type==='PK')?.fields || []); }
@@ -139,8 +138,11 @@ export const evaluatorEnvironment = `
         // Native isKeyNullable and isKeyNull are independent composite predicates.
         if (event!=='AR' && keys.some(field=>field.definition.nullable) && keys.some(field=>field.isNull())) continue;
         this.event(event,'BR('+ref.alias+')');
-        // BR(alias) may fill a missing key. Build the lookup from the post-event fields.
-        const row=keys.every(field=>field.isNull()) ? null : this.request('reference',{index,values:this.values(true)});
+        // AR always queries (native :475–493); writes skip only the nullable/null
+        // predicate above (:521–523). Numeric zero is an isNull sentinel, but is
+        // still a valid SQL key for a nonnullable reference. BR(alias) may also
+        // fill a key: build the lookup from its post-event values.
+        const row=this.request('reference',{index,values:this.values(true)});
         if (row) for (const field of ref.fieldDefinitions) if (!field.virtual) this.cells[ref.alias+'_'+field.id].load(row[field.id]);
         if (!row && event!=='AR' && ref.attributes.Optional!=='T') for (const field of keys) field.setError('参照先の'+ref.targetName+'が見つかりません。');
         if (row || event!=='AR') this.event(event,'AR('+ref.alias+')');

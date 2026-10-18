@@ -1,0 +1,187 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { evaluatorReportFixture } from '../fixtures/evaluator-report';
+import {
+  evaluatorBoundaryReportFixture,
+  evaluatorNullReferenceReportFixture,
+} from '../fixtures/evaluator-report-boundaries';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+
+test('RV-S08-1016-03: XF290 reads actual NULL references and post-BR(alias) filled keys from browser', async ({
+  page,
+}) => {
+  const f = evaluatorNullReferenceReportFixture('BrowserNullBoundary');
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'NULL reference boundary' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((r) => r.url().endsWith('/execute/' + f.root.id + '/start'));
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const response = await started;
+  expect(response.ok(), await response.text()).toBe(true);
+  const done = await response.json();
+  expect(done.status, done.error).toBe('completed');
+  expect(JSON.parse(done.result.NULL_READS)).toEqual([
+    ['A', 'X', 'Found'],
+    ['B', '', ''],
+    ['C', 'X', 'Found'],
+  ]);
+  expect(done.result.NULL_EVENTS).toBe(
+    'BR|A:BR()|A:BR(owner)|A:AR(owner)|A:AR()|B:BR()|B:BR(owner)|B:AR()|C:BR()|C:BR(owner)|C:AR(owner)|C:AR()|',
+  );
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await link.click();
+  const download = await downloading;
+  expect((await inspectPdf(readFileSync((await download.path())!))).text).toContain(
+    'NULL references confirmed',
+  );
+});
+
+for (const type of ['INTEGER', 'SMALLINT', 'BIGINT'] as const)
+  test(`RV-S08-1016-01/02: XF290 ${type} auto detail and numeric-zero reference from browser`, async ({
+    page,
+  }) => {
+    const f = evaluatorBoundaryReportFixture(type, 'BrowserBoundary_' + type);
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: type + ' boundary' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    const started = page.waitForResponse((r) =>
+      r.url().endsWith('/execute/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const response = await started;
+    expect(response.ok(), await response.text()).toBe(true);
+    const done = await response.json();
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result.DETAIL_ROWS).toBe('1,2,3');
+    expect(done.result.DETAIL_SQL).toContain('ORDER BY "ROW" DESC');
+    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+    await expect(link).toBeVisible();
+    const downloading = page.waitForEvent('download');
+    await link.click();
+    const download = await downloading;
+    expect((await inspectPdf(readFileSync((await download.path())!))).text).toContain(
+      type + ' zero/detail confirmed',
+    );
+  });
+
+for (const mode of ['save', 'crud', 'preview', 'lateFailure', 'uncaught'] as const)
+  test(`XF290 Evaluator ${mode}: actual report invocation survives reload during nested child wait`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const f = evaluatorReportFixture('BrowserReport_' + mode);
+    // The menu launches the real common -> report -> Evaluator -> child route.
+    f.root.scripts[0]!.text =
+      `instance.parmMap.put('MODE','${mode}');instance.parmMap.put('WAIT',true);` +
+      f.root.scripts[0]!.text;
+    const { project } = await (
+      await page.request.post('/api/projects', {
+        data: { name: 'Report evaluator ' + mode },
+      })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const rows = async (id: string) => {
+      const response = await page.request.get(base + '/execute/' + id + '/records');
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    };
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Report evaluator wait', exact: true }),
+    ).toBeVisible();
+    // Public record queries are blocked while the connection has a retained run;
+    // the unit suite separately checks the committed DB snapshot during this wait.
+    for (const list of ['_WorkList', '_List']) {
+      const blocked = await page.request.get(
+        base + '/execute/' + f.document.id + list + '/records',
+      );
+      expect(blocked.status()).toBe(409);
+      expect((await blocked.json()).error).toContain('実行・入力待ち');
+    }
+    await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
+    await page.reload();
+    const replied = page.waitForResponse((r) => /\/runs\/[^/]+\/reply$/.test(r.url()));
+    await page
+      .getByRole('dialog', { name: 'Report evaluator wait', exact: true })
+      .getByRole('button', { name: 'Resume report evaluator', exact: true })
+      .click();
+    const response = await replied;
+    expect(response.ok(), await response.text()).toBe(true);
+    const done = await response.json();
+    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+    if (mode === 'uncaught') {
+      expect(done.status, done.error).toBe('failed');
+      expect(done.error).toContain('report evaluator late failure');
+      expect(done.outputs).toBeUndefined();
+      await expect(link).toHaveCount(0);
+      expect((await rows(f.document.id + '_List')).total).toBe(0);
+    } else {
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result.COUNT).toBe(mode === 'preview' ? 0 : mode === 'lateFailure' ? -1 : 1);
+      expect(done.commits).toBe(1);
+      await expect(link).toBeVisible();
+      const downloading = page.waitForEvent('download');
+      await link.click();
+      const download = await downloading;
+      const bytes = readFileSync((await download.path())!);
+      expect((await inspectPdf(bytes)).text).toContain('Evaluator ' + mode);
+      expect((await rows(f.document.id + '_List')).total).toBe(1);
+    }
+    const work = await rows(f.document.id + '_WorkList');
+    const saved = mode === 'save' || mode === 'crud';
+    expect(work.total).toBe(saved ? 3 : 0);
+    expect(work.records.map((r: { key: { CODE: string } }) => r.key.CODE).sort()).toEqual(
+      saved ? ['CHILD', 'INNER', 'OUTER'] : [],
+    );
+    expect(errors).toEqual([]);
+  });

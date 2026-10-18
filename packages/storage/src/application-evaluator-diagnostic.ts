@@ -8,6 +8,7 @@ import {
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { boundValue } from './application-record-values';
+import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { compileFixedWhere } from './application-fixed-where';
 import { bindQueryValue, orderedExpression, registerQueryFunctions } from './application-sql';
 
@@ -98,10 +99,7 @@ export function evaluatorDiagnostic(
     .filter((field) => !field.virtual)
     .map((field) => column(table, field.id));
   if (input.kind === 'detail') {
-    if (table.attributes.DetailRowNumberAuto !== 'T') return '';
-    const detail = primaryKey(table)
-      .filter((id) => table.fields.find((field) => field.id === id)?.type === 'INTEGER')
-      .at(-1);
+    const detail = evaluatorDetailRowNoID(table);
     if (!detail) return '';
     const parents = primaryKey(table).filter((id) => id !== detail);
     return (

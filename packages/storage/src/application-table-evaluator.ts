@@ -27,6 +27,7 @@ import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
 import { compileFixedWhere } from './application-fixed-where';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
+import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { onTransactionRollback } from './sqlite';
 
 type Entry = {
@@ -243,7 +244,11 @@ export class TableEvaluators {
           versions: [],
           currentVersion: '',
         }) - 1;
-      return { id, table: { ...table, references: refs } };
+      return {
+        id,
+        detailRowNoID: evaluatorDetailRowNoID(table) ?? '',
+        table: { ...table, references: refs },
+      };
     }
     const entry = input.id == null ? undefined : this.entries[input.id];
     if (!entry) throw new Error('TableEvaluatorが見つかりません。');
@@ -373,13 +378,13 @@ export class TableEvaluators {
       );
       statement.setReadBigInts(true);
       const row = statement.get(
-        ...ref.fields.map((id, index) =>
-          boundValue(
-            target,
-            keys[index]!,
-            values[id.includes('.') ? id : table.id + '.' + id] ?? null,
-          ),
-        ),
+        ...ref.fields.map((id, index) => {
+          const value = values[id.includes('.') ? id : table.id + '.' + id] ?? null;
+          // A lookup is not a target write: actual SQL NULL yields no match,
+          // even for a NOT NULL target key. Do not use isNull() here: numeric
+          // zero is its sentinel but must still be queried after BR(alias).
+          return value === null ? null : boundValue(target, keys[index]!, value);
+        }),
         ...predicates.flatMap((predicate) => predicate.params),
       );
       return row
@@ -430,15 +435,10 @@ export class TableEvaluators {
     };
     if (!['insert', 'update', 'delete'].includes(kind))
       throw new Error('更新操作を確認してください。');
-    // The source picks the last INTEGER field in the PK as the detail row number.
+    // The source picks the last INTEGER-basic field in the PK as the detail row number.
     // This sequence is transactional and scoped to the other PK fields, unlike
     // the independent control-table AUTO_NUMBER reservation.
-    const detail =
-      table.attributes.DetailRowNumberAuto === 'T'
-        ? primaryKey(table)
-            .filter((id) => table.fields.find((field) => field.id === id)?.type === 'INTEGER')
-            .at(-1)
-        : undefined;
+    const detail = evaluatorDetailRowNoID(table);
     if (table.attributes.DetailRowNumberAuto === 'T' && (!detail || primaryKey(table).length < 2))
       throw new Error('明細内連番には親キーとINTEGERの行番号キーが必要です。');
     const auto =
