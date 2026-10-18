@@ -160,6 +160,7 @@ test('S02 XF290 terminal exception after all input/child waits rolls back and de
 test('S02 XF290 missing primary runs BR (including wait) but no AR or reference events', async () => {
   const f = setup('found', true, (f) => {
     f.table.scripts[0]!.text += `${f.table.id}_KEY.value='absent';`;
+    f.report.scripts[0]!.text += "instance.returnMap.put('EVENTS',instance.getVariant('log'));";
     for (const script of [...f.table.scripts, ...f.report.scripts])
       if (script.event === 'AR') script.text = "throw Error('AR on missing primary');";
   });
@@ -168,11 +169,19 @@ test('S02 XF290 missing primary runs BR (including wait) but no AR or reference 
   expect(pending.status, pending.error).toBe('waiting');
   expect(pending.pending!.dialog).toMatchObject({ title: 'Report BR wait' });
   const done = await f.reply(pending);
-  expect(done.status).toBe('failed');
-  expect(done.error).not.toContain('AR on missing primary');
-  expect(done.error).toContain('レコード');
-  expect(done.outputs).toBeUndefined();
-  expect(f.raw()).toEqual(before);
+  // S09 follows native close/01: BR completes, AR is skipped, shared parent writes commit.
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '01', EVENTS: 'tBR|fBR|' });
+  expect(done.outputs ?? []).toHaveLength(0);
+  const after = f.raw();
+  expect(after).not.toEqual(before);
+  expect(after.tables.flat()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ KEY: 'one', TITLE: 'Report row' }),
+      expect.objectContaining({ CODE: 'P', LABEL: 'First party' }),
+      expect.objectContaining({ CODE: 'Q', LABEL: 'Second party' }),
+    ]),
+  );
 });
 
 for (const phase of ['AS()', '', 'BR(unknown)'])
