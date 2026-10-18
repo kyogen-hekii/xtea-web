@@ -1,4 +1,12 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { DatabaseSync } from 'node:sqlite';
+import { join, resolve } from 'node:path';
+import type { ExecutionState } from '@xtea/model';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+import { inspectPdf } from '../fixtures/pdf-inspection';
 import { argumentContractsFixture } from '../fixtures/argument-contracts';
 import { headerRule } from '../fixtures/header-execution';
 import { retainedArgumentsFixture } from '../fixtures/retained-arguments';
@@ -6,6 +14,484 @@ import { cancellationMapTiming } from '../fixtures/cancellation-map-timing';
 import { deleteArgumentsFixture, deleteArgumentParameters } from '../fixtures/delete-arguments';
 import { returnMapIdentityFixture } from '../fixtures/return-map-identity';
 import { mapIterationEpochFixture } from '../fixtures/map-iteration-epoch';
+import {
+  reportArgumentsFixture,
+  reportArgumentParameters,
+  configureNestedReportFailure,
+  configureNestedReportCallFailure,
+} from '../fixtures/report-arguments';
+
+for (const invocation of ['instance', 'session'] as const)
+  for (const outcome of [
+    'zero',
+    'replace',
+    'string99',
+    'long99',
+    'cancel',
+    'lateKeys',
+    'lateReplace',
+    'missing',
+    'null',
+    'invalidMap99',
+    'lateMissing',
+    'lateNull',
+    'lateMap',
+    'error',
+    'outputError',
+  ])
+    test(`XF290 Maps ${invocation}/${outcome} preserve nested continuation, reload/replay and output/transaction contracts`, async ({
+      page,
+    }) => {
+      const f = reportArgumentsFixture(invocation, outcome);
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: 'Report argument Maps' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/execute/' + f.prefix + '_Edit/records', {
+            data: {
+              definitionRevision: 1,
+              values: { TENANT: '2026', KEY: 'one', TITLE: 'Map report bytes' },
+            },
+          })
+        ).ok(),
+      ).toBe(true);
+      const rowsUrl = base + '/execute/' + f.prefix + '_Edit/records';
+      const notesUrl = base + '/execute/' + f.prefix + '_PartyEdit/records';
+      const before = (await (await page.request.get(rowsUrl)).json()).records;
+      const sessionBefore = (await (await page.request.get(base + '/execute')).json()).session
+        .attributes;
+      let state = await (
+        await page.request.post(base + '/execute/' + f.root.id + '/start', {
+          data: {
+            requestId: crypto.randomUUID(),
+            definitionRevision: 1,
+            parameters: reportArgumentParameters,
+          },
+        })
+      ).json();
+      await page.goto('/#/projects/' + project.id + '/run');
+      for (const title of ['Report BR Map wait', 'Report child Map wait', 'Report AR Map wait']) {
+        expect(state.pending?.dialog.title, state.error).toBe(title);
+        await page.reload();
+        const dialog = page.getByRole('dialog', { name: title, exact: true });
+        await expect(dialog).toBeVisible();
+        const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
+        await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+        const response = await received;
+        state = await response.json();
+        expect(
+          await (
+            await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+              data: response.request().postDataJSON(),
+            })
+          ).json(),
+        ).toEqual(state);
+      }
+      const success = [
+        'zero',
+        'replace',
+        'string99',
+        'long99',
+        'cancel',
+        'lateKeys',
+        'lateReplace',
+      ].includes(outcome);
+      if (success) {
+        expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
+        await page.reload();
+        const dialog = page.getByRole('dialog', { name: 'Parent after report Maps', exact: true });
+        await expect(dialog).toBeVisible();
+        const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
+        await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+        const response = await received;
+        state = await response.json();
+        expect(
+          await (
+            await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+              data: response.request().postDataJSON(),
+            })
+          ).json(),
+        ).toEqual(state);
+        expect(state.status, state.error).toBe('completed');
+        const result = invocation === 'instance' ? state.result : state.result.CHILD_RESULT;
+        expect(state.result.PARENT_OK).toBe(true);
+        expect(result).toMatchObject({
+          RETURN_CODE:
+            outcome === 'string99'
+              ? '99'
+              : outcome === 'long99'
+                ? { $xteaLong: '99' }
+                : outcome === 'cancel'
+                  ? '01'
+                  : 0,
+          RETURN_MESSAGE: '',
+          ZERO: 0,
+          EMPTY: '',
+          OBJECT: { value: 3 },
+          NESTED: { ZERO: 0, OBJECT: { value: 3 } },
+        });
+        expect(result).not.toHaveProperty('REMOVE_RETURN');
+        if (outcome === 'lateKeys') expect(result).not.toHaveProperty('NULL_VALUE');
+        else expect(result.NULL_VALUE).toBeNull();
+        if (outcome === 'cancel') {
+          expect(result).not.toHaveProperty('FILE_NAME');
+          expect(state.outputs).toEqual([]);
+          expect(state.logs).toContain('report cancelled');
+        } else {
+          expect(result.FILE_NAME).toMatch(/^report-.*\.pdf$/);
+          expect(result.OUTPUT_ID).toEqual(expect.any(String));
+          if (outcome !== 'string99' || invocation === 'session') {
+            expect(state.outputs).toHaveLength(1);
+            expect(state.outputs[0]).toMatchObject({
+              id: result.OUTPUT_ID,
+              name: result.FILE_NAME,
+            });
+            const pdf = await page.request.get(
+              base + '/execute/runs/' + state.id + '/outputs/' + result.OUTPUT_ID,
+            );
+            expect(pdf.ok()).toBe(true);
+            expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
+          } else expect(state.outputs).toEqual([]);
+        }
+        expect(state.commits).toBe(outcome === 'string99' ? 0 : 1);
+      } else {
+        expect(state.status).toBe('failed');
+        expect(state.error).toMatch(
+          outcome.includes('Map')
+            ? /returnMap must be a Map/
+            : outcome === 'error'
+              ? /report Map failure/
+              : outcome === 'outputError'
+                ? /font|Font|フォント/
+                : /RETURN_CODE must be a non-null scalar/,
+        );
+        expect(state.commits).toBe(0);
+        expect(state.outputs ?? []).toEqual([]);
+      }
+      const committed = success && outcome !== 'string99';
+      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
+      expect((await (await page.request.get(notesUrl)).json()).records).toHaveLength(
+        committed ? 1 : 0,
+      );
+      expect((await (await page.request.get(base + '/execute')).json()).session.attributes).toEqual(
+        committed ? { ...sessionBefore, reportMap: 'pending' } : sessionBefore,
+      );
+      await page.reload();
+      expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
+    });
+
+for (const invocation of ['instance', 'session'] as const)
+  test(`XF290 nested failed report ${invocation} returns a live99 Map and continues after browser reload/replay`, async ({
+    page,
+  }) => {
+    const f = reportArgumentsFixture();
+    configureNestedReportFailure(f, invocation);
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Nested report failure Maps' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/execute/' + f.prefix + '_Edit/records', {
+          data: {
+            definitionRevision: 1,
+            values: { TENANT: '2026', KEY: 'one', TITLE: 'Continued report bytes' },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+    const rowsUrl = base + '/execute/' + f.prefix + '_Edit/records';
+    const before = (await (await page.request.get(rowsUrl)).json()).records;
+    let state = await (
+      await page.request.post(base + '/execute/' + f.report.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: reportArgumentParameters,
+        },
+      })
+    ).json();
+    await page.goto('/#/projects/' + project.id + '/run');
+    for (const title of ['Nested failed report', 'Continued report']) {
+      expect(state.pending?.dialog.title, state.error).toBe(title);
+      await page.reload();
+      const dialog = page.getByRole('dialog', { name: title, exact: true });
+      await expect(dialog).toBeVisible();
+      const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
+      await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+      const response = await received;
+      state = await response.json();
+      expect(
+        await (
+          await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+            data: response.request().postDataJSON(),
+          })
+        ).json(),
+      ).toEqual(state);
+    }
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result.RETURN_CODE).toBe('00');
+    expect(state.result.FAILED_REPORT).toMatchObject({
+      RETURN_CODE: '99',
+      RETURN_MESSAGE: '',
+      ZERO: 0,
+      EMPTY: '',
+      NIL: null,
+      OBJECT: { value: 2 },
+    });
+    expect(state.result.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
+    expect(state.commits).toBe(1);
+    expect(state.outputs).toHaveLength(1);
+    expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
+    const notes = (
+      await (await page.request.get(base + '/execute/' + f.prefix + '_PartyEdit/records')).json()
+    ).records;
+    expect(notes).toHaveLength(1);
+    expect(notes[0].values[f.lookup.id + '.CODE']).toBe('AFTER');
+    expect((await (await page.request.get(base + '/execute')).json()).session.attributes).toEqual({
+      afterFailure: 'kept',
+    });
+  });
+
+async function installRecoveredReportCall(
+  request: APIRequestContext,
+  invocation: 'instance' | 'session',
+  leafInvocation: 'instance' | 'session',
+  checkpoint: 'none' | 'parent' | 'leaf',
+  outcome: 'success' | 'priorFailure' | 'parentError' | 'invalidMap' = 'success',
+) {
+  const f = reportArgumentsFixture();
+  configureNestedReportCallFailure(f, invocation, leafInvocation, checkpoint, outcome);
+  const { project } = await (
+    await request.post('/api/projects', { data: { name: 'RV01 nested call recovery' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await request.put(base + '/application', { data: { revision: 0, definition: f.definition } })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await request.post(base + '/execute/' + f.prefix + '_Edit/records', {
+        data: {
+          definitionRevision: 1,
+          values: { TENANT: '2026', KEY: 'one', TITLE: 'RV01 report bytes' },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  const observe = () => {
+    const db = new DatabaseSync(
+      join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+      { readOnly: true },
+    );
+    try {
+      return {
+        tables: f.document.tables.map((table) =>
+          db
+            .prepare(
+              'SELECT * FROM ' + quote(physicalTable(db, f.document.id, table.id)) + ' ORDER BY 1',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const before = observe();
+  const state = (await (
+    await request.post(base + '/execute/' + f.report.id + '/start', {
+      data: {
+        requestId: crypto.randomUUID(),
+        definitionRevision: 1,
+        parameters: reportArgumentParameters,
+      },
+    })
+  ).json()) as ExecutionState;
+  return { ...f, project, base, before, state, observe };
+}
+
+async function replyRecoveredReportCall(
+  page: Page,
+  state: ExecutionState,
+  base: string,
+  title: string,
+) {
+  expect(state.pending?.dialog.title, state.error).toBe(title);
+  await page.reload();
+  const dialog = page.getByRole('dialog', { name: title, exact: true });
+  await expect(dialog).toBeVisible();
+  const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
+  await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+  const response = await received;
+  expect(response.ok()).toBe(true);
+  const next = (await response.json()) as ExecutionState;
+  expect(
+    await (
+      await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+        data: response.request().postDataJSON(),
+      })
+    ).json(),
+  ).toEqual(next);
+  return next;
+}
+
+for (const invocation of ['instance', 'session'] as const)
+  for (const leafInvocation of ['instance', 'session'] as const)
+    for (const checkpoint of ['none', 'parent', 'leaf'] as const)
+      test(`RV01 recovered nested call ${invocation}/${leafInvocation}/${checkpoint} preserves reload/replay, checkpoints and continuation PDF`, async ({
+        page,
+      }) => {
+        const f = await installRecoveredReportCall(
+          page.request,
+          invocation,
+          leafInvocation,
+          checkpoint,
+        );
+        const kept = f.observe();
+        const committedCodes =
+          checkpoint === 'parent'
+            ? ['CHECKPOINT']
+            : checkpoint === 'leaf'
+              ? ['CHILD', 'LEAF_KEPT', 'PARENT']
+              : [];
+        expect(kept.tables[1]!.map((row) => row.CODE)).toEqual(committedCodes);
+        expect(kept.history.length).toBe(f.before.history.length + committedCodes.length);
+        expect(kept.versions.length).toBe(f.before.versions.length + committedCodes.length);
+        expect(f.state.commits).toBe(checkpoint === 'none' ? 0 : 1);
+        await page.goto('/#/projects/' + f.project.id + '/run');
+        let state = await replyRecoveredReportCall(
+          page,
+          f.state,
+          f.base,
+          'Nested throwing function',
+        );
+        expect(f.observe()).toEqual(kept);
+        state = await replyRecoveredReportCall(page, state, f.base, 'Continued nested call');
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result!.RETURN_CODE).toBe('00');
+        expect(state.result!.FAILED_REPORT).toMatchObject({
+          RETURN_CODE: '99',
+          RETURN_MESSAGE: '',
+          ZERO: 0,
+          EMPTY: '',
+          NIL: null,
+          OBJECT: { value: 2 },
+        });
+        expect(state.result!.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
+        expect(state.logs.join('\n')).toContain('nested valid function failure');
+        expect(state.commits).toBe(checkpoint === 'parent' ? 3 : checkpoint === 'leaf' ? 2 : 1);
+        const after = f.observe();
+        expect(after.tables[0]).toEqual(f.before.tables[0]);
+        expect(after.tables.slice(2)).toEqual(f.before.tables.slice(2));
+        expect(after.tables[1]!.map((row) => row.CODE)).toEqual(['AFTER', ...committedCodes]);
+        expect(after.history.slice(0, kept.history.length)).toEqual(kept.history);
+        expect(after.versions.slice(0, kept.versions.length)).toEqual(kept.versions);
+        expect(after.history.length).toBe(kept.history.length + 1);
+        expect(after.versions.length).toBe(kept.versions.length + 1);
+        expect(
+          (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
+        ).toEqual(
+          checkpoint === 'leaf'
+            ? {
+                checkpoint: 'leaf',
+                parentPending: 'discard',
+                childPending: 'discard',
+                afterFailure: 'kept',
+              }
+            : checkpoint === 'parent'
+              ? { checkpoint: 'parent', afterFailure: 'kept' }
+              : { afterFailure: 'kept' },
+        );
+        expect(state.outputs).toHaveLength(checkpoint === 'leaf' ? 2 : 1);
+        for (const output of state.outputs!) {
+          const pdf = await page.request.get(
+            f.base + '/execute/runs/' + state.id + '/outputs/' + output.id,
+          );
+          expect(pdf.ok()).toBe(true);
+          expect((await inspectPdf(await pdf.body())).text).toContain('RV01 report bytes');
+        }
+        await page.reload();
+        expect(f.observe()).toEqual(after);
+      });
+
+for (const invocation of ['instance', 'session'] as const)
+  for (const outcome of ['priorFailure', 'parentError', 'invalidMap'] as const)
+    test(`RV01 nested call ${invocation}/${outcome} retains genuine failure diagnostics and prior checkpoints`, async ({
+      page,
+    }) => {
+      const f = await installRecoveredReportCall(
+        page.request,
+        invocation,
+        invocation,
+        'parent',
+        outcome,
+      );
+      const kept = f.observe(),
+        sessionKept = (await (await page.request.get(f.base + '/execute')).json()).session
+          .attributes;
+      expect(kept.tables[1]).toMatchObject([{ CODE: 'CHECKPOINT' }]);
+      await page.goto('/#/projects/' + f.project.id + '/run');
+      let state = await replyRecoveredReportCall(page, f.state, f.base, 'Nested throwing function');
+      state = await replyRecoveredReportCall(page, state, f.base, 'Continued nested call');
+      expect(state.status).toBe('failed');
+      expect(state.error).toMatch(
+        outcome === 'priorFailure'
+          ? /失敗した処理の変更は確定できません/
+          : outcome === 'parentError'
+            ? /parent unrecovered failure/
+            : /returnMap must be a Map/,
+      );
+      expect(state.commits).toBe(1);
+      expect(state.outputs ?? []).toEqual([]);
+      expect(f.observe()).toEqual(kept);
+      expect(
+        (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
+      ).toEqual(sessionKept);
+      await page.reload();
+      expect(f.observe()).toEqual(kept);
+    });
 
 async function installDelete(
   request: APIRequestContext,

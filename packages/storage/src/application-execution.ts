@@ -78,7 +78,7 @@ import {
   beginTransactionPreview,
 } from './application-transaction-preview';
 import { CheckList } from './application-check-list';
-import { RuleExecution, RuleScriptError } from './application-rule-execution';
+import { RuleExecution, RuleScriptError, RuleVMError } from './application-rule-execution';
 import { consumeInitialMessage, validateReturnMap } from './application-argument-contracts';
 import type { MapTransfer } from './application-map-transfer';
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
@@ -3208,13 +3208,14 @@ export class ScriptExecution {
             depth + 1,
             input.args[2] as MapTransfer | undefined,
           );
-          // A screen can error-close with a Map instead of throwing. Preserve actual rule-error
-          // provenance for XF000 callers, without treating deliberately returned 99 as exceptions.
+          // Preserve existing screen/XF000 corrective recovery for actual report
+          // errors, not deliberately returned99. Report scripts themselves receive
+          // the native error Map and may continue through either call API.
           const childError = (result as { childError?: string }).childError;
-          if (
-            childError &&
-            this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000'
-          )
+          const callerType = this.document.functions.find((fn) => fn.id === callerId)?.type;
+          const reportError =
+            this.document.functions.find((fn) => fn.id === String(input.args[0]))?.type === 'XF290';
+          if (childError && (callerType === 'XF000' || (reportError && callerType !== 'XF290')))
             throw new Error(childError);
         } catch (error) {
           this.failedChild = true;
@@ -3269,6 +3270,8 @@ export class ScriptExecution {
     // Script calls carry their own graph and restore it inside the suspended VM.
     // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
     // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
+    const reportDiagnosticCall =
+      !transfer && this.document.functions.find((fn) => fn.id === functionId)?.type === 'XF290';
     const owner = transfer ? undefined : this.graphOwner;
     // UI-generated parameters are a fresh Map, while retaining shared values.
     // Script calls (and XF300 ADD) explicitly carry the shared argument Map root.
@@ -3279,6 +3282,9 @@ export class ScriptExecution {
     const result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
       graph = value;
     });
+    // Direct launch/UI recovery predates native script error-Map support. Keep its
+    // diagnostic path (and unadopted caller Maps), not an empty returned message.
+    if (reportDiagnosticCall && result.childError) throw new Error(result.childError);
     owner?.applyGraph(graph);
     validateReturnMap(result.returnMap, functionId);
     return { ...result, graph };
@@ -3349,8 +3355,10 @@ export class ScriptExecution {
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (fn.type === 'XF290') {
       const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
+      const failedBefore = this.failedChild;
       const parent = this.graphOwner;
       this.graphOwner = rules;
+      let closing = false;
       try {
         const def = reportDefinition(this.document, fn);
         let cancelled = false;
@@ -3378,8 +3386,9 @@ export class ScriptExecution {
           scope,
         );
         this.guard();
-        if (!record) rules.replaceReturnMap({ ...rules.returnMap(), RETURN_CODE: '01' });
+        if (!record) rules.setReportReturnCode('01');
         if (cancelled || !record) {
+          closing = true;
           const result = rules.finalizeReportReturn();
           capture(result.graph);
           // XF290:138–145,332–338: isClosing (cancel/missing row), not a
@@ -3404,6 +3413,11 @@ export class ScriptExecution {
           colors,
           this.reportAdapters.format,
         );
+        const id = randomUUID();
+        // Native stamps FILE_NAME before writing; retain an inert portable name on
+        // rendering failure, never a host path or a handle to unavailable bytes.
+        const name = 'report-' + id + '.pdf';
+        rules.setReportFileName(name);
         const bytes = await renderReportPdf({
           document: this.document,
           fn,
@@ -3421,9 +3435,7 @@ export class ScriptExecution {
             32 * 1024 * 1024
         )
           throw new Error('一連のPDF出力の上限(20件/32MB)を超えています。');
-        const id = randomUUID();
-        // FILE_NAME remains a portable output name, never a server filesystem path.
-        const name = 'report-' + id + '.pdf';
+        closing = true;
         const result = rules.finalizeReportReturn({ name, id });
         capture(result.graph);
         validateReturnMap(result.returnMap, functionId);
@@ -3445,7 +3457,26 @@ export class ScriptExecution {
         // work, not just this report frame. Rebase suspended callers for retry;
         // real prior checkpoints (including child SAVE) remain durable.
         if (!this.previewDepth && !TableEvaluators.inOperation(this.db)) this.rollback();
-        throw error;
+        // Invalid terminal Maps/serialization remain visible diagnostics, never
+        // repaired. Actual native rule/render errors close with the current Map
+        // stamped99; preserve error provenance for existing caller recovery.
+        if (
+          closing ||
+          this.stopped ||
+          error instanceof RuleVMError ||
+          (error instanceof StorageError && !(error instanceof RuleScriptError))
+        )
+          throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        this.state.logs.push(message);
+        rules.setReportReturnCode('99');
+        const result = rules.finalizeReportReturn();
+        capture(result.graph);
+        // This frame recovered its nested call exception as a valid native99 Map.
+        // Restore only its own failure state, after capture succeeds: prior caller
+        // failures and unrecoverable/invalid terminal Maps must remain blocking.
+        this.failedChild = failedBefore;
+        return { ...result, normalErrorReturn: true, childError: message };
       } finally {
         this.graphOwner = parent;
         rules.close();

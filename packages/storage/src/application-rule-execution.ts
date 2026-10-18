@@ -928,8 +928,28 @@ export class RuleExecution {
     }
   }
 
+  /** XF290 missing-row/error close changes only the code (:316,661), not the Map. */
+  setReportReturnCode(code: '01' | '99') {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      if(!(instance.returnMap instanceof ScriptMap)) throw Error('returnMap must be a Map');
+      instance.returnMap.put('RETURN_CODE',${JSON.stringify(code)});
+    }`).dispose();
+  }
+
+  /** Native FILE_NAME is assigned before writing the PDF (:418–425). A later
+   * render failure keeps this inert name, but never receives a download handle. */
+  setReportFileName(name: string) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      if(!(instance.returnMap instanceof ScriptMap)) throw Error('returnMap must be a Map');
+      instance.returnMap.put('FILE_NAME',${JSON.stringify(name)});
+    }`).dispose();
+  }
+
   /** XF290 output publication: drain guest getters before the report checkpoint.
-   * FILE_NAME/OUTPUT_ID are assigned on the retained Map, preserving shared roots. */
+   * FILE_NAME (:424) is independent of close's string99 commit suppression.
+   * OUTPUT_ID is its Web-only portable handle; both retain shared Map roots. */
   finalizeReportReturn(output?: { name: string; id: string }): {
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
@@ -942,7 +962,7 @@ export class RuleExecution {
         const map=maps.returnMap, code=read(map,'RETURN_CODE');
         (${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
         const output=${JSON.stringify(output ?? null)};
-        if(output && code!=='99') {
+        if(output) {
           Object.defineProperty(map.data,'FILE_NAME',{value:output.name,writable:true,enumerable:true,configurable:true});
           Object.defineProperty(map.data,'OUTPUT_ID',{value:output.id,writable:true,enumerable:true,configurable:true});
         }

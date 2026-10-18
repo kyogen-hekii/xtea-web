@@ -77,7 +77,7 @@ test('source matrix inventories every type and reserved key without erasing unav
     matrix.types
       .filter((row: { available: boolean }) => row.available)
       .map((row: { type: string }) => row.type),
-  ).toEqual(['XF000', 'XF100', 'XF200', 'XF300', 'XF110', 'XF310']);
+  ).toEqual(['XF000', 'XF100', 'XF200', 'XF300', 'XF110', 'XF310', 'XF290']);
 });
 
 test('Java Map operations, live views, entries, iteration, shallow copy and serialization', async () => {
