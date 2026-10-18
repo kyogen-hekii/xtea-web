@@ -25,6 +25,24 @@ test('XF100 key bindings resolve Number → Position → final action, including
   expect(listButtonKeys(document, fn)['2']).toBe('4');
 });
 
+test.each(['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'])(
+  'ADD and CALL offer the common runtime target %s without a second stale type restriction',
+  (type) => {
+    const document = newDocument('runtime', 'Targets', 'Targets');
+    const table = newTable('Rows', 'Rows');
+    const fn = newFunction('List', table, 'XF100');
+    const child = newFunction('Child', table, type);
+    document.tables = [table];
+    document.functions = [fn, child];
+    fn.attributes.DetailFunction = child.id;
+    fn.buttons = [
+      { caption: 'Add', action: 'ADD', position: 0 },
+      { caption: 'Call', action: 'CALL(Child)', position: 1 },
+    ];
+    expect(listButtons(document, fn).map((button) => button.enabled)).toEqual([true, true]);
+  },
+);
+
 test('imported button metadata recovery preserves old Number bindings on overwritten Positions', () => {
   const document = newDocument('runtime', 'Imported', 'Imported');
   const fn = newFunction('Lookup', newTable('Records', 'Records'), 'XF100');

@@ -58,7 +58,9 @@ export async function r08ReviewFixture(page: Page, keys: 'none' | 'position' | '
     ...(keys === 'number'
       ? [{ caption: '最後のF8', action: `CALL(${child.id},CODE:20)`, position: 2, number: '8' }]
       : []),
+    { caption: 'Excel出力', action: 'OUTPUT', position: 3, number: '5' },
     { caption: 'チェックを返信', action: 'RETURN_ROWS', position: 4, number: '4' },
+    { caption: '空値を返信', action: 'NULL', position: 5, number: '3' },
     { caption: '設定終了', action: 'EXIT', position: 6, number: '2' },
   ];
   document.functions.push(child, linked);
@@ -93,5 +95,5 @@ export async function r08ReviewFixture(page: Page, keys: 'none' | 'position' | '
   await expect(
     page.getByRole('dialog', { name: list.name }).getByRole('checkbox', { name: /行を選択/ }),
   ).toHaveCount(2);
-  return { list, base, run };
+  return { list, table, base, run };
 }

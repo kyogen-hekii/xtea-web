@@ -190,6 +190,77 @@ test('XF100 exports the currently offered page/order only and accepts only visib
   await m.reply({ cancel: true });
 });
 
+test.each(['XF100', 'XF110'])(
+  'RV-R08-03: %s filter remarks retain original indices, duplicate sources, nonempty values and explicit clearing',
+  async (type) => {
+    const m = await setup(type, 'IndexedRemarks' + type, (m) => {
+      m.target.filters = [
+        {
+          source: m.header.id + '.ID',
+          caption: 'Hidden filter',
+          options: 'HIDDEN,VALUE(001)',
+          visible: false,
+        },
+        {
+          source: m.header.id + '.TITLE',
+          caption: 'First condition',
+          options: 'SCAN',
+          visible: true,
+        },
+        {
+          source: m.header.id + '.TITLE',
+          caption: 'Second condition',
+          options: 'SCAN',
+          visible: true,
+        },
+      ];
+      m.target.attributes.InitialListing = 'T';
+    });
+    if (type === 'XF100') {
+      m.store.queryExecution(
+        m.id,
+        m.state().id,
+        m.state().pending!.stepId,
+        {
+          filters: JSON.stringify({ '1': '日本語', '2': '二行目' }),
+        },
+        'owner',
+      );
+      const saved = readXlsx(m.output().bytes)['xl/worksheets/sheet1.xml']!;
+      expect(saved).toContain('First condition: 日本語、Second condition: 二行目');
+    }
+    const before = structuredClone(m.state());
+    const input = {
+      values: {
+        '0': 'never expose',
+        '1': '現在<&>',
+        '2': '',
+        [m.header.id + '.TITLE']: 'wrong scoped fallback',
+      },
+    };
+    const sheet = readXlsx(m.output(input).bytes)['xl/worksheets/sheet1.xml']!;
+    expect(sheet).toContain('First condition: 現在&lt;&amp;&gt;、Second condition: ');
+    expect(sheet).not.toContain('Hidden filter');
+    expect(sheet).not.toContain('never expose');
+    expect(sheet).not.toContain('wrong scoped fallback');
+    expect(
+      readXlsx(m.output({ values: { '1': null, '2': '0' } }).bytes)['xl/worksheets/sheet1.xml'],
+    ).toContain('First condition: 、Second condition: 0');
+    const dialog = m.state().pending!.dialog;
+    if (dialog.kind === 'selection') {
+      const previous = dialog.filterDraft;
+      dialog.filterDraft = { '1': 'retained draft', '2': 'retained second' };
+      expect(readXlsx(m.output().bytes)['xl/worksheets/sheet1.xml']).toContain(
+        'First condition: retained draft、Second condition: retained second',
+      );
+      dialog.filterDraft = previous;
+    }
+    expect(m.state()).toEqual(before);
+    expect(m.output(input).bytes).toEqual(m.output(input).bytes);
+    await m.reply({ cancel: true });
+  },
+);
+
 test('XF310 exports current unsaved header, edited and added details while omitting pending deletions', async () => {
   const m = await setup('XF310'),
     dialog = m.state().pending!.dialog;

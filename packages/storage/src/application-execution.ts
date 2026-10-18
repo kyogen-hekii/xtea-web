@@ -260,7 +260,15 @@ export class ScriptExecution {
     const pending = this.state.pending;
     if (!pending || pending.stepId !== stepId || pending.dialog.kind !== 'selection')
       throw new StorageError('この検索要求は終了しています。', 409);
-    const steps = this.selectionQuerySteps(pending.dialog, query, stepId);
+    return this.querySelectionSync(pending.dialog, query, stepId);
+  }
+
+  private querySelectionSync(
+    dialog: Extract<ScriptDialog, { kind: 'selection' }>,
+    query: Parameters<typeof applicationList>[2],
+    stepId?: string,
+  ) {
+    const steps = this.selectionQuerySteps(dialog, query, stepId);
     let step = steps.next();
     while (!step.done) {
       const read = step.value;
@@ -517,6 +525,10 @@ export class ScriptExecution {
     query: Parameters<typeof applicationList>[2],
     depth: number,
   ) {
+    // Legacy /query clients may already own a synchronous VM. Continue that VM;
+    // it cannot be upgraded/recreated without losing read-rule globals and variants.
+    if (this.selectionRules && !this.selectionRules.interactive)
+      return this.querySelectionSync(dialog, query);
     const steps = this.selectionQuerySteps(dialog, query);
     let step = steps.next();
     while (!step.done) {
@@ -3698,33 +3710,9 @@ export class ScriptExecution {
               this.selectionQuery = parentQuery;
             }
             const route = child.returnMap.RETURN_TO;
-            if (route != null) {
-              // Only processRow adopts the child's map. ADD/CALL/LINKED route on the parent map.
-              if (!buttonCall && !linked) {
-                returned = { ...returned, ...child.returnMap };
-                (this.selectionRules as RuleExecution | undefined)?.replaceReturnMap(
-                  returned,
-                  child.graph,
-                );
-                normalErrorReturn = child.returnMap.RETURN_CODE === '99';
-              }
-              const routed = xf100ReturnTo(functionId, returned, route);
-              returned = routed.returnMap;
-              if (routed.close) {
-                this.commitReturn(returned, functionId);
-                return { parameters, returnMap: returned, normalErrorReturn };
-              }
-            }
-            if (linked) {
-              // callLinkedFunction does not relist or replace the parent's message, even on 10/20/30.
-              repeated = true;
-              continue;
-            }
-            message = listChildMessage(child.returnMap);
-            // Native XF100 relists only for create/update/delete return codes. A normal
-            // return retains the offered page and the browser must not auto-read it again.
-            // A write relists once, but never auto-CALLs the same child recursively.
-            if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) {
+            // XF100 ADD/CALL/processRow: relist, then message, then adopt/route.
+            // LINKED deliberately skips both the relist and message replacement.
+            if (!linked && ['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) {
               selected = [];
               this.selectionPage = undefined;
               this.selectionAllPage = undefined;
@@ -3750,7 +3738,53 @@ export class ScriptExecution {
               // Relist even when InitialListing otherwise defers the first search.
               this.suppressAutoOnNextRead = true;
               repeated = false;
+              if (route != null) {
+                // A routed close has no browser to perform the deferred refresh. Run
+                // the same retained async reader now, BEFORE routing or row-map adoption,
+                // so read-rule DB/session/map effects participate in the source close.
+                try {
+                  await this.querySelection(listing, this.selectionLastQuery, depth);
+                } catch (error) {
+                  if (this.stopped || buttonCall) throw error;
+                  this.failedChild = failedBefore;
+                  message =
+                    '子の処理を終了しました: ' +
+                    (error instanceof Error ? error.message : String(error));
+                  this.state.logs.push(message);
+                  repeated = true;
+                  continue;
+                }
+                parameters = this.selectionContract.parameters;
+                returned = this.selectionContract.returned;
+                this.selectionContract.message = undefined;
+                normalErrorReturn = returned.RETURN_CODE === '99';
+                this.suppressAutoOnNextRead = false;
+                repeated = true;
+              }
             } else repeated = true;
+            if (!linked) message = listChildMessage(child.returnMap);
+            if (route != null) {
+              // Only processRow adopts the child's map, after read rules have run.
+              // ADD/CALL/LINKED route on the parent map.
+              if (!buttonCall && !linked) {
+                const rules = this.selectionRules as RuleExecution | undefined;
+                if (rules) {
+                  // invoke already applied the child graph before the relist. Copy its
+                  // entry references, not its now-stale object contents, then serialize
+                  // the adopted live map for both an immediate close and later redraw.
+                  rules.mergeReturnMap(child.returnMap, child.graph?.returned);
+                  parameters = rules.parameterMap();
+                  returned = rules.returnMap();
+                } else returned = { ...returned, ...child.returnMap };
+                normalErrorReturn = child.returnMap.RETURN_CODE === '99';
+              }
+              const routed = xf100ReturnTo(functionId, returned, route);
+              returned = routed.returnMap;
+              if (routed.close) {
+                this.commitReturn(returned, functionId);
+                return { parameters, returnMap: returned, normalErrorReturn };
+              }
+            }
             continue;
           }
           returned = { ...returned, ...reply.values };

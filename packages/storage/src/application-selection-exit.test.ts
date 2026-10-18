@@ -8,6 +8,7 @@ import {
   newTable,
   newField,
   newFunction,
+  executeQuerySchema,
   type ExecutionReply,
   type ExecutionState,
 } from '@xtea/model';
@@ -327,10 +328,19 @@ test.each(['10', '20', '30', '01', '99'])(
         'detail returned',
       );
     if (['10', '20', '30'].includes(code)) {
-      expect(next.pending?.dialog.kind === 'selection' && next.pending.dialog.page).toBeUndefined();
+      // Source refresh precedes RETURN_TO processing, including a self route.
+      // The retained page is already materialized; redraw must not repeat its rules.
+      if (next.pending?.dialog.kind !== 'selection') throw new Error(next.error);
+      expect(next.pending.dialog.page?.records).toHaveLength(1);
       expect(
-        f.store.queryExecution(f.id, state.id, next.pending!.stepId, {}, 'owner').records,
-      ).toHaveLength(1);
+        f.store.queryExecution(
+          f.id,
+          state.id,
+          next.pending.stepId,
+          executeQuerySchema.parse(next.pending.dialog.lastQuery ?? {}),
+          'owner',
+        ),
+      ).toEqual(next.pending.dialog.page);
     }
     expect(() =>
       f.store.replyExecution(

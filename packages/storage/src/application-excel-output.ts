@@ -82,10 +82,14 @@ export function applicationExcelOutput(
         value:
           '検索条件: ' +
           fn!.filters
-            .filter((item) => screenItemLayout(document, fn!.table, item).visible)
-            .map(
-              (item) =>
-                `${screenItemLayout(document, fn!.table, item).caption}: ${filters[item.source] ?? ''}`,
+            // Index is filter identity (duplicate sources are valid); do not renumber
+            // after hiding controls. Scoped values are only an older-client fallback.
+            .flatMap((item, index) =>
+              screenItemLayout(document, fn!.table, item).visible
+                ? [
+                    `${screenItemLayout(document, fn!.table, item).caption}: ${(Object.hasOwn(filters, String(index)) ? filters[String(index)] : filters[item.source]) ?? ''}`,
+                  ]
+                : [],
             )
             .join('、'),
       },
@@ -414,6 +418,7 @@ export function applicationExcelOutput(
     const filters = {
       ...page.filterDefaults,
       ...(dialog.lastQuery?.filters && JSON.parse(dialog.lastQuery.filters)),
+      ...dialog.filterDraft,
       ...input.values,
     };
     filterRemarks(filters);

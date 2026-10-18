@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { newFunction, type ExecutionState, type ExecutionReply } from '@xtea/model';
 import { promptFixture } from '../../../tests/fixtures/prompt';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ProjectStore } from './index';
 
 function fixture(kind: 'selection' | 'deferred') {
@@ -59,6 +60,66 @@ function fixture(kind: 'selection' | 'deferred') {
     );
   return { store, id, fn, table, start, reply };
 }
+
+test.each(['ADD', 'CALL'])(
+  '%s can invoke the already-supported XF310 through the same list continuation',
+  async (action) => {
+    const definition = headerDetailFixture('ListAggregate');
+    const doc = definition.documents[0]!,
+      list = doc.functions[0]!,
+      child = doc.functions[5]!;
+    list.attributes = { DetailFunction: child.id, InitialListing: 'T' };
+    list.buttons = [
+      {
+        caption: 'Child',
+        action: action === 'ADD' ? 'ADD' : `CALL(${child.id},TENANT:2026;CODE:A)`,
+        position: 0,
+      },
+      { caption: 'Exit', action: 'EXIT', position: 6 },
+    ];
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-r08-aggregate-')));
+    const id = store.create({ name: 'list aggregate' }).id;
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, doc.id);
+    store.writeApplicationRecord(id, doc.functions[2]!.id, 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'retained' },
+    });
+    let state = await store.startExecution(
+      id,
+      list.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: { TENANT: 'leak', CODE: 'leak' },
+      },
+      'owner',
+    );
+    const reply = (input: Partial<ExecutionReply>) =>
+      store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId: state.pending!.stepId,
+          values: {},
+          cancel: false,
+          ...input,
+        },
+        'owner',
+      );
+    const page = store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
+    state = await reply({ action: 'selectionButton', source: '0' });
+    if (action === 'ADD') {
+      expect(state.pending?.dialog.kind).toBe('input');
+      if (state.pending?.dialog.kind !== 'input') throw Error(state.error);
+      expect(state.pending.dialog.fields.map((field) => field.value)).toEqual(['', '']);
+    } else expect(state.pending?.dialog.kind, state.error).toBe('aggregate');
+    state = await reply({ cancel: true });
+    expect(state.pending?.dialog.kind === 'selection' && state.pending.dialog.page).toEqual(page);
+    state = await reply({ action: 'selectionButton', source: '1' });
+    expect(state.status, state.error).toBe('completed');
+  },
+);
 
 test('configured RETURN_ROWS and NULL use the existing authoritative return contract, not client values', async () => {
   const f = fixture('selection');

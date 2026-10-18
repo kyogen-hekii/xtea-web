@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { readXlsx } from '../fixtures/read-xlsx';
 import { isRetainedQuery } from './retained-query';
 import { newFunction, newField } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
@@ -6,6 +8,8 @@ import { r08ReviewFixture } from '../fixtures/r08-review';
 
 test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout', async ({
   page,
+  playwright,
+  baseURL,
 }) => {
   const definition = headerDetailFixture('R08Browser');
   const doc = definition.documents[0]!,
@@ -15,6 +19,9 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   table.fields.push({ ...newField('EXACT', '正確な整数'), type: 'BIGINT' });
   list.name = '一覧操作';
   list.attributes = { DetailFunction: edit.id, InitialListing: 'T' };
+  list.filters = [
+    { source: table.id + '.TITLE', caption: '名前の条件', options: 'SCAN', visible: true },
+  ];
   list.columns.push({
     source: table.id + '.EXACT',
     caption: '正確な整数',
@@ -65,6 +72,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
     { caption: '新規詳細', action: 'ADD', number: '6', position: 0 },
     { caption: '指定呼出', action: `CALL(${call.id},TEXT:explicit)`, number: '8', position: 1 },
     { caption: 'Excel出力', action: 'OUTPUT', number: '5', position: 2 },
+    { caption: '未定義操作', action: 'UNKNOWN', number: '9', position: 3 },
   ];
   doc.functions.push(call, linked);
   const { project } = await (
@@ -118,6 +126,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
   await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeEnabled();
   await expect(listing.getByRole('button', { name: '新規詳細' })).toBeEnabled();
+  await expect(listing.getByRole('button', { name: '未定義操作' })).toBeDisabled();
   const initialReads = reads;
   await listing.getByRole('button', { name: '新規詳細' }).focus();
   await page.keyboard.press('F6');
@@ -184,8 +193,143 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
+  // RV-R08-03: the live metadata control uses an index key, not its DataSource.
+  const conditions = page.waitForResponse((response) => isRetainedQuery(response.request()));
+  await listing.getByLabel('検索条件 名前の条件', { exact: true }).fill('タイトル');
+  expect((await conditions).ok()).toBe(true);
+  await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
+  // OUTPUT is a file read of this retained page, not a reply, child launch or relist.
+  const filtered = page.waitForResponse((response) => isRetainedQuery(response.request()));
+  await listing.getByLabel('候補を検索', { exact: true }).fill('タイトル');
+  expect((await filtered).ok()).toBe(true);
+  await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
+  const ascending = page.waitForResponse((response) => isRetainedQuery(response.request()));
+  await listing.getByRole('button', { name: 'プロジェクト名', exact: true }).click();
+  expect((await ascending).ok()).toBe(true);
+  await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeEnabled();
+  const descending = page.waitForResponse((response) => isRetainedQuery(response.request()));
+  await listing.getByRole('button', { name: 'プロジェクト名 ↑', exact: true }).click();
+  expect((await descending).ok()).toBe(true);
+  await expect(
+    listing.getByRole('button', { name: 'リンク プロジェクト名 2026 / B', exact: true }),
+  ).toBeVisible();
+  await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeEnabled();
+  const outputUrl = base + '/execute/runs/' + run.id + '/output/excel';
+  const beforeOutput = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+  const outputReads = reads;
+  await page.route('**/output/excel', (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: '一覧出力の失敗' }),
+    }),
+  );
+  await listing.getByRole('button', { name: 'Excel出力', exact: true }).click();
+  await expect(listing.getByRole('alert')).toContainText('一覧出力の失敗');
+  await expect(listing.getByLabel('候補を検索', { exact: true })).toHaveValue('タイトル');
+  await expect(listing.getByText('CALL完了', { exact: true })).toBeVisible();
+  expect(await (await page.request.get(base + '/execute/runs/' + run.id)).json()).toEqual(
+    beforeOutput,
+  );
+  await page.unroute('**/output/excel');
+  let releaseOutput!: () => void;
+  const outputHeld = new Promise<void>((resolve) => {
+    releaseOutput = resolve;
+  });
+  let outputCalls = 0;
+  await page.route('**/output/excel', async (route) => {
+    outputCalls++;
+    await outputHeld;
+    await route.continue();
+  });
+  const outputRequest = page.waitForRequest((request) => request.url().endsWith('/output/excel'));
+  const outputResponse = page.waitForResponse((response) =>
+    response.url().endsWith('/output/excel'),
+  );
+  const download = page.waitForEvent('download');
+  await listing.getByRole('button', { name: 'Excel出力', exact: true }).press('F5');
+  await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeDisabled();
+  await expect(listing.getByRole('button', { name: '新規詳細' })).toBeDisabled();
+  await expect(listing.getByLabel('候補を検索', { exact: true })).toBeDisabled();
+  await page.keyboard.press('F5');
+  await page.keyboard.press('F6');
+  expect(outputCalls).toBe(1);
+  releaseOutput();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe(list.name + '.xlsx');
+  const bytes = await readFile((await file.path())!);
+  const sheet = readXlsx(bytes)['xl/worksheets/sheet1.xml']!;
+  expect(sheet).toContain('プロジェクト名');
+  expect(sheet).toContain('名前の条件: タイトル');
+  expect(sheet.indexOf('タイトルB')).toBeLessThan(sheet.indexOf('タイトルA'));
+  expect(sheet).not.toContain('新しい行');
+  expect(sheet).not.toContain('正確な整数');
+  expect(sheet).not.toContain('9007199254740993');
+  expect((await outputResponse).headers()['cache-control']).toBe('no-store');
+  const outputInput = (await outputRequest).postDataJSON();
+  expect(outputInput.source).toBe('3');
+  expect(outputInput.values).toMatchObject({ '0': 'タイトル' });
+  expect((await page.request.post(outputUrl, { data: outputInput })).status()).toBe(200);
+  expect(await (await page.request.post(outputUrl, { data: outputInput })).body()).toEqual(bytes);
+  const foreign = await playwright.request.newContext({ baseURL });
+  try {
+    expect((await foreign.post(outputUrl, { data: outputInput })).status()).toBe(404);
+  } finally {
+    await foreign.dispose();
+  }
+  const other = await (
+    await page.request.post('/api/projects', { data: { name: 'Other output owner' } })
+  ).json();
+  expect(
+    (
+      await page.request.post(outputUrl.replace(project.id, other.project.id), {
+        data: outputInput,
+      })
+    ).status(),
+  ).toBe(404);
+  expect(
+    (
+      await page.request.post(outputUrl, { data: { ...outputInput, stepId: crypto.randomUUID() } })
+    ).status(),
+  ).toBe(409);
+  expect(
+    (await page.request.post(outputUrl, { data: { ...outputInput, source: '1' } })).status(),
+  ).toBe(409);
+  expect(
+    (
+      await page.request.post(outputUrl, { data: { ...outputInput, columns: ['forged.column'] } })
+    ).status(),
+  ).toBe(409);
+  expect(
+    (
+      await page.request.post(base + '/execute/runs/' + run.id + '/reply', {
+        data: {
+          stepId: outputInput.stepId,
+          action: 'selectionButton',
+          source: '3',
+          values: {},
+          cancel: false,
+        },
+      })
+    ).status(),
+  ).toBe(422);
+  expect(await (await page.request.get(base + '/execute/runs/' + run.id)).json()).toEqual(
+    beforeOutput,
+  );
+  expect(reads).toBe(outputReads);
+  await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeEnabled();
+  await page.reload();
+  listing = page.getByRole('dialog', { name: list.name, exact: true });
+  await expect(listing.getByLabel('候補を検索', { exact: true })).toHaveValue('タイトル');
+  await expect(listing.getByLabel('検索条件 名前の条件', { exact: true })).toHaveValue('タイトル');
+  await expect(listing.getByText('CALL完了', { exact: true })).toBeVisible();
+  await expect(
+    listing.getByRole('button', { name: 'プロジェクト名 ↓', exact: true }),
+  ).toBeVisible();
+  expect(reads).toBe(outputReads);
   await expect(listing.getByRole('button', { name: '設定終了' })).toBeInViewport();
   await listing.getByRole('button', { name: '設定終了' }).click();
+  expect((await page.request.post(outputUrl, { data: outputInput })).status()).toBe(409);
   await expect(listing).toHaveCount(0);
   const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
   expect(done.status).toBe('completed');
@@ -224,6 +368,16 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
   await expect(a).not.toBeChecked();
   await expect(b).toBeChecked();
   expect(reads).toBe(0);
+  const download = page.waitForEvent('download');
+  await listing.getByRole('button', { name: 'Excel出力', exact: true }).click();
+  expect(
+    readXlsx(await readFile((await (await download).path())!))['xl/worksheets/sheet1.xml'],
+  ).toContain('プロジェクト名');
+  await expect(a).not.toBeChecked();
+  await expect(b).toBeChecked();
+  await page.reload();
+  await expect(b).toBeChecked();
+  expect(reads).toBe(0);
   await listing
     .getByRole('button', { name: 'リンク プロジェクト名 2026 / A', exact: true })
     .click();
@@ -260,6 +414,158 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
   expect(failed.status).toBe('failed');
   expect(failed.error).toContain('call failure');
 });
+
+test('configured RETURN_ROWS and NULL retain authoritative source return semantics in the browser', async ({
+  page,
+}) => {
+  const { list, table, base, run } = await r08ReviewFixture(page);
+  const listing = page.getByRole('dialog', { name: list.name, exact: true });
+  await expect(listing.getByRole('button', { name: 'チェックを返信', exact: true })).toBeDisabled();
+  await listing.getByRole('checkbox', { name: '行を選択 2026 / B', exact: true }).check();
+  await listing.getByRole('checkbox', { name: '行を選択 2026 / A', exact: true }).check();
+  await listing.getByRole('button', { name: 'チェックを返信', exact: true }).press('F4');
+  await expect(listing.getByRole('button', { name: '空値を返信', exact: true })).toBeEnabled();
+  await expect(
+    listing.getByRole('checkbox', { name: '行を選択 2026 / B', exact: true }),
+  ).toBeChecked();
+  await listing.getByRole('button', { name: '空値を返信', exact: true }).press('F3');
+  await expect(listing).toHaveCount(0);
+  const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+  expect(done.status).toBe('completed');
+  expect(done.result).toMatchObject({
+    RETURN_CODE: '10',
+    TENANT: 0,
+    CODE: '',
+    [table.id + '.CODE']: 'A<ListSeparator>B',
+  });
+});
+
+for (const nested of [false, true])
+  for (const route of ['MENU', 'self'])
+    test(`RV-R08-05: shared row-return values survive refresh/reload before ${route} routing (nested=${nested})`, async ({
+      page,
+    }) => {
+      const definition = headerDetailFixture('Shared' + nested + route);
+      const document = definition.documents[0]!,
+        table = document.tables[0]!,
+        list = document.functions[0]!,
+        edit = document.functions[2]!;
+      const child = newFunction('SharedChild', table, 'XF000');
+      child.table = '';
+      child.scripts = [
+        {
+          id: 'child',
+          name: 'child',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `
+          var box=instance.parmMap.get('BOX');box.childOnly={value:0};
+          instance.returnMap.put('CHILD_ONLY',box.childOnly);
+          instance.returnMap.put('RETURN_CODE','20');
+          instance.returnMap.put('RETURN_TO','${route === 'self' ? list.id : route}');`,
+        },
+      ];
+      list.name = '共有参照一覧';
+      list.attributes = { DetailFunction: child.id, InitialListing: 'T' };
+      list.buttons = [{ caption: '共有終了', action: 'EXIT', position: 6, number: '2' }];
+      list.scripts = [
+        {
+          id: 'read',
+          name: 'read',
+          event: 'AR',
+          phase: 'AR()',
+          attributes: {},
+          text: `
+          var n=(instance.getVariant('reads')||0)+1;instance.setVariant('reads',n);
+          if(n===1) var held=instance.parmMap.get('BOX');
+          if(n===3) {
+            held.value=1;held.childOnly.value=2;
+            session.getInputDialog().request('共有値の再読取');
+          }`,
+        },
+      ];
+      const root = newFunction('SharedRoot', table, 'XF000');
+      root.table = '';
+      root.scripts = [
+        {
+          id: 'root',
+          name: 'root',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `
+          var held=instance.parmMap.get('BOX');instance.callFunction('${list.id}');
+          if(instance.returnMap.get('BOX')!==held || instance.returnMap.get('CHILD_ONLY')!==held.childOnly) throw Error('shared aliases lost');
+          instance.returnMap.put('ALIASES_OK',true);`,
+        },
+      ];
+      document.functions.push(child, root);
+      const { project } = await (
+        await page.request.post('/api/projects', {
+          data: { name: 'R08 shared refresh' },
+        })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const code of ['A', 'B'])
+        expect(
+          (
+            await page.request.post(base + '/execute/' + edit.id + '/records', {
+              data: { definitionRevision: 1, values: { TENANT: '2026', CODE: code, TITLE: code } },
+            })
+          ).ok(),
+        ).toBe(true);
+      const run = await (
+        await page.request.post(base + '/execute/' + (nested ? root.id : list.id) + '/start', {
+          data: {
+            requestId: crypto.randomUUID(),
+            definitionRevision: 1,
+            parameters: { BOX: { value: 0 } },
+          },
+        })
+      ).json();
+      await page.goto('/#/projects/' + project.id + '/run');
+      const listing = page.getByRole('dialog', { name: list.name, exact: true });
+      await expect(listing.getByRole('button', { name: 'この行を選択', exact: true })).toHaveCount(
+        2,
+      );
+      await listing.getByRole('button', { name: 'この行を選択', exact: true }).first().click();
+      const refresh = page.getByRole('dialog', { name: '共有値の再読取', exact: true });
+      await expect(refresh).toBeVisible();
+      await page.reload();
+      await expect(refresh).toBeVisible();
+      await refresh.getByRole('button', { name: '確定', exact: true }).click();
+      if (route === 'self') {
+        await expect(
+          listing.getByRole('button', { name: 'この行を選択', exact: true }),
+        ).toHaveCount(2);
+        await listing.getByRole('button', { name: '共有終了', exact: true }).click();
+      }
+      await expect(listing).toHaveCount(0);
+      const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        BOX: { value: 1, childOnly: { value: 2 } },
+        CHILD_ONLY: { value: 2 },
+        RETURN_CODE: '20',
+      });
+      expect(done.result.RETURN_TO).toBe(route === 'MENU' ? 'MENU' : undefined);
+      if (nested) expect(done.result.ALIASES_OK).toBe(true);
+    });
 
 for (const keys of ['position', 'number'] as const) {
   test(

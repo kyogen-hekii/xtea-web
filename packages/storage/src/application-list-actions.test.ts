@@ -18,6 +18,7 @@ import {
   type ExecutionState,
 } from '@xtea/model';
 import { ProjectStore } from './index';
+import { readXlsx } from '../../../tests/fixtures/read-xlsx';
 
 function setup(configure: (doc: ModelDocument) => void = () => {}, prefix = 'Odd') {
   const doc = newDocument('runtime', prefix, 'List actions');
@@ -140,6 +141,93 @@ test('source action inventory, slot resolution, CALL tokenizer and enabled OUTPU
   expect(listChildMessage({ RETURN_CODE: '20', RETURN_MESSAGE: '' })).toBe('');
   f.list.buttons.push({ caption: 'Replacement', action: 'NULL', position: 0 });
   expect(listButtons(f.doc, f.list).some((button) => button.action === 'ADD')).toBe(false);
+});
+
+test.each([false, true])(
+  'direct/nested %s OUTPUT returns the retained workbook, not a child/relist/reply, and preserves checks/message/return routing',
+  async (nested) => {
+    const f = setup((doc) => {
+      doc.functions[0]!.attributes.DetailFunction = '';
+      doc.functions[0]!.filters = [
+        { source: doc.tables[0]!.id + '.TAG', caption: 'Tag filter', options: '', visible: true },
+      ];
+    });
+    let state = await f.start({ KEEP: 'parent', RETURN_TO: 'original' }, nested);
+    const page = f.store.queryExecution(
+      f.id,
+      state.id,
+      state.pending!.stepId,
+      { sort: f.table.id + '.TAG', direction: 'desc', filters: '{"0":""}' },
+      'owner',
+    );
+    const checks = [{ key: page.records[0]!.key, revision: page.records[0]!.revision }];
+    state = await f.reply(state, { action: 'selectionButton', source: '2', selections: checks });
+    const before = structuredClone(f.store.executionState(f.id, state.id, 'owner'));
+    const input = { stepId: state.pending!.stepId, source: '5', values: {} };
+    const output = (overrides = {}, client = 'owner', id = f.id) =>
+      f.store.outputExecutionExcel(id, state.id, { ...input, ...overrides }, client);
+    const result = output();
+    const sheet = readXlsx(result.bytes)['xl/worksheets/sheet1.xml']!;
+    expect(result.filename).toBe(f.list.name + '.xlsx');
+    expect(sheet).toContain('read1');
+    expect(sheet).toContain('read2');
+    expect(sheet.indexOf('>B<')).toBeLessThan(sheet.indexOf('>A<'));
+    expect(sheet).toContain('9007199254740993');
+    expect(result.warnings.join(' ')).toContain('15桁');
+    expect(output().bytes).toEqual(result.bytes);
+    expect(() => output({}, 'foreign')).toThrow('見つかりません');
+    expect(() => output({}, 'owner', f.store.create({ name: 'foreign' }).id)).toThrow(
+      '見つかりません',
+    );
+    expect(() => output({ stepId: randomUUID() })).toThrow('終了');
+    expect(() => output({ source: '1' })).toThrow('OUTPUT');
+    expect(() => output({ columns: ['not.offered'] })).toThrow();
+    expect(() => f.button(state, '5')).toThrow('/output/excel');
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
+    expect(before.pending?.dialog.kind === 'selection' && before.pending.dialog.selected).toEqual(
+      checks,
+    );
+    expect(before.pending?.dialog.message).toBe('child:1');
+    expect(output().bytes).toEqual(result.bytes);
+    const done = await f.button(state, '0');
+    expect(done.status, done.error).toBe('completed');
+    if (!nested)
+      expect(done.result).toMatchObject({
+        KEEP: 'parent',
+        RETURN_TO: 'original',
+        RETURN_CODE: '00',
+      });
+    expect(() => output()).toThrow('終了');
+  },
+);
+
+test('OUTPUT cannot replay a parent offer while a child waits or before its refresh is listed', async () => {
+  const f = setup((doc) => {
+    doc.functions[1]!.scripts = script(
+      `session.getInputDialog().request('Output boundary');instance.returnMap.put('RETURN_CODE','20');`,
+    );
+  });
+  let state = await f.start();
+  const input = { stepId: state.pending!.stepId, source: '5', values: {} };
+  const output = (stepId = input.stepId) =>
+    f.store.outputExecutionExcel(f.id, state.id, { ...input, stepId }, 'owner');
+  expect(() => output()).toThrow('検索');
+  f.query(state);
+  const first = output();
+  state = await f.button(state, '2');
+  expect(state.pending?.dialog.kind).toBe('input');
+  expect(() => output()).toThrow('終了');
+  expect(() => output(state.pending!.stepId)).toThrow('利用できません');
+  state = await f.reply(state, { cancel: true });
+  expect(state.pending?.dialog.kind).toBe('selection');
+  expect(() => output()).toThrow('終了');
+  expect(() => output(state.pending!.stepId)).toThrow('検索');
+  f.query(state);
+  expect(readXlsx(output(state.pending!.stepId).bytes)['xl/worksheets/sheet1.xml']).toContain(
+    'read3',
+  );
+  expect(output(state.pending!.stepId).bytes).not.toEqual(first.bytes);
+  expect((await f.button(state, '0')).status).toBe('completed');
 });
 
 test.each([false, true])(
@@ -299,6 +387,225 @@ test.each(['row', 'link', 'button'] as const)(
     });
     if (kind === 'row') expect(state.result?.CHILD).toBe('payload');
     else expect(state.result).not.toHaveProperty('CHILD');
+  },
+);
+
+const routedRefreshCases = (['ADD', 'CALL', 'row', 'link'] as const).flatMap((kind) =>
+  ['00', '10', '20', '30'].flatMap((code) =>
+    ['MENU', 'ancestor', 'self'].map((route) => ({ kind, code, route })),
+  ),
+);
+test.each(routedRefreshCases)(
+  'RV-R08-04: $kind $code/$route executes refresh effects before routing, except LINKED',
+  async ({ kind, code, route }) => {
+    const f = setup((doc) => {
+      const list = doc.functions[0]!,
+        child = doc.functions[1]!,
+        table = doc.tables[0]!;
+      list.columns[2]!.options = `LINKED_CALL(${child.id})`;
+      list.scripts[0]!.text = `
+        var n=(instance.getVariant('reads')||0)+1;instance.setVariant('reads',n);
+        session.setAttribute('RouteTrace',(session.getAttribute('RouteTrace')||'')+'read'+n+',');
+        instance.returnMap.put('READS',n);
+        if(n===3) {
+          instance.returnMap.put('REREAD','yes');
+          var op=instance.createTableOperator('Update','${table.id}');
+          op.addKeyValue('PART',2028);op.addKeyValue('TAG','B');op.setValueOf('LABEL','reread-effect');op.execute();
+        }`;
+      child.scripts = script(`
+        session.setAttribute('RouteTrace',session.getAttribute('RouteTrace')+'child,');
+        instance.returnMap.put('READS','child');instance.returnMap.put('CHILD_ONLY','payload');
+        instance.returnMap.put('RETURN_CODE','${code}');instance.returnMap.put('RETURN_TO','${route === 'self' ? list.id : route}');`);
+    });
+    let state = await f.start({ PARENT: 'kept' });
+    const row = f.query(state).records[0]!;
+    state =
+      kind === 'ADD' || kind === 'CALL'
+        ? await f.button(state, kind === 'ADD' ? '1' : '2')
+        : await f.reply(state, {
+            ...(kind === 'link'
+              ? { action: 'selectionLink' as const, source: f.list.columns[2]!.source }
+              : {}),
+            selection: { key: row.key, revision: row.revision },
+          });
+    const refreshed = kind !== 'link' && code !== '00';
+    if (route === 'self') {
+      expect(state.pending?.dialog.kind, state.error).toBe('selection');
+      if (refreshed)
+        expect(
+          state.pending!.dialog.kind === 'selection' && state.pending!.dialog.page?.records,
+        ).toHaveLength(2);
+      state = await f.button(state, '0');
+    }
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result).toMatchObject({
+      PARENT: 'kept',
+      READS: kind === 'row' ? 'child' : refreshed ? 4 : 2,
+      RETURN_CODE: kind === 'row' ? code : '00',
+    });
+    expect(state.result?.RETURN_TO).toBe(
+      route === 'MENU' ? 'MENU' : route !== 'self' && kind === 'row' ? route : undefined,
+    );
+    expect(state.result?.REREAD).toBe(refreshed ? 'yes' : undefined);
+    expect(state.result?.CHILD_ONLY).toBe(kind === 'row' ? 'payload' : undefined);
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes.RouteTrace).toBe(
+      'read1,read2,child,' + (refreshed ? 'read3,read4,' : ''),
+    );
+    expect(
+      f.store.applicationRecord(f.id, f.edit.id, { PART: '2028', TAG: 'B' }).values[
+        f.table.id + '.LABEL'
+      ],
+    ).toBe(refreshed ? 'reread-effect' : 'B');
+  },
+);
+
+test.each([false, true])(
+  'RV-R08-04: async routed refresh can suspend/replay before direct/nested %s close without repeating effects',
+  async (nested) => {
+    const f = setup((doc) => {
+      const list = doc.functions[0]!,
+        child = doc.functions[1]!,
+        table = doc.tables[0]!;
+      list.scripts[0]!.text = `
+        var n=(instance.getVariant('reads')||0)+1;instance.setVariant('reads',n);
+        if(n===3) {
+          var op=instance.createTableOperator('Update','${table.id}');
+          op.addKeyValue('PART',2028);op.addKeyValue('TAG','B');op.setValueOf('LABEL','async-reread');op.execute();
+          session.getInputDialog().request('Read before route');
+        }
+        session.setAttribute('AsyncRouteReads',n);instance.returnMap.put('READS',n);`;
+      child.scripts = script(
+        `instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_TO','MENU');`,
+      );
+      if (nested)
+        doc.functions[3]!.scripts = script(`
+        instance.callFunction('${list.id}',instance.parmMap);
+        instance.returnMap.put('CHILD_READS',session.getAttribute('AsyncRouteReads'));`);
+    });
+    let state = await f.start({}, nested);
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: { search: '', offset: 0, direction: 'asc' },
+    });
+    const parent = structuredClone(state);
+    const input = { action: 'selectionButton' as const, source: '2' };
+    state = await f.reply(parent, input);
+    expect(state.pending?.dialog.title, state.error).toBe('Read before route');
+    expect(state.pending?.dialog.kind).toBe('input');
+    expect(await f.reply(parent, input)).toEqual(state);
+    expect(() =>
+      f.store.outputExecutionExcel(
+        f.id,
+        state.id,
+        { stepId: parent.pending!.stepId, source: '5', values: {} },
+        'owner',
+      ),
+    ).toThrow('終了');
+    const done = await f.reply(state, {});
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result?.[nested ? 'CHILD_READS' : 'READS']).toBe(nested ? '4' : 4);
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes.AsyncRouteReads).toBe('4');
+    expect(
+      f.store.applicationRecord(f.id, f.edit.id, { PART: '2028', TAG: 'B' }).values[
+        f.table.id + '.LABEL'
+      ],
+    ).toBe('async-reread');
+    expect(await f.reply(state, {})).toEqual(done);
+  },
+);
+
+const sharedRefreshCases = [false, true].flatMap((nested) =>
+  [false, true].flatMap((asyncRead) =>
+    ['MENU', 'self'].map((route) => ({ nested, asyncRead, route })),
+  ),
+);
+test.each(sharedRefreshCases)(
+  'RV-R08-05: row refresh keeps live shared values before $route adoption (nested=$nested, async=$asyncRead)',
+  async ({ nested, asyncRead, route }) => {
+    const f = setup((doc) => {
+      const list = doc.functions[0]!,
+        child = doc.functions[1]!;
+      list.scripts[0]!.text = `
+        var n=(instance.getVariant('reads')||0)+1;instance.setVariant('reads',n);
+        if(n===1) {
+          var heldBox=instance.parmMap.get('BOX'), parentOnly={value:0};
+          heldBox.items=[0];heldBox.map=new instance.parmMap.constructor({keep:0});
+          instance.returnMap.put('PARENT_ONLY',parentOnly);
+        }
+        if(n===3) {
+          heldBox.value=1;heldBox.childOnly.value=2;parentOnly.value=3;
+          heldBox.items.push(1);heldBox.map.put('keep',1);heldBox.map.put('added',2);
+          instance.returnMap.put('BOX',{value:99});
+          instance.returnMap.put('SCALAR','parent-read');
+          instance.returnMap.put('REREAD_ONLY',{value:4});
+          ${asyncRead ? "session.getInputDialog().request('Shared refresh');" : ''}
+        }
+        if(n>=5 && (instance.returnMap.get('BOX')!==heldBox || instance.returnMap.get('CHILD_ONLY')!==heldBox.childOnly)) throw Error('adopted aliases lost');`;
+      child.scripts = script(`
+        var box=instance.parmMap.get('BOX');box.child=true;box.childOnly={value:0};
+        instance.returnMap.put('CHILD_ONLY',box.childOnly);instance.returnMap.put('SCALAR','child');
+        instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_TO','${route === 'self' ? list.id : route}');`);
+      if (nested)
+        doc.functions[3]!.scripts = script(`
+          var held=instance.parmMap.get('BOX');instance.callFunction('${list.id}');
+          if(instance.parmMap.get('BOX')!==held || instance.returnMap.get('BOX')!==held || instance.returnMap.get('CHILD_ONLY')!==held.childOnly) throw Error('caller aliases lost');
+          instance.returnMap.put('ALIASES_OK',true);`);
+    });
+    let state = await f.start({ BOX: { value: 0 } }, nested);
+    if (asyncRead)
+      state = await f.reply(state, {
+        action: 'selectionQuery',
+        query: { search: '', offset: 0, direction: 'asc' },
+      });
+    const row = asyncRead
+      ? state.pending!.dialog.kind === 'selection' && state.pending!.dialog.page!.records[0]!
+      : f.query(state).records[0]!;
+    if (!row) throw Error('missing offered row');
+    const parent = state;
+    const input = { selection: { key: row.key, revision: row.revision } };
+    state = await f.reply(parent, input);
+    if (asyncRead) {
+      expect(state.pending?.dialog.title, state.error).toBe('Shared refresh');
+      expect(await f.reply(parent, input)).toEqual(state);
+      state = await f.reply(state, {});
+    }
+    if (route === 'self') {
+      expect(state.pending?.dialog.kind, state.error).toBe('selection');
+      expect(
+        state.pending?.dialog.kind === 'selection' && state.pending.dialog.page?.records,
+      ).toHaveLength(2);
+      if (asyncRead)
+        state = await f.reply(state, {
+          action: 'selectionQuery',
+          query: { search: '', offset: 0, direction: 'asc', refresh: randomUUID() },
+        });
+      else
+        f.store.queryExecution(
+          f.id,
+          state.id,
+          state.pending!.stepId,
+          { refresh: randomUUID() },
+          'owner',
+        );
+      state = await f.button(state, '0');
+    }
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result).toMatchObject({
+      BOX: {
+        value: 1,
+        child: true,
+        childOnly: { value: 2 },
+        items: [0, 1],
+        map: { keep: 1, added: 2 },
+      },
+      CHILD_ONLY: { value: 2 },
+      PARENT_ONLY: { value: 3 },
+      REREAD_ONLY: { value: 4 },
+      SCALAR: 'child',
+      RETURN_CODE: '20',
+    });
+    expect(state.result?.RETURN_TO).toBe(route === 'MENU' ? 'MENU' : undefined);
+    if (nested) expect(state.result?.ALIASES_OK).toBe(true);
   },
 );
 

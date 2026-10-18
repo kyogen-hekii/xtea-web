@@ -880,6 +880,18 @@ export class RuleExecution {
     this.replaceMap('returnMap', values, graph);
   }
 
+  /** Shallow putAll from a child whose graph invoke has already applied to this VM.
+   * Resolve its entry identities against LIVE objects, not the older child snapshot:
+   * intervening caller rules may have mutated those shared objects after the return. */
+  mergeReturnMap(values: ScriptParameters, roots?: MapTransfer['returned']) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`{
+      const raw=__parse(${JSON.stringify(JSON.stringify(values))});
+      const roots=__parse(${JSON.stringify(JSON.stringify(roots ?? null))});
+      __replaceMapData(instance.returnMap,{...instance.returnMap.data,...__restoreMap(raw,roots)});
+    }`).dispose();
+  }
+
   /** XF310.closeFunction: String/Long99 stay99; guest Numbers represent Double,
    * including FLOAT getters, whose native text99.0 does not suppress the30 code. */
   prepareDeleteReturn() {

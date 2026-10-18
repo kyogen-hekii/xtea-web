@@ -5,8 +5,10 @@
 Implementation evidence, **not independent review or distributed-version verification**.
 Source pin: XeadDriver `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` (1.3.34),
 `src/xeadDriver/XF100.java`. Help owner: `driver/help/Function100.HTML` in
-[inventory/sources.json](inventory/sources.json). The original help distribution is not
-present in this worker checkout; no new 1.3.36 comparison was performed.
+[inventory/sources.json](inventory/sources.json). Resumption 1018b2 read the pinned
+source and the read-only `driver/help/Function100.HTML` (23, 119–125) under the shared
+`.orchestration/sources` checkout. No new distributed 1.3.36 execution comparison was
+performed; the earlier comparison below is separate evidence.
 
 - [x] **1: Action inventory/availability.** `doButtonAction` 1339–1477 defines EXIT,
   ADD, OUTPUT, CALL, NULL, RETURN_ROWS. `setupFunctionKeysAndButtons` 940–980 uses
@@ -55,22 +57,50 @@ present in this worker checkout; no new 1.3.36 comparison was performed.
   owner/step/row forgery and exact retry without repeat writes.
   `application-list-actions-extra.test.ts` covers configured NULL/RETURN_ROWS through the
   established return contract and a pre-first-listing CALL with live filters.
-  `tests/e2e/r08-list-actions.spec.ts` covers configured ADD/CALL/LINKED/EXIT, keyboard,
+  `tests/e2e/r08-list-actions.spec.ts` covers all six configured actions, keyboard,
   cancellation, commit/relist, interactive reload, no LINKED reread/message replacement,
-  explicit OUTPUT dependency and narrow viewport. Existing R06/R07 selection, filter and
-  return-routing regressions are retained.
+  real OUTPUT delivery/failure/replay, disabled unknown actions and narrow viewport.
+  Existing R06/R07 selection, filter and return-routing regressions are retained.
 
-## Exact output dependency (criterion 1's allowed owning-output dependency)
+## Resumption 1018b2 — OUTPUT connected, no R32 blocker
 
-**R32 — 一覧・単票のExcel出力 (P08)** owns XF100 OUTPUT and output-file return.
-No shared output adapter exists in this revision. Source 1373–1375 calls
-`getExcellBookURI()` and `session.browseFile(...)`; its workbook generation begins at
-`XF100.java:1649` and must preserve selected display columns/order, captions, formats,
-listing rows and workbook/file delivery. R08 exposes OUTPUT as a disabled configured
-button with an R32 explanation and independently rejects forged OUTPUT requests.
-It does not silently drop OUTPUT, substitute an unrelated export, or claim R32 implemented.
-A future shared R32 adapter can replace this availability reason at the retained list action
-boundary. Spreadsheet scripting (`S20`) is not a prerequisite for implementing R08's other actions.
+- [x] **1 / 4: File delivery.** Integrated R32 already enables configured XF100 OUTPUT
+  in `listButtons`, routes click/F-number/table-popup through `ScriptLauncher.outputExcel`
+  and downloads real XLSX from the authenticated `/execute/runs/:id/output/excel` route.
+  Reuse that path, not a second exporter or a fake return map. `/reply` explicitly rejects
+  OUTPUT before accepting the step and directs API clients to file delivery.
+- [x] **1 / 5: Source output mapping.** `XF100.java:1373–1375,1649–1908` uses the
+  current table model, visible columns/captions/widths, typed cells/colors and filter remarks,
+  then browses a workbook while leaving the list open. `ScriptExecution.outputExcel` →
+  `applicationExcelOutput` → `excelWorkbook` projects the retained page without business
+  rereads, child invocation, writes, commits, or step consumption. Browser download replaces
+  native temp paths/file browsing; repeat output on the same live snapshot is a safe read.
+  Modern page scope, supported formatting and explicit failure limits belong to the
+  [shared output contract](excel-output.md); this resumption does not certify desktop Excel.
+- [x] **2 / 3: Existing callable targets.** Removed the stale XF310 exclusion from the
+  XF100 button availability list. It now agrees with `promptTarget` and the common runtime's
+  already-implemented XF310 dispatch. ADD still passes no keys (the child asks for them);
+  explicit CALL keys open the existing aggregate. Cancellation returns to the unchanged page.
+  No XF200/XF300/XF310 editing behavior was changed.
+- [x] **4 / 5: Storage evidence.** `application-list-actions.test.ts` now exercises
+  direct/nested OUTPUT on composite-key rows after CALL: rule-produced offered values,
+  exact integers/precision warning, retained descending order, checks, message, return route,
+  byte-identical replay, foreign owner/project, stale step, non-output source, bad columns,
+  `/reply` rejection, recovery and terminal rejection. State equality proves no mutation.
+  `application-list-actions-extra.test.ts` covers XF310 ADD/explicit CALL/cancel through
+  the same continuation. `list-actions.test.ts` checks all currently callable target types.
+- [x] **4 / 5: Browser evidence.** R08 downloads and opens actual ZIP worksheet bytes after
+  search/sort and LINKED return on a 390px viewport; verifies visible columns/order and no
+  hidden exact value; exercises failure recovery, keyboard delivery, waiting-time duplicate
+  prevention, authenticated delivery, replay, forged project/owner/step/source/columns,
+  `/reply` rejection, unchanged retained state/reads and terminal rejection. Search/sort and
+  the preexisting return message survive reload; checked sets survive OUTPUT and reload.
+  Configured RETURN_ROWS/F4 and NULL/F3 are also checked end-to-end.
+
+**Concrete implementation blockers: none for the R08 checklist.** R32 is integrated and
+is no longer a dependency blocker. Original/distributed GUI comparison, native Excel
+application readback and Mac operation remain **unverified**, not silently counted as
+compatibility completion. No ledger promotion or independent review is claimed here.
 
 ## Review corrections — RV-01 / RV-02
 
@@ -98,6 +128,61 @@ these are implementation dispositions, not a second independent review.
   LINKED20/exception, checked-state recovery after reload, 10/20/30 reset, fatal CALL
   closure and duplicate Position/Number keyboard dispatch. Synthetic definitions are
   isolated in `tests/fixtures/r08-review.ts`.
+
+## Review 1018b2 disposition — RV-R08-03 / RV-R08-04
+
+Both blocking findings in `.orchestration/r08-1018b2-review1.md` against `5de8cd6`
+are accepted. This is implementation self-check, not independent re-review.
+
+- **RV-R08-03 fixed:** source `XF100.java:1777–1795,3458–3492` emits current
+  filter-control values. The shared workbook remarks retain the original definition
+  index before visibility filtering, including duplicate DataSources. Indexed values
+  take precedence over the legacy scoped fallback; explicit empty/null values clear
+  previous values. Retained filter drafts overlay query/default values before live
+  output inputs. The same fix applies to XF110's shared remarks without touching its
+  action dispatch. Real XLSX regressions cover nonempty saved/live conditions, a hidden
+  control preceding duplicate visible sources, escaping, explicit clearing and unchanged
+  execution state. R08 browser output now asserts the nonempty metadata condition from
+  its actual indexed request payload, including reload and authenticated repeat delivery.
+- **RV-R08-04 fixed:** source `XF100.java:1349–1368,1400–1418,2146–2163` refreshes
+  before message and RETURN_TO/map adoption. A routed ADD/CALL/row-detail 10/20/30
+  refresh now executes through the retained reader before routing/committing, even
+  when no browser will return to read the page. Self routes retain the already-refreshed
+  page; non-routed continuations keep the existing deferred browser read. Synchronous
+  `/query` clients keep their original VM rather than incorrectly upgrading/recreating
+  it; asynchronous reads may suspend normally. LINKED still neither rereads nor adopts
+  the child map/replaces the parent message.
+- Red/green regressions: `application-excel-output.test.ts` reproduces the missing
+  nonempty remarks; `application-list-actions.test.ts` reproduces skipped read effects.
+  The latter covers ADD/CALL/row/LINKED × 00/10/20/30 × MENU/ancestor/self, checks read
+  order, durable DB/session effects and parent-vs-child map adoption, plus direct/nested
+  async suspension/exact replay/stale OUTPUT rejection. The existing R06 self-route
+  regression now expects the source-ordered materialized page and an idempotent redraw;
+  stale row protections remain. Local red logs are `.scratch/r08-output-red.log` and
+  `.scratch/r08-review-red.log`; acceptance is the fix revision's gate JSON below.
+
+## Escalation 1018b2 disposition — RV-R08-05
+
+Accepted and reproduced against `0668ce15`: adopting a routed row child's old graph
+undid mutations performed by the parent's intervening refresh. Source
+`XF100.java:2139–2163` uses a shallow `putAll` **after** refresh;
+`XF000.java:286–292` likewise initializes a shallow return map, not a deep snapshot.
+
+- **Fixed:** the common rule VM now offers a shallow return-map merge that resolves
+  entry identities against its live objects. `invoke` has already applied the child
+  graph before refresh; row adoption must not apply that older graph a second time.
+  Child keys/scalars still win, parent-only keys remain, and the merged live values
+  are serialized for immediate close as well as self-route redraw. ADD/CALL/LINKED
+  adoption and refresh differences are unchanged; no other function dispatch changes.
+- Storage regressions cover direct/nested × synchronous/asynchronous × self/MENU,
+  child-created/parent-only objects, nested arrays/Maps, shared aliases, child scalar
+  precedence, a replaced parent return root, subsequent self-route reads, suspension
+  and exact replay. All eight cases failed before the fix
+  (`.scratch/r08-shared-refresh-red.log`). Browser regressions cover direct/nested
+  self/MENU, actual row activation and reload while the refresh is suspended.
+- This is implementation disposition/self-check, not independent review. Gate
+  evidence remains the commit-addressed JSON below; original/Mac comparison remains
+  unverified. No new blocker or ledger change.
 
 ## Verification record
 
