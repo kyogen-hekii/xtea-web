@@ -16,6 +16,11 @@ import {
 } from '../../../tests/fixtures/r14-record-controls';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { recordControlReviewFixture } from '../../../tests/fixtures/r14-control-review';
+import {
+  recordImagesFixture,
+  addImageReportPrompt,
+} from '../../../tests/fixtures/r14-record-images';
+import { assetImageFixture } from '../../../tests/fixtures/project-assets';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -80,6 +85,181 @@ function setup(
     );
   return { ...model, store, id, start, reply };
 }
+
+test('IMAGE scalar identity/oldValue, protections and drafts survive tabs, prompt cancel, retry and reload without binary transfer', async () => {
+  for (const prefix of ['ImageControls', 'RenamedImageControls']) {
+    const f = recordImagesFixture(prefix);
+    const seed = newFunction(prefix + '_Seed', f.table, 'XF200');
+    f.document.functions.push(seed);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-image-')));
+    const id = store.create({ name: prefix }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.putAsset(id, 0, {
+      path: 'images/first.png',
+      name: 'first.png',
+      kind: 'image',
+      mime: 'image/png',
+      metadata: {},
+      base64: assetImageFixture.toString('base64'),
+    });
+    store.writeApplicationRecord(id, seed.id, 'create', {
+      definitionRevision: 1,
+      values: {
+        ID: 'A',
+        TITLE: 'before',
+        PHOTO: 'first.png',
+        FIXEDPHOTO: 'first.png',
+        RULEPHOTO: 'first.png',
+        DISABLEDPHOTO: 'first.png',
+        HIDDENPHOTO: 'first.png',
+      },
+    });
+    const s = f.table.id + '.';
+    const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+      store.replyExecution(
+        id,
+        state.id,
+        { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+        'owner',
+      );
+    let state = await store.startExecution(
+      id,
+      f.form.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: { ID: 'A', INSTANCE_MODE: 'EDIT' },
+      },
+      'owner',
+    );
+    expect(
+      store.resolveProjectAsset(
+        id,
+        String(record(state).values[s + 'PHOTO']),
+        f.document.attributes.ImageFileFolder,
+      ),
+    ).toMatchObject({ status: 'resolved', path: 'images/first.png' });
+    for (const name of ['FIXEDPHOTO', 'RULEPHOTO', 'DISABLEDPHOTO', 'HIDDENPHOTO']) {
+      expect(() =>
+        reply(state, {
+          action: 'check',
+          values: { [s + 'PHOTO']: 'must not apply.png', [s + name]: 'forged.png' },
+        }),
+      ).toThrow('変更できない');
+      expect(record(store.executionState(id, state.id, 'owner')).values[s + 'PHOTO']).toBe(
+        'first.png',
+      );
+    }
+    state = await reply(state, {
+      action: 'recordTab',
+      source: 'extra',
+      values: { [s + 'PHOTO']: 'missing.png', [s + 'TITLE']: 'draft' },
+    });
+    state = await reply(state, { action: 'prompt', source: s + 'SEARCH' });
+    state = await reply(state, { cancel: true });
+    expect(record(state)).toMatchObject({
+      tab: 'extra',
+      values: { [s + 'PHOTO']: 'missing.png', [s + 'TITLE']: 'draft' },
+    });
+    state = await reply(state, { action: 'save', values: { [s + 'TITLE']: 'reject' } });
+    expect(record(state).controls[s + 'TITLE']!.error).toContain('登録できません');
+    state = store.executionState(id, state.id, 'owner');
+    expect(record(state).values[s + 'PHOTO']).toBe('missing.png');
+    state = await reply(state, {
+      action: 'check',
+      values: { [s + 'TITLE']: 'accepted', [s + 'PHOTO']: null },
+    });
+    expect(record(state).values[s + 'PHOTO']).toBeNull();
+    state = await reply(state, { action: 'check', values: { [s + 'PHOTO']: '' } });
+    expect(record(state).values[s + 'PHOTO']).toBe('');
+    state = await reply(state, {
+      action: 'recordTab',
+      source: 'controls',
+      values: { [s + 'PHOTO']: 'first.png' },
+    });
+    state = await reply(state, { action: 'save' });
+    expect(state.status, state.error).toBe('completed');
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      const saved = db
+        .prepare('SELECT PHOTO FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+        .get()!;
+      expect(String(saved.PHOTO).trimEnd()).toBe('first.png');
+    } finally {
+      db.close();
+    }
+    expect(store.projectAsset(id, 'images/first.png').base64).toBe(
+      assetImageFixture.toString('base64'),
+    );
+  }
+});
+
+test('XF290 common prompt return preserves IMAGE identity/oldValue and selected tab/draft across retained input wait and reload', async () => {
+  const f = recordImagesFixture('ReportImageControls');
+  const report = addImageReportPrompt(f);
+  const seed = newFunction('SeedImages', f.table, 'XF200');
+  f.document.functions.push(seed);
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-report-image-')));
+  const id = store.create({ name: 'Report image controls' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  store.writeApplicationRecord(id, seed.id, 'create', {
+    definitionRevision: 1,
+    values: { ID: 'A', TITLE: 'before', PHOTO: 'first.png', SEARCH: 'one' },
+  });
+  store.writeApplicationRecord(id, report.seed.id, 'create', {
+    definitionRevision: 1,
+    values: { KEY: 'one' },
+  });
+  const s = f.table.id + '.';
+  const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      'owner',
+    );
+  let state = await store.startExecution(
+    id,
+    f.form.id,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: { ID: 'A', INSTANCE_MODE: 'EDIT' },
+    },
+    'owner',
+  );
+  state = await reply(state, {
+    action: 'recordTab',
+    source: 'extra',
+    values: { [s + 'PHOTO']: 'draft.png', [s + 'NOTE']: 'retained note' },
+  });
+  state = await reply(state, { action: 'prompt', source: s + 'SEARCH' });
+  expect(state.pending!.dialog.kind).toBe('option');
+  state = store.executionState(id, state.id, 'owner');
+  state = await reply(state, { choice: 0 });
+  expect(record(state)).toMatchObject({
+    tab: 'extra',
+    values: { [s + 'PHOTO']: 'second.png', [s + 'NOTE']: 'retained note' },
+  });
+  state = await reply(state, { action: 'save', values: { [s + 'TITLE']: 'reject' } });
+  expect(record(state).values[s + 'PHOTO']).toBe('second.png');
+  state = store.executionState(id, state.id, 'owner');
+  state = await reply(state, { action: 'check', values: { [s + 'TITLE']: 'accepted' } });
+  expect(record(state).values[s + 'PHOTO']).toBe('second.png');
+  state = await reply(state, { action: 'save' });
+  expect(state.status, state.error).toBe('completed');
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  try {
+    const saved = db
+      .prepare('SELECT PHOTO FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+      .get()!;
+    expect(String(saved.PHOTO).trimEnd()).toBe('second.png');
+  } finally {
+    db.close();
+  }
+});
 
 function reviewSetup(
   prefix: string,

@@ -92,7 +92,9 @@ import { CheckList } from './application-check-list';
 import { aggregateRowAddition } from './application-row-addition';
 import {
   assetInventory,
+  assetInventoryOf,
   readAssets,
+  readCommittedAssetSnapshot,
   writeAsset,
   deleteAsset,
   replaceAssets,
@@ -234,16 +236,22 @@ export class ProjectStore {
     }
   }
 
+  private readProjectAssets(id: string) {
+    this.get(id);
+    // Only live-execution asset reads use a committed, read-only snapshot. In
+    // particular they must not recover durable numbers into a locked main DB.
+    if (this.runningProjects.has(id))
+      return readCommittedAssetSnapshot(join(this.directory(id), 'data.sqlite3'));
+    return this.withApplication(id, (db) => readAssets(db));
+  }
   assets(id: string) {
-    return this.withApplication(id, (db, initial) => {
-      const inventory = assetInventory(db);
-      const state = applicationState(db, initial);
-      return {
-        ...inventory,
-        definitionRevision: state.revision,
-        diagnostics: assetDiagnostics(state.definition, inventory.assets),
-      };
-    });
+    const inventory = assetInventoryOf(this.readProjectAssets(id));
+    const state = this.application(id);
+    return {
+      ...inventory,
+      definitionRevision: state.revision,
+      diagnostics: assetDiagnostics(state.definition, inventory.assets),
+    };
   }
   putAsset(id: string, revision: number, asset: ProjectAsset) {
     return this.withApplication(id, (db) => writeAsset(db, revision, asset));
@@ -253,16 +261,14 @@ export class ProjectStore {
     return this.withApplication(id, (db) => deleteAsset(db, revision, path));
   }
   resolveProjectAsset(id: string, reference: string, folder = '') {
-    return this.withApplication(id, (db) => resolveAsset(reference, readAssets(db).assets, folder));
+    return resolveAsset(reference, this.readProjectAssets(id).assets, folder);
   }
   projectAsset(id: string, path: string) {
-    return this.withApplication(id, (db) => {
-      const assets = readAssets(db).assets;
-      const resolved = resolveAsset(path, assets);
-      if (resolved.status !== 'resolved')
-        throw new StorageError(resolved.reason, resolved.status === 'missing' ? 404 : 422);
-      return assets.find((asset) => asset.path === resolved.path)!;
-    });
+    const { assets } = this.readProjectAssets(id);
+    const resolved = resolveAsset(path, assets);
+    if (resolved.status !== 'resolved')
+      throw new StorageError(resolved.reason, resolved.status === 'missing' ? 404 : 422);
+    return assets.find((asset) => asset.path === resolved.path)!;
   }
   exportAssets(id: string): PortableAssets {
     return this.withApplication(id, (db, initial) => ({
@@ -682,6 +688,14 @@ export class ProjectStore {
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
       this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
+    // Initialize the additive asset table before the VM holds a write transaction.
+    // Read-only preview requests must not try to migrate via a second connection.
+    try {
+      migrateAssets(db);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
     this.runningProjects.add(id);
     const execution = new ScriptExecution(
       db,

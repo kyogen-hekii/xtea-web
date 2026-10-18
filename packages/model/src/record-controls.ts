@@ -176,11 +176,9 @@ export function recordInput(field: ModelField, item: ScreenField) {
   const blocked =
     kind === 'binary'
       ? 'バイナリ入出力はファイルサービスへの接続待ちです。'
-      : kind === 'image'
-        ? '画像の表示・ファイル選択はファイルサービスへの接続待ちです（ファイル名は保持します）。'
-        : has('ZIPADRS')
-          ? '郵便番号からの住所検索は住所サービスへの接続待ちです。'
-          : '';
+      : has('ZIPADRS')
+        ? '郵便番号からの住所検索は住所サービスへの接続待ちです。'
+        : '';
   return {
     kind,
     // XF200_PromptCallField keeps the code but displays its KUBUN description;
@@ -189,8 +187,8 @@ export function recordInput(field: ModelField, item: ScreenField) {
       kind === 'prompt' && !!optionArgument(field.attributes.TypeOptions ?? '', 'KUBUN'),
     types,
     options,
-    rows: positive('ROWS', 2),
-    width: positive('WIDTH', 0),
+    rows: positive('ROWS', kind === 'image' ? 11 : 2),
+    width: positive('WIDTH', kind === 'image' ? 400 : 0),
     captionWidth: options.includes('CAPTION_LENGTH_VARIABLE') ? 0 : positive('CAPTION_WIDTH', 0),
     horizontal:
       options.includes('HORIZONTAL') || optionArgument(item.options, 'HORIZONTAL') !== undefined,

@@ -699,6 +699,7 @@ export function ScriptLauncher({
       )}
       {pending && record && (
         <ExecutionRecord
+          projectId={id}
           dialog={record}
           title={
             embedded && record.functionId === fn.id

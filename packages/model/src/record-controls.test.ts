@@ -41,6 +41,12 @@ test('record diagnostics advertise implemented numbering and common successor ow
 
 const item: ScreenField = { source: 'Any.VALUE', caption: '', visible: true, options: '' };
 test('native special-input dispatch and layout options are generic, with unknown/blocked options visible', () => {
+  expect(
+    recordInput(
+      { ...newField('PHOTO', 'Photo'), type: 'CHAR', attributes: { TypeOptions: 'IMAGE' } },
+      item,
+    ),
+  ).toMatchObject({ kind: 'image', rows: 11, width: 400, blocked: '' });
   for (const [type, options, kind] of [
     ['CHAR', 'URL', 'url'],
     ['CHAR', 'IMAGE', 'image'],

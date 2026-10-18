@@ -21,6 +21,7 @@ import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import './record-controls.css';
 
 export function ExecutionRecord({
+  projectId,
   dialog,
   title,
   document,
@@ -34,6 +35,7 @@ export function ExecutionRecord({
   onControl,
   onClose,
 }: {
+  projectId: string;
   dialog: RecordDialog;
   title?: string;
   document: ModelDocument;
@@ -259,6 +261,8 @@ export function ExecutionRecord({
                             </>
                           ) : (
                             <RecordInput
+                              projectId={projectId}
+                              imageFolder={document.attributes.ImageFileFolder ?? ''}
                               field={field}
                               item={item}
                               value={value ?? null}

@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest';
-import { assetPath, assetIdentity, resolveAsset, assetDiagnostics } from './project-assets';
+import {
+  assetPath,
+  assetIdentity,
+  resolveAsset,
+  assetReference,
+  assetDiagnostics,
+} from './project-assets';
 import { applicationSchema, newDocument, modelFunctionSchema } from './application';
 
 test('CURRENT and both native separators refer to project namespace, never cwd', () => {
@@ -80,6 +86,80 @@ test('legacy canonical identities are inert and only resolve against the supplie
     // Even a malicious inventory cannot turn an unsafe reference into a read.
     expect(resolveAsset(path, [{ path }]).status, path).toBe('blocked');
   }
+});
+
+test('RV-09 inventory-bound reverse references use the same legacy folder semantics as resolution', () => {
+  const assets = [
+    { path: 'aux/files/photo.png' },
+    { path: 'aux/files/nested/prn.png' },
+    { path: 'files/outside.png' },
+  ];
+  for (const folder of [
+    '<CURRENT>\\aux\\files',
+    '<CURRENT>/aux/files/',
+    'aux/files',
+    './aux/files',
+  ]) {
+    expect(assetReference(assets[0]!.path, assets, folder)).toBe('photo.png');
+    expect(assetReference(assets[1]!.path, assets, folder)).toBe('nested/prn.png');
+    expect(assetReference(assets[2]!.path, assets, folder)).toBeUndefined();
+    expect(assetPath('photo.png', folder)).toBeUndefined(); // new uploads stay strict
+    expect(assetReference('aux/files/missing.png', assets, folder)).toBeUndefined();
+  }
+  expect(
+    assetReference('aux/files/photo.png', [{ path: 'aux/files/PHOTO.png' }], 'aux/files'),
+  ).toBeUndefined();
+  expect(
+    assetReference(
+      'aux/files/photo.png',
+      [...assets, { path: 'aux/files/PHOTO.png' }],
+      'aux/files',
+    ),
+  ).toBeUndefined();
+  for (const folder of [
+    '../aux/files',
+    'https://host/aux/files',
+    'C:\\aux\\files',
+    '/aux/files',
+    '<CURRENT>aux/files',
+  ])
+    expect(assetReference(assets[0]!.path, assets, folder)).toBeUndefined();
+});
+
+test('RV-10 reverse references escape literal CURRENT prefixes only after exact inventory resolution', () => {
+  for (const folder of ['images', '<CURRENT>\\images', 'aux/files']) {
+    const base = folder === 'aux/files' ? folder : 'images';
+    const assets = [
+      { path: base + '/<CURRENT>photo.png' },
+      { path: base + '/<CURRENT>/photo.png' },
+      { path: base + '/ordinary.png' },
+      { path: 'photo.png' }, // A CURRENT expression must not select this different identity.
+    ];
+    for (const filename of ['<CURRENT>photo.png', '<CURRENT>/photo.png']) {
+      const path = base + '/' + filename;
+      const reference = './' + filename;
+      expect(resolveAsset(reference, assets, folder)).toEqual({ status: 'resolved', path });
+      expect(assetReference(path, assets, folder)).toBe(reference);
+      expect(assetPath(reference, folder)).toBeUndefined(); // no new legacy-only uploads
+      expect(assetReference(path, [], folder)).toBeUndefined();
+      expect(
+        assetReference(path, [...assets, { path: path.toUpperCase() }], folder),
+      ).toBeUndefined();
+    }
+    expect(assetReference(base + '/ordinary.png', assets, folder)).toBe('ordinary.png');
+    expect(assetReference('photo.png', assets, folder)).toBeUndefined();
+  }
+  const path = 'images/<CURRENT>é.png';
+  expect(
+    assetReference(path, [{ path }, { path: path.normalize('NFD') }], 'images'),
+  ).toBeUndefined();
+  for (const path of [
+    'images/../secret.png',
+    'images/https://host/photo.png',
+    'images/<CURRENT>/../secret.png',
+    'images/%2e%2e/photo.png',
+  ])
+    expect(assetReference(path, [{ path }], 'images'), path).toBeUndefined();
 });
 
 test.each(['XF290', 'XF390'])(

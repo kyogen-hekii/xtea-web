@@ -146,6 +146,28 @@ export function resolveAsset(
   return { status: 'resolved', path };
 }
 
+/** Inverse of resolveAsset for a supplied inventory identity. Unlike assetPath,
+ * this is not permission to upload a new name: legacy-only folder/filename forms
+ * are offered only when the forward resolver resolves that exact stored asset. */
+export function assetReference(
+  path: string,
+  assets: readonly Pick<ProjectAsset, 'path'>[],
+  folder = '',
+): string | undefined {
+  const marker = normalizeAssetPath('x', folder, true);
+  if (!marker) return undefined;
+  const base = marker.slice(0, -1);
+  if (!path.startsWith(base)) return undefined;
+  const reference = path.slice(base.length);
+  // A literal filename beginning with CURRENT would otherwise be interpreted as
+  // a root expression. Try an explicit relative spelling, still inventory-bound.
+  for (const candidate of [reference, './' + reference]) {
+    const resolved = resolveAsset(candidate, assets, folder);
+    if (resolved.status === 'resolved' && resolved.path === path) return candidate;
+  }
+  return undefined;
+}
+
 // Java String.trim() at XF290:615-624 / XF390:1127-1136 trims code
 // units <= U+0020, not Unicode whitespace that may be part of a filename.
 function phraseToken(value: string) {

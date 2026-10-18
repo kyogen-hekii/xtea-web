@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import {
   ASSET_MAX_BYTES,
   ASSET_TOTAL_BYTES,
@@ -142,8 +142,25 @@ export function readAssets(db: DatabaseSync) {
       })),
   };
 }
+/** Assets are independent of unreflected numbering reservations. During a live VM,
+ * read only their committed snapshot: never replay the numbering journal, migrate
+ * schema or expose caller business writes. Ordinary business/backup connections
+ * still use openDatabase and its fail-closed recovery checks. The execution owner
+ * initializes asset schema before starting its transaction. */
+export function readCommittedAssetSnapshot(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  try {
+    db.exec('BEGIN');
+    return readAssets(db);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+}
 export function assetInventory(db: DatabaseSync) {
-  const state = readAssets(db);
+  return assetInventoryOf(readAssets(db));
+}
+export function assetInventoryOf(state: ReturnType<typeof readAssets>) {
   return {
     revision: state.revision,
     version: 1 as const,

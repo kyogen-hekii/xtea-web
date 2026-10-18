@@ -13,6 +13,13 @@ import { recordDetailFixture } from '../fixtures/record-detail-numbering';
 import { recordControlReviewFixture } from '../fixtures/r14-control-review';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import { newField, newFunction } from '@xtea/model';
+import {
+  recordImagesFixture,
+  addImageReportPrompt,
+  addImageNumbering,
+} from '../fixtures/r14-record-images';
+import { DatabaseSync } from 'node:sqlite';
+import { assetImageFixture } from '../fixtures/project-assets';
 
 test('Web layout editing and retained tab/control flow includes dependent choices, scalar options, input and prompt waits, retry and reload', async ({
   page,
@@ -925,10 +932,310 @@ test('RV-06 browser/API: KUBUN prompt displays readonly descriptions and exchang
   expect((await f.current()).result).toMatchObject({ SAVED_KCODE: 'B', SAVED_OTHER_CODE: 'B' });
 });
 
+test('IMAGE shared assets preserve filename, protected previews, tabs and drafts across selection cancel, XF290 return, retry and reload', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const f = recordImagesFixture('BrowserImages');
+  const report = addImageReportPrompt(f);
+  const seed = newFunction('SeedImages', f.table, 'XF200');
+  f.document.functions.push(seed);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'IMAGE controls' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [index, name] of ['first.png', 'second.png'].entries()) {
+    expect(
+      (
+        await page.request.put(base + '/assets', {
+          data: {
+            revision: index,
+            asset: {
+              path: 'images/' + name,
+              name,
+              kind: 'image',
+              mime: 'image/png',
+              metadata: {},
+              base64: assetImageFixture.toString('base64'),
+            },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+  expect(
+    (
+      await page.request.post(base + '/execute/' + report.seed.id + '/records', {
+        data: { definitionRevision: 1, values: { KEY: 'one' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + seed.id + '/records', {
+        data: {
+          definitionRevision: 1,
+          values: {
+            ID: 'A',
+            TITLE: 'before',
+            SEARCH: 'one',
+            PHOTO: 'first.png',
+            FIXEDPHOTO: 'first.png',
+            RULEPHOTO: 'first.png',
+            DISABLEDPHOTO: 'first.png',
+            HIDDENPHOTO: 'first.png',
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse((response) =>
+    response.url().endsWith('/' + f.root.id + '/start'),
+  );
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const initial = await (await started).json();
+  const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
+  await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
+  const photo = dialog.getByRole('textbox', { name: 'PHOTO', exact: true });
+  const preview = dialog.getByRole('img', { name: 'PHOTOのプレビュー', exact: true });
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  for (const name of ['FIXEDPHOTO', 'RULEPHOTO', 'DISABLEDPHOTO']) {
+    await expect(
+      dialog.getByRole('img', { name: name + 'のプレビュー', exact: true }),
+    ).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name, exact: true })).toBeDisabled();
+    await expect(
+      dialog.getByRole('button', { name: name + 'の画像を選択', exact: true }),
+    ).toBeDisabled();
+  }
+  await expect(dialog.getByRole('textbox', { name: 'HIDDENPHOTO', exact: true })).toHaveCount(0);
+  for (const name of ['FIXEDPHOTO', 'RULEPHOTO', 'DISABLEDPHOTO', 'HIDDENPHOTO']) {
+    const state = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+    expect(
+      (
+        await page.request.post(base + '/execute/runs/' + initial.id + '/reply', {
+          data: {
+            stepId: state.pending.stepId,
+            action: 'check',
+            values: { [f.table.id + '.' + name]: 'forged.png' },
+          },
+        })
+      ).status(),
+    ).toBe(422);
+  }
+  await dialog.getByRole('button', { name: 'PHOTOの画像を選択', exact: true }).click();
+  await dialog
+    .getByRole('combobox', { name: 'PHOTOのプロジェクト画像', exact: true })
+    .selectOption('second.png');
+  await dialog.getByRole('button', { name: '画像選択を取消', exact: true }).click();
+  await expect(photo).toHaveValue('first.png');
+  await photo.fill('missing.png');
+  await expect(
+    dialog.getByRole('status').filter({ hasText: 'プロジェクトにファイルがありません' }),
+  ).toBeVisible();
+  await expect(photo).toHaveValue('missing.png');
+  await dialog.getByRole('button', { name: 'PHOTOの画像を再読込', exact: true }).click();
+  await dialog.getByRole('tab', { name: '状態と候補', exact: true }).click();
+  await page.reload();
+  await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
+  await expect(photo).toHaveValue('missing.png');
+  await dialog.getByRole('button', { name: 'PHOTOの画像を選択', exact: true }).click();
+  await dialog
+    .getByRole('combobox', { name: 'PHOTOのプロジェクト画像', exact: true })
+    .selectOption('first.png');
+  await dialog.getByRole('button', { name: '画像選択を確定', exact: true }).click();
+  await expect(photo).toHaveValue('first.png');
+  await dialog.getByLabel('複数行', { exact: true }).fill('retained image draft');
+  await dialog.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
+  const wait = page.getByRole('dialog', { name: 'Report image confirmation', exact: true });
+  await expect(wait).toBeVisible();
+  await page.reload();
+  await wait.getByRole('button', { name: 'Return image', exact: true }).click();
+  await expect(photo).toHaveValue('second.png');
+  await expect(dialog.getByRole('tab', { name: '連絡先', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(dialog.getByLabel('複数行', { exact: true })).toHaveValue('retained image draft');
+  await expect(preview).toBeVisible();
+  await dialog.getByLabel('件名', { exact: true }).fill('reject');
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(dialog.getByRole('alert').first()).toContainText('登録できません');
+  await page.reload();
+  await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
+  await expect(photo).toHaveValue('second.png');
+  await dialog.getByLabel('件名', { exact: true }).fill('accepted');
+  await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+  await page.reload();
+  await expect(photo).toHaveValue('second.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+  try {
+    const saved = db
+      .prepare(
+        'SELECT PHOTO, NOTE, FIXEDPHOTO FROM ' +
+          quote(physicalTable(db, f.document.id, f.table.id)),
+      )
+      .get()!;
+    expect(String(saved.PHOTO).trimEnd()).toBe('second.png');
+    expect(saved.NOTE).toBe('retained image draft');
+    expect(String(saved.FIXEDPHOTO).trimEnd()).toBe('first.png');
+  } finally {
+    db.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selects/cancels and reloads without committing caller work', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const f = recordImagesFixture('BrowserNumberedImages');
+  const numbers = addImageNumbering(f);
+  f.document.attributes.ImageFileFolder = '<CURRENT>\\aux\\files';
+  const seed = newFunction('SeedImages', f.table, 'XF200');
+  f.document.functions.push(seed);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Numbered legacy-folder images' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  const assets = ['photo.png', 'other.png'].map((name) => ({
+    path: 'aux/files/' + name,
+    name,
+    kind: 'image',
+    mime: 'image/png',
+    metadata: {},
+    base64: assetImageFixture.toString('base64'),
+  }));
+  // Portable recovery may retain existing inert identities that new uploads cannot create.
+  const restored = await page.request.put(base + '/assets/portable', {
+    data: {
+      revision: 0,
+      definitionRevision: 1,
+      bundle: { format: 'xtea-project-assets', version: 1, definition: f.definition, assets },
+    },
+  });
+  expect(restored.ok(), await restored.text()).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 2, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + seed.id + '/records', {
+        data: { definitionRevision: 2, values: { ID: 'A', TITLE: 'before', PHOTO: 'photo.png' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  const path = join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const control = quote(physicalTable(db, f.document.id, numbers.id));
+  const rows = quote(physicalTable(db, f.document.id, f.table.id));
+  const log = quote(physicalTable(db, f.document.id, f.log.id));
+  db.prepare(
+    'INSERT INTO ' +
+      control +
+      ' (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,?,?,?,?)',
+  ).run('PLAIN'.padEnd(16), 9, 3, 'P', 'F');
+  const before = db.prepare('SELECT * FROM ' + rows).all();
+  try {
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
+    await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
+    const preview = dialog.getByRole('img', { name: 'PHOTOのプレビュー', exact: true });
+    const photo = dialog.getByRole('textbox', { name: 'PHOTO', exact: true });
+    await expect(preview).toBeVisible();
+    await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    expect(() => openDatabase(path, true)).toThrow('未反映');
+    const journal = new DatabaseSync(path + '.numbers', { readOnly: true });
+    try {
+      expect(journal.prepare('SELECT COUNT(*) AS n FROM events').get()!.n).toBe(1);
+    } finally {
+      journal.close();
+    }
+    for (const suffix of [
+      '/assets',
+      '/assets/resolve?reference=photo.png&folder=%3CCURRENT%3E%5Caux%5Cfiles',
+      '/assets/download?path=aux%2Ffiles%2Fphoto.png',
+    ])
+      expect((await page.request.get(base + suffix)).ok()).toBe(true);
+    expect(
+      (
+        await page.request.put(base + '/assets', {
+          data: { revision: 1, asset: { ...assets[0], path: 'images/new.png' } },
+        })
+      ).status(),
+    ).toBe(409);
+    await dialog.getByRole('button', { name: 'PHOTOの画像を選択', exact: true }).click();
+    const choice = dialog.getByRole('combobox', { name: 'PHOTOのプロジェクト画像', exact: true });
+    await expect(choice.locator('option')).toHaveText([
+      '選択してください',
+      'other.png',
+      'photo.png',
+    ]);
+    await choice.selectOption('other.png');
+    await dialog.getByRole('button', { name: '画像選択を取消', exact: true }).click();
+    await expect(photo).toHaveValue('photo.png');
+    await dialog.getByRole('button', { name: 'PHOTOの画像を選択', exact: true }).click();
+    await choice.selectOption('other.png');
+    await dialog.getByRole('button', { name: '画像選択を確定', exact: true }).click();
+    await expect(photo).toHaveValue('other.png');
+    await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await page.reload();
+    await expect(photo).toHaveValue('other.png');
+    await expect(preview).toBeVisible();
+    await dialog.getByRole('button', { name: 'PHOTOの画像を再読込', exact: true }).click();
+    await expect(preview).toBeVisible();
+    expect(db.prepare('SELECT * FROM ' + rows).all()).toEqual(before);
+    expect(db.prepare('SELECT NRCURRENT FROM ' + control).get()!.NRCURRENT).toBe(9);
+    expect(db.prepare('SELECT * FROM ' + log).all()).toEqual([]);
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(db.prepare('SELECT * FROM ' + rows).all()).toEqual(before);
+    expect(db.prepare('SELECT NRCURRENT FROM ' + control).get()!.NRCURRENT).toBe(10);
+    expect(db.prepare('SELECT * FROM ' + log).all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+  expect(errors).toEqual([]);
+});
+
 test('native imported tab fields and unknown attributes survive editor changes, persistence and the same record UI', async ({
   page,
 }) => {
-  const xml = `<System Name="Imported"><Table ID="Any" Name="Any"><Field ID="ID" Name="番号" Type="CHAR" Size="10" Nullable="F"/><Field ID="MONTH" Name="年月" Type="CHAR" Size="6" TypeOptions="YMONTH"/><Field ID="NOTE" Name="メモ" Type="VARCHAR" Size="500"/><Key Type="PK" Fields="ID"/></Table><Function ID="FORM" Name="取込単票" Type="XF200" PrimaryTable="Any"><Field Order="010" DataSource="Any.ID" Future="main"/><Tab Order="020" Caption="メモ" Future="tab"><TabField Order="010" DataSource="Any.NOTE" FieldOptions="ROWS(4),COMMENT(元の案内)" Future="field"/></Tab><Tab Order="010" Caption="年月"><TabField Order="010" DataSource="Any.MONTH"/></Tab></Function><Menu ID="M" Name="Menu"><Option Index="0" FunctionID="FORM"/></Menu></System>`;
+  const xml = `<System Name="Imported" ImageFileFolder="&lt;CURRENT&gt;/images"><Table ID="Any" Name="Any"><Field ID="ID" Name="番号" Type="CHAR" Size="10" Nullable="F"/><Field ID="MONTH" Name="年月" Type="CHAR" Size="6" TypeOptions="YMONTH"/><Field ID="NOTE" Name="メモ" Type="VARCHAR" Size="500"/><Field ID="PHOTO" Name="取込画像" Type="CHAR" Size="200" TypeOptions="IMAGE"/><Key Type="PK" Fields="ID"/></Table><Function ID="FORM" Name="取込単票" Type="XF200" PrimaryTable="Any"><Field Order="010" DataSource="Any.ID" Future="main"/><Tab Order="020" Caption="メモ" Future="tab"><TabField Order="010" DataSource="Any.NOTE" FieldOptions="ROWS(4),COMMENT(元の案内)" Future="field"/><TabField Order="020" DataSource="Any.PHOTO" FieldOptions="WIDTH(400),ROWS(11)" Future="image"/></Tab><Tab Order="010" Caption="年月"><TabField Order="010" DataSource="Any.MONTH"/></Tab></Function><Menu ID="M" Name="Menu"><Option Index="0" FunctionID="FORM"/></Menu></System>`;
   const imported = importLegacyFiles({
     name: 'Imported',
     files: [{ name: 'controls.xeaf', base64: Buffer.from(xml).toString('base64') }],
@@ -953,6 +1260,12 @@ test('native imported tab fields and unknown attributes survive editor changes, 
   await page.reload();
   await expect(page.getByLabel('タブ 2 の名前', { exact: true })).toHaveValue('案内');
   const persisted = await (await page.request.get(base + '/application')).json();
+  expect(persisted.definition.documents[0].attributes.ImageFileFolder).toBe('<CURRENT>/images');
+  expect(
+    persisted.definition.documents[0].tables[0].fields.find(
+      (field: { id: string }) => field.id === 'PHOTO',
+    ).attributes.TypeOptions,
+  ).toBe('IMAGE');
   expect(persisted.definition.documents[0].functions[0].tabs[1].attributes).toMatchObject({
     Future: 'tab',
   });
@@ -962,6 +1275,23 @@ test('native imported tab fields and unknown attributes survive editor changes, 
   });
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  expect(
+    (
+      await page.request.put(base + '/assets', {
+        data: {
+          revision: 0,
+          asset: {
+            path: 'images/native.png',
+            name: 'native.png',
+            kind: 'image',
+            mime: 'image/png',
+            metadata: {},
+            base64: assetImageFixture.toString('base64'),
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '新規登録', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: /^取込単票(?:を登録)?$/ });
@@ -969,6 +1299,15 @@ test('native imported tab fields and unknown attributes survive editor changes, 
   await dialog.getByLabel('番号', { exact: true }).fill('native');
   await dialog.getByRole('textbox', { name: '年月', exact: true }).fill('2027-01');
   await dialog.getByRole('tab', { name: '案内', exact: true }).click();
+  await dialog.getByRole('button', { name: '取込画像の画像を再読込', exact: true }).click();
+  await dialog.getByRole('button', { name: '取込画像の画像を選択', exact: true }).click();
+  await dialog
+    .getByRole('combobox', { name: '取込画像のプロジェクト画像', exact: true })
+    .selectOption('native.png');
+  await dialog.getByRole('button', { name: '画像選択を確定', exact: true }).click();
+  await expect(
+    dialog.getByRole('img', { name: '取込画像のプレビュー', exact: true }),
+  ).toBeVisible();
   await dialog.getByLabel('メモ', { exact: true }).fill('保存するメモ');
   await expect(dialog.getByText('元の案内', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
@@ -978,11 +1317,18 @@ test('native imported tab fields and unknown attributes survive editor changes, 
     'true',
   );
   await expect(dialog.getByLabel('メモ', { exact: true })).toHaveValue('保存するメモ');
+  await expect(dialog.getByRole('textbox', { name: '取込画像', exact: true })).toHaveValue(
+    'native.png',
+  );
+  await expect(
+    dialog.getByRole('img', { name: '取込画像のプレビュー', exact: true }),
+  ).toBeVisible();
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const records = await (await page.request.get(base + '/execute/FORM/records')).json();
   expect(records.records[0].values).toMatchObject({
     'Any.MONTH': '202701',
     'Any.NOTE': '保存するメモ',
+    'Any.PHOTO': 'native.png',
   });
 });

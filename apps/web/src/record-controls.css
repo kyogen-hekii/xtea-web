@@ -1,3 +1,28 @@
+.record-image {
+  display: flex;
+  flex: 1 1 15rem;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.record-image img {
+  object-fit: contain;
+  max-width: 100%;
+  max-height: 20rem;
+  align-self: start;
+}
+.record-image input,
+.record-image select {
+  max-width: 100%;
+  min-width: 0;
+}
+.record-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
 .record-actions {
   flex-wrap: wrap;
 }

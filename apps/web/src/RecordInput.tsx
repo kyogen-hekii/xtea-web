@@ -8,6 +8,7 @@ import {
   type FieldChoices,
 } from '@xtea/model';
 import { ChoiceSelect } from './FieldChoices';
+import { RecordImageInput } from './RecordImageInput';
 
 type Props = Pick<
   InputHTMLAttributes<HTMLInputElement>,
@@ -25,6 +26,8 @@ export function RecordInput({
   item,
   value,
   choices,
+  projectId,
+  imageFolder = '',
   props,
   onChange,
 }: {
@@ -32,6 +35,8 @@ export function RecordInput({
   item: ScreenField;
   value: string | null;
   choices?: FieldChoices;
+  projectId?: string;
+  imageFolder?: string;
   props: Props;
   onChange: (value: string | null) => void;
 }) {
@@ -51,6 +56,17 @@ export function RecordInput({
   // PROMPT_CALL dispatch precedes static choices in the native component factory.
   if (choices && input.kind !== 'prompt')
     return <ChoiceSelect {...props} choices={choices} value={value} onChange={onChange} />;
+  if (input.kind === 'image')
+    return (
+      <RecordImageInput
+        projectId={projectId}
+        folder={imageFolder}
+        rows={input.rows}
+        value={value}
+        props={props}
+        onChange={(value) => onChange(empty(value))}
+      />
+    );
   if (input.kind === 'base64')
     return (
       <input
