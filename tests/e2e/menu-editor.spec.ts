@@ -105,7 +105,9 @@ test('imported unsafe/broken menu references remain visible but never launch', a
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
   });
-  await expect(page.getByRole('alert').filter({ hasText: '安全なhttp(s)' })).toBeVisible();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'プロジェクト内の相対パス' }),
+  ).toBeVisible();
   await expect(page.locator('.menu-editor-card .menu-entry-list > li')).toContainText(
     '機能定義なし',
   );
@@ -123,7 +125,7 @@ test('imported unsafe/broken menu references remain visible but never launch', a
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await page.getByLabel('実行メニュー').selectOption({ label: 'Unsafe' });
-  await expect(page.getByRole('alert').filter({ hasText: 'ヘルプURLを開けません' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '安全でないパス' })).toBeVisible();
   await expect(
     page.locator('.runner-layout .function-browser > button').filter({ hasText: 'missing' }),
   ).toBeDisabled();

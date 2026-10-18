@@ -146,6 +146,94 @@ test.each(['Stockroom', 'Volunteer'])(
   },
 );
 
+test.each(['XF200', 'XF300', 'XF310'])(
+  '%s OUTPUT rejects disabled/overwritten final slots without consuming the offer or writing data',
+  async (type) => {
+    const m = await setup(type, 'OutputControls' + type, (model) => {
+      model.target.buttons.splice(
+        0,
+        model.target.buttons.length,
+        { caption: 'Old output', action: 'OUTPUT', number: '2', position: 4 },
+        { caption: 'Blocked output', action: 'OUTPUT', number: '6', position: 4 },
+        { caption: 'Allowed output', action: 'OUTPUT', number: '7', position: 1 },
+      );
+      model.root.scripts[0]!.text =
+        "instance.parmMap.put('DISABLED_BUTTON_LIST','6');" + model.root.scripts[0]!.text;
+      if (type === 'XF310')
+        model.target.scripts = [
+          {
+            id: 'restrictions',
+            name: '',
+            event: 'BU',
+            phase: 'AS()',
+            attributes: {},
+            text: `if(${model.header.id}_TITLE.value==='blocked') instance.parmMap.put('DISABLED_BUTTON_LIST','6,7');`,
+          },
+        ];
+    });
+    const state = structuredClone(m.state());
+    const prefix = type === 'XF200' ? 'definition-' : '';
+    const dialog = m.state().pending!.dialog;
+    const buttons = 'buttons' in dialog ? dialog.buttons! : [];
+    expect(buttons.find((b) => b.id === prefix + '0')).toBeUndefined();
+    expect(buttons.find((b) => b.id === prefix + '1')!.enabled).toBe(false);
+    expect(buttons.find((b) => b.id === prefix + '2')!.enabled).toBe(true);
+    for (const source of [prefix + '0', prefix + '1', 'missing']) {
+      expect(() => m.output({ source })).toThrow('OUTPUT');
+      expect(m.state()).toEqual(state);
+    }
+    expect(
+      m
+        .output({ source: prefix + '2' })
+        .bytes.subarray(0, 2)
+        .toString(),
+    ).toBe('PK');
+    expect(m.state()).toEqual(state);
+    if (dialog.kind === 'aggregate') {
+      const s = dialog.snapshot;
+      const checked = await m.reply({
+        action: 'check',
+        aggregate: {
+          definitionRevision: s.definitionRevision,
+          key: s.header.key,
+          revision: s.revision,
+          offerRevision: s.offerRevision,
+          header: {
+            ...Object.fromEntries(
+              Object.entries(s.header.values).filter(([key]) =>
+                m.header.fields.some((field) => field.id === key),
+              ),
+            ),
+            TITLE: 'blocked',
+          },
+          rows: s.rows.map((r) => ({
+            operation: 'update',
+            key: r.key,
+            revision: r.revision,
+            values: Object.fromEntries(
+              Object.entries(r.values).filter(([key]) =>
+                m.detail.fields.some((field) => field.id === key),
+              ),
+            ),
+          })),
+        },
+      });
+      expect(checked.pending!.dialog.kind).toBe('aggregate');
+      if (checked.pending!.dialog.kind === 'aggregate')
+        expect(checked.pending!.dialog.message).toContain('まだ保存');
+      const afterCheck = structuredClone(m.state());
+      expect(() => m.output({ source: prefix + '2' })).toThrow('OUTPUT');
+      expect(m.state()).toEqual(afterCheck);
+    }
+    await m.reply({ cancel: true });
+    expect(
+      m.store.applicationRecord(m.id, m.form.id, { ID: '001' }, 'owner').values[
+        m.header.id + '.TITLE'
+      ],
+    ).toBe('日本語\n二行目');
+  },
+);
+
 test('ownership, project, button and stale-step checks fail closed; serializer errors leave the frame intact', async () => {
   const m = await setup('XF200'),
     state = m.state(),

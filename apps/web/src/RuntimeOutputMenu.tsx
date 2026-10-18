@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import './runtime-output.css';
+import { acceptsRuntimeKey } from './runtime-controls';
 
 /** Native XF100/XF300 expose configured OUTPUT in their table popup as well as function keys. */
 export function RuntimeOutputMenu({
@@ -45,14 +46,17 @@ export function RuntimeOutputMenu({
         if (
           busy ||
           !actions.length ||
-          event.repeat ||
-          event.nativeEvent.isComposing ||
+          !acceptsRuntimeKey(event) ||
+          event.defaultPrevented ||
           event.ctrlKey ||
           event.altKey ||
           event.metaKey ||
           !(event.target instanceof Element) ||
           !event.target.closest('table') ||
-          !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+          !(
+            (!event.shiftKey && event.key === 'ContextMenu') ||
+            (event.shiftKey && event.key === 'F10')
+          )
         )
           return;
         event.preventDefault();
@@ -93,12 +97,21 @@ export function RuntimeOutputMenu({
           className="runtime-output-menu"
           style={{ left: point.x, top: point.y }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') {
+            if (
+              busy ||
+              !acceptsRuntimeKey(event) ||
+              event.defaultPrevented ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.metaKey
+            )
+              return;
+            if (!event.shiftKey && event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
               close();
             }
-            if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+            if (!event.shiftKey && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
               event.preventDefault();
               event.stopPropagation();
               const buttons = [

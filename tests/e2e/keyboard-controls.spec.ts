@@ -7,6 +7,8 @@ import { promptFixture } from '../fixtures/prompt';
 import { batchFixture } from '../fixtures/batch-list';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
 import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
+import { excelOutputFixture } from '../fixtures/excel-output';
+import { certificateReportFixture } from '../fixtures/certificate-report';
 import { newFunction } from '@xtea/model';
 import type { ApplicationDefinition } from '@xtea/model';
 import { join, resolve } from 'node:path';
@@ -1131,4 +1133,279 @@ test('RV-R31-03: read-only ordinary XF310 focuses an available operation on open
   await expect(close).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
+});
+
+for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
+  test(`${type}: OUTPUT final-slot aliases, click/key parity, pending guards and focus`, async ({
+    page,
+  }) => {
+    const f = excelOutputFixture('KeyboardOutput' + type, type);
+    f.target.buttons.splice(
+      0,
+      f.target.buttons.length,
+      { caption: 'Old exit', action: 'EXIT', number: '2', position: 4 },
+      { caption: 'Keyboard export', action: 'OUTPUT', number: '6', position: 4 },
+      { caption: 'Restricted export', action: 'OUTPUT', number: '8', position: 1 },
+    );
+    const restricted = ['XF200', 'XF300', 'XF310'].includes(type);
+    f.root.scripts[0]!.text =
+      "instance.parmMap.put('DISABLED_BUTTON_LIST','8');" + f.root.scripts[0]!.text;
+    if (type === 'XF310')
+      f.target.scripts = [
+        {
+          id: 'restrict-output',
+          name: '',
+          event: 'BU',
+          phase: 'AS()',
+          attributes: {},
+          text: `if(${f.header.id}_TITLE.value==='blocked') instance.parmMap.put('DISABLED_BUTTON_LIST','6,8');`,
+        },
+      ];
+    const { base, project } = await install(page, f.definition);
+    for (const [fn, rows] of [
+      [f.form, f.headers],
+      [f.lineForm, f.lines],
+    ] as const)
+      for (const values of rows)
+        expect(
+          (
+            await page.request.post(base + '/execute/' + fn.id + '/records', {
+              data: { definitionRevision: 1, values },
+            })
+          ).ok(),
+        ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    const started = page.waitForResponse((r) => r.url().endsWith('/' + f.root.id + '/start'));
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const run = await (await started).json();
+    const dialog = page.getByRole('dialog', { name: f.target.name, exact: true });
+    const output = dialog.getByRole('button', {
+      name: type === 'XF310' ? 'Keyboard export（定義操作）' : 'Keyboard export',
+      exact: true,
+    });
+    await expect(output).toBeEnabled();
+    if (['XF100', 'XF110'].includes(type))
+      await expect(dialog.getByText('002', { exact: true })).toBeVisible();
+    if (restricted)
+      await expect(
+        dialog.getByRole('button', {
+          name: type === 'XF310' ? 'Restricted export（定義操作）' : 'Restricted export',
+          exact: true,
+        }),
+      ).toBeDisabled();
+    const focus = ['XF200', 'XF310'].includes(type)
+      ? dialog.getByLabel('日本語の名前', { exact: true })
+      : output;
+    if (['XF200', 'XF310'].includes(type)) await focus.fill('current keyboard draft');
+    await focus.focus();
+    let requests = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith('/output/excel')) requests++;
+    });
+    for (const key of [
+      'Shift+F6',
+      'Control+F6',
+      'Alt+F6',
+      'Meta+F6',
+      ...(restricted ? ['F8'] : []),
+    ])
+      await focus.press(key);
+    await focus.evaluate((element) => {
+      for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
+        element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true, ...extra }));
+    });
+    expect(requests).toBe(0);
+    if (['XF100', 'XF300'].includes(type)) {
+      const opener = dialog.locator('table button').first();
+      await opener.focus();
+      await opener.press('Shift+F10');
+      const menu = dialog.getByRole('menu', { name: '出力メニュー', exact: true });
+      await expect(menu).toBeVisible();
+      if (restricted)
+        await expect(
+          menu.getByRole('menuitem', { name: 'Restricted export', exact: true }),
+        ).toBeDisabled();
+      await menu.evaluate((element) =>
+        element.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }),
+        ),
+      );
+      await expect(menu).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      await expect(dialog).toBeVisible();
+      await focus.focus();
+    }
+    const before = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/output/excel', async (route) => {
+      await held;
+      await route.continue();
+    });
+    const downloaded = page.waitForEvent('download');
+    await focus.press('F2'); // Earlier Number is an alias of final Position OUTPUT, not EXIT.
+    await expect(output).toBeDisabled();
+    await focus.evaluate((element) => {
+      for (const key of ['F6', 'Escape'])
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    expect(requests).toBe(1);
+    release();
+    const first = await readFile((await (await downloaded).path())!);
+    await expect(output).toBeEnabled();
+    await expect(focus).toBeFocused();
+    expect(readXlsx(first)['xl/worksheets/sheet1.xml']).toContain(
+      ['XF200', 'XF310'].includes(type) ? 'current keyboard draft' : '日本語',
+    );
+    await page.unrouteAll({ behavior: 'wait' });
+    const clicked = page.waitForEvent('download');
+    await output.click();
+    expect((await readFile((await (await clicked).path())!)).equals(first)).toBe(true);
+    await expect(output).toBeEnabled();
+    const after = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+    expect(after.pending).toEqual(before.pending);
+    expect(after.commits).toBe(0);
+    const prefix = type === 'XF200' ? 'definition-' : '';
+    for (const source of [prefix + '0', ...(restricted ? [prefix + '2'] : [])])
+      expect(
+        (
+          await page.request.post(base + '/execute/runs/' + run.id + '/output/excel', {
+            data: { stepId: before.pending.stepId, source, values: {} },
+          })
+        ).status(),
+      ).toBe(409);
+    expect(
+      (
+        await page.request.post(base + '/execute/runs/' + run.id + '/output/excel', {
+          data: { stepId: crypto.randomUUID(), source: prefix + '1', values: {} },
+        })
+      ).status(),
+    ).toBe(409);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
+    if (type === 'XF310') {
+      await focus.fill('blocked');
+      await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+      await expect(output).toBeDisabled();
+      const prior = requests;
+      await focus.press('F2');
+      await focus.press('F6');
+      expect(requests).toBe(prior);
+      const checked = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+      expect(
+        (
+          await page.request.post(base + '/execute/runs/' + run.id + '/output/excel', {
+            data: { stepId: checked.pending.stepId, source: '1', values: {} },
+          })
+        ).status(),
+      ).toBe(409);
+    }
+    await focus.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  });
+
+test('selected-menu F1 and click download only authorized relative help; unsafe/missing references remain visible', async ({
+  page,
+}) => {
+  const f = excelOutputFixture('KeyboardHelp', 'XF200');
+  f.document.menus[0]!.helpUrl = '<CURRENT>\\help\\guide.html';
+  const { base, project } = await install(page, f.definition);
+  const html = '<h1>Local guide</h1><script>throw new Error("must never execute")</script>';
+  expect(
+    (
+      await page.request.put(base + '/assets', {
+        data: {
+          revision: 0,
+          asset: {
+            path: 'help/guide.html',
+            name: 'guide.html',
+            kind: 'attachment',
+            mime: 'text/html',
+            metadata: {},
+            base64: Buffer.from(html).toString('base64'),
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const values of f.headers)
+    await page.request.post(base + '/execute/' + f.form.id + '/records', {
+      data: { definitionRevision: 1, values },
+    });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByLabel('実行メニュー', { exact: true }).selectOption('MAIN');
+  const menuLink = page.getByRole('link', {
+    name: 'Main のヘルプ（資料をダウンロード）',
+    exact: true,
+  });
+  await expect(menuLink).toBeVisible();
+  const click = page.waitForEvent('download');
+  await menuLink.click();
+  expect(await readFile((await (await click).path())!, 'utf8')).toBe(html);
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: f.target.name, exact: true });
+  const help = dialog.locator('[data-runtime-help]');
+  await expect(help).toHaveAttribute('download');
+  const title = dialog.getByLabel('日本語の名前', { exact: true });
+  await title.focus();
+  const key = page.waitForEvent('download');
+  await title.press('F1');
+  expect(await readFile((await (await key).path())!, 'utf8')).toBe(html);
+  await expect(title).toBeFocused();
+  await title.press('Escape');
+  expect(
+    (
+      await page.request.delete(base + '/assets', {
+        data: { revision: 1, path: 'help/guide.html' },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.reload();
+  await page.getByLabel('実行メニュー', { exact: true }).selectOption('MAIN');
+  await expect(
+    page.getByText('ヘルプ: プロジェクトにファイルがありません', { exact: true }),
+  ).toBeVisible();
+  expect(
+    (
+      await page.request.get(base + '/assets/resolve?reference=' + encodeURIComponent('../private'))
+    ).ok(),
+  ).toBe(true);
+  expect(
+    await (
+      await page.request.get(
+        base + '/assets/resolve?reference=' + encodeURIComponent('file:///C:/private'),
+      )
+    ).json(),
+  ).toMatchObject({ status: 'blocked' });
+});
+
+test('XF290 is a noninteractive report: numbered buttons do not invent a screen; PDF link has native keyboard activation', async ({
+  page,
+}) => {
+  const f = certificateReportFixture();
+  f.report.buttons = [
+    { caption: 'Not a report control', action: 'OUTPUT', number: '6', position: 2 },
+  ];
+  const { project } = await install(page, f.definition);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: f.report.name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Not a report control', exact: true })).toHaveCount(
+    0,
+  );
+  const pdf = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(pdf).toBeVisible();
+  await pdf.focus();
+  const downloaded = page.waitForEvent('download');
+  await page.keyboard.press('Enter');
+  expect((await readFile((await (await downloaded).path())!)).subarray(0, 5).toString()).toBe(
+    '%PDF-',
+  );
+  await expect(pdf).toBeFocused();
 });

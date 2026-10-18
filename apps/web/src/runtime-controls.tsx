@@ -7,11 +7,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { safeMenuHelpUrl } from '@xtea/model';
+import { RuntimeMenuHelp, type RuntimeHelpMenu } from './RuntimeMenuHelp';
 
-export const RuntimeHelpContext = createContext<{ name: string; url: string } | undefined>(
-  undefined,
-);
+export const RuntimeHelpContext = createContext<RuntimeHelpMenu | undefined>(undefined);
 
 // Memory belongs to a mounted launcher, not to a project name or a browser-global dialog pool.
 const RuntimeFocus = createContext<Map<string, string> | undefined>(undefined);
@@ -198,17 +196,5 @@ export function runtimeTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
 
 export function RuntimeHelp() {
   const menu = useContext(RuntimeHelpContext);
-  const url = menu && safeMenuHelpUrl(menu.url);
-  return url ? (
-    <a data-runtime-help href={url} target="_blank" rel="noopener noreferrer">
-      F1 {menu!.name} のヘルプ
-    </a>
-  ) : (
-    <p className="muted" data-runtime-help tabIndex={-1}>
-      F1 ヘルプ:{' '}
-      {menu?.url
-        ? 'S26/I07: ローカル・相対資料の認可付きcontent resolverは未実装です。'
-        : '選択中のメニューにヘルプURLがありません。'}
-    </p>
-  );
+  return <RuntimeMenuHelp menu={menu} runtime />;
 }

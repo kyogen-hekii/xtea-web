@@ -4,7 +4,6 @@ import {
   launchFunction,
   menuEntries,
   listChildMessage,
-  safeMenuHelpUrl,
   sourceField,
   xf100ListsOnOpen,
   type AppPage,
@@ -26,6 +25,7 @@ import { useFieldChoices } from './FieldChoices';
 import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
 import { ExecutionReturnContext, ExecutionOutputContext } from './ExecutionReturnContext';
 import { RuntimeHelpContext } from './runtime-controls';
+import { RuntimeMenuHelp } from './RuntimeMenuHelp';
 
 export function ApplicationRunner({
   id,
@@ -327,21 +327,9 @@ export function ApplicationRunner({
                 </option>
               ))}
             </select>
-            {menu?.helpUrl &&
-              (safeMenuHelpUrl(menu.helpUrl) ? (
-                <a
-                  className="menu-help-link"
-                  href={safeMenuHelpUrl(menu.helpUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {menu.name} のヘルプ
-                </a>
-              ) : (
-                <p className="menu-warning" role="alert">
-                  ヘルプURLを開けません（安全なhttp(s) URLを指定してください）。
-                </p>
-              ))}
+            {menu?.helpUrl && (
+              <RuntimeMenuHelp menu={{ name: menu.name, url: menu.helpUrl, projectId: id }} />
+            )}
             {(menu
               ? menuEntries(menu).map((entry) => ({
                   entry,
@@ -474,7 +462,7 @@ export function ApplicationRunner({
   );
   return (
     <RuntimeHelpContext.Provider
-      value={menu ? { name: menu.name, url: menu.helpUrl ?? '' } : undefined}
+      value={menu ? { name: menu.name, url: menu.helpUrl ?? '', projectId: id } : undefined}
     >
       <RuntimeNavigationContext.Provider
         value={{ ...navigation, visible: navigation?.visible ?? true, suspended: !!stale }}

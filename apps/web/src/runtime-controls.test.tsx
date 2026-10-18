@@ -2,8 +2,61 @@
 import { afterEach, expect, test } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { runtimeKeyDown, runtimeRowKeyDown, runtimeTabKeyDown } from './runtime-controls';
+import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 
 afterEach(cleanup);
+
+test('output popup keyboard guards match screen guards and Escape restores the table opener', () => {
+  const view = render(
+    <dialog open>
+      <RuntimeOutputMenu
+        actions={[{ id: 'one', caption: 'export', enabled: true }]}
+        busy={false}
+        onOutput={() => undefined}
+      >
+        <table>
+          <tbody>
+            <tr>
+              <td>
+                <button>row</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </RuntimeOutputMenu>
+    </dialog>,
+  );
+  const row = view.getByText('row');
+  row.focus();
+  for (const extra of [
+    { repeat: true },
+    { isComposing: true },
+    { keyCode: 229 },
+    { ctrlKey: true },
+  ])
+    fireEvent.keyDown(row, { key: 'F10', shiftKey: true, ...extra });
+  expect(view.queryByRole('menu')).toBeNull();
+  fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+  const item = view.getByRole('menuitem');
+  expect(document.activeElement).toBe(item);
+  for (const extra of [
+    { repeat: true },
+    { isComposing: true },
+    { keyCode: 229 },
+    { shiftKey: true },
+  ])
+    fireEvent.keyDown(item, { key: 'Escape', ...extra });
+  expect(view.getByRole('menu')).toBeTruthy();
+  fireEvent.keyDown(item, { key: 'Escape' });
+  expect(view.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(row);
+  const child = document.createElement('dialog');
+  child.setAttribute('open', '');
+  document.body.append(child);
+  fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+  expect(view.queryByRole('menu')).toBeNull();
+  child.remove();
+});
 
 test('shortcuts click enabled controls once, reject modifiers/repeat/IME and ignore a background dialog', () => {
   let calls = 0;

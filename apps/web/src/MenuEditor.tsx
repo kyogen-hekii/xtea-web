@@ -175,7 +175,8 @@ export function MenuEditor({
             ))}
             {menu.helpUrl && !safeMenuHelpUrl(menu.helpUrl) && (
               <p className="menu-warning" role="alert">
-                安全なhttp(s) URLではないため開けません。値は保持されます。
+                プロジェクト内の相対パスは認可後に資料をダウンロードします。絶対パス・親参照・非http(s)
+                URLは開きません。値は保持されます。
               </p>
             )}
             <button

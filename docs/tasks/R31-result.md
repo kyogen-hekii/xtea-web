@@ -1,8 +1,39 @@
-# R31 implementation disposition — batch 1013b4
+# R31 implementation disposition — batch 1018b3
+
+## Current resumption
+
+Base `747a265`. Read task checklist, prior R31 evidence/reviews, button/header-execution references and ADR0005. Original sources are read-only at `../.orchestration/sources/`; `XeadDriver` HEAD is pinned **1.3.34 `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`**. No ledger, frame-lifetime, Map-conversion, dialog-owner, source or deployment edits; no delegation or independent-review claim.
+
+| # | Disposition on available capabilities |
+| --- | --- |
+| 1 | Complete. Existing final Number/Position dispatch is reused for newly integrated OUTPUT on XF100/110/200/300/310, including overwritten EXIT-to-OUTPUT aliases. XF110 main/edit stages remain distinct. XF290 is noninteractive, not an absent control engine (see source trace below). |
+| 2 | Complete. Storage tests reject overwritten, disabled and unknown OUTPUT slots even when another OUTPUT is enabled, without consuming the offered step or committing. XF310 CHECK-derived dynamic restrictions reject both aliases and forged output requests. Existing disabled tabs/buttons and aggregate operation enforcement is preserved; no DISABLED contract is invented for XF100/110/290. |
+| 3 | Complete on available paths. Click and key OUTPUT produce identical XLSX bytes/current drafts; pending completion restores the triggering control/input. Keyboard context-menu Escape restores the table opener without closing the parent. F1 and menu clicks deliver authorized local help downloads. Existing search/tab/reload/child-close/validation regressions remain. |
+| 4 | Complete. Output popup now shares active-dialog/repeat/IME/keyCode-229 guards, rejects inappropriate modifiers and preserves Shift+F10/native context activation. Pending OUTPUT ignores repeat actions and Escape. Help resolutions are project/reference keyed and aborted on replacement: a late response cannot enable another menu/project. |
+| 5 | Complete on available paths. `application-excel-output.test.ts`, `RuntimeMenuHelp.test.tsx`, `runtime-controls.test.tsx` and `tests/e2e/keyboard-controls.spec.ts` extend existing evidence with all-five-screen OUTPUT aliases, disabled/forged/dynamic/stale/pending requests, click/key byte parity, focused draft retention, popup focus, narrow layout, authorized help, missing/unsafe help and native PDF link Enter. The final clean-tree gate JSON supplied with the worker SHA is authoritative. |
+| 6 | Available resumption complete. XF290 R15/R16, R32 OUTPUT and I07 resolver are no longer blockers. XF110 R09–R11, retained XF310 R20, available R21 CALL_TO_ADD and integrated R22 DELETE/numbering/removal remain covered. Only the concrete dependencies below remain. |
+
+### Newly traced pinned source
+
+- `XFUtility:2680 onward`: exact strings 2–12 bind function keys. `XF100:923–983`, `XF110:867–916`, `XF200:1085 onward`, `XF300:1460–1533`, `XF310:1408–1472` bind Number to the final Position action. Existing eligibility/disabled behavior is unchanged.
+- OUTPUT actions: `XF100:1373–1375`, `XF110:1295–1297`, `XF110_SubList:1200–1204,1600–1602`, `XF200:1554–1556`, `XF300:2012–2014`, `XF310:2273–2275` browse the Excel result without closing the screen. XF100/300 also expose table popups (`XF100:964–967,1316–1318`; `XF300:1504–1507,1903–1905`). Web keys and popup/clicks use the same offered OUTPUT source; output does not advance the retained reply step.
+- **XF290 has no key listeners, InputMap, KeyStroke, function-key setup or interactive function panel anywhere in its 1,899-line source.** It extends `Component`, executes `fetchTableRecord`, calls `session_.browseFile(createPDFFileAndGetURI())` (`:136–146`) then closes (`:157–160`). Thus no XF290 Escape/F1/definition keys are invented; any script child dialog retains its own existing owner. The download link uses accessible native Enter activation. R15/R16 are integrated, not blocked.
+- `Session:1219,1392–1408`: help is selected-menu HelpURL, not function-derived. I07 `/assets/resolve` and `/assets/download` now authorize relative/`<CURRENT>` menu references; missing/ambiguous/unsafe references stay diagnostic. Downloads stay octet-stream + attachment + CSP sandbox + nosniff. Uploaded HTML is never rendered in the application origin. Safe HTTP(S) help remains unchanged.
+- Supplied Function100/300/310.HTML key/restriction sections are retained in `manual-coverage.json`; these source-backed controls do not claim new distribution 1.3.36 GUI or Mac verification.
+
+### Current concrete external dependencies
+
+1. **R23/R24 XF390**: its report owner/selection UI is not integrated. No guessed function-screen keys are added for an absent owner.
+2. **R21 native ADD_SELECTED evidence**: generic AddRowList controls are enforced, but native selection-definition/dialog compatibility evidence remains an owning-capability dependency. Available CALL_TO_ADD is complete.
+3. **S26 help browsing policy, narrowly**: project-relative help is now authorized and downloadable. There is no approved sandboxed HTML/PDF help viewer/relative-link policy, nor explicit host-filesystem authorization for absolute/file: HelpURL. These remain visible blocked references or inert downloads, not silently opened documents. This is NOT an absent I07 resolver or a blocker to available help delivery.
+
+No remaining concrete R22 operation is deferred by this resumption. Distribution 1.3.36 interactive keyboard comparison and Mac operation remain **unverified evidence**, not implementation claims.
+
+## Historical batch 1013b4 disposition
 
 Resumed R22 integration `60d6376` from task clarification `75fd161`. Read the [previous accepted review](../review/reports/R31-476b56f8.md), [earlier review](../review/reports/R31-f77f25b3.md), [R22 evidence](R22-evidence.md) and pinned read-only Driver 1.3.34 `6c077773` source. No ledger, original-source, deployment, argument-conversion, prompt-exchange or invocation-lifetime redesign changes; no delegation or independent-review claim.
 
-## Current numbered criterion disposition
+## Historical 1013b4 numbered criterion disposition
 
 | # | State | 1013b4 evidence |
 |---|---|---|
@@ -41,12 +72,9 @@ Manual coverage remains indexed in `docs/inventory/manual-coverage.json`. Driver
 | 5 | Complete on available paths | `application-keyboard-controls.test.ts`: forged disabled/overwritten ordinary and nested aggregate calls without advancing step, fresh restriction reset, dynamic CHECK restrictions, authorized CALL rows versus forged ADD_ROW, Escape MENU result and complete-order reversal. `function-keys.test.ts`/`runtime-controls.test.tsx`: final slots, exact tokens, visible dependencies, cell prompt guards and caret preservation. `tests/e2e/keyboard-controls.spec.ts` preserves previous tests and adds XF110 stage/alias/row/prompt/search/reload/narrow tests plus ordinary/nested XF310 disabled keys, child boundaries/focus, CHECK, reload and stale replies. |
 | 6 | Complete dependency inventory; available resumption finished | XF110 and retained XF310 are no longer reported absent. CALL_TO_ADD controls use the integrated retained owner. The existing AddRowList browser path is enforced but is not claimed as native R21 ADD_SELECTED compatibility evidence. Remaining dependencies are listed below. |
 
-## Concrete remaining dependencies
+## Historical dependencies (superseded by 1018b3)
 
-1. **R15/R16 XF290, R23/R24 XF390**: no PDF owning screen/action engine is integrated. Existing unsupported-type diagnostics remain visible; keyboard controls cannot manufacture those owners.
-2. **R21 native ADD_SELECTED evidence**: the integrated generic AddRowList browser owner exists, but native selection-dialog/definition semantics remain an owning capability/evidence dependency. Available CALL_TO_ADD is completed here, not blocked.
-3. **R32 OUTPUT**: Excel output/download adapter is absent. Definition actions remain visible/disabled with R32 reasons.
-4. **S26/I07 local/relative help**: an authorized, scoped content/browser resolver is absent. Safe HTTP(S) selected-menu help works; no arbitrary local path is opened. Missing menu help is a visible diagnostic.
+Prior batches listed XF290 R15/R16, R32 OUTPUT and S26/I07 local/relative delivery as absent. Those owners/adapters are now integrated and the available control paths are complete. The current dependency list at the top replaces that earlier inventory; it does not defer any available R22 operation.
 
 ## Review 1 corrections (RV-R31-01–03)
 
