@@ -68,6 +68,10 @@ export function reportFieldValuesFixture(prefix = 'Measured', missingReference =
       'BR',
       '',
       `
+      // RV-INT-01: looking up an existing key must not collect the nullable UNUSED column.
+      var key=instance.getFieldObjectByID('${t}','KEY');
+      if(key!==${t}_KEY || key.value!=='one') throw Error('existing report key getter');
+      globalThis.reportKey=key;
       globalThis.reportHeld={n:${t}_COUNT,d:${t}_EXACT,text:${t}_TITLE,virtual:${t}_COMPUTED,ref:party_LABEL,refNumber:party_COUNT,refFloat:party_FLOAT,refDate:party_DAY,refVirtual:party_VIRTUAL};
       if(instance.parmMap.containsKey('COUNT') && ${t}_COUNT.value!==1234) throw Error('caller parameters must use setter conversion');
       globalThis.precisionFields=[${precision.map((scale) => `${t}_P${scale}`).join(',')}];
@@ -99,6 +103,7 @@ export function reportFieldValuesFixture(prefix = 'Measured', missingReference =
       'AR()',
       `
       const h=globalThis.reportHeld;
+      if(instance.getFieldObjectByID('${t}','KEY')!==globalThis.reportKey || globalThis.reportKey.value!=='one') throw Error('retained report key getter');
       ${precision
         .map(
           (scale, index) => `

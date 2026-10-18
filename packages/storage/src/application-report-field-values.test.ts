@@ -15,6 +15,8 @@ import { reportFieldValuesFixture } from '../../../tests/fixtures/report-field-v
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { reportReadValue } from './application-report-values';
 import { defaultReportAdapters, formatReportData } from './application-report-adapters';
 
@@ -49,7 +51,7 @@ function setup(prefix: string, missing = false) {
 }
 
 for (const missing of [false, true])
-  test(`XF290 ${missing ? 'renamed missing reference' : 'physical/reference read'} keeps current-only old values through waits/child/output without altering exact DB values`, async () => {
+  test(`RV-INT-01 XF290 ${missing ? 'renamed missing reference' : 'physical/reference read'}: existing key getter ignores unused primary NULL through waits/child/PDF and preserves exact DB values`, async () => {
     const f = setup(missing ? 'RenamedMeasurement' : 'ReportValues', missing);
     let state = await f.start();
     expect(state.status, state.error).toBe('waiting');
@@ -78,6 +80,15 @@ for (const missing of [false, true])
     expect(row.values[f.table.id + '.DIAL']).toBe('tel:03-123');
     for (const scale of [7, 8, 9])
       expect(row.values[f.table.id + '.P' + scale]).toBe((1.25).toFixed(scale));
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    try {
+      const stored = db
+        .prepare('SELECT UNUSED FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+        .get();
+      expect(stored?.UNUSED).toBeNull(); // Do not mask a failing read by coercing stored NULL to 0.
+    } finally {
+      db.close();
+    }
     // Direct report entry creates a fresh VM even in the same user/session.
     let direct = await f.store.startExecution(
       f.id,

@@ -207,11 +207,12 @@ export function reportReadTable(
       if (scripts.some((ids) => ids.has(binding))) used.add(alias + '.' + field.id);
     }
   }
-  // XF290:163–218 builds field objects only for used sources and processing keys.
-  // An unrelated nullable numeric column must not acquire a result-set getter.
+  // XF290:163–253 collects phrase/direct bindings and processing keys. The getter
+  // at :794–801 only searches those bindings; it must not materialize unrelated
+  // primary fields (in particular, unused nullable numeric result-set values).
   for (const key of definition.keys) used.add(table.id + '.' + key);
   for (const field of table.fields)
-    if (scripts.some((ids) => ids.has(table.id + '_' + field.id) || ids.has('getFieldObjectByID')))
+    if (scripts.some((ids) => ids.has(table.id + '_' + field.id)))
       used.add(table.id + '.' + field.id);
   const enabled = new Set<string>();
   for (const ref of [...table.references].reverse()) {

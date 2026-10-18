@@ -106,7 +106,7 @@ test('RV-S03-02: a declared active-reference numeric NULL fails without a PDF or
 });
 
 for (const missing of [false, true])
-  test(`XF290 ${missing ? 'renamed missing-reference' : 'typed physical/reference'} values survive reload, input and child waits into actual PDF`, async ({
+  test(`RV-INT-01 XF290 ${missing ? 'renamed missing-reference' : 'typed physical/reference'}: existing key getter with unused primary NULL succeeds through reload, input and child waits into actual PDF`, async ({
     page,
     browser,
   }) => {
