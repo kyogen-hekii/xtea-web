@@ -102,6 +102,8 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+type ReportOutput = { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array };
+
 type Boundary = {
   name: string;
   session: RuntimeSession;
@@ -147,10 +149,9 @@ export class ScriptExecution {
   private recordFrame?: RecordInvocation;
   private headerFrame?: HeaderInvocation;
   private batchFrame?: BatchNavigation;
-  private outputs = new Map<
-    string,
-    { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array }
-  >();
+  private outputs = new Map<string, ReportOutput>();
+  /** A shared rollback preserves only outputs included in a real commit, not a frame rebase. */
+  private outputCheckpoint = new Set<string>();
   /** Never expose bytes from a waiting, failed or cancelled invocation. No local temp files. */
   output(id: string) {
     const output = this.outputs.get(id);
@@ -227,6 +228,11 @@ export class ScriptExecution {
     if (this.previewDepth) throw new Error('入力確認中は共有取引を取り消せません。');
     assertTransactionCheckpointAllowed(this.db);
     endTransaction(this.db, false);
+    // Ordinary99 PDFs are pending frame effects even without SQL writes or an
+    // Evaluator journal entry. Discard them before rebasing cancellation boundaries;
+    // otherwise a recoverable child error would promote them to durable outputs.
+    for (const id of this.outputs.keys())
+      if (!this.outputCheckpoint.has(id)) this.outputs.delete(id);
     this.dirty = false;
     this.resetSession();
     this.db.exec('BEGIN IMMEDIATE');
@@ -1314,6 +1320,7 @@ export class ScriptExecution {
     this.dirty = false;
     this.state.commits++;
     this.checkpoint = structuredClone(this.session);
+    this.outputCheckpoint = new Set(this.outputs.keys());
     this.publishSession(structuredClone(this.session), 'commit');
     this.db.exec('BEGIN IMMEDIATE');
     this.rebaseBoundaries();
@@ -3290,8 +3297,23 @@ export class ScriptExecution {
     if (selection) this.resetSelection();
     const boundary = this.boundary();
     try {
-      const result = await this.invokeFrame(functionId, parameters, depth, transfer, capture);
+      const { renderedReport, ...result } = await this.invokeFrame(
+        functionId,
+        parameters,
+        depth,
+        transfer,
+        capture,
+      );
       this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99');
+      if (renderedReport) {
+        // XF290:138–145,418–425 renders even for an ordinary 99. Keep its bytes
+        // separate from the unchanged child-99 SQL/session rollback. Parent frame
+        // cancellation/rejection still discards them through its output boundary.
+        this.outputs.set(renderedReport.id, renderedReport);
+        // An enclosing atomic Evaluator still owns all nested non-SQL effects.
+        if (TableEvaluators.inOperation(this.db))
+          TableEvaluators.onRollback(this.db, () => this.outputs.delete(renderedReport.id));
+      }
       return result;
     } finally {
       try {
@@ -3316,6 +3338,7 @@ export class ScriptExecution {
     returnMap: ScriptParameters;
     normalErrorReturn?: boolean;
     childError?: string;
+    renderedReport?: ReportOutput;
   }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
@@ -3353,13 +3376,12 @@ export class ScriptExecution {
         );
         this.guard();
         if (!record) rules.replaceReturnMap({ ...rules.returnMap(), RETURN_CODE: '01' });
-        const returned = rules.returnMap();
-        if (returned.RETURN_CODE === '99' || cancelled || !record) {
+        if (cancelled || !record) {
           const result = rules.finalizeReportReturn();
           capture(result.graph);
-          // XF290.closeFunction:321–324 skips commit for a normal 99; the code
-          // alone is not error-close provenance. invokeFunction cancels this
-          // child frame, while the caller's earlier pending work stays intact.
+          // XF290:138–145,332–338: isClosing (cancel/missing row), not a
+          // return-code test, prevents rendering. closeFunction still uses its
+          // final code to decide commit; preserve that existing transaction path.
           this.commitReturn(result.returnMap, functionId);
           return result;
         }
@@ -3402,10 +3424,12 @@ export class ScriptExecution {
         const result = rules.finalizeReportReturn({ name, id });
         capture(result.graph);
         validateReturnMap(result.returnMap, functionId);
-        // Guest finalization can also return a normal 99. Discard these bytes,
-        // not the shared caller transaction; actual errors reach catch below.
-        if (result.returnMap.RETURN_CODE === '99') return result;
-        this.outputs.set(id, { id, name, mime: 'application/pdf', bytes });
+        const output: ReportOutput = { id, name, mime: 'application/pdf', bytes };
+        // A normal 99 suppresses commit and caller GET, not native PDF generation.
+        // Publish after invokeFunction's existing child-local rollback; exceptions
+        // never reach this point. Do not expose internal bytes through the guest Map.
+        if (result.returnMap.RETURN_CODE === '99') return { ...result, renderedReport: output };
+        this.outputs.set(id, output);
         TableEvaluators.onRollback(this.db, () => this.outputs.delete(id));
         // XF290.closeFunction:321–324 commits successful report reads/rule effects.
         // Rendering and all guest serialization must succeed before this checkpoint.

@@ -267,7 +267,15 @@ for (const caller of ['XF200', 'XF310'] as const)
       const done = await f.reply(handled, { choice: 0 });
       expect(done.status, done.error).toBe('completed');
       expect(done.commits).toBe(2);
-      expect(done.outputs).toEqual([]);
+      // RV-R28-05: an ordinary 99 still renders; only the report's commit is suppressed.
+      expect(done.outputs).toHaveLength(1);
+      expect(
+        (
+          await inspectPdf(
+            f.store.executionOutput(f.id, done.id, done.outputs![0]!.id, 'owner').bytes,
+          )
+        ).text,
+      ).toContain('before');
       const after = f.raw();
       expect(after.tables[1]).toMatchObject([
         { CODE: 'KEPT' },
@@ -411,7 +419,7 @@ for (const save of [false, true])
     expect(done.outputs ?? []).toEqual([]);
   });
 
-for (const operation of ['commit', 'rollback', 'close'] as const)
+for (const operation of ['commit', 'rollback', 'close', 'normal99'] as const)
   test(`XF310 CHECK owns report ${operation} across a wait; no checkpoint or session escape`, async () => {
     const f = setup((f) => {
       f.root.scripts[0]!.text = `${f.pending}instance.callFunction('${f.parent.id}');`;
@@ -420,7 +428,7 @@ for (const operation of ['commit', 'rollback', 'close'] as const)
           'call',
           'BU',
           'AR()',
-          `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){${f.call}}`,
+          `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){${f.call}${operation === 'normal99' ? "instance.returnMap.put('RETURN_CODE','00');" : ''}}`,
         ),
       );
       f.table.scripts = [
@@ -428,7 +436,7 @@ for (const operation of ['commit', 'rollback', 'close'] as const)
           'effect',
           'AR',
           'AR()',
-          `${f.note('REPORT')}session.setAttribute('report','discard');${f.wait('Report CHECK')}${operation === 'close' ? '' : 'instance.' + operation + '();'}`,
+          `${f.note('REPORT')}session.setAttribute('report','discard');${f.wait('Report CHECK')}${operation === 'normal99' ? "instance.returnMap.put('RETURN_CODE','99');" : operation === 'close' ? '' : 'instance.' + operation + '();'}`,
         ),
       ];
     });
@@ -446,9 +454,19 @@ for (const operation of ['commit', 'rollback', 'close'] as const)
     expect(checked.commits).toBe(0);
     expect(f.raw()).toEqual(before);
     expect(f.session().report).toBeUndefined();
-    await f.store.cancelExecution(f.id, checked.id, 'owner');
-    expect(f.raw()).toEqual(before);
-    expect(f.session().parent).toBeUndefined();
+    if (operation === 'normal99') {
+      // The preview must discard staged PDF bytes, even when a later SAVE commits.
+      const saved = await f.reply(checked, {
+        action: 'save',
+        aggregate: f.input(checked, 'before'),
+      });
+      expect(saved.status, JSON.stringify(saved)).toBe('completed');
+      expect(saved.outputs).toEqual([]);
+    } else {
+      await f.store.cancelExecution(f.id, checked.id, 'owner');
+      expect(f.raw()).toEqual(before);
+      expect(f.session().parent).toBeUndefined();
+    }
   });
 
 test('XF290 ordinary suspended cancellation publishes no business/history/revision/session effects', async () => {

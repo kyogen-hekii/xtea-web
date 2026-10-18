@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { newFunction } from '@xtea/model';
+import { readFileSync } from 'node:fs';
+import { reportPromptFixture, groupedReportPromptFixture } from '../fixtures/report-prompt';
+import { inspectPdf } from '../fixtures/pdf-inspection';
 import {
   inputPromptFixture,
   numericPromptFixture,
@@ -28,6 +31,338 @@ async function prepare(
     ).ok(),
   ).toBe(true);
   return { base, id: project.id };
+}
+
+test('RV-R28-05: ordinary99 alone renders a PDF after successful parent close, but never applies GET', async ({
+  page,
+}) => {
+  const f = reportPromptFixture('Normal99');
+  const root = newFunction('Normal99Root', f.header, 'XF000');
+  root.table = '';
+  root.scripts = [
+    {
+      id: 'root',
+      name: '',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `instance.callFunction('${f.input.id}');`,
+    },
+  ];
+  f.doc.functions.unshift(root);
+  f.doc.menus = [{ id: 'MAIN', name: 'Main', functions: [root.id] }];
+  const project = await prepare(page, f.definition);
+  expect(
+    (
+      await page.request.post(project.base + '/execute/' + f.reportEdit.id + '/records', {
+        data: { definitionRevision: 1, values: { KEY: 'A', TITLE: 'Normal99 rendered bytes' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const parent = page.getByRole('dialog', { name: 'Report parent', exact: true });
+  await parent.getByLabel('Value', { exact: true }).fill('code99');
+  await parent.getByRole('button', { name: 'Valueを検索して選択' }).click();
+  const child = page.getByRole('dialog', { name: 'Report exchange', exact: true });
+  await child.getByLabel('Report value', { exact: true }).fill('must not GET');
+  await child.getByRole('button', { name: '確定', exact: true }).click();
+  await page.reload();
+  await expect(parent.getByLabel('Value', { exact: true })).toHaveValue('code99');
+  await expect(parent.getByLabel('File', { exact: true })).toHaveValue('');
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toHaveCount(0);
+  const completed = page.waitForResponse((r) => /\/runs\/[^/]+\/reply$/.test(r.url()));
+  await parent.getByRole('button', { name: '確定', exact: true }).click();
+  const done = await (await completed).json();
+  expect(done.status).toBe('completed');
+  expect(done.commits).toBe(0);
+  expect(done.result.RETURN_CODE).toBe('00');
+  await expect(link).toBeVisible();
+  const download = page.waitForEvent('download');
+  await link.click();
+  expect((await inspectPdf(readFileSync((await (await download).path())!))).text).toContain(
+    'Normal99 rendered bytes',
+  );
+});
+
+for (const checkpoint of [false, true])
+  test(`RV-R28-06: recovered report error and XF200 cancel expose only ${checkpoint ? 'committed' : 'no'} PDFs after outer success`, async ({
+    page,
+  }) => {
+    const f = reportPromptFixture('OutputRollback');
+    const root = newFunction('OutputRollbackRoot', f.header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'root',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('${f.record.id}');instance.returnMap.put('RETURN_CODE','00');`,
+      },
+    ];
+    f.doc.functions.unshift(root);
+    f.doc.menus = [{ id: 'MAIN', name: 'Main', functions: [root.id] }];
+    const project = await prepare(page, f.definition);
+    for (const [fn, values] of [
+      [f.record.id, { TENANT: '2026', CODE: 'A', TITLE: 'A title' }],
+      [f.reportEdit.id, { KEY: 'A', TITLE: 'Rollback boundary PDF' }],
+    ] as const)
+      expect(
+        (
+          await page.request.post(project.base + '/execute/' + fn + '/records', {
+            data: { definitionRevision: 1, values },
+          })
+        ).ok(),
+      ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const parent = page.getByRole('dialog', { name: f.record.name, exact: true });
+    const value = parent.getByLabel('プロジェクト名', { exact: true });
+    const prompt = parent.getByRole('button', {
+      name: 'プロジェクト名を検索して選択',
+      exact: true,
+    });
+    const child = page.getByRole('dialog', { name: 'Report exchange', exact: true });
+    for (const scenario of checkpoint ? ['code99', 'normal', 'code99'] : ['code99']) {
+      await value.fill(scenario);
+      await prompt.click();
+      await child.getByLabel('Report value', { exact: true }).fill('report GET');
+      await child.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(value).toHaveValue(scenario === 'code99' ? 'code99' : 'report GET');
+    }
+    await value.fill('explode');
+    await prompt.click();
+    await expect(parent.getByText(/recoverable report prompt/).first()).toBeVisible();
+    await page.reload();
+    await expect(value).toHaveValue('explode');
+    const links = page.getByRole('link', { name: /PDFをダウンロード/ });
+    await expect(links).toHaveCount(0);
+    const completed = page.waitForResponse((r) => /\/runs\/[^/]+\/reply$/.test(r.url()));
+    await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    const done = await (await completed).json();
+    expect(done.status).toBe('completed');
+    expect(done.result.RETURN_CODE).toBe('00');
+    expect(done.commits).toBe(checkpoint ? 1 : 0);
+    expect(done.outputs).toHaveLength(checkpoint ? 2 : 0);
+    await expect(links).toHaveCount(checkpoint ? 2 : 0);
+    if (checkpoint) {
+      const download = page.waitForEvent('download');
+      await links.first().click();
+      expect((await inspectPdf(readFileSync((await (await download).path())!))).text).toContain(
+        'Rollback boundary PDF',
+      );
+    }
+  });
+
+for (const cell of [false, true])
+  test(`real XF290 XF110 ${cell ? 'cell' : 'BatchField'} prompt retains edit drafts and emits an authorized PDF`, async ({
+    page,
+  }) => {
+    const f = groupedReportPromptFixture('GroupPrint');
+    const project = await prepare(page, f.definition);
+    const seed = await (
+      await page.request.post(project.base + '/execute/' + f.group.seed.id + '/start', {
+        data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(seed.status).toBe('completed');
+    expect(
+      (
+        await page.request.post(project.base + '/execute/' + f.reportEdit.id + '/records', {
+          data: { definitionRevision: 1, values: { KEY: '2026', TITLE: 'Component PDF' } },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: new RegExp(f.group.batch.id) }).click();
+    const parent = page.getByRole('dialog', { name: f.group.batch.name, exact: true });
+    await parent.getByRole('button', { name: '検索', exact: true }).click();
+    await parent.getByRole('checkbox', { name: '1行を選択', exact: true }).check();
+    await parent.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
+    const batchValue = parent.getByLabel('バッチ バッチ説明', { exact: true });
+    const rowValue = parent.getByRole('textbox', { name: '1行 説明', exact: true });
+    await batchValue.fill('batch draft');
+    await rowValue.fill('row draft');
+    const value = cell ? rowValue : batchValue;
+    const prompt = cell
+      ? parent.getByRole('button', { name: '1行 説明を検索して選択', exact: true })
+      : parent
+          .getByRole('region', { name: 'バッチ入力' })
+          .getByRole('button', { name: '検索して選択', exact: true });
+    const child = page.getByRole('dialog', { name: 'Report exchange', exact: true });
+    await value.fill('explode');
+    await prompt.click();
+    await expect(parent.getByText(/recoverable report prompt/).first()).toBeVisible();
+    for (const scenario of ['cancel draft', 'code99', 'normal']) {
+      await value.fill(scenario);
+      await prompt.click();
+      await expect(child).toBeVisible();
+      await page.reload();
+      await child.getByLabel('Report value', { exact: true }).fill('report selected');
+      await child
+        .getByRole('button', {
+          name: scenario === 'cancel draft' ? 'キャンセル' : '確定',
+          exact: true,
+        })
+        .click();
+      await expect(value).toHaveValue(scenario === 'normal' ? 'report selected' : scenario);
+      await expect(cell ? batchValue : rowValue).toHaveValue(cell ? 'batch draft' : 'row draft');
+    }
+    await page.reload();
+    await expect(value).toHaveValue('report selected');
+    await parent.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    const links = page.getByRole('link', { name: /PDFをダウンロード/ });
+    await expect(links).toHaveCount(2); // normal99 renders too, without applying GET
+    const downloaded = page.waitForEvent('download');
+    await links.first().click();
+    expect((await inspectPdf(readFileSync((await (await downloaded).path())!))).text).toContain(
+      'Component PDF',
+    );
+  });
+
+for (const caller of [
+  'record',
+  'list',
+  'batch',
+  'headerFilter',
+  'header',
+  'detail',
+  'input',
+] as const) {
+  test(`real XF290 prompt from ${caller}: error/cancel/99/nested reload, authoritative GET and authorized PDF`, async ({
+    page,
+    browser,
+  }) => {
+    const f = reportPromptFixture('PrintExchange');
+    const target = {
+      record: f.record,
+      list: f.filter,
+      batch: f.batch,
+      headerFilter: f.headerCaller,
+      header: f.aggregate,
+      detail: f.aggregate,
+      input: f.input,
+    }[caller];
+    const root = newFunction('PrintRoot', f.header, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 'root',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('${target.id}');`,
+      },
+    ];
+    f.doc.functions.unshift(root);
+    f.doc.menus = [{ id: 'MAIN', name: 'Main', functions: [root.id] }];
+    const project = await prepare(page, f.definition);
+    for (const [fn, values] of [
+      [f.record.id, { TENANT: '2026', CODE: 'A', TITLE: 'A title' }],
+      [f.record.id, { TENANT: '2026', CODE: 'B', TITLE: 'B title' }],
+      [
+        'PrintExchange_TASK_EDIT',
+        { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before', COST: '1.25' },
+      ],
+      [f.reportEdit.id, { KEY: 'A', TITLE: 'Actual report bytes' }],
+    ] as const)
+      expect(
+        (
+          await page.request.post(project.base + '/execute/' + fn + '/records', {
+            data: { definitionRevision: 1, values },
+          })
+        ).ok(),
+      ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const title = caller === 'input' ? 'Report parent' : target.name;
+    const parent = page.getByRole('dialog', { name: title, exact: true });
+    const caption =
+      caller === 'input'
+        ? 'Value'
+        : caller === 'list' || caller === 'batch'
+          ? 'Prompt filter'
+          : caller === 'headerFilter'
+            ? 'Report filter'
+            : caller === 'detail'
+              ? '作業名'
+              : 'プロジェクト名';
+    const isFilter = ['list', 'batch', 'headerFilter'].includes(caller);
+    const value = parent.getByLabel((isFilter ? '検索条件 ' : '') + caption, { exact: true });
+    const prompt = parent.getByRole('button', { name: caption + 'を検索して選択', exact: true });
+    const child = page.getByRole('dialog', { name: 'Report exchange', exact: true });
+    if (caller === 'detail')
+      await parent.getByLabel('プロジェクト名', { exact: true }).fill('unsaved header');
+    await value.fill('explode');
+    await prompt.click();
+    await expect(parent.getByText(/recoverable report prompt/).first()).toBeVisible();
+    await expect(value).toHaveValue('explode');
+    for (const scenario of ['cancel draft', 'code99']) {
+      await value.fill(scenario);
+      await prompt.click();
+      await expect(child).toBeVisible();
+      await page.reload();
+      await expect(child.getByLabel('Report value', { exact: true })).toHaveValue(scenario);
+      await child.getByLabel('Report value', { exact: true }).fill('should not apply');
+      await child
+        .getByRole('button', { name: scenario === 'code99' ? '確定' : 'キャンセル', exact: true })
+        .click();
+      await expect(value).toHaveValue(
+        scenario === 'code99' || (!isFilter && caller !== 'input') ? scenario : 'should not apply',
+      );
+    }
+    await value.fill('normal');
+    await prompt.click();
+    await expect(child).toContainText(
+      'Report received normal / ' + (caller === 'input' ? f.report.id : target.id),
+    );
+    await child.getByRole('button', { name: 'Report valueを検索して選択', exact: true }).click();
+    const list = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+    await list.getByRole('button', { name: '検索', exact: true }).click();
+    await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
+    await page.reload();
+    await list.getByRole('button', { name: 'この行を選択' }).last().click();
+    await expect(child.getByLabel('Report value', { exact: true })).toHaveValue('B title');
+    await child.getByRole('button', { name: '確定', exact: true }).click();
+    await expect(value).toHaveValue('B title');
+    await page.reload();
+    await expect(value).toHaveValue('B title');
+    if (caller === 'detail') {
+      await expect(parent.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+        'unsaved header',
+      );
+      await expect(parent.getByLabel('費用', { exact: true })).toHaveValue('0');
+    }
+    const links = page.getByRole('link', { name: /PDFをダウンロード/ });
+    await expect(links).toHaveCount(0); // output stays private while the owning parent waits
+    if (caller === 'input') {
+      await expect(parent.getByLabel('Note', { exact: true })).toHaveValue('keep null');
+      await expect(parent.getByLabel('File', { exact: true })).toHaveValue(/^report-.*\.pdf$/);
+      await parent.getByRole('button', { name: '確定', exact: true }).click();
+    } else if (caller === 'record')
+      await parent.getByRole('button', { name: '保存する', exact: true }).click();
+    else if (caller === 'header' || caller === 'detail')
+      await parent.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    else if (caller === 'headerFilter')
+      await parent.getByRole('button', { name: '閉じる', exact: true }).click();
+    else await parent.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    await expect(links).toHaveCount(2); // the ordinary99 and code00 reports both render
+    const href = (await links.first().getAttribute('href'))!;
+    const downloadEvent = page.waitForEvent('download');
+    await links.first().click();
+    const bytes = readFileSync((await (await downloadEvent).path())!);
+    expect((await inspectPdf(bytes)).text).toContain('Actual report bytes');
+    const foreign = await browser.newContext();
+    try {
+      expect((await foreign.request.get(new URL(href, page.url()).href)).status()).toBe(404);
+    } finally {
+      await foreign.close();
+    }
+  });
 }
 
 for (const caller of ['filter', 'header', 'detail'] as const) {

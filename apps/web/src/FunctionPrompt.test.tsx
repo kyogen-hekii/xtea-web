@@ -5,10 +5,11 @@ import { retainedPromptFixture } from '../../../tests/fixtures/prompt-exchange';
 import { PromptButton } from './FunctionPrompt';
 
 afterEach(cleanup);
-for (const type of ['XF000', 'XF110', 'XF310'])
+for (const type of ['XF000', 'XF110', 'XF290', 'XF310'])
   test(`owning-frame prompt button accepts ${type} without list-only client validation/exchange`, () => {
     const f = retainedPromptFixture('Button');
-    const target = f.doc.functions.find((fn) => fn.type === type)!;
+    const target = f.doc.functions.find((fn) => fn.type === (type === 'XF290' ? 'XF000' : type))!;
+    target.type = type;
     const onInvoke = vi.fn();
     const read = vi.fn(() => {
       throw Error('client exchange is forbidden');
