@@ -12,9 +12,10 @@ import {
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 
 function setup(
-  type: 'XF110' | 'XF310',
+  type: 'XF110' | 'XF310' | 'XF290',
   imported = false,
   configure?: (f: ReturnType<typeof recordSuccessorFixture>) => void,
 ) {
@@ -84,6 +85,7 @@ function setup(
     expect(state.status, state.error).toBe('completed');
     expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
     expect(state.result).not.toHaveProperty('CHILD_ONLY');
+    expect(state.result).not.toHaveProperty('FILE_NAME');
     expect(state.logs).not.toEqual(
       expect.arrayContaining([expect.stringContaining('登録後の処理で問題')]),
     );
@@ -224,3 +226,83 @@ test('XF110 successor explicit child commit then 99 preserves child and parent c
   expect(f.snapshot().header).toHaveLength(1);
   expect(f.snapshot().detail).toHaveLength(1);
 });
+
+for (const imported of [false, true])
+  for (const outcome of ['success', 'cancel', '99', 'error', 'commitError', 'renderError'] as const)
+    test(`${imported ? 'imported' : 'web-created'} XF290 successor ${outcome}: inserted composite keys, report checkpoint/output and durable parent 10`, async () => {
+      const f = setup('XF290', imported, (f) => {
+        // XF290 reads table rules, not a substitute script-only child. Its PDF
+        // phrases read the inserted header through the real report owner.
+        f.table.scripts.push(
+          f.script(
+            'report-outcome',
+            'AR',
+            'AR()',
+            `var dialog=session.getOptionDialog();dialog.addOption('Resume report');dialog.request('Report checkpoint');
+            var op=instance.createTableOperator('Insert','${f.log.id}');op.addValue('ID','REPORT');op.execute();
+            ${outcome === 'commitError' ? "instance.commit();op=instance.createTableOperator('Insert','" + f.log.id + "');op.addValue('ID','PENDING');op.execute();" : ''}
+            ${outcome === '99' ? "instance.returnMap.put('RETURN_CODE','99');" : ''}
+            ${outcome === 'cancel' ? "instance.cancelWithMessage('report cancelled');" : ''}
+            ${outcome === 'error' || outcome === 'commitError' ? "throw Error('report successor failed');" : ''}`,
+          ),
+        );
+        if (outcome === 'renderError') f.child.phrases![0]!.attributes.FontID = 'missing-font';
+      });
+      const waiting = await f.insert();
+      expect(waiting.pending?.dialog.title, JSON.stringify(waiting)).toBe('Report checkpoint');
+      expect(waiting.commits).toBe(1);
+      const inserted = f.snapshot();
+      expect(inserted.header).toMatchObject([
+        { TENANT: 2026, CODE: 'NEW     ', TITLE: 'inserted header' },
+      ]);
+      expect(inserted.detail).toMatchObject([
+        { YEAR: 2026, OWNER: 'NEW     ', LABEL: 'inserted detail' },
+      ]);
+      expect(inserted.log).toEqual([]);
+      expect(f.store.executionState(f.id, waiting.id, 'owner')).toEqual(waiting);
+      let state = await f.reply(waiting, { choice: 0 });
+      const replayed = state;
+      expect(await f.reply(waiting, { choice: 0 })).toEqual(replayed);
+      expect(() => f.reply(waiting, { cancel: true })).toThrow();
+      const failed = ['99', 'error', 'commitError', 'renderError'].includes(outcome);
+      if (failed) {
+        expect(state.pending?.dialog.title, JSON.stringify(state)).toBe('登録後の処理');
+        expect(state.pending?.dialog.message).toContain('登録は完了');
+        expect(state.pending?.dialog.message).toContain(
+          outcome === '99'
+            ? '正常に終了しませんでした'
+            : outcome === 'renderError'
+              ? 'フォント'
+              : 'report successor failed',
+        );
+        state = await f.reply(state, { choice: 0 });
+        expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+        expect(state.result).not.toHaveProperty('CHILD_ONLY');
+        expect(state.result).not.toHaveProperty('FILE_NAME');
+      } else f.success(state);
+      expect(state.status, state.error).toBe('completed');
+      const childCommitted = ['success', 'cancel', 'commitError'].includes(outcome);
+      expect(state.commits).toBe(childCommitted ? 2 : 1);
+      const saved = f.snapshot();
+      expect(saved.header).toEqual(inserted.header);
+      expect(saved.detail).toEqual(inserted.detail);
+      expect(saved.log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
+      if (!childCommitted) expect(saved).toEqual(inserted);
+      else {
+        expect(saved.history.length).toBe(inserted.history.length + 1);
+        expect(saved.versions.length).toBe(inserted.versions.length + 1);
+      }
+      expect(state.outputs ?? []).toHaveLength(outcome === 'success' ? 1 : 0);
+      if (outcome === 'success') {
+        const output = f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner');
+        expect(output.name).toMatch(/^report-[\da-f-]+\.pdf$/);
+        expect(output.mime).toBe('application/pdf');
+        expect(Buffer.from(output.bytes).subarray(0, 5).toString()).toBe('%PDF-');
+        expect((await inspectPdf(output.bytes)).text).toContain('2,026 / NEW / inserted header');
+        expect(f.store.executionOutput(f.id, state.id, output.id, 'owner').bytes).toEqual(
+          output.bytes,
+        );
+        expect(() => f.store.executionOutput(f.id, state.id, output.id, 'intruder')).toThrow();
+      }
+      expect(f.snapshot()).toEqual(saved);
+    });

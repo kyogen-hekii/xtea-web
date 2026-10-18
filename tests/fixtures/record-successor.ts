@@ -1,8 +1,9 @@
 import { newFunction, newTable, newField, type ModelScript, type ScreenField } from '@xtea/model';
 import { headerDetailFixture } from './header-detail';
+import { reportFixture } from './report-pdf';
 
-/** Composite-key insertion followed by a real batch or retained aggregate invocation. */
-export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310') {
+/** Composite-key insertion followed by a real common-runtime successor. */
+export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' | 'XF290') {
   const definition = headerDetailFixture(prefix);
   const document = definition.documents[0]!;
   const [table, detail] = document.tables;
@@ -10,7 +11,7 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310') 
   const child =
     type === 'XF310'
       ? document.functions.find((fn) => fn.type === 'XF310')!
-      : newFunction(prefix + '_AFTER_BATCH', table!, 'XF110');
+      : newFunction(prefix + (type === 'XF290' ? '_AFTER_REPORT' : '_AFTER_BATCH'), table!, type);
   if (type === 'XF310')
     child.details[0]!.columns = child.details[0]!.columns.filter((column) =>
       column.source.startsWith(detail!.id + '.'),
@@ -22,6 +23,22 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310') 
       { caption: '選択した対象を編集', action: 'NEXT' },
       { caption: '更新', action: 'UPDATE' },
       { caption: '閉じて戻る', action: 'EXIT' },
+    ];
+    document.functions.push(child);
+  }
+  if (type === 'XF290') {
+    const report = reportFixture(prefix);
+    document.editorSystem = report.document.editorSystem;
+    child.attributes = { ...report.report.attributes };
+    child.phrases = [
+      { ...report.report.phrases![0]!, attributes: { ...report.report.phrases![0]!.attributes } },
+      {
+        ...report.report.phrases![1]!,
+        attributes: {
+          ...report.report.phrases![1]!.attributes,
+          Value: `&DataSource(${table!.id}.TENANT)&Text( / )&DataSource(${table!.id}.CODE)&Text( / )&DataSource(${table!.id}.TITLE)`,
+        },
+      },
     ];
     document.functions.push(child);
   }
@@ -49,7 +66,7 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310') 
       op.addValue('SEQ',1);op.addValue('LABEL','inserted detail');op.execute();`,
     ),
   );
-  child.scripts.push(
+  (type === 'XF290' ? table!.scripts : child.scripts).push(
     script(
       'key-exchange',
       'AR',
@@ -106,8 +123,11 @@ export function recordSuccessorXml(f: ReturnType<typeof recordSuccessorFixture>)
   const functions = [f.form, f.child]
     .map((fn) => {
       const detail = fn.details[0];
-      return `<Function${attributes({ ID: fn.id, Name: fn.name, Type: fn.type, ...fn.attributes, ...(detail ? { HeaderTable: fn.table, HeaderKeyFields: detail.headerFields.join(';'), DetailTable: detail.table, DetailKeyFields: detail.keyFields.join(';') } : { PrimaryTable: fn.table }) })}>${fields('Field', fn.fields)}${fields('Column', detail?.columns ?? fn.columns)}${fn.buttons.map((button, index) => `<Button${attributes({ Caption: button.caption, Action: button.action, Order: String(index) })}/>`).join('')}${scripts(fn.scripts)}</Function>`;
+      return `<Function${attributes({ ID: fn.id, Name: fn.name, Type: fn.type, ...fn.attributes, ...(detail ? { HeaderTable: fn.table, HeaderKeyFields: detail.headerFields.join(';'), DetailTable: detail.table, DetailKeyFields: detail.keyFields.join(';') } : { PrimaryTable: fn.table }) })}>${fields('Field', fn.fields)}${fields('Column', detail?.columns ?? fn.columns)}${fn.buttons.map((button, index) => `<Button${attributes({ Caption: button.caption, Action: button.action, Order: String(index) })}/>`).join('')}${(fn.phrases ?? []).map((phrase) => `<Phrase${attributes(phrase.attributes)}/>`).join('')}${scripts(fn.scripts)}</Function>`;
     })
     .join('');
-  return `<System Name="Imported successors">${tables}${functions}</System>`;
+  const fonts = (f.document.editorSystem?.printFonts ?? [])
+    .map((font) => `<PrintFont${attributes(font.attributes)}/>`)
+    .join('');
+  return `<System Name="Imported successors">${fonts}${tables}${functions}</System>`;
 }
