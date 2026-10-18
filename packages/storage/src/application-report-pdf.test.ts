@@ -221,6 +221,10 @@ test('Japanese uses project Unicode font with embedded font and ToUnicode; unsup
 test('shared format provider API receives final rule state and original field metadata', async () => {
   const f = reportFixture('Shared');
   f.table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', scale: 2, size: 10 });
+  f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+    'row.execute();',
+    "row.setValueOf('AMOUNT','1234.50');row.execute();",
+  );
   f.report.phrases![1]!.attributes.Value = `&DataSource(${f.table.id}.AMOUNT;#,##0.00)`;
   const calls: unknown[] = [];
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-pdf-format-')), undefined, {

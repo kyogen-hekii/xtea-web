@@ -15,7 +15,8 @@ import type { ReportGraphicRenderer, ReportText } from './application-report-pdf
 
 /** I08 shared formatter integration boundary. Used by DataSource, Barcode and
  * DataSourceImage, including the empty/default format; value is the final BR/AR
- * field value, never a second independent SQL read. */
+ * component-internal string (XF290:916–919), not persistence raw or a boxed
+ * script getter, and never a second independent SQL read. */
 export type ReportFormatProvider = (input: {
   db: DatabaseSync;
   document: ModelDocument;

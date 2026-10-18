@@ -2,6 +2,7 @@ import { promptParameters, promptReturnValues, isLongTransfer, type PromptCall }
 import type { ScriptDialogField, ScriptParameters } from './execution';
 import { inputFieldSetValue, inputFieldGetValue, createInputFieldAdapters } from './input-field';
 import { inputNumericText } from './numeric-text';
+import { javaNumericInput } from './java-numeric-input';
 export { inputNumericText } from './numeric-text';
 
 /** XFInputDialogField:388–467 uses parm IDs, not captions, and StringTokenizer lists. */
@@ -78,7 +79,11 @@ export function applyInputPrompt(
     if (field.type !== 'LISTBOX' && isLongTransfer(value)) value = value.$xteaLong;
     const index =
       field.type === 'LISTBOX'
-        ? createInputFieldAdapters(inputNumericText, isLongTransfer).itemIndex(field, value, true)
+        ? createInputFieldAdapters(inputNumericText, isLongTransfer, javaNumericInput).itemIndex(
+            field,
+            value,
+            true,
+          )
         : -1;
     return {
       ...field,

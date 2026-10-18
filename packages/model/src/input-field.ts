@@ -1,37 +1,20 @@
 import type { ScriptDialogField } from './execution';
 import { inputNumericText } from './numeric-text';
 import { isLongTransfer } from './prompt';
+import { javaNumericInput } from './java-numeric-input';
 
 /** Self-contained factory installed in QuickJS; dependency injection survives bundler renaming. */
 export function createInputFieldAdapters(
   numericText: typeof inputNumericText,
   longTransfer: typeof isLongTransfer,
+  numeric: typeof javaNumericInput,
 ) {
   function getStringNumber(value: unknown, decimal: number): string {
-    const raw = String(value ?? '');
-    let text = raw.replace(/[^0-9.-]/g, '');
-    if (raw.includes('E')) {
-      const literal = raw.trim();
-      const number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[dDfF]?$/.test(literal)
-        ? Number(literal.replace(/[dDfF]$/, ''))
-        : Number.NaN;
-      if (!Number.isFinite(number)) return '0';
-      text = String(number);
-      const exponent = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(text);
-      if (exponent) {
-        const digits = exponent[2]! + (exponent[3] ?? '');
-        const point = exponent[2]!.length + Number(exponent[4]);
-        text =
-          exponent[1] +
-          (point <= 0
-            ? '0.' + '0'.repeat(-point) + digits
-            : point >= digits.length
-              ? digits + '0'.repeat(point - digits.length)
-              : digits.slice(0, point) + '.' + digits.slice(point));
-      }
-      if (!text.includes('.')) text += '.0';
-    }
-    return text || (decimal ? '0.' + '0'.repeat(decimal) : '0');
+    const text = numeric.getStringNumber(value);
+    // XFInputDialogField:299–324 substitutes empty results only at Decimal 0–6.
+    // This caller fallback is separate from setValue's zero display at 0–9.
+    if (text || !Number.isInteger(decimal) || decimal < 0 || decimal > 6) return text;
+    return decimal ? '0.' + '0'.repeat(decimal) : '0';
   }
   function itemIndex(field: ScriptDialogField, value: unknown, jsonTransfer = false): number {
     // Wire Longs have no native toString. Compare only validated envelopes by exact
@@ -107,6 +90,7 @@ export function createInputFieldAdapters(
       const text = getStringNumber(field.value, field.decimal);
       const number = Number(text);
       if (
+        text === '' || // Java Float.parseFloat does not coerce the 7–9 empty result to zero.
         !Number.isFinite(number) ||
         (!field.decimal &&
           (!/^-?\d+$/.test(text) ||
@@ -129,10 +113,15 @@ export function createInputFieldAdapters(
 }
 
 export function inputFieldSetValue(field: ScriptDialogField, value: unknown): unknown {
-  return createInputFieldAdapters(inputNumericText, isLongTransfer).setValue(field, value);
+  return createInputFieldAdapters(inputNumericText, isLongTransfer, javaNumericInput).setValue(
+    field,
+    value,
+  );
 }
 export function inputFieldGetValue(field: ScriptDialogField): unknown {
-  return createInputFieldAdapters(inputNumericText, isLongTransfer).getValue(field);
+  return createInputFieldAdapters(inputNumericText, isLongTransfer, javaNumericInput).getValue(
+    field,
+  );
 }
 
 /** Browser writes never get trusted setValue coercion/truncation. Cancel remains usable:

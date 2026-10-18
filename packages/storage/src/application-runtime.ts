@@ -102,6 +102,7 @@ import { tableFieldChoices, validateFieldChoices } from './application-field-opt
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
+import { reportReadValue } from './application-report-values';
 
 /** The original XF300 frame holds 20 detail arrays; a larger definition fails like the original. */
 const MAX_DETAIL_TABS = 20;
@@ -431,24 +432,44 @@ function* referenceSteps(
         )
           result[source] = null;
       }
-    const referenceValues = reference.fields.map(
-      (id) => result[id.includes('.') ? id : table.id + '.' + id] ?? null,
+    // XF290 clears through the component setter, not a raw DB NULL load:
+    // Empty INTEGER exposes internal zero, FLOAT formats zero, DATE NULL is a no-op.
+    if (fn?.type === 'XF290')
+      rules.applyFilterReflection(
+        result,
+        Object.fromEntries(
+          target.fields.map((field) => [
+            (reference.alias || reference.target) + '.' + field.id,
+            null,
+          ]),
+        ),
+      );
+    // XF290:1646 binds source components' internal strings after BR(alias),
+    // never their raw persistence text or public numeric getter boxes.
+    const referenceSources = reference.fields.map((id) =>
+      id.includes('.') ? id : table.id + '.' + id,
     );
+    const keyValues = fn?.type === 'XF290' ? rules.reportValues(result, referenceSources) : result;
+    const referenceValues = referenceSources.map((source) => keyValues[source] ?? null);
     // XF200's isKeyNullable/isKeyNull are independent predicates on the composite key.
     const nullableKey = reference.fields.some(
       (id) =>
         sourceField(document, table, id.includes('.') ? id : table.id + '.' + id)?.field.nullable,
     );
-    // XF290:1680–1692 asks each bound field's isNull(), not the SQL/wire NULL
-    // representation. In particular a nullable numeric zero skips lookup/AR(alias).
-    // Other owners retain their own component policies; do not alter field APIs here.
-    const nullKey =
+    // XF290:1680–1688 delegates to each retained component's isNull(). In
+    // particular INTEGER 0 is null, but FLOAT Decimal=2 internal "0.00" is not.
+    const reportNulls =
       fn?.type === 'XF290'
-        ? rules.hasNullField(
-            result,
-            reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id)),
+        ? new Set(
+            rules.reportNullSources(
+              result,
+              reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id)),
+            ),
           )
-        : referenceValues.some((value) => value === null || value === '');
+        : undefined;
+    const nullKey = reportNulls
+      ? reference.fields.some((id) => reportNulls.has(id.includes('.') ? id : table.id + '.' + id))
+      : referenceValues.some((value) => value === null || value === '');
     const markMissingReference = () => {
       if (!fn) return;
       const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
@@ -517,11 +538,11 @@ function* referenceSteps(
     // including BR(alias) assignments; required BU/BC validation above still applies.
     // XF200 separately clears its reference cells before the lookup.
     const fetched = new Set(referenceFetchedFields(document, table, reference));
-    if (row || !['XF100', 'XF110', 'XF200', 'XF310'].includes(fn?.type ?? ''))
+    if (row || !['XF100', 'XF110', 'XF200', 'XF290', 'XF310'].includes(fn?.type ?? ''))
       for (const field of target.fields.filter((field) => !field.virtual && fetched.has(field.id)))
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? fn?.type === 'XF290'
-            ? trimReportValue(wire(row[field.id], field.type === 'CHAR'))
+            ? reportReadValue(field, wire(row[field.id]))
             : wire(row[field.id], field.type === 'CHAR')
           : null;
     // A successful reference load restores physical-read origin/snapshots, even
@@ -2079,11 +2100,6 @@ function* readValueSteps(
     selectedAt,
   );
 }
-// Java String.trim used by XF290_Field.setValueOfResultSet:1196–1201.
-const trimReportValue = (value: string | null) =>
-  // eslint-disable-next-line no-control-regex -- Match Java's ASCII trim, not Unicode whitespace.
-  value?.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '') ?? null;
-
 /** XF290:634–706. Uses the caller's connection and the same retained field VM;
  * unlike screen reads there is no legacy terminal AR/empty extension. */
 export async function readReportRecord(
@@ -2102,30 +2118,70 @@ export async function readReportRecord(
     if (value == null) return null;
     if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
       fail('PDFのフィールド引数はスカラーで指定してください。');
-    return isLongTransfer(value) ? value.$xteaLong : String(value);
+    return isLongTransfer(value)
+      ? value.$xteaLong
+      : typeof value === 'number'
+        ? String(value).replace('e', 'E')
+        : String(value);
   };
   // Qualified presence wins, even for an explicit null; never select another row
   // by silently falling back to an unqualified caller key.
   const parameter = (qualified: string, id: string) =>
     Object.hasOwn(parameters, qualified) ? parameters[qualified] : parameters[id];
+  const initialValue = (field: ModelTable['fields'][number], alias: string) => {
+    const value = parameter(alias + '.' + field.id, field.id);
+    return value === undefined &&
+      [
+        'INTEGER',
+        'SMALLINT',
+        'BIGINT',
+        'DECIMAL',
+        'NUMERIC',
+        'REAL',
+        'FLOAT',
+        'DOUBLE',
+        'DOUBLE PRECISION',
+      ].includes(field.type)
+      ? '0'
+      : scalar(value);
+  };
   const input = Object.fromEntries(
-    table.fields.map((field) => [field.id, scalar(parameter(table.id + '.' + field.id, field.id))]),
+    table.fields.map((field) => [field.id, initialValue(field, table.id)]),
   );
   for (const ref of table.references) {
     const alias = ref.alias || ref.target;
     const target = document.tables.find((table) => table.id === ref.target)!;
-    for (const field of target.fields)
-      scope[alias + '.' + field.id] = scalar(parameter(alias + '.' + field.id, field.id));
+    for (const field of target.fields) scope[alias + '.' + field.id] = initialValue(field, alias);
   }
-  const prepared = await rules.evaluateAsync(table, fn, input, 'BR', '', undefined, scope);
-  const key = Object.fromEntries(keys.map((id) => [id, prepared[id] ?? null]));
+  // Native fetchTableRecord applies caller parameters with setValue before BR.
+  // Reuse the guest setter (including formatted numerics), not physical-read rules.
+  rules.initialize(table, input, scope);
+  rules.applyFilterReflection(scope, {
+    ...scope,
+    ...Object.fromEntries(Object.entries(input).map(([id, value]) => [table.id + '.' + id, value])),
+  });
+  const initial = Object.fromEntries(
+    table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
+  );
+  const prepared = await rules.evaluateAsync(table, fn, initial, 'BR', '', undefined, scope);
+  // XF290:1795–1834 selects using getInternalValue after BR. Keep the
+  // normalized SQL key separate from prepared raw field/virtual values.
+  const internal = rules.reportValues(
+    scope,
+    keys.map((id) => table.id + '.' + id),
+  );
+  const key = Object.fromEntries(keys.map((id) => [id, internal[table.id + '.' + id] ?? null]));
   if (keys.some((id) => key[id] == null || key[id] === ''))
     fail('PDFの処理キーを入力してください。');
-  const row = record(db, document, table, rawRecord(db, document, table, key, fn, keys));
-  for (const field of table.fields)
-    row.values[field.id] = field.virtual
-      ? (prepared[field.id] ?? null)
-      : trimReportValue(row.values[field.id] ?? null);
+  // Bypass editable-record CHAR trimEnd: XF290 uses Java ASCII trim, not
+  // JavaScript's Unicode whitespace removal, and DATE NULL leaves its component.
+  const row = rawRecord(db, document, table, key, fn, keys);
+  const values = Object.fromEntries(
+    table.fields.map((field) => [
+      field.id,
+      field.virtual ? (prepared[field.id] ?? null) : reportReadValue(field, wire(row[field.id])),
+    ]),
+  );
   const unsupported = unsupportedRulePhase(
     [...table.scripts, ...fn.scripts],
     'AR',
@@ -2139,11 +2195,11 @@ export async function readReportRecord(
       rules,
       document,
       table,
-      row.values,
+      values,
       fn,
       scope,
       'AR',
-      row.values,
+      values,
       undefined,
       scope,
       undefined,

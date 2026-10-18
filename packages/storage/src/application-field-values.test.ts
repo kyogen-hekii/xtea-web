@@ -291,7 +291,22 @@ test.each(
         if(amount.getValue()!==expected || Number(amount.getOldValue())!==expected) throw Error('numeric argument value '+input);
         if(amount.valueChanged!==${kind === 'header300'}) throw Error('numeric argument changed '+input);
       }
+      // Double.parseDouble's full decimal suffix and hexadecimal grammar is
+      // reachable only when XFUtility's case-sensitive uppercase-E gate opens.
+      for(const [input,expected] of [['1E3D',1000],['1E3d',1000],['1E3F',1000],['1E3f',1000],[' +1E3D ',1000],['0x1Ep2',120],['-0XEP-1D',-7],['0x1ep2',12],['1E3DD',0],['1E3 D',0],['1E3\\u00a0',0]]) {
+        for(const field of [amount,integer]) {
+          field.setValue(input);field.setOldValue(input);
+          if(field.value!==expected || Number(field.oldValue)!==expected) throw Error('Java Double input grammar '+input);
+        }
+      }
       for(const field of [amount,integer]) {
+        for(const invalid of ['1E309','-1E309','-Infinity','--12','1.2.3']) {
+          const before=field.value;
+          try {field.setValue(invalid);throw Error('invalid numeric input accepted');}
+          catch(error) {if(!String(error).includes('数値')) throw error;}
+          if(field.value!==before) throw Error('failed grammar assignment mutated current');
+          ${noOldSetter ? '' : "const old=field.oldValue;try {field.setOldValue(invalid);throw Error('invalid old numeric input accepted');} catch(error) {if(!String(error).includes('数値')) throw error;} if(field.oldValue!==old) throw Error('failed grammar assignment mutated old');"}
+        }
         const before=field.value;
         try {field.setValue('1e-7');throw Error('literal negative exponent accepted');}
         catch(error) {if(!String(error).includes('数値形式')) throw error;}

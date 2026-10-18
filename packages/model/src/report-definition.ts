@@ -207,6 +207,12 @@ export function reportReadTable(
       if (scripts.some((ids) => ids.has(binding))) used.add(alias + '.' + field.id);
     }
   }
+  // XF290:163–218 builds field objects only for used sources and processing keys.
+  // An unrelated nullable numeric column must not acquire a result-set getter.
+  for (const key of definition.keys) used.add(table.id + '.' + key);
+  for (const field of table.fields)
+    if (scripts.some((ids) => ids.has(table.id + '_' + field.id) || ids.has('getFieldObjectByID')))
+      used.add(table.id + '.' + field.id);
   const enabled = new Set<string>();
   for (const ref of [...table.references].reverse()) {
     const alias = ref.alias || ref.target;
@@ -216,7 +222,13 @@ export function reportReadTable(
         used.add(source.includes('.') ? source : table.id + '.' + source);
     }
   }
-  return { ...table, references: table.references.filter((ref) => enabled.has(ref.id)) };
+  return {
+    ...table,
+    fields: table.fields.filter((field) => used.has(table.id + '.' + field.id)),
+    // XF290:279–299 adds every declared Fields entry AFTER activation. Do not
+    // feed these additional fields back into the activation/dependency predicate.
+    references: table.references.filter((ref) => enabled.has(ref.id)),
+  };
 }
 export type ReportDefinition = ReturnType<typeof reportDefinition>;
 export type ReportPhrase = ReportDefinition['phrases'][number];

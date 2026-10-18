@@ -741,23 +741,6 @@ export class RuleExecution {
     }
   }
 
-  /** Native reference guards ask the bound component, not the raw wire value.
-   * XF290:1680–1692 delegates to field.isNull(), including numeric zero sentinels.
-   * Keep this separate from serialization: no getter/snapshot/control policy changes. */
-  hasNullField(scope: RecordValues, sources: string[]): boolean {
-    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const result = this.serialize(`JSON.stringify(${JSON.stringify(sources)}.some(source => {
-      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if (!cell) throw Error('Reference key field is not bound: '+source);
-      return cell.isNull();
-    }))`);
-    try {
-      return JSON.parse(this.vm!.getString(result)) as boolean;
-    } finally {
-      result.dispose();
-    }
-  }
-
   states(scope: RecordValues, includeValueOrigin = false): Record<string, FieldState> {
     if (!this.vm) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -768,6 +751,39 @@ export class RuleExecution {
     );
     try {
       return JSON.parse(this.vm.getString(result));
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** XF290 component internal strings for SQL keys/PDF/DataSourceImage/Barcode.
+   * Never replace raw scope values: retain original ZIPNO/DIAL text, and avoid
+   * Long getter boxes losing precision. XF290:892–954,1646,1834; XFTextField:5054–5112.
+   * Key lookups read only their cells, not unrelated output components. */
+  reportValues(scope: RecordValues, sources = Object.keys(scope)): RecordValues {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      return [source,cell?.report ? cell.reportInternalValue() : null];
+    })))`);
+    try {
+      return JSON.parse(this.vm!.getString(result)) as RecordValues;
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** XF290_ReferTable.isKeyNull asks the actual component, not raw NULL/empty
+   * or a boxed getter: FLOAT internal 0.00 is different from 0/0.0. */
+  reportNullSources(scope: RecordValues, sources: string[]): string[] {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(`JSON.stringify(${JSON.stringify(sources)}.filter(source => {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      return cell?.report && cell.isNull();
+    }))`);
+    try {
+      return JSON.parse(this.vm!.getString(result)) as string[];
     } finally {
       result.dispose();
     }

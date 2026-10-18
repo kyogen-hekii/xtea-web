@@ -3346,11 +3346,12 @@ export class ScriptExecution {
             states[source.replace('.', '_')]?.color ?? 'black',
           ]),
         );
+        const reportValues = rules.reportValues(scope);
         const text = reportTextResolver(
           this.db,
           this.document,
           fn,
-          scope,
+          reportValues,
           colors,
           this.reportAdapters.format,
         );
@@ -3359,7 +3360,7 @@ export class ScriptExecution {
           fn,
           definition: def,
           assets: readAssets(this.db).assets,
-          values: { ...scope },
+          values: reportValues,
           text,
           externalValue: text.externalValue,
           graphics: this.reportAdapters.graphics,

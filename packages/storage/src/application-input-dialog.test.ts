@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ExecutionReply, ExecutionState } from '@xtea/model';
-import { inputDialogFixture } from '../../../tests/fixtures/input-dialog';
+import {
+  inputDialogFixture,
+  inputDialogDecimalFallbackFixture,
+} from '../../../tests/fixtures/input-dialog';
 import { recordRuleCallFixture } from '../../../tests/fixtures/record-rule-call';
 import { ProjectStore } from './index';
 
@@ -31,6 +34,20 @@ function setup(prefix = 'InputAPI', script?: string) {
     );
   return { store, id, start, reply };
 }
+
+test('RV-S03-09: retained InputDialog Decimal 6/7/8/9 keeps caller empty fallback and formatted setter zero distinct', async () => {
+  const fixture = inputDialogDecimalFallbackFixture('RenamedDecimalFallback');
+  const f = setup('RenamedDecimalFallback', fixture.root.scripts[0]!.text);
+  const state = await f.start();
+  expect(state.status, state.error).toBe('waiting');
+  expect(state.pending!.dialog.fields.map(({ decimal, value }) => ({ decimal, value }))).toEqual(
+    [6, 7, 8, 9].map((decimal) => ({ decimal, value: '0.' + '0'.repeat(decimal) })),
+  );
+  expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+  const done = await f.reply(state);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result!.RETURN_MESSAGE).toBe('Decimal fallback complete');
+});
 
 test.each(['InputAPI', 'Unrelated_Ids_29'])(
   'whole API, defaults and field identities survive requests (%s)',

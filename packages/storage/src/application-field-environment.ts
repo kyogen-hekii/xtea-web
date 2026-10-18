@@ -1,5 +1,9 @@
+import { createJavaNumericInput, javaDoubleString, inputNumericText } from '@xtea/model';
+
 /** Guest objects keep raw NULL/exact decimals separate from the script-facing value. */
 export const fieldEnvironment = `
+  const __javaNumeric=(${createJavaNumericInput.toString()})(${javaDoubleString.toString()});
+  const __reportNumericText=(value,decimal,floating) => (${inputNumericText.toString()})(value,decimal,floating,__javaNumeric);
   class ScriptField {
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
@@ -12,8 +16,32 @@ export const fieldEnvironment = `
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
     // persistence rather than accidentally rejecting it as a submitted empty number.
     set value(value) {
-      this.raw=value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : ['screen','batch','static-header'].includes(this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : ['screen','batch','static-header'].includes(this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
+    }
+    // XF290:1228 uses editable setters, but its public numeric getters (:1287)
+    // throw on invalid components rather than XF200's catch-and-zero. The
+    // XFTextField internal getter substitutes typed zero for an empty component.
+    reportAssignment(value) {
+      if(this.detailNumeric()) return this.reportComponentNumber(value==null ? '' : this.editableAssignment(value));
+      if(this.definition.type==='DATE' && value==null) return this.raw;
+      if(value==null) return '';
+      const text=__javaNumeric.numberText(value);
+      return this.definition.type==='TIMESTAMP' ? text.replaceAll('-','/') : ['TIME','DATE'].includes(this.definition.type) ? text : this.detailTrim(text);
+    }
+    reportComponentNumber(value) {
+      if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) return value==null || value===''?'0':value;
+      const scale=this.definition.scale ?? 0;
+      // XFUtility:319–347 and XFTextField:5054–5092 support FLOAT_FORMAT0..9.
+      if(scale>9) return '';
+      const number=value==null ? 0 : Number(value);
+      return __reportNumericText(Object.is(number,-0)?'-0.0':number,scale,true);
+    }
+    // XF290:892–954 emits component internal strings, not numeric getter boxes
+    // or raw persistence text. Keep this snapshot separate from original ZIPNO/DIAL text.
+    reportInternalValue() {
+      const value=this.detailNumeric() ? this.reportComponentNumber(this.raw) : this.scriptValue(this.raw,false);
+      return value==null ? '' : String(value);
     }
     // XFUtility.setValueToEditableField shares numeric conversion with detail columns,
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
@@ -32,12 +60,15 @@ export const fieldEnvironment = `
     detailAssignment(value) {
       if(value==null || value==='') return this.detailNumeric() || this.definition.type==='DATE' ? '' : value==null ? null : '';
       if(this.detailNumeric()) {
-        // Java numeric arguments stringify scientific notation with upper-case E.
-        // Preserve that distinction from literal strings: XFUtility.getStringNumber
-        // filters lower-case e in string inputs rather than parsing an exponent.
-        const text=typeof value==='number' ? Object.is(value,-0) ? '-0.0' : String(value).replace('e','E') : String(value);
-        const number=text.includes('E') ? this.detailExponent(text) : text.replace(/[^-0-9.]/g,'');
+        const text=__javaNumeric.numberText(value);
+        // Numeric DB transfer may omit the formatter's mandatory .0; STRING
+        // component APIs (DIAL/ZIPNO) must keep it verbatim.
+        const internal=__javaNumeric.getStringNumber(value);
+        const number=typeof value==='number' || text.includes('E') ? internal.replace(/\\.0$/, '') : internal;
         if(!number || number==='NaN') return '';
+        // DecimalFormat may expose infinity to STRING components, but Java
+        // Long/Double cannot parse that glyph during numeric assignment.
+        if(number.includes('∞')) throw Error('数値範囲を確認してください: '+text);
         if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) {
           const integer=number.replaceAll('.0','');
           if(!/^-?\\d+$/.test(integer)) throw Error('数値形式を確認してください: '+text);
@@ -50,44 +81,6 @@ export const fieldEnvironment = `
       }
       return this.detailLiteral() ? this.detailTrim(value) : value;
     }
-    detailExponent(text) {
-      // XFUtility:190 formats the parsed Double with 30 fractional places and
-      // DecimalFormat's default HALF_EVEN before any INTEGER .0 removal. A
-      // shortest-decimal expansion alone changes tiny INTEGER assignments to 1.
-      // Malformed upper-case input still follows the source's return-0 branch.
-      const parsed=Number(text);
-      if(Number.isNaN(parsed)) return '0';
-      if(!Number.isFinite(parsed)) throw Error('数値範囲を確認してください: '+text);
-      const negative=parsed<0 || Object.is(parsed,-0);
-      const short=String(Math.abs(parsed));
-      const match=/^(\\d+)(?:\\.(\\d+))?e([+-]?\\d+)$/.exec(short);
-      let expanded=short;
-      if(match) {
-        const digits=match[1]+(match[2]||'');
-        const point=match[1].length+Number(match[3]);
-        expanded=point<=0 ? '0.'+'0'.repeat(-point)+digits : point>=digits.length ? digits+'0'.repeat(point-digits.length) : digits.slice(0,point)+'.'+digits.slice(point);
-      }
-      if((expanded.split('.')[1]||'').length>30) {
-        // Round the actual IEEE754 value, not the shortest decimal's apparent
-        // tie (e.g. Double 5e-31 is just above halfway). BigInt keeps the scale
-        // multiplication exact and avoids a second binary floating-point round.
-        const bits=new DataView(new ArrayBuffer(8));bits.setFloat64(0,Math.abs(parsed));
-        const high=bits.getUint32(0),low=bits.getUint32(4),biased=(high>>>20)&2047;
-        const significand=(BigInt(high&1048575)<<32n)|BigInt(low)|(biased?1n<<52n:0n);
-        const exponent=biased?biased-1023-52:-1074;
-        let numerator=significand*10n**30n,denominator=1n;
-        if(exponent<0) denominator<<=BigInt(-exponent);else numerator<<=BigInt(exponent);
-        let scaled=numerator/denominator;
-        const twiceRemainder=(numerator%denominator)*2n;
-        if(twiceRemainder>denominator || twiceRemainder===denominator && scaled%2n===1n) scaled++;
-        const decimal=scaled.toString().padStart(31,'0');
-        const fraction=decimal.slice(-30).replace(/0+$/,'');
-        // The formatter's mandatory .0 is immaterial to Long/Double parsing;
-        // omit it for exact DB transfer into a scale-zero DECIMAL definition.
-        expanded=decimal.slice(0,-30)+(fraction?'.'+fraction:'');
-      }
-      return (negative?'-':'')+expanded;
-    }
     detailValue(raw,origin=this.columnOrigin) {
       if ((raw==null || raw==='') && origin==='read') return this.detailNumeric() ? ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type) ? '0' : '0.0' : '';
       if (raw==null) return this.detailNumeric() || this.definition.type==='DATE' ? '' : null;
@@ -98,9 +91,10 @@ export const fieldEnvironment = `
     // exactly. Keep the raw text for persistence; conversion here is only for script reads.
     scriptValue(raw, old) {
       const type=this.definition.type;
+      if(this.report && this.detailNumeric()) raw=this.reportComponentNumber(raw);
       if (['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type)) {
         if (raw==null || raw==='') {
-          if(old && raw==='' && this.previousOrigin==='set') throw new Error('旧値の数値形式を確認してください: '+String(raw));
+          if(this.report || old && raw==='' && this.previousOrigin==='set') throw new Error((old?'旧値の':'')+'数値形式を確認してください: '+String(raw));
           return 0;
         }
         const text=String(raw).trim();
@@ -108,10 +102,22 @@ export const fieldEnvironment = `
         const valid=integer ? /^[-+]?\\d+$/.test(text) : /^[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?$/.test(text);
         const number=Number(text);
         if (!valid || Number.isNaN(number) || (integer && (BigInt(text)<-9223372036854775808n || BigInt(text)>9223372036854775807n))) {
-          if (old) throw new Error('旧値の数値形式を確認してください: '+String(raw));
+          if (this.report || old) throw new Error('旧値の数値形式を確認してください: '+String(raw));
           return 0;
         }
         return number;
+      }
+      if(this.report && raw!=null) {
+        const options=this.getTypeOptionList();
+        if(options.includes('DIAL') || options.includes('ZIPNO')) {
+          if(raw==='*AUTO') return raw; // XFTextField:5099 bypasses numeric filtering.
+          let internal=__javaNumeric.getStringNumber(raw);
+          if(internal && options.includes('ZIPNO')) {
+            internal=internal.replaceAll('-','').padEnd(7,'0').slice(0,7);
+            internal=internal.slice(0,3)+'-'+internal.slice(3);
+          }
+          return internal;
+        }
       }
       return raw === null ? this.getNullValue() : raw;
     }
@@ -159,7 +165,9 @@ export const fieldEnvironment = `
       return BigInt(exposed);
     }
     get valueChanged() {
-      if(this.report || ['column','batch'].includes(this.kind)) return false;
+      // Report isValueChanged invokes both getters; an invalid component still throws.
+      if(this.report) { this.getValue(); this.getOldValue(); return false; }
+      if(['column','batch'].includes(this.kind)) return false;
       const current=this.value, old=this.oldValue;
       if(['screen','detail110','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
         return this.integerIdentity(this.raw,current)!==this.integerIdentity(this.previous,old);
@@ -177,7 +185,8 @@ export const fieldEnvironment = `
       return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type) ? 0 : null;
     }
     isNull() {
-      const value=this.value;
+      // Reports test the component's internal value, not their throwing numeric getter.
+      const value=this.report ? this.detailNumeric() ? this.reportComponentNumber(this.raw) : this.scriptValue(this.raw,false) : this.value;
       // XFUtility.isNullValue tests numeric sentinels by toString(), including
       // physical-read "0"/"0.0" and the explicit-set empty value. Do not coerce
       // arbitrary strings to zero or change the getter/old snapshot's type.
@@ -269,7 +278,11 @@ export const fieldEnvironment = `
       // Scope binding also loads unread reference placeholders. Column colors
       // reset only at RuleExecution.markColumnRead's physical result-set boundary.
       this.ruleAssigned=false;
-      if (value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
+      // XFTextField.setValue(null) ignores DATE; STRING/TIME/DATETIME setters
+      // receive empty strings from XFUtility instead. Preserve report DATE state.
+      if(this.report && this.definition.type==='DATE' && value==null) return;
+      if(this.report && this.detailNumeric() && (value==null || value==='')) value=this.reportComponentNumber(value);
+      if (!this.report && value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
       this.floatRead=false;
       if (this.isDetail()) this.columnOrigin=fromRead?'read':'set';
       if (this.kind==='evaluator' && value != null) {

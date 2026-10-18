@@ -219,6 +219,10 @@ test('RV-02: actual XF110 batch numeric setters normalize while old setters rema
 const exponentCases = [
   { name: 'large-number', input: 1e21, scale: 0, stored: '1000000000000000000000' },
   { name: 'small-number', input: 1e-7, scale: 7, stored: '0.0000001' },
+  { name: 'whole-number', input: 1000, scale: 0, stored: '1000' },
+  { name: 'java-exponent-threshold', input: 1e7, scale: 0, stored: '10000000' },
+  { name: 'double-suffix', input: '1E3D', scale: 0, stored: '1000' },
+  { name: 'hexadecimal-with-E', input: '0x1Ep2', scale: 0, stored: '120' },
   { name: 'literal-string', input: '1e21', scale: 0, stored: '121' },
   {
     name: 'rounded-positive-number',

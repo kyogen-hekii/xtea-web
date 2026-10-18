@@ -101,6 +101,7 @@ export type Definition = z.infer<typeof definitionSchema>;
 export * from './prompt';
 export * from './input-prompt';
 export * from './input-field';
+export * from './java-numeric-input';
 export * from './list-actions';
 export * from './batch-navigation';
 export * from './batch-grouping';

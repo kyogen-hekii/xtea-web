@@ -1,0 +1,32 @@
+import type { ModelField } from '@xtea/model';
+
+const asciiTrim = (value: string) =>
+  // eslint-disable-next-line no-control-regex -- Java String.trim is narrower than JS Unicode trim.
+  value.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+
+/** XF290_Field.setValueOfResultSet:1174–1216. This is a read boundary, not
+ * XFUtility's formatted setter. Keep exact DB decimals separate from getters.
+ * Native numeric SQL NULL fails at operator.getValueOf(...).toString(). */
+export function reportReadValue(field: ModelField, value: string | null): string | null {
+  if (field.virtual) return value;
+  if (['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type)) {
+    if (value === null) throw new Error('PDFの数値読取値がNULLです: ' + field.id);
+    if (value === '') return '';
+    const integer = value.split('.')[0]!;
+    if (!/^[-+]?\d+$/.test(integer))
+      throw new Error('PDFの整数形式を確認してください: ' + field.id);
+    const exact = BigInt(integer);
+    if (exact < -9223372036854775808n || exact > 9223372036854775807n)
+      throw new Error('PDFの整数範囲を確認してください: ' + field.id);
+    return exact.toString();
+  }
+  if (['DECIMAL', 'NUMERIC', 'REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION'].includes(field.type)) {
+    if (value === null) throw new Error('PDFの数値読取値がNULLです: ' + field.id);
+    if (value !== '' && !/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(asciiTrim(value)))
+      throw new Error('PDFの小数形式を確認してください: ' + field.id);
+    return value;
+  }
+  if (field.type === 'DATE') return value;
+  if (field.type === 'TIMESTAMP') value = value?.replaceAll('-', '/') ?? null;
+  return value === null ? '' : asciiTrim(value);
+}

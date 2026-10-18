@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { inputDialogFixture } from '../fixtures/input-dialog';
+import { inputDialogFixture, inputDialogDecimalFallbackFixture } from '../fixtures/input-dialog';
 import { inputPromptFixture } from '../fixtures/prompt-exchange';
 import { inputDialogCallerFixture } from '../fixtures/input-dialog-callers';
 import { inputDialogDeleteFixture } from '../fixtures/input-dialog-delete';
@@ -33,6 +33,30 @@ async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixt
   await page.goto('/#/projects/' + project.id + '/run');
   return { base, id: project.id };
 }
+
+test('RV-S03-09: Decimal 6/7/8/9 caller fallback and setter zero survive InputDialog reload', async ({
+  page,
+}) => {
+  await prepare(page, inputDialogDecimalFallbackFixture('BrowserDecimalFallback').definition);
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Decimal fallback', exact: true });
+  for (const scale of [6, 7, 8, 9])
+    await expect(dialog.getByLabel('Scale ' + scale, { exact: true })).toHaveValue(
+      '0.' + '0'.repeat(scale),
+    );
+  await page.reload();
+  for (const scale of [6, 7, 8, 9])
+    await expect(dialog.getByLabel('Scale ' + scale, { exact: true })).toHaveValue(
+      '0.' + '0'.repeat(scale),
+    );
+  const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
+  await dialog.getByRole('button', { name: '確定', exact: true }).click();
+  expect(await (await response).json()).toMatchObject({
+    status: 'completed',
+    result: { RETURN_MESSAGE: 'Decimal fallback complete' },
+  });
+  await expect(page.getByRole('status')).toContainText('Decimal fallback complete');
+});
 
 for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
   test(`typed fields, areas, responsive dimensions, errors, repeat request and cancellation (${prefix})`, async ({

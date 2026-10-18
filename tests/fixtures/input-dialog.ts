@@ -50,3 +50,40 @@ export function inputDialogFixture(prefix = 'Input') {
   `;
   return f;
 }
+
+/** XFInputDialogField:299–324 limits only its empty-result fallback to Decimal 0–6. */
+export function inputDialogDecimalFallbackFixture(prefix = 'DecimalFallback') {
+  const f = executionFixture(prefix);
+  f.root.scripts[0]!.text = `
+    var d=session.getInputDialog(), held=[];
+    function check(field,scale) {
+      var fallback=scale<=6?'0.'+'0'.repeat(scale):'';
+      for(var input of ['', ' ', '\\t\\r\\n', 'abc', 'letters', '+', 'NaN', 'Infinity', null]) {
+        if(field.getStringNumber(input)!==fallback) throw Error('empty caller fallback at '+scale);
+      }
+      for(var pair of [['badE','0'],['1E','0'],['1E+','0'],['1E3DD','0'],['0','0'],['0.0','0.0'],['-','-'],['.','.'],['1e3','13'],['1e-7','1-7'],['1E3D','1000.0'],['1E-40','0.0']]) {
+        if(field.getStringNumber(pair[0])!==pair[1]) throw Error('adjacent caller input at '+scale+': '+pair[0]);
+      }
+    }
+    for(var scale of [6,7,8,9]) {
+      var field=d.addField('Scale '+scale,'NUMERIC',0,'N'+scale);field.setSize(20);field.setDecimal(scale);
+      check(field,scale);
+      var failed=false;try{field.getValue();}catch(error){failed=true;}
+      if(failed!==(scale>6)) throw Error('initial blank getter at '+scale);
+      for(var input of ['', 'abc', null, 0, 'badE']) {
+        field.setValue(input);
+        if(field.getValue()!==0) throw Error('setter zero at '+scale);
+        check(field,scale);
+      }
+      held.push(field);
+    }
+    d.request('Decimal fallback');
+    for(var index=0;index<held.length;index++) {
+      var field=held[index],scale=index+6;
+      if(field!==d.getFieldList().get(index) || field.getValue()!==0) throw Error('retained numeric field at '+scale);
+      check(field,scale);
+    }
+    instance.returnMap.put('RETURN_MESSAGE','Decimal fallback complete');
+  `;
+  return f;
+}

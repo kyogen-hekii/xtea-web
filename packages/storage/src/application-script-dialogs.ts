@@ -2,11 +2,11 @@ import { inputNumericText, createInputFieldAdapters, isLongTransfer } from '@xte
 
 /** Runs only inside QuickJS. request() suspends the existing VM instead of replaying scripts. */
 export const scriptDialogEnvironment = `
-const inputNumericText = ${inputNumericText.toString()};
+const inputNumericText = (value,decimal,floating=false) => (${inputNumericText.toString()})(value,decimal,floating,__javaNumeric);
 const isLongTransfer = ${isLongTransfer.toString()};
 // TSX/esbuild keepNames may emit this helper inside serialized nested functions.
 const __name=(value)=>value;
-const {setValue:inputFieldSetValue,getValue:inputFieldGetValue,getStringNumber:inputFieldStringNumber,itemIndex:inputFieldItemIndex}=(${createInputFieldAdapters.toString()})(inputNumericText,isLongTransfer);
+const {setValue:inputFieldSetValue,getValue:inputFieldGetValue,getStringNumber:inputFieldStringNumber,itemIndex:inputFieldItemIndex}=(${createInputFieldAdapters.toString()})(inputNumericText,isLongTransfer,__javaNumeric);
 class OptionDialog {
   constructor() { this.options=[]; this.width=0; }
   clear() { this.options=[]; }
