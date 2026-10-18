@@ -2800,7 +2800,7 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
-      "remaining": "Remaining implementation dependencies: XF290 R15/R16 and XF390 R23/R24 report event owners. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S02-276ec710.md.",
+      "remaining": "Remaining implementation dependency: absent XF390 R23/R24 header/detail/reference event owners. XF290 event selection, binding, Hold, nullable/component guards, waits and no-row01 criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S02-8e873f13.md.",
       "sources": [
         "driver/help/Table.HTML",
         "driver/help/Function110.HTML",
@@ -2828,7 +2828,11 @@
         "packages/storage/src/application-rule-steps.ts",
         "docs/header-execution-runtime.md",
         "docs/inventory/driver-header-execution-reference.md",
-        "docs/review/reports/S02-276ec710.md"
+        "docs/review/reports/S02-276ec710.md",
+        "docs/review/reports/S02-8e873f13.md",
+        "packages/model/src/report-definition.ts",
+        "packages/storage/src/application-report-events.test.ts",
+        "tests/e2e/report-events.spec.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -2850,7 +2854,7 @@
           "packages/storage/src/application-rule-events-review.test.ts",
           "tests/e2e/rule-events.spec.ts"
         ],
-        "note": "Independent review docs/review/reports/S02-276ec710.md; integration full gate .scratch/gate/f02a59345f91.json. RV01 reference-miss retention; RV02 pre-BU/BC reference initialization fixed. Named dependencies and original comparison remain."
+        "note": "Latest independent review docs/review/reports/S02-8e873f13.md; integration review docs/review/reports/batch1-728fad10.md; clean full gate .scratch/gate/728fad10b039.json. Available XF290 criteria integrated; only XF390 implementation dependency remains. Prior evidence retained; original comparison unverified."
       },
       "compatibility": "unverified"
     },
@@ -2861,11 +2865,20 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "未実装owner/adapter依存: XF290/XF390の項目実行寿命(R15/R23)、native BYTEA/BINARY/BLOB物理データとobject/file寿命の共有adapter(I07/S19)。対応scalarとXF110/XF310の型・旧値・寿命は統合済み。原版GUI・全条件・Mac比較は未検証。証拠: docs/review/reports/S03-4b7fc208.md。",
+      "remaining": "Remaining implementation dependencies: absent XF390 R23 field owner; native BYTEA/BINARY/BLOB representation and object/file lifetime S19; native numeric boxing/provenance U17. XF290 scalar/current-only oldValue, component/internal SQL/PDF values and shared numeric grammar integrated; I07 is no longer blocked. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-c7cae5c3.md.",
       "sources": [
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S03-c7cae5c3.md",
+        "packages/storage/src/application-report-values.ts",
+        "packages/model/src/java-numeric-input.ts",
+        "packages/model/src/java-double-string.ts",
+        "packages/storage/src/application-report-field-values.test.ts",
+        "packages/storage/src/application-report-component-boundaries.test.ts",
+        "packages/storage/src/application-report-null-keys.test.ts",
+        "tests/e2e/report-field-values.spec.ts",
+        "docs/inventory/driver-numeric-input-reference.md",
         "docs/review/reports/S03-4b7fc208.md",
         "docs/tasks/S03-evidence.md",
         "packages/storage/src/application-field-values-lifetime.test.ts",
@@ -3082,7 +3095,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "参照・イベント・入力検査込みで表を操作する",
-      "remaining": "残る実装条件: U04 RangeKey適用点・期限・参照順序、I04/I05サブDB接続・共有取引・障害回復設計、XF290 R15/R16・XF390 R23/R24所有runtime待ち。XF110/XF310のEvaluator対話・原子所有権・中断cleanupは統合済み。原版全失敗系とWindows/Mac比較は未検証。delete(checkOnly)修正は意図的な差。",
+      "remaining": "Remaining implementation dependencies: U04 RangeKey contract; I04/I05 external subDB connection/shared transaction/recovery design; absent XF390 R23/R24 callers. XF290 Evaluator caller criteria, numeric-zero/actual-NULL references and INTEGER/SMALLINT/BIGINT detail numbering integrated. Original failure-case and Windows/Mac comparison remains unverified; delete(checkOnly) correction remains intentional. Evidence: docs/review/reports/S08-3a2dd4c1.md.",
       "sources": [
         "driver/help/Instance.HTML"
       ],
@@ -3092,6 +3105,11 @@
         "packages/storage/src/application-evaluator-diagnostic.ts",
         "docs/review/reports/S08-851d4c08.md",
         "docs/review/reports/S08-51710200.md",
+        "docs/review/reports/S08-3a2dd4c1.md",
+        "packages/storage/src/application-evaluator-definition.ts",
+        "packages/storage/src/application-evaluator-report.test.ts",
+        "packages/storage/src/application-evaluator-boundaries.test.ts",
+        "tests/e2e/table-evaluator-report.spec.ts",
         "packages/storage/src/application-evaluator-callers.test.ts",
         "packages/storage/src/application-evaluator-cleanup.test.ts",
         "packages/storage/src/application-record-values.ts",
@@ -3111,7 +3129,7 @@
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/table-evaluator.spec.ts"
         ],
-        "note": "独立レビュー docs/review/reports/S08-51710200.md、統合レビュー docs/review/reports/batch3-1b684d6e.md。full gate .scratch/gate/1b684d6e9291.json。親dirty/後続処理とAPI上限/中断の保存点・VM退役を修正。U04/サブDB/未実装report ownerを残しpartial。"
+        "note": "Latest independent review docs/review/reports/S08-3a2dd4c1.md; integration review docs/review/reports/batch1-728fad10.md; clean full gate .scratch/gate/728fad10b039.json. XF290 callers, numeric-zero/NULL references and basic-integer detail numbering integrated. U04/I04/I05/XF390 remain dependencies; prior evidence retained; original comparison unverified."
       },
       "compatibility": "unverified"
     },
@@ -3122,7 +3140,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
-      "remaining": "Remaining implementation dependencies: I04/I05 external subDB connection/shared transaction/recovery; XF290 R15/R16 and XF390 R23/R24 report owners. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S09-c62988c8.md.",
+      "remaining": "Remaining implementation dependencies: I04/I05 external subDB connection/shared transaction/recovery design; absent XF390 R23/R24 report owners. XF290 shared boundaries, missing-row01, normal99 versus error-close, committed/uncommitted recovery and separate-connection state criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S09-0ca23058.md.",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
@@ -3157,7 +3175,11 @@
         "docs/review/reports/S09-eb430b95.md",
         "packages/storage/src/application-transaction-preview.ts",
         "packages/storage/src/application-frame-transactions.test.ts",
-        "docs/review/reports/S09-c62988c8.md"
+        "docs/review/reports/S09-c62988c8.md",
+        "docs/review/reports/S09-0ca23058.md",
+        "packages/storage/src/application-report-transactions.test.ts",
+        "tests/e2e/report-transactions.spec.ts",
+        "docs/tasks/S09-20261016-evidence.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3188,7 +3210,7 @@
           "tests/e2e/nested-transactions.spec.ts",
           "packages/storage/src/application-delete-transactions.test.ts"
         ],
-        "note": "Independent review docs/review/reports/S09-c62988c8.md; integration full gate .scratch/gate/f02a59345f91.json. DELETE-01 shared header-BD veto rollback; DELETE-02 recovery exception masking fixed. NB-S09-01 record wording remains nonblocking. Named dependencies and original comparison remain."
+        "note": "Latest independent review docs/review/reports/S09-0ca23058.md; integration review docs/review/reports/batch1-728fad10.md; clean full gate .scratch/gate/728fad10b039.json. XF290 boundaries/normal99/error-close/01 integrated. I04/I05 and XF390 remain dependencies; prior evidence retained; original comparison unverified."
       },
       "compatibility": "unverified"
     },
