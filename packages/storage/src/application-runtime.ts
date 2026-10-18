@@ -439,7 +439,16 @@ function* referenceSteps(
       (id) =>
         sourceField(document, table, id.includes('.') ? id : table.id + '.' + id)?.field.nullable,
     );
-    const nullKey = referenceValues.some((value) => value === null || value === '');
+    // XF290:1680–1692 asks each bound field's isNull(), not the SQL/wire NULL
+    // representation. In particular a nullable numeric zero skips lookup/AR(alias).
+    // Other owners retain their own component policies; do not alter field APIs here.
+    const nullKey =
+      fn?.type === 'XF290'
+        ? rules.hasNullField(
+            result,
+            reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id)),
+          )
+        : referenceValues.some((value) => value === null || value === '');
     const markMissingReference = () => {
       if (!fn) return;
       const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
@@ -454,9 +463,11 @@ function* referenceSteps(
         rules.setFieldError(result, source, '参照先の' + target.name + 'が見つかりません。');
       onValidationStage?.(result);
     };
+    // XF290:690 queries every nonnullable key, including the empty STRING literal.
+    // Its only skip is the nullable/component-null guard, not the other owners' empty-key fallback.
     if (
       (nullableKey && nullKey) ||
-      referenceValues.every((value) => value === null || value === '')
+      (fn?.type !== 'XF290' && referenceValues.every((value) => value === null || value === ''))
     ) {
       if (validateReferenceStages && !nullableKey && reference.attributes.Optional !== 'T')
         markMissingReference();

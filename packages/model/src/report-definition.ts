@@ -200,10 +200,11 @@ export function reportReadTable(
     const target = document.tables.find((table) => table.id === ref.target);
     for (const field of target?.fields ?? []) {
       const binding = alias + '_' + field.id;
-      // Use the same lexical dependency analysis as other read planners: a
-      // comment/string is not a field access (XFScript:6908).
-      if (scripts.some((ids) => ids.has(binding) || ids.has('getFieldObjectByID')))
-        used.add(alias + '.' + field.id);
+      // XF290:230–299 / XFScript:6908 collects datasource bindings, not getter
+      // method names. getFieldObjectByID only looks up already collected fields;
+      // even a literal primary-key getter must not activate unrelated references.
+      // Preserve every declared display field once a reference is active below.
+      if (scripts.some((ids) => ids.has(binding))) used.add(alias + '.' + field.id);
     }
   }
   const enabled = new Set<string>();

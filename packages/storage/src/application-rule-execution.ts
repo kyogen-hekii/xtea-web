@@ -741,6 +741,23 @@ export class RuleExecution {
     }
   }
 
+  /** Native reference guards ask the bound component, not the raw wire value.
+   * XF290:1680–1692 delegates to field.isNull(), including numeric zero sentinels.
+   * Keep this separate from serialization: no getter/snapshot/control policy changes. */
+  hasNullField(scope: RecordValues, sources: string[]): boolean {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(`JSON.stringify(${JSON.stringify(sources)}.some(source => {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if (!cell) throw Error('Reference key field is not bound: '+source);
+      return cell.isNull();
+    }))`);
+    try {
+      return JSON.parse(this.vm!.getString(result)) as boolean;
+    } finally {
+      result.dispose();
+    }
+  }
+
   states(scope: RecordValues, includeValueOrigin = false): Record<string, FieldState> {
     if (!this.vm) return {};
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
