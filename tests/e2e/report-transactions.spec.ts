@@ -1,0 +1,218 @@
+import { expect, test } from '@playwright/test';
+import { DatabaseSync } from 'node:sqlite';
+import { join, resolve } from 'node:path';
+import { reportTransactionFixture } from '../fixtures/report-transactions';
+import { reportRule } from '../fixtures/report-pdf';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+
+for (const mode of ['child-retry', 'missing-01', 'handled-99'] as const)
+  test(`XF290 ${mode}: browser restore/cancel retains only shared committed business, audit, revisions and Session`, async ({
+    page,
+    browser,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const f = reportTransactionFixture(
+      mode === 'child-retry'
+        ? 'BrowserReportTx'
+        : mode === 'missing-01'
+          ? 'BrowserMissingTx'
+          : 'BrowserHandled99',
+      mode === 'missing-01',
+    );
+    if (mode === 'child-retry') {
+      f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.parent.id}');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
+      f.parent.scripts.push(
+        reportRule(
+          'report',
+          'BU',
+          'AR()',
+          `if(${f.prefix}Parent_PROJECT_TITLE.value!=='before'){instance.parmMap.put('MODE',${f.prefix}Parent_PROJECT_TITLE.value);${f.call}}`,
+        ),
+      );
+      f.table.scripts = [
+        reportRule(
+          'child',
+          'AR',
+          'AR()',
+          `if(instance.parmMap.get('MODE')==='fail'){
+      ${f.note('REPORT')}session.setAttribute('report','kept');instance.parmMap.remove('CODE');instance.callFunction('${f.prefix}_PartyEdit');
+      ${f.note('AFTER_CHILD')}session.setAttribute('pending','discard');${f.wait('Report after child')}throw Error('report failed after child checkpoint');
+    }`,
+        ),
+      ];
+    } else if (mode === 'handled-99') {
+      f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('CODE','A');instance.callFunction('${f.parent.id}');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
+      f.parent.scripts.push(
+        reportRule(
+          'handle99',
+          'BU',
+          'AR()',
+          `if(${f.prefix}Parent_PROJECT_TITLE.value==='handled'){
+        ${f.note('PARENT_BEFORE')}session.setAttribute('beforeReport','retained');${f.call}
+        if(instance.returnMap.get('RETURN_CODE')!=='99')throw Error('expected report 99');
+        instance.returnMap.put('RETURN_CODE','00');session.setAttribute('report','kept');${f.wait('Handled report 99')}
+      }`,
+        ),
+      );
+      f.table.scripts = [
+        reportRule(
+          'normal99',
+          'AR',
+          'AR()',
+          `${f.note('REPORT_ONLY')}session.setAttribute('reportOnly','discard');instance.returnMap.put('RETURN_CODE','99');`,
+        ),
+      ];
+    } else {
+      f.root.scripts[0]!.text = `${f.pending}instance.parmMap.put('TENANT','2026');instance.parmMap.put('KEY','missing');instance.callFunction('${f.report.id}');if(instance.returnMap.get('RETURN_CODE')!=='01')throw Error('expected report 01');${f.note('LATER')}session.setAttribute('pending','discard');${f.wait('Parent after report')}`;
+      f.table.scripts = [
+        reportRule('br', 'BR', '', `${f.note('BR')}session.setAttribute('report','kept');`),
+      ];
+    }
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: f.prefix } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    for (const [fn, values] of [
+      [f.prefix + '_Edit', { TENANT: '2026', KEY: 'one', TITLE: 'before' }],
+      [f.prefix + 'Parent_PROJECT_EDIT', { TENANT: '2026', CODE: 'A', TITLE: 'before' }],
+      [f.prefix + 'Parent_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' }],
+    ] as const)
+      expect(
+        (
+          await page.request.post(base + '/execute/' + fn + '/records', {
+            data: { definitionRevision: 1, values },
+          })
+        ).ok(),
+      ).toBe(true);
+    const observe = () => {
+      const db = new DatabaseSync(
+        join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+        { readOnly: true },
+      );
+      try {
+        return {
+          tables: f.document.tables.map((t) =>
+            db
+              .prepare(
+                'SELECT * FROM ' + quote(physicalTable(db, f.document.id, t.id)) + ' ORDER BY 1,2',
+              )
+              .all(),
+          ),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    const attributes = async () =>
+      (await (await page.request.get(base + '/execute')).json()).session.attributes;
+    const before = observe();
+    await page.goto('/#/projects/' + project.id + '/run');
+    const started = page.waitForResponse((response) => response.url().endsWith('/start'));
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const run = await (await started).json();
+    if (mode === 'child-retry') {
+      const editor = page.getByRole('dialog', { name: f.parent.name, exact: true });
+      await editor.getByLabel('プロジェクト名', { exact: true }).fill('fail');
+      await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+      const form = page
+        .getByRole('dialog')
+        .filter({ has: page.getByLabel('Code', { exact: true }) });
+      await expect(form).toBeVisible();
+      expect(observe()).toEqual(before);
+      await page.reload();
+      await form.getByLabel('Code', { exact: true }).fill('CHILD');
+      await form.getByLabel('Label', { exact: true }).fill('saved child');
+      await form.getByRole('button', { name: '保存する', exact: true }).click();
+      const wait = page.getByRole('dialog', { name: 'Report after child', exact: true });
+      await expect(wait).toBeVisible();
+      const childCheckpoint = observe();
+      expect(childCheckpoint.tables[1]).toMatchObject([
+        { CODE: 'CHILD' },
+        { CODE: 'PARENT' },
+        { CODE: 'REPORT' },
+      ]);
+      expect(childCheckpoint.history.length).toBe(before.history.length + 3);
+      expect(childCheckpoint.versions.length).toBe(before.versions.length + 3);
+      expect(await attributes()).toMatchObject({ parent: 'pending', report: 'kept' });
+      expect((await attributes()).pending).toBeUndefined();
+      await page.reload();
+      await wait.getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(editor.getByRole('alert')).toContainText('report failed after child checkpoint');
+      expect(observe()).toEqual(childCheckpoint);
+      await page.reload();
+      await expect(editor.getByRole('alert')).toContainText('report failed after child checkpoint');
+      await editor.getByLabel('プロジェクト名', { exact: true }).fill('corrected');
+      await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    }
+    if (mode === 'handled-99') {
+      const editor = page.getByRole('dialog', { name: f.parent.name, exact: true });
+      await editor.getByLabel('プロジェクト名', { exact: true }).fill('handled');
+      await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+      const handled = page.getByRole('dialog', { name: 'Handled report 99', exact: true });
+      await expect(handled).toBeVisible();
+      expect(observe()).toEqual(before);
+      expect((await attributes()).parent).toBeUndefined();
+      await page.reload();
+      await handled.getByRole('button', { name: 'Continue', exact: true }).click();
+    }
+    const parent = page.getByRole('dialog', { name: 'Parent after report', exact: true });
+    await expect(parent).toBeVisible();
+    const checkpoint = observe();
+    expect(checkpoint.tables[1]).toMatchObject(
+      mode === 'child-retry'
+        ? [{ CODE: 'CHILD' }, { CODE: 'PARENT' }, { CODE: 'REPORT' }]
+        : mode === 'missing-01'
+          ? [{ CODE: 'BR' }, { CODE: 'PARENT' }]
+          : [{ CODE: 'PARENT' }, { CODE: 'PARENT_BEFORE' }],
+    );
+    expect(checkpoint.history.length).toBe(
+      before.history.length + (mode === 'child-retry' ? 5 : mode === 'handled-99' ? 4 : 2),
+    );
+    expect(checkpoint.versions.length).toBe(
+      before.versions.length + (mode === 'child-retry' ? 3 : 2),
+    );
+    expect((await attributes()).pending).toBeUndefined();
+    expect((await attributes()).reportOnly).toBeUndefined();
+    if (mode === 'handled-99') {
+      expect(checkpoint.tables[2]![0]!.TITLE).toBe('handled');
+      expect(await attributes()).toMatchObject({ beforeReport: 'retained' });
+    }
+    await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
+    const foreign = await browser.newContext();
+    try {
+      expect(
+        (
+          await foreign.request.get(new URL(base + '/execute/runs/' + run.id, page.url()).href)
+        ).ok(),
+      ).toBe(false);
+    } finally {
+      await foreign.close();
+    }
+    await page.reload();
+    await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(parent).toHaveCount(0);
+    expect(observe()).toEqual(checkpoint);
+    expect(await attributes()).toMatchObject({ parent: 'pending', report: 'kept' });
+    expect((await attributes()).pending).toBeUndefined();
+    expect(errors).toEqual([]);
+  });

@@ -3310,11 +3310,11 @@ export class ScriptExecution {
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (fn.type === 'XF290') {
-      const def = reportDefinition(this.document, fn);
       const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
       const parent = this.graphOwner;
       this.graphOwner = rules;
       try {
+        const def = reportDefinition(this.document, fn);
         let cancelled = false;
         await rules.enableAsync(
           (input) => {
@@ -3330,12 +3330,24 @@ export class ScriptExecution {
           },
         );
         const scope: RecordValues = {};
-        await readReportRecord(this.db, rules, this.document, fn, def, parameters, scope);
+        const record = await readReportRecord(
+          this.db,
+          rules,
+          this.document,
+          fn,
+          def,
+          parameters,
+          scope,
+        );
         this.guard();
+        if (!record) rules.replaceReturnMap({ ...rules.returnMap(), RETURN_CODE: '01' });
         const returned = rules.returnMap();
-        if (returned.RETURN_CODE === '99' || cancelled) {
+        if (returned.RETURN_CODE === '99' || cancelled || !record) {
           const result = rules.finalizeReportReturn();
           capture(result.graph);
+          // XF290.closeFunction:321–324 skips commit for a normal 99; the code
+          // alone is not error-close provenance. invokeFunction cancels this
+          // child frame, while the caller's earlier pending work stays intact.
           this.commitReturn(result.returnMap, functionId);
           return result;
         }
@@ -3378,6 +3390,8 @@ export class ScriptExecution {
         const result = rules.finalizeReportReturn({ name, id });
         capture(result.graph);
         validateReturnMap(result.returnMap, functionId);
+        // Guest finalization can also return a normal 99. Discard these bytes,
+        // not the shared caller transaction; actual errors reach catch below.
         if (result.returnMap.RETURN_CODE === '99') return result;
         this.outputs.set(id, { id, name, mime: 'application/pdf', bytes });
         TableEvaluators.onRollback(this.db, () => this.outputs.delete(id));
@@ -3386,6 +3400,12 @@ export class ScriptExecution {
         // Enlist bytes first so they share that checkpoint (or an Evaluator's owner).
         this.commitReturn(result.returnMap, functionId);
         return result;
+      } catch (error) {
+        // XF290:315–354: report/rule/output errors roll back all pending shared
+        // work, not just this report frame. Rebase suspended callers for retry;
+        // real prior checkpoints (including child SAVE) remain durable.
+        if (!this.previewDepth && !TableEvaluators.inOperation(this.db)) this.rollback();
+        throw error;
       } finally {
         this.graphOwner = parent;
         rules.close();

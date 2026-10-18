@@ -2110,7 +2110,7 @@ export async function readReportRecord(
   definition: ReportDefinition,
   parameters: ScriptParameters,
   scope: RecordValues,
-): Promise<RecordValues> {
+): Promise<RecordValues | undefined> {
   context(db, fn.id);
   const table = reportReadTable(document, fn, definition);
   const keys = definition.keys;
@@ -2173,9 +2173,17 @@ export async function readReportRecord(
   const key = Object.fromEntries(keys.map((id) => [id, internal[table.id + '.' + id] ?? null]));
   if (keys.some((id) => key[id] == null || key[id] === ''))
     fail('PDFの処理キーを入力してください。');
-  // Bypass editable-record CHAR trimEnd: XF290 uses Java ASCII trim, not
-  // JavaScript's Unicode whitespace removal, and DATE NULL leaves its component.
-  const row = rawRecord(db, document, table, key, fn, keys);
+  let row: ReturnType<typeof rawRecord>;
+  try {
+    // Bypass editable-record CHAR trimEnd: XF290 uses Java ASCII trim, not
+    // JavaScript's Unicode whitespace removal, and DATE NULL leaves its component.
+    row = rawRecord(db, document, table, key, fn, keys);
+  } catch (error) {
+    // XF290:663–666: no primary row is ordinary close/01, not error-close/99.
+    // Keep this signal local to the lookup: BR/reference/script 404s are errors.
+    if (error instanceof StorageError && error.status === 404) return undefined;
+    throw error;
+  }
   const values = Object.fromEntries(
     table.fields.map((field) => [
       field.id,

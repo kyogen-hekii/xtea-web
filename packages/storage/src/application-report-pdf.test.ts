@@ -53,7 +53,7 @@ test.each(['Invoice', 'Inspection'])(
     expect(() => f.output(state)).toThrow();
   },
 );
-test('primary qualified keys take precedence; missing keys, nonunique processing keys and missing records are explicit', async () => {
+test('primary qualified keys take precedence; missing keys fail and missing records close with 01', async () => {
   const f = setup((f) => {
     f.root.scripts[0]!.text = '';
   });
@@ -65,7 +65,10 @@ test('primary qualified keys take precedence; missing keys, nonunique processing
       'owner',
     );
   expect((await run({})).error).toContain('キー');
-  expect((await run({ KEY: 'missing' })).status).toBe('failed');
+  const missing = await run({ KEY: 'missing' });
+  expect(missing.status, missing.error).toBe('completed');
+  expect(missing.result!.RETURN_CODE).toBe('01');
+  expect(missing.outputs).toEqual([]);
   f.store.writeApplicationRecord(f.id, f.edit.id, 'create', {
     definitionRevision: 1,
     values: { KEY: 'one', TITLE: 'One' },

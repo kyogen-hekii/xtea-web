@@ -70,8 +70,12 @@ for (const prefix of ['Dispatch', 'Certificate']) {
         data: { requestId: randomUUID(), definitionRevision: 1, parameters: { KEY: 'missing' } },
       })
     ).json();
-    expect(missing.status).toBe('failed');
-    expect(missing.outputs).toBeUndefined();
+    // Certificate requires a different composite key, so this request lacks keys.
+    expect(missing.status).toBe(prefix === 'Certificate' ? 'failed' : 'completed');
+    if (prefix === 'Dispatch') {
+      expect(missing.result.RETURN_CODE).toBe('01');
+      expect(missing.outputs).toEqual([]);
+    } else expect(missing.outputs).toBeUndefined();
   });
 }
 test('RV05: ordinary XF310 borrowed CALL_TO_ADD child publishes downloadable PDF independently of return routing', async ({
