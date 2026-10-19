@@ -275,6 +275,76 @@ export function validateReferences(
   }
 }
 
+/** Schema inspection uses the same typed bindings, Optional/Acyclic predicates and
+ * ordered alias fetches as writes, but never executes business scripts. Callers
+ * may bind a complete staged graph inside a rollback-only savepoint. */
+export function validateStoredReferenceGraph(db: DatabaseSync, document: ModelDocument) {
+  for (const table of document.tables) {
+    for (const reference of table.references) {
+      const target = document.tables.find((item) => item.id === reference.target);
+      if (!target) fail('参照先がありません: ' + reference.target);
+      // Even an empty/null-key dataset must not hide an unsupported predicate.
+      try {
+        compileReferencePredicate(db, target, reference);
+      } catch (error) {
+        fail(
+          table.id +
+            '/' +
+            reference.id +
+            ': ' +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    }
+    const statement = db.prepare(
+      'SELECT * FROM ' + quote(physicalTable(db, document.id, table.id)),
+    );
+    statement.setReadBigInts(true);
+    for (const record of statement.iterate()) {
+      const scope: RecordValues = Object.fromEntries(
+        table.fields
+          .filter((field) => !field.virtual)
+          .map((field) => [
+            table.id + '.' + field.id,
+            wire(record[field.id], field.type === 'CHAR'),
+          ]),
+      );
+      for (const reference of table.references) {
+        const target = document.tables.find((item) => item.id === reference.target);
+        if (!target) fail('参照先がありません: ' + reference.target);
+        if (reference.enforce) validateReferences(db, document, table, scope, [], [reference]);
+        const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
+        const values = reference.fields.map(
+          (field) => scope[field.includes('.') ? field : table.id + '.' + field] ?? null,
+        );
+        if (values.some((value) => value === null || value === '')) continue;
+        const predicate = compileReferencePredicate(db, target, reference);
+        const query = db.prepare(
+          'SELECT * FROM ' +
+            quote(physicalTable(db, document.id, target.id)) +
+            ' WHERE ' +
+            keys.map((key) => quote(key) + '=?').join(' AND ') +
+            (predicate.sql ? ' AND ' + predicate.sql : ''),
+        );
+        query.setReadBigInts(true);
+        const row = query.get(
+          ...values.map((value, i) => boundValue(target, keys[i]!, value)),
+          ...predicate.params,
+        );
+        if (!row) continue;
+        for (const id of referenceFetchedFields(document, table, reference)) {
+          const field = target.fields.find((field) => field.id === id);
+          if (field && !field.virtual)
+            scope[(reference.alias || reference.target) + '.' + id] = wire(
+              row[id],
+              field.type === 'CHAR',
+            );
+        }
+      }
+    }
+  }
+}
+
 export function guardDelete(
   db: DatabaseSync,
   document: ModelDocument,

@@ -482,6 +482,7 @@ test('imported XF110 and XF310 definitions renamed and edited through the canoni
         if(ref===null || ref.getValue()!=='') throw Error('imported BR exposed reference');
         if(instance.getVariant('ref')!=='' && instance.getVariant('ref')!==ref) throw Error('imported BR reference identity');
       `),
+      id: 'reference-before-read',
       event: 'BR',
       phase: '',
     },

@@ -56,6 +56,21 @@ function jsonBody<T extends z.ZodType>(schema: T) {
 
 export function createApp(store: ProjectStore, allowedOrigins: string[]) {
   const app = new Hono<{ Variables: { runtimeClient: string } }>();
+  // v1 API clients may omit a token only for the plan already delivered in the
+  // save response. Never regenerate a fresh implicit plan at apply time. UI and
+  // restart-safe clients use the explicit token from GET plan.
+  const issuedPlans = new Map<string, { revision: number; planToken: string }>();
+  const planKey = (project: string, document: string) => JSON.stringify([project, document]);
+  const issuePlan = (project: string, document: string, remember = false) => {
+    const plan = store.planApplication(project, document);
+    if (remember) {
+      const key = planKey(project, document);
+      issuedPlans.delete(key);
+      if (issuedPlans.size >= 1000) issuedPlans.delete(issuedPlans.keys().next().value!);
+      issuedPlans.set(key, plan);
+    }
+    return plan;
+  };
   const hosts = new Set(allowedOrigins.map((origin) => new URL(origin).host));
   app.use('*', secureHeaders());
   app.use('/api/*', async (c, next) => {
@@ -220,27 +235,44 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     })
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
-    .put('/api/projects/:id/application', jsonBody(saveApplicationSchema), (c) =>
-      c.json(
-        store.saveApplication(
-          c.req.param('id'),
-          c.req.valid('json').revision,
-          c.req.valid('json').definition,
-        ),
-      ),
-    )
+    .put('/api/projects/:id/application', jsonBody(saveApplicationSchema), (c) => {
+      const id = c.req.param('id');
+      const state = store.saveApplication(
+        id,
+        c.req.valid('json').revision,
+        c.req.valid('json').definition,
+      );
+      const plans = state.definition.documents
+        .filter((document) => document.kind === 'runtime')
+        .map((document) => {
+          try {
+            return issuePlan(id, document.id, true);
+          } catch (error) {
+            issuedPlans.delete(planKey(id, document.id));
+            return {
+              documentId: document.id,
+              error: error instanceof Error ? error.message : String(error),
+            };
+          }
+        });
+      return c.json({ ...state, plans });
+    })
     .get('/api/projects/:id/application/plan/:documentId', (c) =>
-      c.json(store.planApplication(c.req.param('id'), c.req.param('documentId'))),
+      c.json(issuePlan(c.req.param('id'), c.req.param('documentId'))),
     )
-    .post('/api/projects/:id/application/apply', jsonBody(applyApplicationSchema), (c) =>
-      c.json(
-        store.applyApplication(
-          c.req.param('id'),
-          c.req.valid('json').revision,
-          c.req.valid('json').documentId,
-        ),
-      ),
-    )
+    .post('/api/projects/:id/application/apply', jsonBody(applyApplicationSchema), (c) => {
+      const input = c.req.valid('json');
+      const issued = issuedPlans.get(planKey(c.req.param('id'), input.documentId));
+      const token =
+        input.planToken ?? (issued?.revision === input.revision ? issued.planToken : undefined);
+      if (!token) throw new StorageError('適用前に差分を確認してください。', 409);
+      return c.json(
+        store.applyApplication(c.req.param('id'), input.revision, input.documentId, {
+          planToken: token,
+          confirmDestructive: input.confirmDestructive,
+        }),
+      );
+    })
     .get('/api/projects/:id/execute', (c) =>
       c.json(store.activeApplication(c.req.param('id'), c.get('runtimeClient'))),
     )

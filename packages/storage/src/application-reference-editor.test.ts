@@ -72,18 +72,17 @@ for (const prefix of ['Routes', 'Unrelated'])
       entry!.references[1]!.attributes.FixedWhere = "STATE = 'inactive'";
       store.saveApplication(id, 1, definition);
       expect(read('1').values['destination.NAME']).toBe('found');
-      store.applyApplication(id, 2, doc.id);
-      expect(read('1').values['destination.NAME']).toBeNull();
-      expect(() =>
-        store.writeApplicationRecord(id, edit.id, 'create', {
-          definitionRevision: 2,
-          values: { ID: '4', TENANT: 'N', CODE: 'A' },
-        }),
-      ).toThrow('見つかりません');
+      // O02 inspects changed constraints against existing values before publication.
+      // A newly required conditional reference cannot replace this valid active revision.
+      const beforeRejectedApply = read('1');
+      expect(() => store.applyApplication(id, 2, doc.id)).toThrow('見つかりません');
+      expect(store.application(id).activeRevision).toBe(1);
+      expect(read('1')).toEqual(beforeRejectedApply);
       expect(store.applicationList(id, prefix + '_Browse', {}).records).toHaveLength(3);
       entry!.references[1]!.attributes.Optional = 'T';
       store.saveApplication(id, 2, definition);
       store.applyApplication(id, 3, doc.id);
+      expect(read('1').values['destination.NAME']).toBeNull();
       store.writeApplicationRecord(id, edit.id, 'create', {
         definitionRevision: 3,
         values: { ID: '4', TENANT: 'N', CODE: 'A' },
@@ -105,17 +104,14 @@ test('malformed/order/cycle mappings remain editable drafts but cannot replace t
   doc.tables[0] = moveReference(doc.tables[0]!, 0, 1);
   doc.tables[0]!.references[1]!.attributes.FixedWhere = 'STATE = (SELECT 1)';
   store.saveApplication(id, 2, definition);
-  store.applyApplication(id, 3, doc.id);
-  // Even an empty key cannot silently bypass malformed conditions.
-  expect(() =>
-    store.writeApplicationRecord(id, doc.functions[0]!.id, 'create', {
-      definitionRevision: 3,
-      values: { ID: 'A', TENANT: null, CODE: null },
-    }),
-  ).toThrow('固定検索条件');
+  // O02 compiles predicates even with no stored rows; no null-key or empty-DB bypass.
+  expect(() => store.applyApplication(id, 3, doc.id)).toThrow('固定検索条件');
+  expect(store.application(id).activeRevision).toBe(1);
+  expect(store.applicationList(id, 'Mappings_Browse', {}).records).toEqual([]);
   doc.tables[2]!.attributes.RangeKey = 'NO';
   doc.tables[0]!.references[1]!.attributes.FixedWhere = '';
   store.saveApplication(id, 3, definition);
-  store.applyApplication(id, 4, doc.id);
-  expect(() => store.applicationList(id, 'Mappings_Browse', {})).toThrow('範囲キー');
+  expect(() => store.applyApplication(id, 4, doc.id)).toThrow('範囲キー');
+  expect(store.application(id).activeRevision).toBe(1);
+  expect(store.applicationList(id, 'Mappings_Browse', {}).records).toEqual([]);
 });

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -18,18 +18,22 @@ import {
   relationshipWriteProblems,
   validateApplication,
   launchFunction,
-  primaryKey,
-  dataColumnSchema,
   type ApplicationDefinition,
   type ApplicationState,
   type ModelDocument,
-  type ModelKey,
   type ModelScript,
 } from '@xtea/model';
 import { StorageError } from './errors';
-import { transaction } from './sqlite';
+import { transaction, backupCheckpointSync } from './sqlite';
 import { ensureNumberingJournal } from './numbering-journal';
-import { dataReport, sqlValue } from './legacy-data';
+import { dataReport } from './legacy-data';
+import {
+  applicationPlanToken,
+  inspectMigration,
+  executeMigration,
+  type MigrationChange,
+} from './application-migration';
+export { applicationPlanToken } from './application-migration';
 
 export const quoteIdentifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 export const hasTable = (db: DatabaseSync, name: string) =>
@@ -239,12 +243,15 @@ export function saveApplication(
           ? nextDocument.tables.find((item) => item.sourceNodeId === table.sourceNodeId)
           : nextDocument.tables.find((item) => !item.sourceNodeId && item.id === table.id);
         if (updated && updated.id === table.id) continue;
-        const bound =
+        // Runtime removals are draft operations executed only by inspected apply.
+        // A design model has no apply lifecycle and cannot orphan a manual binding.
+        if (
+          oldDocument.kind === 'design' &&
           hasTable(db, 'xtea_table_bindings') &&
-          !!db
+          db
             .prepare('SELECT 1 FROM xtea_table_bindings WHERE document=? AND table_id=?')
-            .get(oldDocument.id, table.id);
-        if (bound)
+            .get(oldDocument.id, table.id)
+        )
           problems.push(
             `テーブル ${table.id} には業務データの割当があります。削除・ID変更はできません。`,
           );
@@ -457,33 +464,6 @@ export function physicalTable(db: DatabaseSync, document: string, table: string)
   if (!binding) throw new StorageError('データベースに適用されていないテーブルです: ' + table, 422);
   return String(binding.physical);
 }
-/**
- * キーのSQLite索引の同一性。M09で追加されたキーのメタデータ（id/sortKey/componentsの
- * 順序属性や未知属性）は索引の意味を変えないため同一性に入れず、メタデータだけの
- * 変更で索引を作り直さない。変わるのは種別・構成項目と構成順、そして原典の
- * CreateTable生成（DialogCreateTableStatement）と同じくXKの降順だけ。降順は原典と同じ
- * AscDesc="D"だけが意味を持ち、全構成要素が昇順（無し含む）のキーは旧来と同じ名前になる。
- */
-function indexIdentity(key: ModelKey): string {
-  const descending =
-    key.type === 'XK' && key.components?.some((component) => component.ascDesc === 'D')
-      ? key.components.map((component) => (component.ascDesc === 'D' ? 'D' : 'A')).join('')
-      : '';
-  return JSON.stringify({
-    type: key.type,
-    fields: key.fields,
-    ...(descending ? { descending } : {}),
-  });
-}
-function indexColumns(key: ModelKey): string {
-  return key.fields
-    .map(
-      (field, index) =>
-        quoteIdentifier(field) +
-        (key.type === 'XK' && key.components?.[index]?.ascDesc === 'D' ? ' DESC' : ''),
-    )
-    .join(', ');
-}
 export function activeApplication(db: DatabaseSync): {
   document: ModelDocument;
   revision: number;
@@ -511,13 +491,101 @@ export function activeApplication(db: DatabaseSync): {
   if (launch.error) throw new StorageError(launch.error, 422);
   return { document, revision: Number(state.active) };
 }
-export type SchemaChange = {
-  table: string;
-  name: string;
-  action: 'create' | 'reuse' | 'alter';
-  additions: string[];
-  errors: string[];
-};
+export type SchemaChange = MigrationChange;
+export function applicationPublicationIssues(
+  db: DatabaseSync,
+  state: ApplicationState,
+  document: ModelDocument,
+) {
+  const errors = state.issues.filter(
+    (issue) => issue.document === document.id && issue.severity === 'error',
+  );
+  const raw =
+    state.activeRevision !== null && state.activeDocument === document.id
+      ? db
+          .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
+          .get(state.activeRevision)
+      : undefined;
+  const retained = raw
+    ? validateApplication(
+        hydrateRuleReadTargets(
+          hydrateStoredReferences(applicationSchema.parse(JSON.parse(String(raw.definition)))),
+        ),
+      ).filter((issue) => issue.document === document.id && issue.severity === 'error')
+    : [];
+  return errors.filter((issue) => {
+    if (document.tables.some((table) => table.id === issue.target)) return true;
+    const index = retained.findIndex(
+      (old) => old.target === issue.target && old.message === issue.message,
+    );
+    if (index < 0) return true;
+    retained.splice(index, 1); // Retention is a multiset, not permission to add duplicate defects.
+    return false;
+  });
+}
+/** Definition inspection accompanies physical differences, including rules and UI
+ * attributes which must never be substituted invisibly in an active revision. */
+export function applicationDefinitionDifferences(db: DatabaseSync, document: ModelDocument) {
+  const state = hasTable(db, 'xtea_application')
+    ? db.prepare('SELECT active,document FROM xtea_application WHERE id=1').get()
+    : undefined;
+  const raw = state?.active
+    ? db
+        .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
+        .get(state.active)
+    : undefined;
+  const previous =
+    raw && state?.document === document.id
+      ? hydrateRuleReadTargets(
+          hydrateStoredReferences(applicationSchema.parse(JSON.parse(String(raw.definition)))),
+        ).documents.find((item) => item.id === document.id)
+      : undefined;
+  const changes: { path: string; before: string; after: string }[] = [];
+  const text = (value: unknown) => (value === undefined ? '（なし）' : JSON.stringify(value));
+  const visit = (before: unknown, after: unknown, path: string) => {
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    if (
+      before &&
+      after &&
+      typeof before === 'object' &&
+      typeof after === 'object' &&
+      !Array.isArray(before) &&
+      !Array.isArray(after)
+    ) {
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
+        visit(
+          (before as Record<string, unknown>)[key],
+          (after as Record<string, unknown>)[key],
+          path + '.' + key,
+        );
+    } else if (
+      Array.isArray(before) &&
+      Array.isArray(after) &&
+      [...before, ...after].every((item) => item && typeof item.id === 'string') &&
+      new Set(before.map((item) => item.id)).size === before.length &&
+      new Set(after.map((item) => item.id)).size === after.length
+    ) {
+      if (
+        JSON.stringify(before.map((item) => item.id)) !==
+        JSON.stringify(after.map((item) => item.id))
+      )
+        changes.push({
+          path: path + '（順序・所属）',
+          before: text(before.map((item) => item.id)),
+          after: text(after.map((item) => item.id)),
+        });
+      for (const id of new Set([...before, ...after].map((item) => item.id)))
+        visit(
+          before.find((item) => item.id === id),
+          after.find((item) => item.id === id),
+          path + '[' + id + ']',
+        );
+    } else changes.push({ path, before: text(before), after: text(after) });
+  };
+  // For first publication enumerate top-level sections rather than one giant opaque JSON blob.
+  visit(previous ?? {}, document, document.id);
+  return changes;
+}
 function existingTable(
   db: DatabaseSync,
   document: ModelDocument,
@@ -541,100 +609,7 @@ export function planApplication(
   document: ModelDocument,
   initial?: ApplicationDefinition,
 ): SchemaChange[] {
-  return document.tables.map((table) => {
-    const binding = hasTable(db, 'xtea_table_bindings')
-      ? db
-          .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
-          .get(document.id, table.id)
-      : undefined;
-    const imported = existingTable(db, document, table.id, initial);
-    const physical = binding ? String(binding.physical) : imported;
-    const existing = physical
-      ? db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all()
-      : [];
-    const fields = table.fields.filter((field) => !field.virtual);
-    const additions = fields
-      .filter((field) => !existing.some((column) => column.name === field.id))
-      .map((field) => field.id);
-    const errors: string[] = [];
-    for (const field of fields)
-      if (!dataColumnSchema.shape.type.safeParse(field.type).success)
-        errors.push(field.name + ': 未対応のデータ型です: ' + field.type);
-    if (!primaryKey(table).length) errors.push('主キーが必要です。');
-    if (primaryKey(table).some((id) => !fields.some((field) => field.id === id)))
-      errors.push('主キーに物理項目を指定してください。');
-    if (existing.length) {
-      const keys = existing
-        .filter((column) => Number(column.pk) > 0)
-        .sort((a, b) => Number(a.pk) - Number(b.pk))
-        .map((column) => String(column.name));
-      if (JSON.stringify(keys) !== JSON.stringify(primaryKey(table)))
-        errors.push('既存データの主キー変更には変換が必要です。');
-      for (const field of fields) {
-        const column = existing.find((item) => item.name === field.id);
-        if (column && String(column.type).toUpperCase() !== sqlType(field.type))
-          errors.push(field.name + ': 既存データの型変換が必要です。');
-        if (column && String(column.type).toUpperCase() === sqlType(field.type)) {
-          const rows = db.prepare(
-            'SELECT ' + quoteIdentifier(field.id) + ' AS value FROM ' + quoteIdentifier(physical),
-          );
-          rows.setReadBigInts(true);
-          for (const row of rows.iterate()) {
-            try {
-              const value =
-                row.value == null
-                  ? null
-                  : row.value instanceof Uint8Array
-                    ? Buffer.from(row.value).toString('base64')
-                    : String(row.value);
-              sqlValue(
-                {
-                  name: field.id,
-                  type: field.type as Parameters<typeof sqlValue>[0]['type'],
-                  size: field.size,
-                  scale: field.scale,
-                  nullable: field.nullable,
-                },
-                value,
-              );
-            } catch {
-              errors.push(field.name + ': 既存データが新しい型・桁数・必須条件に合いません。');
-              break;
-            }
-          }
-        }
-        if (
-          !column &&
-          !field.nullable &&
-          Number(db.prepare('SELECT COUNT(*) AS n FROM ' + quoteIdentifier(physical)).get()!.n)
-        )
-          errors.push(field.name + ': 既存データがあるため、必須項目には初期値の設定が必要です。');
-      }
-      for (const key of table.keys.filter((key) => key.type === 'SK' && key.fields.length)) {
-        if (!key.fields.every((field) => existing.some((column) => column.name === field)))
-          continue;
-        if (
-          db
-            .prepare(
-              'SELECT 1 FROM ' +
-                quoteIdentifier(physical) +
-                ' GROUP BY ' +
-                key.fields.map(quoteIdentifier).join(', ') +
-                ' HAVING COUNT(*) > 1 LIMIT 1',
-            )
-            .get()
-        )
-          errors.push('ユニークキーの重複があります: ' + key.fields.join(', '));
-      }
-    }
-    return {
-      table: table.id,
-      name: table.name,
-      action: existing.length ? (additions.length ? 'alter' : 'reuse') : 'create',
-      additions,
-      errors,
-    };
-  });
+  return inspectMigration(db, document, (id) => existingTable(db, document, id, initial));
 }
 export function applyApplication(
   db: DatabaseSync,
@@ -642,6 +617,7 @@ export function applyApplication(
   expected: number,
   documentId: string,
   directory: string,
+  options: { planToken?: string; confirmDestructive?: boolean } = {},
 ): ApplicationState {
   const state = applicationState(db, initial);
   if (state.revision !== expected)
@@ -654,33 +630,70 @@ export function applyApplication(
     throw new StorageError('文書IDが重複しています。', 422);
   const launch = launchFunction(document);
   if (launch.error) throw new StorageError(launch.error, 422);
-  const errors = state.issues.filter(
-    (issue) => issue.document === documentId && issue.severity === 'error',
-  );
-  // Function compatibility is diagnosed individually. Invalid schema cannot be applied.
-  const tableErrors = errors.filter((issue) =>
-    document.tables.some((table) => table.id === issue.target),
-  );
-  if (tableErrors.length)
+  // Existing imported compatibility defects remain visible/repairable; new
+  // structural defects cannot replace an active definition. Schema defects are
+  // always blocking, including the first publication.
+  const blockingIssues = applicationPublicationIssues(db, state, document);
+  if (blockingIssues.length)
     throw new StorageError(
-      tableErrors.map((issue) => issue.target + ': ' + issue.message).join('\n'),
+      blockingIssues.map((issue) => issue.target + ': ' + issue.message).join('\n'),
       422,
     );
-  const plan = planApplication(db, document, initial);
+  const { token, plan } = transaction(db, () => {
+    if (applicationState(db, initial).revision !== expected)
+      throw new StorageError('設計の版が変わっています。最新の差分を確認してください。', 409);
+    const token = applicationPlanToken(db, expected, documentId);
+    if (options.planToken !== undefined && options.planToken !== token)
+      throw new StorageError(
+        '差分確認後に定義・DB構造・データが変更されました。差分を再確認してください。',
+        409,
+      );
+    return { token, plan: planApplication(db, document, initial) };
+  });
+  if (plan.some((change) => change.destructive) && options.confirmDestructive !== true)
+    throw new StorageError(
+      '変更には既存構造の置換・除去が含まれます。退避内容を確認して明示的に承認してください。',
+      422,
+    );
   if (plan.some((change) => change.errors.length))
     throw new StorageError(
       plan.flatMap((change) => change.errors.map((error) => change.name + ': ' + error)).join('\n'),
       422,
     );
-  // Establish the independent identity before the numbered definition becomes active.
-  // Without it a crash during the very first reservation leaves no committed checkpoint.
-  const numberJournal = document.attributes.NumberingTable ? ensureNumberingJournal(db) : null;
-  const backups = join(directory, 'backups');
-  mkdirSync(backups, { recursive: true });
-  db.prepare('VACUUM INTO ?').run(join(backups, 'before-apply-' + randomUUID() + '.sqlite3'));
   return transaction(db, () => {
     if (applicationState(db, initial).revision !== expected)
       throw new StorageError('設計が変更されました。再確認してください。', 409);
+    if (applicationPlanToken(db, expected, documentId) !== token) {
+      const current = applicationState(db, initial);
+      // Trusted in-process bootstrap is idempotent when another process has
+      // already published this exact revision. Explicit inspected requests never
+      // gain this exemption; they must re-inspect any changed snapshot.
+      if (
+        options.planToken === undefined &&
+        current.activeRevision === expected &&
+        current.activeDocument === documentId &&
+        !applicationDefinitionDifferences(db, document).length &&
+        planApplication(db, document, initial).every(
+          (change) => change.action === 'reuse' && !change.errors.length,
+        )
+      )
+        return current;
+      throw new StorageError('差分確認後にDBが変更されました。差分を再確認してください。', 409);
+    }
+    // Capture the committed main DB and journal under the same writer boundary,
+    // before provisioning or schema writes. Publish only a complete checkpoint.
+    backupCheckpointSync(
+      db,
+      join(directory, 'backups', 'before-apply-' + randomUUID()),
+      (checkpoint) => {
+        if (applicationPlanToken(checkpoint, expected, documentId) !== token)
+          throw new StorageError(
+            'バックアップの状態が差分確認時と一致しません。再確認してください。',
+            409,
+          );
+      },
+    );
+    const numberJournal = document.attributes.NumberingTable ? ensureNumberingJournal(db) : null;
     initialize(db);
     if (numberJournal) {
       db.exec(
@@ -695,89 +708,7 @@ export function applyApplication(
       )
         throw new StorageError('採番記録の識別子がDBと一致しません。', 409);
     }
-    for (const table of document.tables) {
-      const binding = db
-        .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
-        .get(documentId, table.id);
-      const imported = existingTable(db, document, table.id, initial);
-      const physical = binding
-        ? String(binding.physical)
-        : imported ||
-          'app_' +
-            createHash('sha256')
-              .update(documentId + '\0' + table.id)
-              .digest('hex')
-              .slice(0, 24);
-      const fields = table.fields.filter((field) => !field.virtual);
-      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-      if (!hasTable(db, physical)) {
-        const columns = fields.map(
-          (field) =>
-            quoteIdentifier(field.id) +
-            ' ' +
-            sqlType(field.type) +
-            (!field.nullable || primaryKey(table).includes(field.id) ? ' NOT NULL' : ''),
-        );
-        if (counter !== '*NONE' && !fields.some((field) => field.id === counter))
-          columns.push(quoteIdentifier(counter) + ' INTEGER NOT NULL DEFAULT 0');
-        db.exec(
-          'CREATE TABLE ' +
-            quoteIdentifier(physical) +
-            ' (' +
-            columns.join(', ') +
-            ', PRIMARY KEY (' +
-            primaryKey(table).map(quoteIdentifier).join(', ') +
-            ')) STRICT',
-        );
-      } else {
-        const existing = db.prepare('PRAGMA table_info(' + quoteIdentifier(physical) + ')').all();
-        for (const field of fields)
-          if (!existing.some((column) => column.name === field.id))
-            db.exec(
-              'ALTER TABLE ' +
-                quoteIdentifier(physical) +
-                ' ADD COLUMN ' +
-                quoteIdentifier(field.id) +
-                ' ' +
-                sqlType(field.type),
-            );
-      }
-      db.prepare(
-        'INSERT INTO xtea_table_bindings VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id) DO UPDATE SET definition=excluded.definition',
-      ).run(documentId, table.id, physical, JSON.stringify(table));
-      const indexPrefix =
-        'xtea_idx_' +
-        createHash('sha256')
-          .update(documentId + '\0' + table.id)
-          .digest('hex')
-          .slice(0, 16) +
-        '_';
-      const indexes = table.keys
-        .filter((key) => key.type !== 'PK' && key.fields.length)
-        .map((key) => ({
-          name:
-            indexPrefix +
-            createHash('sha256').update(indexIdentity(key)).digest('hex').slice(0, 16),
-          key,
-        }));
-      for (const item of db.prepare('PRAGMA index_list(' + quoteIdentifier(physical) + ')').all()) {
-        const name = String(item.name);
-        if (name.startsWith(indexPrefix) && !indexes.some((index) => index.name === name))
-          db.exec('DROP INDEX ' + quoteIdentifier(name));
-      }
-      for (const { name, key } of indexes)
-        db.exec(
-          'CREATE ' +
-            (key.type === 'SK' ? 'UNIQUE ' : '') +
-            'INDEX IF NOT EXISTS ' +
-            quoteIdentifier(name) +
-            ' ON ' +
-            quoteIdentifier(physical) +
-            ' (' +
-            indexColumns(key) +
-            ')',
-        );
-    }
+    executeMigration(db, document, expected, (id) => existingTable(db, document, id, initial));
     db.prepare('UPDATE xtea_application SET active=?, document=? WHERE id=1').run(
       expected,
       documentId,

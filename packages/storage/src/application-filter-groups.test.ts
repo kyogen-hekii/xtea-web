@@ -491,8 +491,10 @@ describe.each(['XF100', 'XF110'] as const)('%s additional filter contract', (typ
         'SCAN';
       const saved = f.store.saveApplication(f.id, 1, definition);
       expect(saved.issues.some((issue) => issue.message.includes('検索演算子'))).toBe(true);
-      f.store.applyApplication(f.id, 2, 'INVALID');
-      expect(() => f.query({})).toThrow('検索演算子');
+      const before = f.query({});
+      expect(() => f.store.applyApplication(f.id, 2, 'INVALID')).toThrow('検索演算子');
+      expect(f.store.application(f.id).activeRevision).toBe(1);
+      expect(f.query({})).toEqual(before);
     } finally {
       f.db.close();
     }

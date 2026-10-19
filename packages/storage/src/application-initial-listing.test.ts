@@ -154,7 +154,8 @@ test('unresolved editable default stays diagnosed on held launch and manual inpu
       text: `instance.callFunction('${f.selection.id}');`,
     },
   ];
-  f.document.functions.push(root);
+  // Replace the existing start function, not a second function with the same ID.
+  f.document.functions = f.document.functions.map((fn) => (fn.id === root.id ? root : fn));
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-recover-')));
   const id = store.create({ name: 'recover' }).id;
   store.saveApplication(id, 0, f.definition);
@@ -191,8 +192,12 @@ test('InitialReadCount validates invalid and boundary values; zero retains unblo
     f.selection.attributes.InitialReadCount = value;
     const revision = store.application(id).revision;
     store.saveApplication(id, revision, f.definition);
-    store.applyApplication(id, revision + 1, f.document.id);
-    expect(() => store.applicationList(id, f.selection.id, {})).toThrow('InitialReadCount');
+    // Invalid drafts stay editable, but cannot replace the working active list.
+    expect(() => store.applyApplication(id, revision + 1, f.document.id)).toThrow(
+      'InitialReadCount',
+    );
+    expect(store.application(id).activeRevision).toBe(1);
+    expect(store.applicationList(id, f.selection.id, {}).limit).toBe(50);
   }
   for (const [value, expected] of [
     ['0', 50],

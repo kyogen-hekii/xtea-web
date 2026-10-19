@@ -652,8 +652,8 @@ test('metadata-only key edits leave schema, rows, audit and row versions untouch
   } finally {
     DatabaseSync.prototype.exec = originalExec;
   }
-  const metadataIndexDdl = metadataExecuted.filter((sql) =>
-    /CREATE (UNIQUE )?INDEX|DROP INDEX/i.test(sql),
+  const metadataIndexDdl = metadataExecuted.filter(
+    (sql) => /CREATE (UNIQUE )?INDEX|DROP INDEX/i.test(sql) && !sql.includes('xtea_stage_'),
   );
   expect(metadataIndexDdl.filter((sql) => /DROP INDEX/i.test(sql))).toEqual([]);
   expect(metadataIndexDdl).toHaveLength(2);
@@ -682,7 +682,10 @@ test('metadata-only key edits leave schema, rows, audit and row versions untouch
   } finally {
     DatabaseSync.prototype.exec = originalExec;
   }
-  const indexDdl = executed.filter((sql) => /CREATE (UNIQUE )?INDEX|DROP INDEX/i.test(sql));
+  // O02 validates a rollback-only staged copy first; count only published-index DDL.
+  const indexDdl = executed.filter(
+    (sql) => /CREATE (UNIQUE )?INDEX|DROP INDEX/i.test(sql) && !sql.includes('xtea_stage_'),
+  );
   const dbAfter = openDatabase(join(store.root, id, 'data.sqlite3'));
   const afterSchema = schemaOf(dbAfter);
   const afterData = rowsOf(dbAfter);

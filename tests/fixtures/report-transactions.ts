@@ -52,6 +52,13 @@ export function reportTransactionFixture(prefix = 'ReportTx', imported = false) 
   // Runtime-functions export omits supporting system elements; add fonts through
   // the same Web-editable canonical model after importing native functions/tables.
   document.editorSystem = structuredClone(f.document.editorSystem);
+  // Function-only export does not include Refer elements. Restore those through
+  // the canonical Web edit too, so detail columns have valid alias bindings.
+  if (imported)
+    for (const table of document.tables)
+      table.references = structuredClone(
+        f.document.tables.find((original) => original.id === table.id)!.references,
+      );
   const table = document.tables.find((t) => t.id === f.table.id)!;
   const lookup = document.tables.find((t) => t.id === f.lookup.id)!;
   const root = document.functions.find((fn) => fn.id === f.root.id)!;

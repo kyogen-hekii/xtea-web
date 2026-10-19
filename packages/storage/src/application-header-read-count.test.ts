@@ -219,13 +219,14 @@ test('primary-stage rejection ends a short native SQL block; terminal rejection 
 test('failed or cancelled read waits roll back pending rule writes', async () => {
   for (const failure of ['cancel', 'throw']) {
     const f = setup((m) => {
-      m.header.scripts.unshift(
-        headerRule(
+      m.header.scripts.unshift({
+        ...headerRule(
           `var op=instance.createTableOperator('UPDATE','${m.table.id}');op.addValue('TITLE','pending');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.execute();`,
           'AR',
           'AR()',
         ),
-      );
+        id: 'pending-update',
+      });
       if (failure === 'throw')
         m.header.details[0]!.scripts.push(
           headerRule(
@@ -453,9 +454,10 @@ test('RV-04 evaluated blocks stay in source order until the post-AS final sort; 
     m.header.details[0]!.scripts.push(
       headerRule(`${m.rows.id}_V.setValue(String(${m.rows.id}_SEQ.getValue()));`, 'AR', 'AR()'),
     );
-    m.header.scripts.push(
-      headerRule("session.getInputDialog().request('AS before final sort');", 'AR', 'AS()'),
-    );
+    m.header.scripts.push({
+      ...headerRule("session.getInputDialog().request('AS before final sort');", 'AR', 'AS()'),
+      id: 'summary-dialog',
+    });
   });
   let state = await f.start();
   expect(read(state).page.records.map((r) => r.key.SEQ)).toEqual(['1', '2']);

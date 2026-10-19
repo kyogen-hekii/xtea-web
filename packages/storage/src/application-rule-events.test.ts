@@ -642,7 +642,7 @@ test('XF100 row BR binds reference display cells before read, including absent r
   const form = newFunction('Edit', row, 'XF200');
   const ownerForm = newFunction('OwnerForm', owner, 'XF200');
   const list = newFunction('Browse', row, 'XF100');
-  list.fields.push({ source: 'owner.NAME', caption: 'Owner', options: '', visible: true });
+  list.columns.push({ source: 'owner.NAME', caption: 'Owner', options: '', visible: true });
   // If the alias is not bound at BR, this raises a ReferenceError. The alias
   // must not yet contain the DB-backed display value.
   list.scripts.push(
@@ -805,7 +805,7 @@ test('XF100 rows run BR, ordered reference phases, AR and terminal Web phase onc
     attributes: {},
   }));
   const list = newFunction('Browse', row, 'XF100');
-  list.fields.push({ source: 'Entry.TRACE', caption: 'Trace', options: '', visible: true });
+  list.columns.push({ source: 'Entry.TRACE', caption: 'Trace', options: '', visible: true });
   const phases = [
     ['BR', '', 'before'],
     ['AR', 'BR()', 'primary'],

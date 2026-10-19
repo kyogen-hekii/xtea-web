@@ -1140,9 +1140,10 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
     page,
   }) => {
     const f = excelOutputFixture('KeyboardOutput' + type, type);
-    f.target.buttons.splice(
+    const buttons = type === 'XF300' ? f.target.details[0]!.buttons : f.target.buttons;
+    buttons.splice(
       0,
-      f.target.buttons.length,
+      buttons.length,
       { caption: 'Old exit', action: 'EXIT', number: '2', position: 4 },
       { caption: 'Keyboard export', action: 'OUTPUT', number: '6', position: 4 },
       { caption: 'Restricted export', action: 'OUTPUT', number: '8', position: 1 },
@@ -1385,14 +1386,27 @@ test('selected-menu F1 and click download only authorized relative help; unsafe/
   ).toMatchObject({ status: 'blocked' });
 });
 
-test('XF290 is a noninteractive report: numbered buttons do not invent a screen; PDF link has native keyboard activation', async ({
+test('XF290 rejects an unsupported button draft without inventing a screen; active PDF retains native keyboard activation', async ({
   page,
 }) => {
   const f = certificateReportFixture();
+  const { base, project } = await install(page, f.definition);
   f.report.buttons = [
     { caption: 'Not a report control', action: 'OUTPUT', number: '6', position: 2 },
   ];
-  const { project } = await install(page, f.definition);
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 1, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  const rejected = await page.request.post(base + '/application/apply', {
+    data: { revision: 2, documentId: f.document.id },
+  });
+  expect(rejected.status()).toBe(422);
+  expect((await rejected.json()).error).toContain('buttons');
+  expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await expect(page.getByRole('dialog', { name: f.report.name, exact: true })).toHaveCount(0);

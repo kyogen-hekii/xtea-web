@@ -15,6 +15,8 @@ function setup(
 ) {
   const f = recordRuleCallFixture(prefix);
   configure?.(f);
+  // Type changes in these call fixtures must retain a valid owning definition.
+  if (['XF000', 'XF100'].includes(f.child.type)) f.child.fields = [];
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-rule-call-')));
   const id = store.create({ name: prefix }).id;
   store.saveApplication(id, 0, f.definition);

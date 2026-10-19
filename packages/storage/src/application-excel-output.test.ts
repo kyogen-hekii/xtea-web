@@ -150,9 +150,10 @@ test.each(['XF200', 'XF300', 'XF310'])(
   '%s OUTPUT rejects disabled/overwritten final slots without consuming the offer or writing data',
   async (type) => {
     const m = await setup(type, 'OutputControls' + type, (model) => {
-      model.target.buttons.splice(
+      const buttons = type === 'XF300' ? model.target.details[0]!.buttons : model.target.buttons;
+      buttons.splice(
         0,
-        model.target.buttons.length,
+        buttons.length,
         { caption: 'Old output', action: 'OUTPUT', number: '2', position: 4 },
         { caption: 'Blocked output', action: 'OUTPUT', number: '6', position: 4 },
         { caption: 'Allowed output', action: 'OUTPUT', number: '7', position: 1 },

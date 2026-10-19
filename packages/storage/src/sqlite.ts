@@ -1,6 +1,17 @@
 import { DatabaseSync, backup } from 'node:sqlite';
-import { resolve } from 'node:path';
-import { closeSync, existsSync, openSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { resolve, dirname, join } from 'node:path';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  rmSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  writeFileSync,
+  fsyncSync,
+} from 'node:fs';
 import { recoverNumbering } from './numbering-journal';
 
 export function openDatabase(path: string, readOnly = false): DatabaseSync {
@@ -47,6 +58,94 @@ export function transaction<T>(db: DatabaseSync, operation: () => T): T {
   } catch (error) {
     if (db.isTransaction) endTransaction(db, false);
     throw error;
+  }
+}
+
+/** Synchronous pre-mutation checkpoint. The caller holds BEGIN IMMEDIATE on the
+ * main DB and validates the copied committed snapshot against its inspected state.
+ * Keep main-before-journal lock ordering, as in backupDatabase/reserveNumber.
+ * Directory rename publishes main, optional sidecar and manifest atomically;
+ * failed or interrupted copies are never advertised in the backups directory. */
+export function backupCheckpointSync(
+  writer: DatabaseSync,
+  destination: string,
+  validate: (checkpoint: DatabaseSync) => void,
+) {
+  const source = writer.location();
+  if (!source || !writer.isTransaction)
+    throw new Error('Checkpoint requires a saved DB and its writer transaction.');
+  if (existsSync(destination)) throw new Error('Checkpoint destination already exists.');
+  mkdirSync(dirname(destination), { recursive: true });
+  const pending = mkdtempSync(join(dirname(dirname(destination)), '.pending-checkpoint-'));
+  const main = join(pending, 'data.sqlite3');
+  let journal: DatabaseSync | undefined;
+  try {
+    if (existsSync(source + '.numbers')) {
+      journal = new DatabaseSync(source + '.numbers', { timeout: 5000 });
+      journal.exec('BEGIN IMMEDIATE');
+    }
+    const before = Number(writer.prepare('SELECT total_changes() AS n').get()!.n);
+    recoverNumbering(writer);
+    if (Number(writer.prepare('SELECT total_changes() AS n').get()!.n) !== before)
+      throw new Error(
+        'Numbering recovery occurred during checkpoint; retry after recovery commits.',
+      );
+    const copy = (from: string, to: string) => {
+      // node:sqlite exposes online backup only asynchronously. Run that primitive
+      // in the same Node runtime while this synchronous caller retains BOTH locks.
+      // Unlike VACUUM INTO, it copies pages, including every implicit rowid, rather
+      // than reconstructing tables. Never copy a live DB file without SQLite.
+      execFileSync(
+        process.execPath,
+        [
+          '--no-warnings',
+          '--input-type=module',
+          '--eval',
+          `import { DatabaseSync, backup } from 'node:sqlite';
+           const reader = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 5000 });
+           try { await backup(reader, process.argv[2]); } finally { reader.close(); }`,
+          '--',
+          from,
+          to,
+        ],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+    };
+    copy(source, main);
+    if (journal) copy(source + '.numbers', main + '.numbers');
+    const checkpoint = openDatabase(main, true);
+    try {
+      validate(checkpoint);
+    } finally {
+      checkpoint.close();
+    }
+    writeFileSync(
+      join(pending, 'checkpoint.json'),
+      JSON.stringify({
+        format: 'xtea-checkpoint',
+        version: 1,
+        main: 'data.sqlite3',
+        numbers: journal ? 'data.sqlite3.numbers' : null,
+      }) + '\n',
+    );
+    // Flush every completed artifact before the directory becomes recoverable.
+    for (const file of [
+      main,
+      ...(journal ? [main + '.numbers'] : []),
+      join(pending, 'checkpoint.json'),
+    ]) {
+      const fd = openSync(file, 'r+');
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    }
+    renameSync(pending, destination);
+  } finally {
+    if (journal?.isTransaction) journal.exec('ROLLBACK');
+    journal?.close();
+    rmSync(pending, { recursive: true, force: true });
   }
 }
 

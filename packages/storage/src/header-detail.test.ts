@@ -1119,9 +1119,22 @@ test('metadata filters honor literal defaults, consecutive OR groups and AND ran
     store.applicationDetail(id, 'PLAN_INQUIRY', 'tasks', key, { filters: '{"9":"x"}' }),
   ).toThrow('定義にない');
 });
+// List filters belong to XF100, not to an otherwise-invalid XF200 definition.
+function taskListing(definition: ReturnType<typeof headerDetailFixture>) {
+  const document = definition.documents[0]!;
+  const edit = document.functions[3]!;
+  const fn = newFunction(
+    edit.id + '_LIST',
+    document.tables.find((table) => table.id === edit.table)!,
+    'XF100',
+  );
+  fn.columns = structuredClone(edit.fields);
+  document.functions.push(fn);
+  return fn;
+}
 test('reference filters and ordering execute before pagination and preserve all matching rows', () => {
   const { store, id, definition } = setup('PLAN', 26);
-  const fn = definition.documents[0]!.functions[3]!;
+  const fn = taskListing(definition);
   fn.filters = [{ source: 'project.TITLE', caption: '', options: 'SCAN', visible: true }];
   fn.attributes.OrderBy = 'project.TITLE(D)';
   store.saveApplication(id, 1, definition);
@@ -1137,7 +1150,8 @@ test('reference filters and ordering execute before pagination and preserve all 
 });
 test('decimal ordering and range filters preserve precision, negative ordering and zero', () => {
   const { store, id, definition } = setup('PLAN', 4);
-  const fn = definition.documents[0]!.functions[3]!;
+  const edit = definition.documents[0]!.functions[3]!;
+  const fn = taskListing(definition);
   fn.filters = [{ source: 'PLAN_TASK.COST', caption: '', options: 'GE', visible: true }];
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, 'PLAN');
@@ -1152,7 +1166,7 @@ test('decimal ordering and range filters preserve precision, negative ordering a
     '-0.00',
   ];
   store.applicationList(id, fn.id, {}).records.forEach((row, index) =>
-    store.writeApplicationRecord(id, fn.id, 'update', {
+    store.writeApplicationRecord(id, edit.id, 'update', {
       definitionRevision: 2,
       key: row.key,
       revision: row.revision,
@@ -1180,7 +1194,7 @@ test('decimal ordering and range filters preserve precision, negative ordering a
 });
 test('unsupported dynamic defaults and required readonly filters cannot be silently omitted or cleared', () => {
   const { store, id, definition } = setup();
-  const fn = definition.documents[0]!.functions[3]!;
+  const fn = taskListing(definition);
   fn.filters = [
     {
       source: 'PLAN_TASK.OWNER',

@@ -173,6 +173,10 @@ test('RV-04: BASE-format stored active/draft imports normalize native Order with
 test('RV-05: earlier order-only migration markers do not prevent key provenance recovery', () => {
   const definition = importedReferenceEditorFixture('AlreadyOrdered');
   const doc = definition.documents[0]!;
+  // This import is intentionally incomplete for the reference editor. The key
+  // recovery test publishes only its bound columns, not the future alias column.
+  const browse = doc.functions.find((fn) => fn.type === 'XF100')!;
+  browse.columns = browse.columns.filter((column) => column.source !== 'destination.NAME');
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-key-upgrade-')));
   const id = store.create({ name: 'Order-only migration' }).id;
   store.saveApplication(id, 0, definition);

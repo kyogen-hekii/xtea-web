@@ -37,6 +37,7 @@ export function excelOutputFixture(prefix = 'Warehouse', type = 'XF100') {
     target.details[0]!.keyFields = ['OWNER', 'SEQ'];
     target.details[0]!.attributes.OrderBy = detail.id + '.SEQ(D)';
     target.details[0]!.buttons = target.buttons;
+    if (type === 'XF300') target.buttons = []; // Native XF300 owns detail buttons, not header buttons.
   }
   if (type === 'XF110')
     target.columns.find((c) => c.source.endsWith('.TITLE'))!.options = 'WIDTH(210)';

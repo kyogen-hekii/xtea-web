@@ -24,6 +24,7 @@ import { Icon, Loading, Modal, Notice } from './components';
 import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
 import { ApplicationRunner } from './ApplicationRunner';
+import { ApplicationMigrationOptions } from './ApplicationMigrationOptions';
 import { LegacyWorkspace } from './LegacyWorkspace';
 import { EditorPreferencesPanel, RelatedDesignPanel } from './EditorLaunchTools';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
@@ -57,6 +58,8 @@ type Change = {
   name: string;
   action: string;
   additions: string[];
+  differences: string[];
+  destructive: boolean;
   errors: string[];
 };
 export function ApplicationStudio({
@@ -93,7 +96,15 @@ export function ApplicationStudio({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [plan, setPlan] = useState<Change[]>();
+  const [plan, setPlan] = useState<{
+    revision: number;
+    documentId: string;
+    planToken: string;
+    changes: Change[];
+    definitionChanges: { path: string; before: string; after: string }[];
+    blockingIssues: { target: string; message: string }[];
+  }>();
+  const [confirmDestructive, setConfirmDestructive] = useState(false);
   const route = api.api.projects[':id'].application;
   const param = { id: project.id };
   const mode =
@@ -128,6 +139,7 @@ export function ApplicationStudio({
     setState(undefined);
     setDraft(undefined);
     setImportPending(false);
+    setPlan(undefined);
     setBusy(false);
     setError('');
     setMessage('');
@@ -184,7 +196,8 @@ export function ApplicationStudio({
   const editorDocument = draft?.documents.find((item) => item.id === editorDocumentId);
   function updateDefinition(next: ApplicationDefinition, replay = false, baseline?: ModelDocument) {
     const previous = draftRef.current;
-    if (!previous || busy || pendingWrite.current || loadedProject.current !== project.id) return;
+    if (!previous || busy || pendingWrite.current || plan || loadedProject.current !== project.id)
+      return;
     next = {
       ...next,
       documents: next.documents.map((value) => {
@@ -212,7 +225,8 @@ export function ApplicationStudio({
     window.location.hash = '#/projects/' + project.id + '/editor';
   }
   async function save() {
-    if (!draft || !state || pendingWrite.current || loadedProject.current !== project.id) return;
+    if (!draft || !state || plan || pendingWrite.current || loadedProject.current !== project.id)
+      return;
     const epoch = projectEpoch.current;
     const savingMode = mode;
     pendingWrite.current = true;
@@ -305,7 +319,7 @@ export function ApplicationStudio({
     setMessage('この定義を保存版に復帰しました。他の定義と実行データは変更していません。');
   }
   function addDocument(kind: ModelDocument['kind']) {
-    if (!draft || busy || pendingWrite.current) return;
+    if (!draft || busy || plan || pendingWrite.current) return;
     const created = newDocument(
       kind,
       crypto.randomUUID(),
@@ -320,27 +334,37 @@ export function ApplicationStudio({
     noteExternalChange();
   }
   async function previewApply() {
-    if (!document) return;
+    if (!document || busy || plan || pendingWrite.current) return;
+    const epoch = projectEpoch.current;
     const saved = dirty || !state?.revision ? await save() : state;
-    if (!saved) return;
+    if (!saved || projectEpoch.current !== epoch) return;
+    pendingWrite.current = true;
     setBusy(true);
     setError('');
     try {
-      setPlan(
-        (
-          await readResponse(
-            await route.plan[':documentId'].$get({ param: { ...param, documentId: document.id } }),
-          )
-        ).changes,
+      setConfirmDestructive(false);
+      const inspected = await readResponse(
+        await route.plan[':documentId'].$get({ param: { ...param, documentId: document.id } }),
       );
+      if (projectEpoch.current !== epoch) return;
+      if (inspected.revision !== saved.revision)
+        throw new Error(
+          '別の画面で保存版が変更されています。再読込して定義と差分を確認してください。',
+        );
+      setPlan(inspected);
     } catch (error) {
-      setError(errorMessage(error));
+      if (projectEpoch.current === epoch) setError(errorMessage(error));
     } finally {
-      setBusy(false);
+      if (projectEpoch.current === epoch) {
+        pendingWrite.current = false;
+        setBusy(false);
+      }
     }
   }
   async function apply() {
-    if (!document || !state) return;
+    if (!document || !state || !plan || pendingWrite.current) return;
+    const epoch = projectEpoch.current;
+    pendingWrite.current = true;
     setLaunching(true);
     setBusy(true);
     setError('');
@@ -348,19 +372,30 @@ export function ApplicationStudio({
       const result = await readResponse(
         await route.apply.$post({
           param,
-          json: { revision: state.revision, documentId: document.id },
+          json: {
+            revision: plan.revision,
+            documentId: plan.documentId,
+            planToken: plan.planToken,
+            confirmDestructive,
+          },
         }),
       );
+      if (projectEpoch.current !== epoch) return;
       // Applying changes the active pointer, not the saved draft or local editor buffers.
       setState({ ...result, definition: state.definition });
       setPlan(undefined);
       setMessage('バックアップを作成して、保存した定義を実行に適用しました。');
       window.location.hash = '#/projects/' + project.id + '/run';
     } catch (error) {
-      setLaunching(false);
-      setError(errorMessage(error));
+      if (projectEpoch.current === epoch) {
+        setLaunching(false);
+        setError(errorMessage(error));
+      }
     } finally {
-      setBusy(false);
+      if (projectEpoch.current === epoch) {
+        pendingWrite.current = false;
+        setBusy(false);
+      }
     }
   }
   function download() {
@@ -375,7 +410,7 @@ export function ApplicationStudio({
     URL.revokeObjectURL(url);
   }
   async function importDefinition(file: File) {
-    if (busy || pendingWrite.current) return;
+    if (busy || plan || pendingWrite.current) return;
     const epoch = projectEpoch.current;
     pendingWrite.current = true;
     textTransaction.current = undefined;
@@ -636,6 +671,14 @@ export function ApplicationStudio({
           {' / '}やり直す:{' '}
           {definitionOperationLabel(histories.current.get(selectionId), 'redo') || 'なし'}
         </p>
+        {document?.kind === 'runtime' && (
+          <ApplicationMigrationOptions
+            key={document.id}
+            document={document}
+            disabled={busy || !!plan}
+            onChange={update}
+          />
+        )}
         {issues.length > 0 && (
           <details className="definition-issues">
             <summary>定義の確認事項 {issues.length}件</summary>
@@ -747,20 +790,52 @@ export function ApplicationStudio({
       {plan && (
         <Modal title="実行への適用内容" busy={busy} onClose={() => setPlan(undefined)}>
           <p>
-            現在のデータベースと定義のバックアップを作成してから反映します。既存のデータや列は削除しません。
+            保存版 {plan.revision}{' '}
+            と現在のDB構造・全値に結び付いた差分です。取消ではDBを変更しません。適用前に復旧用バックアップを作成します。除去・変換前の全値は退避表にも保持します。競合時は閉じて差分を再確認してください。
           </p>
+          {plan.definitionChanges.length > 0 && (
+            <details>
+              <summary>
+                実行定義の変更 {plan.definitionChanges.length}件（ルール・属性を含む）
+              </summary>
+              {plan.definitionChanges.map((change) => (
+                <details key={change.path}>
+                  <summary>{change.path}</summary>
+                  <p>適用前</p>
+                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                    {change.before}
+                  </pre>
+                  <p>保存版</p>
+                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                    {change.after}
+                  </pre>
+                </details>
+              ))}
+            </details>
+          )}
+          {plan.blockingIssues.map((issue, index) => (
+            <p key={index} className="field-error">
+              {issue.target}: {issue.message}
+            </p>
+          ))}
           <div className="apply-changes">
-            {plan.map((change) => (
-              <div key={change.table}>
+            {plan.changes.map((change, index) => (
+              <div key={change.table + ':' + change.action + ':' + index}>
                 <strong>{change.name}</strong>
                 <span>
                   {change.action === 'create'
                     ? 'テーブルを作成'
                     : change.action === 'alter'
-                      ? '項目を追加'
-                      : '既存データを使用'}
+                      ? '定義・構造を変更'
+                      : change.action === 'remove'
+                        ? '割当を除去・退避'
+                        : '既存データを使用'}
                 </span>
-                {change.additions.length > 0 && <small>{change.additions.join(', ')}</small>}
+                <ul>
+                  {change.differences.map((difference, index) => (
+                    <li key={index}>{difference}</li>
+                  ))}
+                </ul>
                 {change.errors.map((error) => (
                   <p className="field-error" key={error}>
                     {error}
@@ -769,6 +844,16 @@ export function ApplicationStudio({
               </div>
             ))}
           </div>
+          {plan.changes.some((change) => change.destructive) && (
+            <label>
+              <input
+                type="checkbox"
+                checked={confirmDestructive}
+                onChange={(event) => setConfirmDestructive(event.target.checked)}
+              />
+              置換・除去と退避内容を確認しました
+            </label>
+          )}
           {error && <Notice>{error}</Notice>}
           <div className="modal-actions">
             <button className="button secondary" disabled={busy} onClick={() => setPlan(undefined)}>
@@ -776,7 +861,12 @@ export function ApplicationStudio({
             </button>
             <button
               className="button primary"
-              disabled={busy || plan.some((change) => change.errors.length > 0)}
+              disabled={
+                busy ||
+                plan.blockingIssues.length > 0 ||
+                plan.changes.some((change) => change.errors.length > 0) ||
+                (plan.changes.some((change) => change.destructive) && !confirmDestructive)
+              }
               onClick={() => {
                 void apply();
               }}

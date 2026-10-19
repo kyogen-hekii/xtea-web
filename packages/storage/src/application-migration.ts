@@ -1,0 +1,920 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import {
+  primaryKey,
+  dataColumnSchema,
+  type ModelDocument,
+  type ModelTable,
+  type ModelField,
+} from '@xtea/model';
+import { existsSync } from 'node:fs';
+import { DatabaseSync as SQLite } from 'node:sqlite';
+import { sqlValue } from './legacy-data';
+import { parseExactDecimal, formatExactDecimal } from './application-decimal';
+import { StorageError } from './errors';
+import { validateMigrationTriggers } from './application-migration-triggers';
+import { validateStoredReferenceGraph, normalizeFieldValue } from './application-record-values';
+
+const q = (name: string) => '"' + name.replaceAll('"', '""') + '"';
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const encode = (_key: string, value: unknown) =>
+  typeof value === 'bigint' ? { integer: String(value) } : value;
+const json = (value: unknown) => JSON.stringify(value, encode);
+const wire = (value: SQLInputValue | SQLOutputValue | undefined): string | null =>
+  value == null
+    ? null
+    : ArrayBuffer.isView(value)
+      ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64')
+      : String(value);
+const affinity = (type: string) =>
+  ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type)
+    ? 'INTEGER'
+    : type.includes('BIT DATA')
+      ? 'BLOB'
+      : 'TEXT';
+const literal = (value: SQLInputValue) =>
+  value === null
+    ? 'NULL'
+    : value instanceof Uint8Array
+      ? "X'" + Buffer.from(value).toString('hex') + "'"
+      : typeof value === 'bigint' || typeof value === 'number'
+        ? String(value)
+        : "'" + String(value).replaceAll("'", "''") + "'";
+const schemaTokens = (sql: string) =>
+  sql.replace(
+    /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    ' ',
+  );
+const exists = (db: DatabaseSync, name: string) =>
+  !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
+
+/** Includes ALL committed values, constraints, bindings and active/draft pointers, not
+ * just row counts or connection-local data_version. The caller holds a read/write
+ * transaction so inspection and publication cannot observe mixed snapshots. */
+export function applicationPlanToken(db: DatabaseSync, revision: number, document: string): string {
+  const schema = db
+    .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+    .all();
+  const tables = db.prepare('PRAGMA table_list').all();
+  const rows = schema
+    .filter((item) => item.type === 'table' && !String(item.name).startsWith('sqlite_'))
+    .map((item) => {
+      const name = String(item.name);
+      const columns = db.prepare('PRAGMA table_xinfo(' + q(name) + ')').all();
+      const rowid = tables.some(
+        (table) => table.schema === 'main' && table.name === name && !table.wr,
+      )
+        ? ['rowid', '_rowid_', 'oid'].find(
+            (alias) => !columns.some((column) => String(column.name).toLowerCase() === alias),
+          )
+        : undefined;
+      // SELECT * omits implicit identity. Use arrays to avoid collisions with
+      // arbitrary user column names, and an unshadowed SQLite rowid alias.
+      const statement = db.prepare('SELECT ' + (rowid ? q(rowid) + ',' : '') + '* FROM ' + q(name));
+      statement.setReturnArrays(true);
+      statement.setReadBigInts(true);
+      return [
+        item.name,
+        statement
+          .all()
+          .map((row) => json(row))
+          .sort(),
+      ];
+    });
+  let journal: unknown = null;
+  const path = db.location();
+  if (path && existsSync(path + '.numbers')) {
+    const log = new SQLite(path + '.numbers', { readOnly: true });
+    try {
+      journal = [
+        log.prepare('SELECT * FROM identity').all(),
+        log.prepare('SELECT * FROM events ORDER BY sequence').all(),
+      ];
+    } finally {
+      log.close();
+    }
+  }
+  return hash(json({ revision, document, schema, rows, journal }));
+}
+export type MigrationChange = {
+  table: string;
+  name: string;
+  action: 'create' | 'reuse' | 'alter' | 'remove';
+  additions: string[];
+  differences: string[];
+  errors: string[];
+  destructive: boolean;
+};
+type Binding = { table_id: string; physical: string; definition: string };
+type Entry = {
+  table: ModelTable;
+  physical: string;
+  old?: ModelTable;
+  columns: Record<string, SQLOutputValue>[];
+  source: Record<string, string>;
+  change: MigrationChange;
+  rebuild: boolean;
+  additive: boolean;
+  indexChange: boolean;
+};
+const keyShape = (table: ModelTable) =>
+  table.keys.map((key) => ({
+    type: key.type,
+    fields: key.fields,
+    descending:
+      key.type === 'XK' ? key.fields.map((_, i) => key.components?.[i]?.ascDesc === 'D') : [],
+  }));
+function indexMatches(
+  db: DatabaseSync,
+  physical: string,
+  name: string,
+  key: ModelTable['keys'][number],
+) {
+  const index = db
+    .prepare('PRAGMA index_list(' + q(physical) + ')')
+    .all()
+    .find((index) => index.name === name);
+  const columns = db
+    .prepare('PRAGMA index_xinfo(' + q(name) + ')')
+    .all()
+    .filter((column) => column.key);
+  return (
+    Boolean(index?.unique) === (key.type === 'SK') &&
+    json(columns.map((column) => [column.name, Boolean(column.desc), column.coll])) ===
+      json(
+        key.fields.map((field, i) => [
+          field,
+          key.type === 'XK' && key.components?.[i]?.ascDesc === 'D',
+          'BINARY',
+        ]),
+      )
+  );
+}
+const indexPrefix = (document: string, physical: string) =>
+  'xtea_idx_' + hash(document + '\0' + physical).slice(0, 16) + '_';
+const managedPrefixes = (document: string, physical: string, tableIds: string[]) => [
+  indexPrefix(document, physical),
+  ...tableIds.map((id) => 'xtea_idx_' + hash(document + '\0' + id).slice(0, 16) + '_'),
+];
+function createIndexes(
+  db: DatabaseSync,
+  document: string,
+  table: ModelTable,
+  physical: string,
+  oldId?: string,
+) {
+  const prefix = indexPrefix(document, physical);
+  const owned = managedPrefixes(document, physical, [...new Set([table.id, oldId ?? table.id])]);
+  const wanted = table.keys.map((key, index) =>
+    key.type !== 'PK' && key.fields.length
+      ? prefix + hash(json(keyShape(table)[index])).slice(0, 16)
+      : '',
+  );
+  for (const existing of db.prepare('PRAGMA index_list(' + q(physical) + ')').all()) {
+    const index = wanted.indexOf(String(existing.name));
+    if (
+      owned.some((prefix) => String(existing.name).startsWith(prefix)) &&
+      (index < 0 || !indexMatches(db, physical, String(existing.name), table.keys[index]!))
+    )
+      db.exec('DROP INDEX ' + q(String(existing.name)));
+  }
+  for (const [index, key] of table.keys.entries()) {
+    if (key.type === 'PK' || !key.fields.length) continue;
+    const name = wanted[index]!;
+    db.exec(
+      'CREATE ' +
+        (key.type === 'SK' ? 'UNIQUE ' : '') +
+        'INDEX IF NOT EXISTS ' +
+        q(name) +
+        ' ON ' +
+        q(physical) +
+        ' (' +
+        key.fields
+          .map(
+            (field, i) =>
+              q(field) + (key.type === 'XK' && key.components?.[i]?.ascDesc === 'D' ? ' DESC' : ''),
+          )
+          .join(',') +
+        ')',
+    );
+  }
+}
+function bindings(db: DatabaseSync, document: string): Binding[] {
+  return exists(db, 'xtea_table_bindings')
+    ? (db
+        .prepare('SELECT table_id,physical,definition FROM xtea_table_bindings WHERE document=?')
+        .all(document) as Binding[])
+    : [];
+}
+function convert(field: ModelField, value: string | null, original?: ModelField): SQLInputValue {
+  if (value !== null && field.type === 'CHAR') {
+    // Only U+0020 padding within a known original CHAR width is disposable.
+    // VARCHAR whitespace, tabs/newlines and Unicode spaces are business values.
+    if (
+      value.length > field.size &&
+      original?.type === 'CHAR' &&
+      value.length <= original.size &&
+      /^ *$/.test(value.slice(field.size))
+    )
+      value = value.slice(0, field.size);
+    value = value.padEnd(field.size);
+  }
+  if (
+    value !== null &&
+    ['SMALLINT', 'INTEGER', 'BIGINT'].includes(field.type) &&
+    /^-?(0|[1-9]\d*)\.0+$/.test(value)
+  )
+    value = value.split('.')[0]!;
+  // Scale changes may add/remove only zeroes. No floating-point coercion or rounding.
+  if (
+    value !== null &&
+    ['DECIMAL', 'NUMERIC'].includes(field.type) &&
+    /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)
+  ) {
+    const [whole, fraction = ''] = value.split('.');
+    if (fraction.length > field.scale && /[^0]/.test(fraction.slice(field.scale)))
+      throw new StorageError(field.id + ': 小数桁の縮小で値が失われます。', 422);
+    value =
+      whole + (field.scale ? '.' + fraction.slice(0, field.scale).padEnd(field.scale, '0') : '');
+  }
+  const normalized = normalizeFieldValue(field, value);
+  return sqlValue(
+    {
+      name: field.id,
+      type: field.type as Parameters<typeof sqlValue>[0]['type'],
+      size: field.size,
+      scale: field.scale,
+      nullable: field.nullable,
+    },
+    normalized,
+  );
+}
+function defaultSQL(field: ModelField): string | undefined {
+  if (field.attributes.WebDefault !== undefined)
+    return literal(convert(field, field.attributes.WebDefault));
+  let native = field.attributes.Default?.trim();
+  if (!native) return undefined;
+  while (native.startsWith('(') && native.endsWith(')')) native = native.slice(1, -1).trim();
+  // Native Modeler Default is SQL, not a Web literal. Accept SQLite constants
+  // only; never execute an opaque imported SQL fragment or another DB's syntax.
+  if (/^(CURRENT_DATE|CURRENT_TIME|CURRENT_TIMESTAMP)$/i.test(native)) return native.toUpperCase();
+  const quoted = /^(?:N|DATE\s+|TIME\s+|TIMESTAMP\s+)?'((?:[^']|'')*)'$/i.exec(native);
+  if (quoted) return literal(convert(field, quoted[1]!.replaceAll("''", "'")));
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(native)) {
+    const number = native
+      .replace(/^([+-]?)\./, (_match, sign: string) => sign + '0.')
+      .replace(/\.(?=e|$)/i, '.0');
+    return literal(convert(field, formatExactDecimal(parseExactDecimal(number))));
+  }
+  if (/^(NULL|TRUE|FALSE)$/i.test(native))
+    return literal(convert(field, native.toUpperCase() === 'NULL' ? null : native.toLowerCase()));
+  throw new StorageError(
+    field.id + ': SQLiteで安全に解釈できない既定値SQLです。Web初期値を明示してください: ' + native,
+    422,
+  );
+}
+function defaultValue(db: DatabaseSync, field: ModelField): string | null {
+  const sql = defaultSQL(field);
+  if (sql === undefined) return null;
+  const statement = db.prepare('SELECT ' + sql + ' AS value');
+  statement.setReadBigInts(true);
+  const result = statement.get()!.value;
+  return field.type === 'BOOLEAN' && (result === 1n || result === 0n)
+    ? String(Boolean(result))
+    : wire(result);
+}
+function entries(
+  db: DatabaseSync,
+  document: ModelDocument,
+  imported: (id: string) => string,
+): Entry[] {
+  const bound = bindings(db, document.id);
+  const claimed = new Set<string>();
+  return document.tables.map((table) => {
+    // Rename is explicit and one-shot. Once applied the new binding wins.
+    const direct = bound.find((item) => item.table_id === table.id);
+    const renameSource = bound.find((item) => item.table_id === table.attributes.WebRenameFrom);
+    const directDefinition = direct ? (JSON.parse(direct.definition) as ModelTable) : undefined;
+    const consumedRename =
+      directDefinition?.attributes.WebRenameFrom === table.attributes.WebRenameFrom &&
+      directDefinition?.attributes.WebRenameOperation === table.attributes.WebRenameOperation;
+    const binding = table.attributes.WebRenameFrom && !consumedRename ? renameSource : direct;
+    const importedCandidate = imported(table.id);
+    const archivedImport =
+      !binding &&
+      importedCandidate &&
+      exists(db, 'xtea_schema_archives') &&
+      db.prepare('SELECT 1 FROM xtea_schema_archives WHERE physical=?').get(importedCandidate);
+    const importedPhysical = archivedImport ? '' : importedCandidate;
+    const generated = 'app_' + hash(document.id + '\0' + table.id).slice(0, 24);
+    let physical = binding?.physical || importedPhysical || generated;
+    // A removed table is retained for recovery, not implicitly resurrected by
+    // reusing its former logical ID. New owners get a fresh physical binding.
+    if (!binding && !importedPhysical) {
+      let suffix = 1;
+      while (exists(db, physical)) physical = generated + '_' + suffix++;
+    }
+    const old = binding ? (JSON.parse(binding.definition) as ModelTable) : undefined;
+    const columns = exists(db, physical)
+      ? db.prepare('PRAGMA table_info(' + q(physical) + ')').all()
+      : [];
+    const change: MigrationChange = {
+      table: table.id,
+      name: table.name,
+      action: columns.length ? 'reuse' : 'create',
+      additions: [],
+      differences: [],
+      errors: [],
+      destructive: false,
+    };
+    if (
+      table.attributes.DB &&
+      ((!binding && !imported(table.id)) || (old && old.attributes.DB !== table.attributes.DB))
+    )
+      change.errors.push(
+        '外部DB割当 ' +
+          table.attributes.DB +
+          ' の接続・DDL適用は未対応です。対応する業務データをローカルSQLiteへ取り込んでください。',
+      );
+    if (
+      !primaryKey(table).length ||
+      primaryKey(table).some(
+        (key) => !table.fields.some((field) => field.id === key && !field.virtual),
+      )
+    )
+      change.errors.push('主キーに物理項目を指定してください。');
+    for (const field of table.fields.filter((field) => !field.virtual))
+      if (!dataColumnSchema.shape.type.safeParse(field.type).success)
+        change.errors.push(field.id + ': 未対応のデータ型です: ' + field.type);
+    if (direct && renameSource && !consumedRename && direct.physical !== renameSource.physical) {
+      change.differences.push('改名先の旧割当を退避・置換: ' + table.id);
+      change.destructive = true;
+    }
+    if (claimed.has(physical))
+      change.errors.push('同じ移行元を複数のテーブルに割り当てることはできません。');
+    claimed.add(physical);
+    if (table.attributes.WebRenameFrom && !binding)
+      change.errors.push('改名前のテーブル割当が見つかりません: ' + table.attributes.WebRenameFrom);
+    if (old && old.id !== table.id)
+      change.differences.push('テーブル改名: ' + old.id + ' → ' + table.id);
+    let rebuild = !columns.length || !old;
+    let onlyAdditions = Boolean(columns.length && old);
+    const valueChanges: ModelField[] = [];
+    const source: Record<string, string> = {};
+    const used = new Set<string>();
+    for (const field of table.fields.filter((field) => !field.virtual)) {
+      const prior = old?.fields.find((item) => item.id === field.id);
+      const consumed =
+        prior?.attributes.WebRenameFrom === field.attributes.WebRenameFrom &&
+        prior?.attributes.WebRenameOperation === field.attributes.WebRenameOperation &&
+        columns.some((column) => column.name === field.id);
+      const from =
+        !consumed && field.attributes.WebRenameFrom ? field.attributes.WebRenameFrom : field.id;
+      source[field.id] = from;
+      if (used.has(from)) change.errors.push(field.id + ': 同じ移行元項目が複数指定されています。');
+      used.add(from);
+      const column = columns.find((item) => item.name === from);
+      if (!column) {
+        change.additions.push(field.id);
+        change.differences.push(
+          '項目追加: ' +
+            field.id +
+            ' ' +
+            field.type +
+            '(' +
+            field.size +
+            ',' +
+            field.scale +
+            ') ' +
+            (field.nullable ? 'NULL可' : '必須') +
+            (field.attributes.WebDefault !== undefined
+              ? ' / 初期値 ' + field.attributes.WebDefault
+              : ' / 既定値 ' + (field.attributes.Default ?? 'NULL')),
+        );
+        if (field.attributes.WebRenameFrom)
+          change.errors.push(field.id + ': 改名前の項目がありません: ' + from);
+      } else if (from !== field.id) change.differences.push('項目改名: ' + from + ' → ' + field.id);
+      if (!column || from !== field.id) rebuild = true;
+      if (from !== field.id) onlyAdditions = false;
+      const physicalChange =
+        column &&
+        (String(column.type).toUpperCase() !== affinity(field.type) ||
+          Boolean(column.notnull) !== (!field.nullable || primaryKey(table).includes(field.id)));
+      const valueChange =
+        column &&
+        prior &&
+        [prior.type, prior.size, prior.scale, prior.nullable].join() !==
+          [field.type, field.size, field.scale, field.nullable].join();
+      if (physicalChange || valueChange) {
+        change.differences.push(
+          '型・桁・必須: ' +
+            field.id +
+            ' → ' +
+            field.type +
+            '(' +
+            field.size +
+            ',' +
+            field.scale +
+            ') ' +
+            (field.nullable ? 'NULL可' : '必須'),
+        );
+        if (physicalChange) {
+          rebuild = true;
+          onlyAdditions = false;
+        } else valueChanges.push(field);
+      }
+      try {
+        const desired = defaultSQL(field);
+        if (column && String(column.dflt_value ?? '') !== (desired ?? '')) {
+          change.differences.push('初期値変更: ' + field.id + ' → ' + (desired ?? 'なし'));
+          rebuild = true;
+          onlyAdditions = false;
+        }
+        if (desired !== undefined) convert(field, defaultValue(db, field));
+      } catch (error) {
+        change.errors.push(String(error));
+      }
+    }
+    // SQLite has no physical VARCHAR length/decimal precision constraint. A
+    // validated definition change needs no replacement if its SQL shape and all
+    // stored representations remain identical. This also composes with ADD COLUMN.
+    // CHAR padding and decimal rescaling still rebuild when they change bytes.
+    if (onlyAdditions && valueChanges.length) {
+      const rows = db.prepare('SELECT * FROM ' + q(physical));
+      rows.setReadBigInts(true);
+      let n = 0;
+      for (const row of rows.iterate()) {
+        n++;
+        try {
+          for (const field of valueChanges) {
+            const value = wire(row[field.id]);
+            if (
+              wire(
+                convert(
+                  field,
+                  value,
+                  old?.fields.find((item) => item.id === field.id),
+                ),
+              ) !== value
+            ) {
+              rebuild = true;
+              onlyAdditions = false;
+            }
+          }
+        } catch (error) {
+          change.errors.push(table.id + ' 既存データ 行 ' + n + ': ' + String(error));
+          break;
+        }
+      }
+    }
+    for (const field of old?.fields.filter((field) => !field.virtual) ?? [])
+      if (!used.has(field.id)) {
+        change.differences.push('項目除去（元の全値は退避表に保持）: ' + field.id);
+        change.destructive = true;
+        rebuild = true;
+        onlyAdditions = false;
+      }
+    const keys = columns
+      .filter((column) => Number(column.pk) > 0)
+      .sort((a, b) => Number(a.pk) - Number(b.pk))
+      .map((column) => String(column.name));
+    if (columns.length && json(keys) !== json(primaryKey(table))) {
+      change.differences.push(
+        '主キー変更: ' + keys.join(',') + ' → ' + primaryKey(table).join(','),
+      );
+      rebuild = true;
+      onlyAdditions = false;
+    }
+    if (old && json(keyShape(old)) !== json(keyShape(table))) {
+      change.differences.push('キー・索引変更: ' + json(old.keys) + ' → ' + json(table.keys));
+      change.destructive = true;
+    }
+    if (
+      old &&
+      (old.attributes.UpdateCounter || 'UPDCOUNTER') !==
+        (table.attributes.UpdateCounter || 'UPDCOUNTER')
+    ) {
+      rebuild = true;
+      onlyAdditions = false;
+    }
+    // Appending constant/defaulted columns preserves original constraints and objects.
+    const additive =
+      onlyAdditions &&
+      change.additions.length > 0 &&
+      !change.errors.length &&
+      table.fields
+        .filter((field) => change.additions.includes(field.id))
+        .every((field) => !/^CURRENT_(DATE|TIME|TIMESTAMP)$/.test(defaultSQL(field) ?? ''));
+    if (additive) rebuild = false;
+    let indexChange = false;
+    if (columns.length) {
+      const prefix = indexPrefix(document.id, physical);
+      const owned = managedPrefixes(document.id, physical, [table.id, old?.id ?? table.id]);
+      const names = table.keys.map((key, index) =>
+        key.type !== 'PK' && key.fields.length
+          ? prefix + hash(json(keyShape(table)[index])).slice(0, 16)
+          : '',
+      );
+      const actual = db
+        .prepare('PRAGMA index_list(' + q(physical) + ')')
+        .all()
+        .filter((index) => owned.some((prefix) => String(index.name).startsWith(prefix)))
+        .map((index) => {
+          const i = names.indexOf(String(index.name));
+          return (
+            String(index.name) +
+            (i >= 0 && !indexMatches(db, physical, String(index.name), table.keys[i]!)
+              ? '（定義不一致）'
+              : '')
+          );
+        })
+        .sort();
+      const wanted = names.filter(Boolean).sort();
+      if (json(actual) !== json(wanted)) {
+        indexChange = true;
+        change.differences.push('物理索引差: ' + actual.join(', ') + ' → ' + wanted.join(', '));
+        if (actual.some((name) => !wanted.includes(name))) change.destructive = true;
+      }
+    }
+    if (!old)
+      change.differences.push(
+        'キー・索引: ' + json(table.keys),
+        '参照・依存: ' + json(table.references),
+      );
+    if (old && json(old.references) !== json(table.references))
+      change.differences.push(
+        '参照・依存変更: ' + json(old.references) + ' → ' + json(table.references),
+      );
+    if (old && json(old.attributes) !== json(table.attributes))
+      change.differences.push(
+        'テーブル属性変更: ' + json(old.attributes) + ' → ' + json(table.attributes),
+      );
+    if ((change.differences.length || rebuild) && columns.length) change.action = 'alter';
+    if (rebuild && columns.length) change.destructive = true;
+    const schema = columns.length
+      ? String(
+          db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(physical)
+            ?.sql ?? '',
+        )
+      : '';
+    if (
+      rebuild &&
+      /\b(CHECK|FOREIGN\s+KEY|REFERENCES|GENERATED|AUTOINCREMENT|UNIQUE|COLLATE)\b|\bAS\s*\(/i.test(
+        schemaTokens(schema),
+      )
+    )
+      change.errors.push(
+        '管理外の物理CHECK/外部キー/生成列/自動採番/UNIQUE制約があります。定義への対応を確認してから移行してください。',
+      );
+    if (rebuild)
+      for (const other of db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all())
+        if (
+          db
+            .prepare('PRAGMA foreign_key_list(' + q(String(other.name)) + ')')
+            .all()
+            .some((ref) => ref.table === physical)
+        )
+          change.errors.push('管理外の物理外部キーから参照されています: ' + String(other.name));
+    return { table, physical, old, columns, source, change, rebuild, additive, indexChange };
+  });
+}
+function fieldSQL(table: ModelTable, field: ModelField) {
+  const value = defaultSQL(field);
+  return (
+    q(field.id) +
+    ' ' +
+    affinity(field.type) +
+    (!field.nullable || primaryKey(table).includes(field.id) ? ' NOT NULL' : '') +
+    (value !== undefined ? ' DEFAULT ' + value : '')
+  );
+}
+function build(db: DatabaseSync, entry: Entry, name: string) {
+  const { table, physical, columns, source } = entry;
+  const fields = table.fields.filter((field) => !field.virtual);
+  const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+  const definitions = fields.map((field) => fieldSQL(table, field));
+  // Physical columns outside the old model (counters/import extensions) are not
+  // owned by this migration. Keep their values and column constraints verbatim.
+  const extras = columns.filter(
+    (column) =>
+      !fields.some((field) => field.id === column.name) &&
+      !entry.old?.fields.some((field) => field.id === column.name && !field.virtual) &&
+      !fields.some((field) => source[field.id] === column.name),
+  );
+  for (const column of extras)
+    definitions.push(
+      q(String(column.name)) +
+        ' ' +
+        String(column.type) +
+        (column.notnull ? ' NOT NULL' : '') +
+        (column.dflt_value == null ? '' : ' DEFAULT ' + String(column.dflt_value)),
+    );
+  const addCounter =
+    counter !== '*NONE' &&
+    !fields.some((field) => field.id === counter) &&
+    !extras.some((column) => column.name === counter);
+  if (addCounter) definitions.push(q(counter) + ' INTEGER NOT NULL DEFAULT 0');
+  definitions.push('PRIMARY KEY (' + primaryKey(table).map(q).join(',') + ')');
+  const withoutRowid =
+    columns.length &&
+    db
+      .prepare('PRAGMA table_list')
+      .all()
+      .some((item) => item.name === physical && Boolean(item.wr));
+  db.exec(
+    'CREATE TABLE ' +
+      q(name) +
+      ' (' +
+      definitions.join(',') +
+      ') STRICT' +
+      (withoutRowid ? ', WITHOUT ROWID' : ''),
+  );
+  if (columns.length) {
+    const rows = db.prepare('SELECT * FROM ' + q(physical));
+    rows.setReadBigInts(true);
+    const oldCounter = entry.old?.attributes.UpdateCounter || 'UPDCOUNTER';
+    const copyCounter = addCounter && columns.some((column) => column.name === oldCounter);
+    const names = [
+      ...fields.map((field) => field.id),
+      ...extras.map((column) => String(column.name)),
+      ...(copyCounter ? [counter] : []),
+    ];
+    const insert = db.prepare(
+      'INSERT INTO ' +
+        q(name) +
+        ' (' +
+        names.map(q).join(',') +
+        ') VALUES (' +
+        names.map(() => '?').join(',') +
+        ')',
+    );
+    let n = 0;
+    for (const row of rows.iterate()) {
+      n++;
+      try {
+        insert.run(
+          ...fields.map((field) =>
+            convert(
+              field,
+              columns.some((column) => column.name === source[field.id])
+                ? wire(row[source[field.id]!])
+                : defaultValue(db, field),
+              entry.old?.fields.find((item) => item.id === source[field.id]),
+            ),
+          ),
+          ...extras.map((column) => row[String(column.name)]!),
+          ...(copyCounter ? [row[oldCounter]!] : []),
+        );
+      } catch (error) {
+        throw new StorageError(
+          table.id +
+            ' 既存データ 行 ' +
+            n +
+            ': ' +
+            (error instanceof Error ? error.message : String(error)),
+          422,
+        );
+      }
+    }
+  }
+  for (const [index, key] of table.keys.entries())
+    if (key.type !== 'PK' && key.fields.length)
+      db.exec(
+        'CREATE ' +
+          (key.type === 'SK' ? 'UNIQUE ' : '') +
+          'INDEX ' +
+          q(name + '_key_' + index) +
+          ' ON ' +
+          q(name) +
+          ' (' +
+          key.fields
+            .map(
+              (field, i) =>
+                q(field) +
+                (key.type === 'XK' && key.components?.[i]?.ascDesc === 'D' ? ' DESC' : ''),
+            )
+            .join(',') +
+          ')',
+      );
+}
+function stage(db: DatabaseSync, documentId: string, all: Entry[]): Map<string, string> {
+  const staged = new Map<string, string>();
+  for (const entry of all) {
+    if (entry.change.errors.length) continue;
+    const name = 'xtea_stage_' + randomUUID().replaceAll('-', '');
+    try {
+      if (entry.additive || (!entry.rebuild && !entry.indexChange)) {
+        for (const field of entry.table.fields.filter((field) =>
+          entry.change.additions.includes(field.id),
+        )) {
+          try {
+            db.exec(
+              'ALTER TABLE ' + q(entry.physical) + ' ADD COLUMN ' + fieldSQL(entry.table, field),
+            );
+          } catch (error) {
+            throw new StorageError(
+              entry.table.id +
+                '/' +
+                field.id +
+                ': ' +
+                (error instanceof Error ? error.message : String(error)),
+              422,
+            );
+          }
+        }
+        const rows = db.prepare('SELECT * FROM ' + q(entry.physical));
+        rows.setReadBigInts(true);
+        for (const row of rows.iterate())
+          for (const field of entry.table.fields.filter((field) => !field.virtual))
+            convert(
+              field,
+              wire(row[field.id]),
+              entry.old?.fields.find((old) => old.id === field.id),
+            );
+        if (entry.additive)
+          createIndexes(db, documentId, entry.table, entry.physical, entry.old?.id);
+        staged.set(entry.table.id, entry.physical);
+      } else {
+        build(db, entry, name);
+        staged.set(entry.table.id, name);
+      }
+    } catch (error) {
+      const message = (error instanceof Error ? error.message : String(error)).replaceAll(
+        name,
+        entry.table.id,
+      );
+      entry.change.errors.push(
+        /UNIQUE constraint failed/.test(message) ? 'ユニークキーの重複: ' + message : message,
+      );
+    }
+  }
+  return staged;
+}
+function validateGraph(
+  db: DatabaseSync,
+  document: ModelDocument,
+  all: Entry[],
+  staged: Map<string, string>,
+) {
+  if (all.some((entry) => entry.change.errors.length)) return;
+  db.exec('SAVEPOINT xtea_reference_check');
+  try {
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS xtea_table_bindings (document TEXT NOT NULL, table_id TEXT NOT NULL, physical TEXT NOT NULL UNIQUE, definition TEXT NOT NULL, PRIMARY KEY(document,table_id)) STRICT',
+    );
+    db.prepare('DELETE FROM xtea_table_bindings WHERE document=?').run(document.id);
+    for (const entry of all)
+      db.prepare('INSERT INTO xtea_table_bindings VALUES (?,?,?,?)').run(
+        document.id,
+        entry.table.id,
+        staged.get(entry.table.id)!,
+        JSON.stringify(entry.table),
+      );
+    validateStoredReferenceGraph(db, document);
+  } catch (error) {
+    if (all[0]) all[0].change.errors.push(error instanceof Error ? error.message : String(error));
+    else throw error;
+  } finally {
+    db.exec('ROLLBACK TO xtea_reference_check; RELEASE xtea_reference_check');
+  }
+}
+export function inspectMigration(
+  db: DatabaseSync,
+  document: ModelDocument,
+  imported: (id: string) => string,
+): MigrationChange[] {
+  db.exec('SAVEPOINT xtea_inspect');
+  try {
+    const all = entries(db, document, imported);
+    const staged = stage(db, document.id, all);
+    validateGraph(db, document, all, staged);
+    const changes = all.map((entry) => entry.change);
+    for (const binding of bindings(db, document.id))
+      if (!all.some((entry) => entry.physical === binding.physical))
+        changes.push({
+          table: binding.table_id,
+          name: binding.table_id,
+          action: 'remove',
+          additions: [],
+          differences: ['テーブル割当を除去（全値・定義は退避保持）'],
+          errors: [],
+          destructive: true,
+        });
+    if (
+      !all.some((entry) => entry.change.errors.length) &&
+      all.some((entry) => entry.rebuild || entry.additive || entry.indexChange) &&
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' LIMIT 1").get()
+    ) {
+      try {
+        publishMigration(db, document, 0, all, staged);
+      } catch (error) {
+        if (changes[0])
+          changes[0].errors.push(error instanceof Error ? error.message : String(error));
+        else throw error;
+      }
+    }
+    return changes;
+  } finally {
+    db.exec('ROLLBACK TO xtea_inspect; RELEASE xtea_inspect');
+  }
+}
+export function executeMigration(
+  db: DatabaseSync,
+  document: ModelDocument,
+  revision: number,
+  imported: (id: string) => string,
+) {
+  const all = entries(db, document, imported);
+  const staged = stage(db, document.id, all);
+  validateGraph(db, document, all, staged);
+  if (all.some((entry) => entry.change.errors.length))
+    throw new StorageError(all.flatMap((entry) => entry.change.errors).join('\n'), 422);
+  publishMigration(db, document, revision, all, staged);
+}
+function publishMigration(
+  db: DatabaseSync,
+  document: ModelDocument,
+  revision: number,
+  all: Entry[],
+  staged: Map<string, string>,
+) {
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS xtea_schema_archives (id TEXT PRIMARY KEY, document TEXT NOT NULL, table_id TEXT NOT NULL, revision INTEGER NOT NULL, physical TEXT NOT NULL, definition TEXT NOT NULL) STRICT',
+  );
+  // Release the entire old ownership graph first. This supports explicit rename
+  // chains/swaps and occupied targets without order-dependent binding overwrites.
+  for (const binding of bindings(db, document.id)) {
+    if (
+      all.some(
+        (entry) => entry.physical === binding.physical && entry.table.id === binding.table_id,
+      )
+    )
+      continue;
+    if (!all.some((entry) => entry.physical === binding.physical)) {
+      db.prepare('INSERT INTO xtea_schema_archives VALUES (?,?,?,?,?,?)').run(
+        randomUUID(),
+        document.id,
+        binding.table_id,
+        revision,
+        binding.physical,
+        binding.definition,
+      );
+    }
+    db.prepare('DELETE FROM xtea_table_bindings WHERE document=? AND table_id=?').run(
+      document.id,
+      binding.table_id,
+    );
+  }
+  for (const entry of all) {
+    const temporary = staged.get(entry.table.id)!;
+    // Metadata-only tables were validated directly. Index-only changes use a
+    // temporary validation copy, never repeated DDL on the published indexes.
+    if (!entry.rebuild && entry.columns.length) {
+      if (temporary !== entry.physical) db.exec('DROP TABLE ' + q(temporary));
+    } else {
+      if (entry.columns.length) {
+        const archive = 'xtea_archive_' + randomUUID().replaceAll('-', '');
+        db.exec('CREATE TABLE ' + q(archive) + ' AS SELECT * FROM ' + q(entry.physical));
+        db.prepare('INSERT INTO xtea_schema_archives VALUES (?,?,?,?,?,?)').run(
+          randomUUID(),
+          document.id,
+          entry.old?.id ?? entry.table.id,
+          revision,
+          archive,
+          JSON.stringify(entry.old ?? entry.table),
+        );
+        // Preserve non-platform indexes and triggers, or fail atomically if their
+        // explicit SQL is incompatible with the requested columns.
+        const owned = managedPrefixes(document.id, entry.physical, [
+          entry.table.id,
+          entry.old?.id ?? entry.table.id,
+        ]);
+        const objects = db
+          .prepare(
+            "SELECT type,name,sql FROM sqlite_schema WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL",
+          )
+          .all(entry.physical)
+          .filter(
+            (object) =>
+              object.type !== 'index' ||
+              !owned.some((prefix) => String(object.name).startsWith(prefix)),
+          );
+        db.exec('DROP TABLE ' + q(entry.physical));
+        db.exec('ALTER TABLE ' + q(temporary) + ' RENAME TO ' + q(entry.physical));
+        for (const object of objects) db.exec(String(object.sql));
+      } else db.exec('ALTER TABLE ' + q(temporary) + ' RENAME TO ' + q(entry.physical));
+      for (const index of db.prepare('PRAGMA index_list(' + q(entry.physical) + ')').all())
+        if (String(index.name).startsWith(temporary + '_key_'))
+          db.exec('DROP INDEX ' + q(String(index.name)));
+    }
+    createIndexes(db, document.id, entry.table, entry.physical, entry.old?.id);
+    db.prepare(
+      'INSERT INTO xtea_table_bindings VALUES (?,?,?,?) ON CONFLICT(document,table_id) DO UPDATE SET physical=excluded.physical,definition=excluded.definition',
+    ).run(document.id, entry.table.id, entry.physical, JSON.stringify(entry.table));
+  }
+  if (all.some((entry) => entry.rebuild || entry.additive || entry.indexChange))
+    validateMigrationTriggers(db);
+  const violations = db.prepare('PRAGMA foreign_key_check').all();
+  if (violations.length)
+    throw new StorageError('物理DBの外部キー制約に違反します: ' + json(violations), 422);
+}

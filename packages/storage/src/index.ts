@@ -48,6 +48,9 @@ import {
   saveApplication,
   applyApplication,
   planApplication,
+  applicationPlanToken,
+  applicationDefinitionDifferences,
+  applicationPublicationIssues,
   activeApplication,
   migrateDetailDefinitions,
 } from './application-store';
@@ -521,25 +524,45 @@ export class ProjectStore {
     );
   }
   planApplication(id: string, documentId: string) {
-    return this.withApplication(id, (db, initial) => {
-      const state = applicationState(db, initial);
-      const document = state.definition.documents.find((item) => item.id === documentId);
-      if (!document || document.kind !== 'runtime')
-        throw new StorageError('実行用の定義を選択してください。', 422);
-      return {
-        revision: state.revision,
-        changes: planApplication(db, document, initial),
-        issues: state.issues.filter((issue) => issue.document === documentId),
-      };
-    });
-  }
-  applyApplication(id: string, revision: number, document: string) {
-    const result = this.withApplication(id, (db, initial) =>
-      applyApplication(db, initial, revision, document, this.directory(id)),
+    return this.withApplication(id, (db, initial) =>
+      transaction(db, () => {
+        const state = applicationState(db, initial);
+        const document = state.definition.documents.find((item) => item.id === documentId);
+        if (!document || document.kind !== 'runtime')
+          throw new StorageError('実行用の定義を選択してください。', 422);
+        return {
+          revision: state.revision,
+          documentId,
+          planToken: applicationPlanToken(db, state.revision, documentId),
+          definitionChanges: applicationDefinitionDifferences(db, document),
+          blockingIssues: applicationPublicationIssues(db, state, document),
+          changes: planApplication(db, document, initial),
+          issues: state.issues.filter((issue) => issue.document === documentId),
+        };
+      }),
     );
-    this.invalidateListingCache(id);
-    this.closeAggregateFrames(id);
-    return result;
+  }
+  applyApplication(
+    id: string,
+    revision: number,
+    document: string,
+    options: { planToken?: string; confirmDestructive?: boolean } = { confirmDestructive: true },
+  ) {
+    try {
+      const result = this.withApplication(id, (db, initial) =>
+        applyApplication(db, initial, revision, document, this.directory(id), options),
+      );
+      this.invalidateListingCache(id);
+      this.closeAggregateFrames(id);
+      return result;
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      throw new StorageError(
+        'DB適用を取り消しました。以前の有効版とデータは保持されています。原因: ' +
+          (error instanceof Error ? error.message : String(error)),
+        422,
+      );
+    }
   }
   private withRuntime<T>(
     id: string,

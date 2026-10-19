@@ -20,6 +20,8 @@ function setup(
 ) {
   const f = recordContinuationFixture(prefix);
   configure?.(f);
+  // Switching an owning runtime does not make XF200 screen fields valid there.
+  if (['XF000', 'XF390'].includes(f.child.type)) f.child.fields = [];
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-continue-')));
   const id = store.create({ name: prefix }).id;
   store.saveApplication(id, 0, f.definition);

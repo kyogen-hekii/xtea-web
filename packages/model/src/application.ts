@@ -530,7 +530,15 @@ export const recordWriteSchema = z
   })
   .strict();
 export const applyApplicationSchema = z
-  .object({ revision: z.number().int().nonnegative(), documentId: id })
+  .object({
+    revision: z.number().int().nonnegative(),
+    documentId: id,
+    planToken: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    confirmDestructive: z.boolean().optional(),
+  })
   .strict();
 export const detailQuerySchema = z
   .object({

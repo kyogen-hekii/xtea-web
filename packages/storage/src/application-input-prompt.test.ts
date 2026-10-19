@@ -266,6 +266,9 @@ test.each(['XF390'] as const)(
     const f = setup();
     const child = f.definition.documents[0]!.functions.find((fn) => fn.id === 'Typed_CHILD')!;
     child.type = type;
+    // Keep the owning definition structurally valid; only its runtime capability
+    // is unsupported. O02 must not publish a newly missing table binding.
+    child.table = f.doc.tables[0]!.id;
     f.store.saveApplication(f.id, 1, f.definition);
     f.store.applyApplication(f.id, 2, f.doc.id);
     const state = await f.store.startExecution(
