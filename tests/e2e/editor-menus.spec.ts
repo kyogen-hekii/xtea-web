@@ -41,7 +41,11 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
   });
   const card = page.locator('.menu-editor-card').first();
   await expect(card.getByRole('alert').filter({ hasText: 'Index が重複' })).toHaveCount(2);
-  await expect(card.getByRole('alert').filter({ hasText: '安全なhttp(s)' })).toBeVisible();
+  const helpWarning = card.getByRole('alert').filter({ hasText: '安全なhttp(s)' });
+  await expect(helpWarning).toBeVisible();
+  await expect(helpWarning).toContainText('相対パスは認可後に資料をダウンロード');
+  await expect(helpWarning).toContainText('絶対パス・親参照・非http(s) URLは開きません');
+  await expect(card.locator('a[href^="javascript:"],a[href^="file:"]')).toHaveCount(0);
   await expect(
     card.getByRole('alert').filter({ hasText: '参照先がありません: MISSING' }),
   ).toBeVisible();
@@ -50,6 +54,7 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
   await card.getByLabel('MENU オプション 1 機能 ID').fill('');
   await card.getByLabel('MENU FunctionsToBeLoaded').fill('F;MISSING');
   await card.getByLabel('MENU ヘルプURL').fill('https://example.org/help');
+  await expect(helpWarning).toHaveCount(0);
   await card.getByRole('button', { name: 'オプションを追加' }).click();
   await card.getByLabel('MENU オプション 4 機能 ID').fill('NEW');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();

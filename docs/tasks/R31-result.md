@@ -29,6 +29,10 @@ Base `747a265`. Read task checklist, prior R31 evidence/reviews, button/header-e
 
 No remaining concrete R22 operation is deferred by this resumption. Distribution 1.3.36 interactive keyboard comparison and Mac operation remain **unverified evidence**, not implementation claims.
 
+## Integration regression follow-up
+
+Integration full gate `../integration/1018b3/.scratch/gate/44608f90b0d4.json` exposed the missed `editor-menus.spec.ts:44` warning assertion. Reproduced on clean candidate `3e5d965` with `npm run gate -- --spec tests/e2e/editor-menus.spec.ts`; its local gate JSON records the failure. The Editor and canonical validation now share `menuHelpReferenceNotice`: retain the safe-HTTP(S) warning while explaining authorized relative downloads and blocked absolute/parent/non-HTTP(S) URL navigation. This also resolves nonblocking wording finding **NB-R31-01** without granting any new access. The browser assertion remains and now additionally checks the authorization policy, no unsafe links, and warning removal for safe HTTPS; model tests retain relative and unsafe references without promising access. Final clean-tree gate runs explicitly include both `editor-menus.spec.ts` and `keyboard-controls.spec.ts`; the handoff supplies the final SHA/JSON.
+
 ## Historical batch 1013b4 disposition
 
 Resumed R22 integration `60d6376` from task clarification `75fd161`. Read the [previous accepted review](../review/reports/R31-476b56f8.md), [earlier review](../review/reports/R31-f77f25b3.md), [R22 evidence](R22-evidence.md) and pinned read-only Driver 1.3.34 `6c077773` source. No ledger, original-source, deployment, argument-conversion, prompt-exchange or invocation-lifetime redesign changes; no delegation or independent-review claim.

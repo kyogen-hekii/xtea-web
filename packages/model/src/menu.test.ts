@@ -6,7 +6,39 @@ import {
   newTable,
   validateApplication,
 } from './application';
-import { menuEntries, moveMenuEntry, safeMenuHelpUrl, type ModelMenu } from './menu';
+import {
+  menuEntries,
+  menuHelpReferenceNotice,
+  moveMenuEntry,
+  safeMenuHelpUrl,
+  type ModelMenu,
+} from './menu';
+
+test.each([
+  'help/guide.html',
+  '<CURRENT>\\help\\guide.pdf',
+  'javascript:alert(1)',
+  'file:///secret',
+  '../private',
+])(
+  'help diagnostic retains authorization/download policy without promising access: %s',
+  (helpUrl) => {
+    const document = newDocument('runtime', 'HelpPolicy', 'Help');
+    document.menus = [{ id: 'HELP', name: 'Help', functions: [], helpUrl }];
+    const definition = { formatVersion: 2 as const, documents: [document], mappings: [] };
+    expect(validateApplication(definition).filter((issue) => issue.target === 'HELP')).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message: menuHelpReferenceNotice + ': ' + helpUrl,
+      }),
+    ]);
+    expect(menuHelpReferenceNotice).toContain('相対パスは認可後');
+    expect(menuHelpReferenceNotice).toContain('絶対パス・親参照・非http(s) URLは開きません');
+    expect(menuHelpReferenceNotice).not.toContain('保持していますが開けません');
+    expect(safeMenuHelpUrl(helpUrl)).toBeUndefined();
+    expect(applicationSchema.parse(definition).documents[0]!.menus[0]!.helpUrl).toBe(helpUrl);
+  },
+);
 
 test('legacy empty/single menus do not move; moving native options keeps metadata and slot indices', () => {
   const empty = { id: 'M', name: 'Menu', functions: [] };

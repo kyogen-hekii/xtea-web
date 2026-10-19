@@ -9,7 +9,7 @@ import { keyDefinitionProblems, keyRelationshipProblems } from './modeler-key';
 import { relationshipDefinitionProblems } from './modeler-relationship-diagnostics';
 import { editorSystemSchema } from './editor-system';
 import { launchFunction } from './editor-launch';
-import { menuEntries, safeMenuHelpUrl } from './menu';
+import { menuEntries, menuHelpReferenceNotice, safeMenuHelpUrl } from './menu';
 import { recordInput } from './record-controls';
 import { filterOperandProblem } from './filter-operands';
 import { batchConfiguration } from './batch-grouping';
@@ -1097,12 +1097,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
       if (document.menus.filter((item) => item.id === menu.id).length > 1)
         issue(menu.id, 'メニュー ID が重複しています。', 'warning');
       if (menu.helpUrl && !safeMenuHelpUrl(menu.helpUrl))
-        issue(
-          menu.id,
-          'メニューのヘルプURLは安全なhttp(s)形式ではありません。保持していますが開けません: ' +
-            menu.helpUrl,
-          'warning',
-        );
+        issue(menu.id, menuHelpReferenceNotice + ': ' + menu.helpUrl, 'warning');
       for (const entry of menuEntries(menu))
         if (!document.functions.some((fn) => fn.id === entry.functionId))
           issue(menu.id, 'メニューの機能がありません: ' + entry.functionId, 'warning');

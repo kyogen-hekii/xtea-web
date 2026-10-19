@@ -329,6 +329,11 @@ export function menuOptionEligibility(type: string): string | undefined {
     : `機能タイプ ${type} はメニューからパラメータなしで起動できるか未確認です`;
 }
 
+// Shared Editor/validation wording: syntax alone cannot authorize a project asset.
+// Keep non-HTTP(S) references intact and let the runtime I07 resolver decide delivery.
+export const menuHelpReferenceNotice =
+  'メニューのヘルプURLは安全なhttp(s)形式ではありません。プロジェクト内の相対パスは認可後に資料をダウンロードします。絶対パス・親参照・非http(s) URLは開きません。値は保持されます。';
+
 export function safeMenuHelpUrl(value: string): string | undefined {
   if (
     !/^https?:\/\//i.test(value) ||
