@@ -2370,18 +2370,31 @@
       "id": "R23",
       "area": "実行画面・呼出",
       "title": "XF390の見出し明細PDF帳票",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P08",
       "acceptance": "複数明細ブロック・集計・改ページを出力する",
-      "remaining": "PDF帳票エンジン",
+      "remaining": "原版DriverとのPDFレイアウト・全境界・失敗系およびWindows/Mac比較は未検証。旧形式・網羅的な出力イベント互換性は別項目R24で追跡。",
       "sources": [
         "driver/help/Function390.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/header-detail-report.ts",
+        "packages/storage/src/application-header-detail-report.ts",
+        "packages/storage/src/application-runtime.ts",
+        "packages/storage/src/application-report-pdf.ts",
+        "docs/header-detail-report-runtime.md",
+        "docs/review/reports/R23-937004ef.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/model/src/header-detail-report.test.ts",
+          "packages/legacy-import/src/header-detail-report.test.ts",
+          "packages/storage/src/application-header-detail-report.test.ts",
+          "apps/server/src/header-detail-report.test.ts",
+          "tests/e2e/header-detail-report.spec.ts"
+        ],
+        "note": "全R23実装条件は独立レビュー後に統合。docs/review/reports/R23-937004ef.md、full gate .scratch/gate/3614e6baca95.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
