@@ -2402,18 +2402,34 @@
       "id": "R24",
       "area": "実行画面・呼出",
       "title": "XF390の旧形式・出力イベント",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P08",
       "acceptance": "旧単一明細と新複数明細を同じ出力モデルへ変換する",
-      "remaining": "旧形式互換と出力イベント順",
+      "remaining": "原版Driverとの旧新定義・イベント・PDF・失敗系およびWindows/Mac復旧比較は未検証。明示的な原版差はdocs/header-detail-report-events.mdで追跡。",
       "sources": [
         "driver/help/Function390.HTML"
       ],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "packages/model/src/application.ts",
+        "packages/model/src/report-definition.ts",
+        "packages/model/src/script-bindings.ts",
+        "packages/storage/src/application-rule-execution.ts",
+        "packages/storage/src/application-runtime.ts",
+        "docs/header-detail-report-events.md",
+        "docs/review/reports/R24-c4e8bdfb.md"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/model/src/script-bindings.test.ts",
+          "packages/model/src/report-definition.test.ts",
+          "packages/legacy-import/src/header-detail-report.test.ts",
+          "packages/storage/src/application-header-detail-report-r24.test.ts",
+          "packages/storage/src/application-header-detail-report-review.test.ts",
+          "apps/server/src/header-detail-report.test.ts",
+          "tests/e2e/header-detail-report.spec.ts"
+        ],
+        "note": "全6条件を独立レビュー後に統合。full gate .scratch/gate/fb25dbf5041e.json PASS。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
