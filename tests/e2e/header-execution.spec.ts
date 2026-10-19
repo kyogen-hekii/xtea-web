@@ -107,7 +107,11 @@ test('common XF300 retains search and tab through child save, browser recovery a
   await expect(add.getByLabel('ボタン番号', { exact: true })).toHaveValue('13');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
-  await page.getByRole('button', { name: new RegExp(m.root.id) }).click();
+  await expect(page.getByRole('dialog', { name: '実行への適用内容', exact: true })).toBeHidden();
+  await page
+    .locator('.runner-layout')
+    .getByRole('button', { name: new RegExp(m.root.id) })
+    .click();
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await expect(header.getByRole('button', { name: '子の追加処理', exact: true })).toBeEnabled();
   await header.getByRole('button', { name: '終了する', exact: true }).click();

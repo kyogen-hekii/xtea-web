@@ -68,7 +68,11 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
-  await page.getByRole('button', { name: new RegExp(model.root.id) }).click();
+  await expect(page.getByRole('dialog', { name: '実行への適用内容', exact: true })).toBeHidden();
+  await page
+    .locator('.runner-layout')
+    .getByRole('button', { name: new RegExp(model.root.id) })
+    .click();
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByRole('button', { name: '修正へ', exact: true })).toBeEnabled();

@@ -1,6 +1,6 @@
 # O02 — inspected application publication
 
-Scope: `docs/tasks/O02.md`, criteria 1–5. Review1 corrections/dispositions: [O02-review1-evidence.md](O02-review1-evidence.md); remaining RV03/RV06 escalation: [O02-review2-evidence.md](O02-review2-evidence.md). This is a Web draft/apply contract, **not** an original-GUI comparison or a capability-ledger promotion. No application/sample-specific dispatch was added.
+Scope: `docs/tasks/O02.md`, criteria 1–5. Review1 corrections/dispositions: [O02-review1-evidence.md](O02-review1-evidence.md); remaining RV03/RV06 escalation: [O02-review2-evidence.md](O02-review2-evidence.md); integration E2E corrections: [O02-integration-evidence.md](O02-integration-evidence.md). This is a Web draft/apply contract, **not** an original-GUI comparison or a capability-ledger promotion. No application/sample-specific dispatch was added.
 
 ## Source audit and adopted meaning
 
@@ -14,7 +14,7 @@ Scope: `docs/tasks/O02.md`, criteria 1–5. Review1 corrections/dispositions: [O
 
 | Kind | Local SQLite execution / inspection |
 | --- | --- |
-| Table create | Staged STRICT table, validated before binding/publication. |
+| Table create / first imported binding | New tables use a staged STRICT table, validated before binding/publication. A recognized imported table with matching physical shape/counter and unchanged validated stored representations is bound in place instead of needlessly replaced; existing constraints, extensions and rowids remain intact. |
 | Field add | Pure nullable/constant-default additions to a bound table use SQLite ADD COLUMN, retaining original CHECK/FK/generated/UNIQUE clauses, indexes, triggers, extension values and rowids. Inspect uses a rollback-only savepoint; publication retains the same physical table. Scalar/key/reference validation still covers every row. Nonconstant defaults or simultaneous replacements use the rebuild adapter. A new required field without a usable default fails with its field/row. |
 | Table/field rename | Explicit `attributes.WebRenameFrom`; no inference from names, IDs or values. Applied mappings are consumed through the persisted binding. `WebRenameOperation` identifies a new intent when reusing the same source ID; the UI generates it and offers an explicit re-specify action. Table chains/swaps release ownership as a whole, and field swaps stage all source values first. Table rename keeps the shared physical binding; physical names are not user-facing native ModuleIDs. Duplicate source claims fail. |
 | Field remove / physical→virtual | Full old row/column values and old table definition retained in `xtea_schema_archives`, plus the full pre-apply backup. The active projection omits the removed field. |

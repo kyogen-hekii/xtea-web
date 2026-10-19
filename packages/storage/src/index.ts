@@ -501,7 +501,13 @@ export class ProjectStore {
     if (project.template !== 'legacy')
       initial = applicationFromV1(db, this.definition(id), project);
     try {
-      if (!allowIdleAggregate) migrateDetailDefinitions(db, initial, this.directory(id));
+      // Complete additive platform initialization before issuing application
+      // snapshots. Later asset/preview reads must not invalidate an inspected
+      // plan by creating their own schema; actual asset writes still do.
+      if (!allowIdleAggregate) {
+        migrateAssets(db);
+        migrateDetailDefinitions(db, initial, this.directory(id));
+      }
       return action(db, initial);
     } finally {
       db.close();

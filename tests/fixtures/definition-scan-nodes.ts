@@ -84,6 +84,8 @@ export function newScanNodes(): ApplicationDefinition {
     { ...newDetail('rows', table, table), name: '東京 detail', columns: [field('東京 column')] },
   ];
   const aggregate = newFunction('A', table, 'XF310');
+  // Candidate mappings target a real owned detail table, not a missing detail.
+  aggregate.details = [newDetail('rows', table, table)];
   aggregate.addRowList = {
     table: 'T',
     columns: [field('東京 candidate')],

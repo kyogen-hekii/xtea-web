@@ -1144,10 +1144,22 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
     },
   });
   expect(restored.ok(), await restored.text()).toBe(true);
+  // Portable restore saved revision 2, but did not issue a new application plan.
+  // The previous save-response plan must not be silently renewed at apply time.
   expect(
     (
       await page.request.post(base + '/application/apply', {
         data: { revision: 2, documentId: f.document.id },
+      })
+    ).status(),
+  ).toBe(409);
+  const inspected = await (
+    await page.request.get(base + '/application/plan/' + f.document.id)
+  ).json();
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 2, documentId: f.document.id, planToken: inspected.planToken },
       })
     ).ok(),
   ).toBe(true);

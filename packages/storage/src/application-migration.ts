@@ -357,8 +357,10 @@ function entries(
       change.errors.push('改名前のテーブル割当が見つかりません: ' + table.attributes.WebRenameFrom);
     if (old && old.id !== table.id)
       change.differences.push('テーブル改名: ' + old.id + ' → ' + table.id);
-    let rebuild = !columns.length || !old;
-    let onlyAdditions = Boolean(columns.length && old);
+    // A recognized imported physical table need not be replaced just because
+    // this is its first Web binding. Inspect its actual shape and every value.
+    let rebuild = !columns.length || (!old && !importedPhysical);
+    let onlyAdditions = Boolean(columns.length && (old || importedPhysical));
     const valueChanges: ModelField[] = [];
     const source: Record<string, string> = {};
     const used = new Set<string>();
@@ -422,6 +424,10 @@ function entries(
           rebuild = true;
           onlyAdditions = false;
         } else valueChanges.push(field);
+      } else if (column && !old) {
+        // The imported physical values are authoritative; without an earlier
+        // binding, prove that conversion would keep each representation exact.
+        valueChanges.push(field);
       }
       try {
         const desired = defaultSQL(field);
@@ -494,6 +500,18 @@ function entries(
       (old.attributes.UpdateCounter || 'UPDCOUNTER') !==
         (table.attributes.UpdateCounter || 'UPDCOUNTER')
     ) {
+      rebuild = true;
+      onlyAdditions = false;
+    }
+    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+    if (
+      !old &&
+      columns.length &&
+      counter !== '*NONE' &&
+      !table.fields.some((field) => !field.virtual && field.id === counter) &&
+      !columns.some((column) => column.name === counter)
+    ) {
+      change.differences.push('更新カウンタ追加: ' + counter);
       rebuild = true;
       onlyAdditions = false;
     }

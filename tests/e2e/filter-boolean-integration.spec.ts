@@ -15,6 +15,8 @@ test('empty BOOLEAN false stays visible on initialization/reset and differs from
       visible: true,
     },
   ];
+  // Removing the lookup also removes its alias from the inquiry's filter profiles.
+  for (const detail of f.inquiry.details) detail.filters = structuredClone(f.list.filters);
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '真偽検索統合' } })
   ).json();
