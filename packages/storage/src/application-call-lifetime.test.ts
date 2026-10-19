@@ -409,16 +409,14 @@ test('record CALL rereads only on 10/20, using the same VM and current mode rath
   }
 });
 
-test('missing owning invocation runtimes reject explicitly rather than silently emulate another frame type', async () => {
-  for (const type of ['XF390']) {
-    const { f, start } = setup('Missing' + type, (f) => {
-      f.controller.type = type;
-      f.form.scripts[0]!.text = `instance.callFunction('${f.controller.id}');`;
-    });
-    expect(() => start(f.controller.id, {})).toThrow('この経路で起動できる機能がありません');
-    const state = await start();
+test('XF390 owning report runtime diagnoses malformed block definitions on direct and common invocation', async () => {
+  const { f, start } = setup('MalformedXF390', (f) => {
+    f.controller.type = 'XF390';
+    f.form.scripts[0]!.text = `instance.callFunction('${f.controller.id}');`;
+  });
+  for (const state of [await start(f.controller.id, {}), await start()]) {
     expect(state.status).toBe('failed');
-    expect(state.error).toContain('未対応の機能タイプです: ' + type);
+    expect(state.error).toContain('表ブロックは1〜10');
   }
 });
 

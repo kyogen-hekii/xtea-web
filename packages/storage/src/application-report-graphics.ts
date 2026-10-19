@@ -7,7 +7,7 @@ import type { ReportGraphicRenderer } from './application-report-pdf';
 const empty = { width: 0, height: 0, draw() {} };
 const budgets = new WeakMap<
   PDFDocument,
-  { commands: number; rectangles: number; pixels: number; images: Map<string, PDFImage> }
+  { commands: number; rectangles: number; pixels: number; images: Map<string, Promise<PDFImage>> }
 >();
 function bounds(page: PDFPage, x: number, y: number, w: number, h: number) {
   if (x < 0 || y < 0 || x + w > page.getWidth() || y + h > page.getHeight())
@@ -125,21 +125,28 @@ export const renderReportGraphic: ReportGraphicRenderer = async ({
   const [dx, dy, requestedWidth, requestedHeight] = [1, 2, 3, 4].map((i) =>
     Number(args[i] || 0),
   ) as [number, number, number, number];
-  let image = budget.images.get(resolved.path);
-  if (!image)
-    try {
-      // Explicit codecs and decompressed pixel bound, also for PNG/JPEG. First frame only,
-      // matching native BufferedImage; MIME/codec mismatch must not be silently accepted.
-      const decoder = sharp(bytes, { limitInputPixels: 16 * 1024 * 1024, animated: false });
-      const meta = await decoder.metadata();
-      if ('image/' + meta.format !== asset.mime) throw Error('codec');
-      budget.pixels += (meta.width ?? 0) * (meta.height ?? 0);
-      if (budget.pixels > 32 * 1024 * 1024) throw Error('pixels');
-      image = await pdf.embedPng(await decoder.png().toBuffer());
-      budget.images.set(resolved.path, image);
-    } catch {
-      throw new Error('PDF画像を読み込めません（形式・画素数を確認）: ' + reference);
-    }
+  let pending = budget.images.get(resolved.path);
+  if (!pending) {
+    // Table cells can prepare concurrently. Cache the promise before decoding so
+    // repeated assets count their pixels once and embed one image resource.
+    const currentBudget = budget;
+    pending = (async () => {
+      try {
+        // Explicit codecs and decompressed pixel bound. First frame only,
+        // matching native BufferedImage; MIME/codec mismatch is never accepted.
+        const decoder = sharp(bytes, { limitInputPixels: 16 * 1024 * 1024, animated: false });
+        const meta = await decoder.metadata();
+        if ('image/' + meta.format !== asset.mime) throw Error('codec');
+        currentBudget.pixels += (meta.width ?? 0) * (meta.height ?? 0);
+        if (currentBudget.pixels > 32 * 1024 * 1024) throw Error('pixels');
+        return await pdf.embedPng(await decoder.png().toBuffer());
+      } catch {
+        throw new Error('PDF画像を読み込めません（形式・画素数を確認）: ' + reference);
+      }
+    })();
+    budget.images.set(resolved.path, pending);
+  }
+  const image = await pending;
   // scaleToFit when both positive; native single-axis defaults cap enlargement at 100%.
   const scale =
     requestedWidth > 0 && requestedHeight > 0

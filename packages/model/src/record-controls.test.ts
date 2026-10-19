@@ -33,9 +33,7 @@ test('record diagnostics advertise implemented numbering and common successor ow
     child.type = type;
     const issues = validateApplication({ formatVersion: 2, documents: [document], mappings: [] });
     expect(issues.some((issue) => issue.message.includes('採番アダプター'))).toBe(false);
-    expect(issues.some((issue) => issue.message.includes('登録後の呼出で未対応'))).toBe(
-      type === 'XF390',
-    );
+    expect(issues.some((issue) => issue.message.includes('登録後の呼出で未対応'))).toBe(false);
   }
 });
 

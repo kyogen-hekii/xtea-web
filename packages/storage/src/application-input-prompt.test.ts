@@ -261,13 +261,13 @@ test('mapping validation retains raw metadata and diagnoses mismatched exchange 
 });
 
 test.each(['XF390'] as const)(
-  'InputDialog %s target is an explicit owning-runtime dependency, not executable client-side',
+  'InputDialog %s target invokes the report owner and preserves input on malformed block definitions',
   async (type) => {
     const f = setup();
     const child = f.definition.documents[0]!.functions.find((fn) => fn.id === 'Typed_CHILD')!;
     child.type = type;
-    // Keep the owning definition structurally valid; only its runtime capability
-    // is unsupported. O02 must not publish a newly missing table binding.
+    // Keep the table binding valid; the missing report blocks must fail in the
+    // actual owning runtime, not as an unavailable prompt target.
     child.table = f.doc.tables[0]!.id;
     f.store.saveApplication(f.id, 1, f.definition);
     f.store.applyApplication(f.id, 2, f.doc.id);
@@ -278,10 +278,12 @@ test.each(['XF390'] as const)(
       'owner',
     );
     const field = state.pending!.dialog.fields[0]!;
-    expect(field.promptDiagnostic).toContain(type);
-    expect(() => f.reply(state, { action: 'inputPrompt', source: '0' })).toThrow('呼び出せません');
+    expect(field.promptDiagnostic).toBeUndefined();
     const call = inputPromptCall(field, state.pending!.dialog.fields);
     expect(call.functionId).toBe(child.id);
-    await f.store.cancelExecution(f.id, state.id, 'owner');
+    const returned = await f.prompt(state);
+    expect(fields(returned).code).toBe('accepted parent draft');
+    expect(returned.pending!.dialog.message).toContain('表ブロックは1〜10');
+    await f.store.cancelExecution(f.id, returned.id, 'owner');
   },
 );

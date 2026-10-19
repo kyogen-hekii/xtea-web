@@ -1,5 +1,7 @@
 # R15 — single-record PDF runtime and integration contract
 
+XF390's multi-block extension reuses this infrastructure; see [R23 engine evidence and remaining R24 boundaries](header-detail-report-runtime.md).
+
 Candidate implementation; no capability-ledger promotion or independent-review claim.
 
 ## Source contract

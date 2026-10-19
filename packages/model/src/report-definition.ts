@@ -93,7 +93,7 @@ export function validateReportToken(token: ReportToken) {
 /** Non-destructive editor diagnostics. Runtime parsing is strict, but design-only/native
  * opaque drafts must remain copyable/exportable before they become executable. */
 export function reportExpressionProblems(document: ModelDocument, fn: ModelFunction) {
-  if (fn.type !== 'XF290') return [];
+  if (!['XF290', 'XF390'].includes(fn.type)) return [];
   return functionPhrases(document, fn).flatMap((phrase, index) => {
     try {
       reportTokens(phrase.attributes.Value ?? '').forEach(validateReportToken);
@@ -119,9 +119,14 @@ export function reportDefinition(document: ModelDocument, fn: ModelFunction) {
     throw new Error('PDFの左右上下マージンを確認してください。');
   const table = document.tables.find((table) => table.id === fn.table);
   if (!table) throw new Error('PDFの一次テーブルがありません。');
-  const keys = fn.attributes.KeyFields
-    ? fn.attributes.KeyFields.split(';').map((key) => key.trim())
-    : primaryKey(table);
+  const keys =
+    fn.type === 'XF390'
+      ? fn.headerKeys.length
+        ? fn.headerKeys
+        : primaryKey(table)
+      : fn.attributes.KeyFields
+        ? fn.attributes.KeyFields.split(';').map((key) => key.trim())
+        : primaryKey(table);
   if (
     !keys.length ||
     new Set(keys).size !== keys.length ||
@@ -130,7 +135,11 @@ export function reportDefinition(document: ModelDocument, fn: ModelFunction) {
     throw new Error('PDFの処理キーを確認してください。');
   const phrases = functionPhrases(document, fn).map((phrase) => {
     const a = phrase.attributes;
-    if (!['HEADER', 'PARAGRAPH'].includes(a.Block ?? ''))
+    if (
+      !(fn.type === 'XF390' ? ['HEADER', 'PARAGRAPH', 'FOOTER'] : ['HEADER', 'PARAGRAPH']).includes(
+        a.Block ?? '',
+      )
+    )
       throw new Error('PDF句のブロックを指定してください。');
     const alignment = a.Alignment || 'LEFT';
     if (!['LEFT', 'CENTER', 'RIGHT'].includes(alignment))
@@ -188,6 +197,10 @@ export function reportReadTable(
         .map((token) => token.args[0]!),
     ),
   );
+  if (fn.type === 'XF390')
+    for (const detail of fn.details)
+      for (const field of detail.headerFields.length ? detail.headerFields : primaryKey(table))
+        used.add(table.id + '.' + field);
   const scripts = [...table.scripts, ...fn.scripts]
     .filter(
       (script) =>

@@ -5,10 +5,12 @@ import { retainedPromptFixture } from '../../../tests/fixtures/prompt-exchange';
 import { PromptButton } from './FunctionPrompt';
 
 afterEach(cleanup);
-for (const type of ['XF000', 'XF110', 'XF290', 'XF310'])
+for (const type of ['XF000', 'XF110', 'XF290', 'XF310', 'XF390'])
   test(`owning-frame prompt button accepts ${type} without list-only client validation/exchange`, () => {
     const f = retainedPromptFixture('Button');
-    const target = f.doc.functions.find((fn) => fn.type === (type === 'XF290' ? 'XF000' : type))!;
+    const target = f.doc.functions.find(
+      (fn) => fn.type === (['XF290', 'XF390'].includes(type) ? 'XF000' : type),
+    )!;
     target.type = type;
     const onInvoke = vi.fn();
     const read = vi.fn(() => {
@@ -36,7 +38,7 @@ for (const type of ['XF000', 'XF110', 'XF290', 'XF310'])
 
 test('retained unsupported output prompt remains visible and disabled', () => {
   const f = retainedPromptFixture('Unavailable');
-  f.picker.type = 'XF390';
+  f.picker.type = 'XF_FUTURE';
   const view = render(
     <PromptButton
       id="project"
@@ -49,5 +51,5 @@ test('retained unsupported output prompt remains visible and disabled', () => {
     />,
   );
   expect((view.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
-  expect(view.getByText(/XF390/)).toBeDefined();
+  expect(view.getByText(/XF_FUTURE/)).toBeDefined();
 });

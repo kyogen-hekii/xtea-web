@@ -707,7 +707,9 @@ export class ProjectStore {
       !active.document.functions.some(
         (fn) =>
           fn.id === functionId &&
-          ['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(fn.type),
+          ['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(
+            fn.type,
+          ),
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);

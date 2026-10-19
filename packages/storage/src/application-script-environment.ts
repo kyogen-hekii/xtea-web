@@ -117,7 +117,7 @@ export function scriptHostEnvironment(
           // Mutate the live guest Map before returning to the script, not when
           // the frame later closes: subsequent writes/callFunction may replace it.
           // XF110 main:779–784; SubList:973–982 does not change the Map.
-          if ((__functionType==='XF110' && !__dynamicBatchEditing) || __functionType==='XF290') instance.returnMap.put('RETURN_CODE','01');
+          if ((__functionType==='XF110' && !__dynamicBatchEditing) || __functionType==='XF290' || __functionType==='XF390') instance.returnMap.put('RETURN_CODE','01');
           else if (__functionType==='XF310') instance.returnMap.put('RETURN_CODE','21');
         } catch (error) { __dynamicCancel=true; throw error; }
       },

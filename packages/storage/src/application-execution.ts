@@ -86,7 +86,9 @@ import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
-import { readReportRecord } from './application-runtime';
+import { readReportRecord, readHeaderDetailReportBlock } from './application-runtime';
+import { headerDetailReportDefinition } from '@xtea/model';
+import { headerDetailReportTable } from './application-header-detail-report';
 import { readAssets } from './project-assets';
 import { renderReportPdf } from './application-report-pdf';
 import { reportTextResolver, type ReportAdapters } from './application-report-text';
@@ -3055,7 +3057,9 @@ export class ScriptExecution {
           // XF290.execute renders an ordinary99 before returning normally. Other
           // callers'99 completion still suppresses their enclosing output set.
           result.returnMap.RETURN_CODE === '99' &&
-          this.document.functions.find((fn) => fn.id === this.state.functionId)?.type !== 'XF290'
+          !['XF290', 'XF390'].includes(
+            this.document.functions.find((fn) => fn.id === this.state.functionId)?.type ?? '',
+          )
             ? []
             : [...this.outputs.values()].map(({ bytes, ...meta }) => ({
                 ...meta,
@@ -3213,9 +3217,14 @@ export class ScriptExecution {
           // the native error Map and may continue through either call API.
           const childError = (result as { childError?: string }).childError;
           const callerType = this.document.functions.find((fn) => fn.id === callerId)?.type;
-          const reportError =
-            this.document.functions.find((fn) => fn.id === String(input.args[0]))?.type === 'XF290';
-          if (childError && (callerType === 'XF000' || (reportError && callerType !== 'XF290')))
+          const reportError = ['XF290', 'XF390'].includes(
+            this.document.functions.find((fn) => fn.id === String(input.args[0]))?.type ?? '',
+          );
+          if (
+            childError &&
+            (callerType === 'XF000' ||
+              (reportError && !['XF290', 'XF390'].includes(callerType ?? '')))
+          )
             throw new Error(childError);
         } catch (error) {
           this.failedChild = true;
@@ -3271,7 +3280,10 @@ export class ScriptExecution {
     // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
     // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
     const reportDiagnosticCall =
-      !transfer && this.document.functions.find((fn) => fn.id === functionId)?.type === 'XF290';
+      !transfer &&
+      ['XF290', 'XF390'].includes(
+        this.document.functions.find((fn) => fn.id === functionId)?.type ?? '',
+      );
     const owner = transfer ? undefined : this.graphOwner;
     // UI-generated parameters are a fresh Map, while retaining shared values.
     // Script calls (and XF300 ADD) explicitly carry the shared argument Map root.
@@ -3353,14 +3365,16 @@ export class ScriptExecution {
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
     const fn = this.document.functions.find((item) => item.id === functionId);
     if (!fn) throw new Error('機能がありません: ' + functionId);
-    if (fn.type === 'XF290') {
+    if (['XF290', 'XF390'].includes(fn.type)) {
       const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
       const failedBefore = this.failedChild;
       const parent = this.graphOwner;
       this.graphOwner = rules;
       let closing = false;
       try {
-        const def = reportDefinition(this.document, fn);
+        const headerDetail =
+          fn.type === 'XF390' ? headerDetailReportDefinition(this.document, fn) : undefined;
+        const def = headerDetail?.definition ?? reportDefinition(this.document, fn);
         let cancelled = false;
         await rules.enableAsync(
           (input) => {
@@ -3413,6 +3427,38 @@ export class ScriptExecution {
           colors,
           this.reportAdapters.format,
         );
+        const tables = [];
+        const detailHeaderValues = { ...reportValues };
+        for (const block of headerDetail?.blocks ?? []) {
+          const records = await readHeaderDetailReportBlock(
+            this.db,
+            rules,
+            this.document,
+            fn,
+            block,
+            detailHeaderValues,
+          );
+          this.guard();
+          if (cancelled) break;
+          tables.push(
+            headerDetailReportTable(
+              this.db,
+              this.document,
+              fn,
+              def,
+              block,
+              records,
+              this.reportAdapters.format,
+            ),
+          );
+        }
+        if (cancelled) {
+          closing = true;
+          const result = rules.finalizeReportReturn();
+          capture(result.graph);
+          this.commitReturn(result.returnMap, functionId);
+          return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+        }
         const id = randomUUID();
         // Native stamps FILE_NAME before writing; retain an inert portable name on
         // rendering failure, never a host path or a handle to unavailable bytes.
@@ -3427,6 +3473,18 @@ export class ScriptExecution {
           text,
           externalValue: text.externalValue,
           graphics: this.reportAdapters.graphics,
+          tables,
+          footer: (() => {
+            const text = reportTextResolver(
+              this.db,
+              this.document,
+              fn,
+              detailHeaderValues,
+              colors,
+              this.reportAdapters.format,
+            );
+            return { text, values: detailHeaderValues, externalValue: text.externalValue };
+          })(),
         });
         this.guard();
         if (

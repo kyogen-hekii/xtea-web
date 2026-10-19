@@ -334,7 +334,7 @@ export function functionDefinitionProblems(
     }
   };
   checkAttributes(fn.attributes);
-  if (fn.type === 'XF290') {
+  if (['XF290', 'XF390'].includes(fn.type)) {
     for (const name of ['PageSize', 'Direction']) {
       const value = fn.attributes[name];
       if (value && !functionAttributeChoices(name, fn.type)!.includes(value))

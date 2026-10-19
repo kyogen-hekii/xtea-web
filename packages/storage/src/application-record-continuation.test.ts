@@ -197,9 +197,7 @@ for (const type of ['XF000', 'XF100', 'XF110', 'XF200', 'XF300'])
 
 for (const type of ['XF390'])
   test(
-    'absent post-insert owning runtime ' +
-      type +
-      ' remains explicit and preserves the committed parent',
+    'malformed post-insert report ' + type + ' diagnoses blocks and preserves the committed parent',
     async () => {
       const f = setup('Unavailable' + type, (m) => {
         m.form.attributes.FunctionAfterInsert = m.child.id;
@@ -208,8 +206,7 @@ for (const type of ['XF390'])
       let state = await f.start();
       state = await f.reply(state, { action: 'save', values: { [f.source + 'LABEL']: 'saved' } });
       expect(state.pending?.dialog.title).toBe('登録後の処理');
-      expect(state.pending?.dialog.message).toContain(type);
-      expect(state.pending?.dialog.message).toContain('未対応');
+      expect(state.pending?.dialog.message).toContain('表ブロックは1〜10');
       state = await f.reply(state, { choice: 0 });
       expect(state.result).toMatchObject({ RETURN_CODE: '10', ID: 'N9' });
       expect(f.snapshot().rows.map((row) => row.LABEL)).toEqual(['saved']);

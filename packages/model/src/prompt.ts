@@ -104,7 +104,7 @@ export function recordPromptFunction(document: ModelDocument, call: PromptCall):
   if (!fn) throw new Error('プロンプトの呼び出し先がありません: ' + call.functionId);
   if (fn.type === 'XF100' && !document.tables.some((table) => table.id === fn.table))
     throw new Error('プロンプトの使用テーブルがありません。');
-  if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(fn.type))
+  if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(fn.type))
     throw new Error('このプロンプトの機能タイプは共通実行への接続待ちです: ' + fn.type);
   return fn;
 }

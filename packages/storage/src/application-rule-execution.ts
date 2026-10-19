@@ -427,7 +427,7 @@ export class RuleExecution {
     this.retainReadScope(table, values, scope);
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
     const headerTable =
-      owner?.type === 'XF310'
+      owner && ['XF310', 'XF390'].includes(owner.type)
         ? this.document.tables.find((item) => item.id === owner.table)
         : undefined;
     const scopeId = this.id(scope);
@@ -479,32 +479,40 @@ export class RuleExecution {
               definition,
               table: target.id,
               alias,
-              report: owner?.type === 'XF290',
+              report: ['XF290', 'XF390'].includes(owner?.type ?? ''),
               reportPrimary:
-                owner?.type === 'XF290' && target.id === owner.table && alias === owner.table,
+                ['XF290', 'XF390'].includes(owner?.type ?? '') &&
+                target.id === scopeTable.id &&
+                alias === scopeTable.id,
               reportKey:
-                owner?.type === 'XF290' &&
-                alias === owner.table &&
-                (owner.attributes.KeyFields
-                  ? owner.attributes.KeyFields.split(';').map((key) => key.trim())
-                  : primaryKey(scopeTable)
+                !!owner &&
+                ['XF290', 'XF390'].includes(owner.type) &&
+                alias === scopeTable.id &&
+                (owner.type === 'XF390'
+                  ? scopeTable.id === owner.table
+                    ? owner.headerKeys.length
+                      ? owner.headerKeys
+                      : primaryKey(scopeTable)
+                    : primaryKey(scopeTable)
+                  : owner.attributes.KeyFields
+                    ? owner.attributes.KeyFields.split(';').map((key) => key.trim())
+                    : primaryKey(scopeTable)
                 ).includes(fieldId),
-              kind:
-                owner?.type === 'XF290'
-                  ? 'static-header'
-                  : isBatchScope
-                    ? 'batch'
-                    : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
-                      ? 'column'
-                      : owner?.type === 'XF110'
-                        ? 'detail110'
-                        : owner?.type === 'XF300'
-                          ? table.id === owner.table || alias === owner.table
-                            ? 'static-header'
-                            : 'column'
-                          : owner?.type === 'XF310' && !isHeader
-                            ? 'detail310'
-                            : 'screen',
+              kind: ['XF290', 'XF390'].includes(owner?.type ?? '')
+                ? 'static-header'
+                : isBatchScope
+                  ? 'batch'
+                  : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
+                    ? 'column'
+                    : owner?.type === 'XF110'
+                      ? 'detail110'
+                      : owner?.type === 'XF300'
+                        ? table.id === owner.table || alias === owner.table
+                          ? 'static-header'
+                          : 'column'
+                        : owner?.type === 'XF310' && !isHeader
+                          ? 'detail310'
+                          : 'screen',
               controls:
                 owner?.type === 'XF110' && this.batchEditing && !isBatchScope
                   ? 'detail110'

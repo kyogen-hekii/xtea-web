@@ -387,6 +387,7 @@ export function ApplicationRunner({
                 fn.type === 'XF100' ||
                 fn.type === 'XF110' ||
                 fn.type === 'XF290' ||
+                fn.type === 'XF390' ||
                 (fn.type !== 'XF310' && active.execution?.functionId === fn.id) ? (
                 <ScriptLauncher
                   key={fn.id}

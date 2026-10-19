@@ -4,6 +4,8 @@ import {
   functionAttributeValue,
   optionTokens,
   primaryKey,
+  editorSystemOf,
+  nativeReferenceOrder,
   type ModelDocument,
   type ModelFunction,
   type ModelDetail,
@@ -333,9 +335,26 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
           }),
         ),
       );
+      node.children.push(
+        ...nativeReferenceOrder(table.references).map((reference, index) =>
+          make(`${node.id}:refer:${index}`, 'Refer', {
+            ...reference.attributes,
+            ToTable: reference.target,
+            TableAlias: reference.alias,
+            WithKeyFields: reference.fields.join(';'),
+            ToKeyFields: reference.targetFields.join(';'),
+            Fields: reference.displayFields.join(';'),
+            Order: String(index).padStart(4, '0'),
+          }),
+        ),
+      );
+      scripts(node, table.scripts);
       return node;
     });
-    root.children.unshift(...tables);
+    const fonts = editorSystemOf(document).printFonts.map((font, index) =>
+      make(`web-font:${index}`, 'PrintFont', { ...font.attributes, ID: font.id }),
+    );
+    root.children.unshift(...fonts, ...tables);
   }
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + serializeNativeTree(root);
 }

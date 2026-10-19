@@ -1,6 +1,7 @@
 import { parse, tokenizer, tokTypes, type Options, type Token } from 'acorn';
 import { menuEntries } from './menu';
 import { functionDefinitionProblems } from './function-definitions';
+import { headerDetailReportDefinition } from './header-detail-report';
 import { referenceProblems } from './reference-editing';
 import { headerCallTarget, headerRowMode } from './header-controls';
 import { optionTokens } from './application';
@@ -437,6 +438,18 @@ export function definitionInspection(document: ModelDocument): {
     const loc = { kind: 'function', id: fn.id } as const;
     for (const problem of functionDefinitionProblems(document, fn))
       issue('malformed', loc, problem.path, problem.message);
+    if (fn.type === 'XF390') {
+      try {
+        headerDetailReportDefinition(document, fn);
+      } catch (error) {
+        issue(
+          'advisory',
+          loc,
+          'runtime.PDF',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
     table(fn.table, loc, 'table');
     // PrimaryTable/HeaderTable/DetailTable are already projected to table/details.
     // These additional native usage attributes have no canonical editor slots.

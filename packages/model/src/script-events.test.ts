@@ -205,9 +205,7 @@ test('all native roles remain editable, missing report owners stay visible; Hold
       t,
     ),
   ).toEqual([]);
-  expect(scriptTargetProblems(rule('report'), [{ type: 'XF390', role: 'detail' }], t)).toEqual([
-    '実行owner未対応: AR/AR()',
-  ]);
+  expect(scriptTargetProblems(rule('report'), [{ type: 'XF390', role: 'detail' }], t)).toEqual([]);
   expect(
     scriptTargetProblems(rule('delete', 'AD', ''), [{ type: 'XF310', role: 'header' }], t),
   ).toHaveLength(0);

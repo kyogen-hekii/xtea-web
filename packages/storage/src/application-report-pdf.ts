@@ -35,6 +35,20 @@ export type ReportGraphicRenderer = (input: {
   /** Same XF290 external-value adapter as DataSource text, without blank padding. */
   externalValue: (source: string) => string;
 }) => Promise<ReportGraphic>;
+export type ReportCellInput = {
+  phrase: ReportPhrase;
+  text: (token: ReportToken) => ReportText;
+  fn?: ModelFunction;
+  values?: Readonly<RecordValues>;
+  externalValue?: (source: string) => string;
+};
+export type ReportTableInput = {
+  widths: number[];
+  caption?: ReportCellInput;
+  headings: ReportCellInput[];
+  rows: ReportCellInput[][];
+  total?: ReportCellInput[];
+};
 export type RenderReportInput = {
   document: ModelDocument;
   fn: ModelFunction;
@@ -44,6 +58,8 @@ export type RenderReportInput = {
   values?: Readonly<RecordValues>;
   externalValue?: (source: string) => string;
   graphics?: ReportGraphicRenderer;
+  tables?: ReportTableInput[];
+  footer?: Omit<ReportCellInput, 'phrase'>;
 };
 type Atom = { text?: string; graphic?: ReportGraphic; width: number; color?: string };
 type Prepared = {
@@ -164,16 +180,19 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
   const bodyWidth = def.page[0] - left - right;
   const headerCount = def.phrases.filter((p) => p.block === 'HEADER').length;
   let totalText = 0;
-  const fonts = new Map<string, PDFFont>();
-  const prepared: Prepared[] = [];
-  for (const phrase of def.phrases) {
+  const fonts = new Map<string, Promise<PDFFont>>();
+  const prepare = async (
+    phrase: ReportPhrase,
+    width: number,
+    context: ReportCellInput = { phrase, ...input },
+  ): Promise<Prepared> => {
     const key = phrase.fontId + '/' + phrase.style;
     if (!fonts.has(key))
       fonts.set(
         key,
-        await resolveReportFont(pdf, input.document, phrase.fontId, phrase.style, input.assets),
+        resolveReportFont(pdf, input.document, phrase.fontId, phrase.style, input.assets),
       );
-    const font = fonts.get(key)!;
+    const font = await fonts.get(key)!;
     const glyphs = new Set(font.getCharacterSet());
     const atoms: Atom[] = [];
     for (const token of phrase.tokens) {
@@ -186,10 +205,10 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           phrase,
           assets: input.assets,
           document: input.document,
-          fn: input.fn,
-          values: input.values ?? {},
+          fn: context.fn ?? input.fn,
+          values: context.values ?? {},
           externalValue:
-            input.externalValue ??
+            context.externalValue ??
             (() => {
               throw new Error('PDFデータソース外部表現アダプター未接続');
             }),
@@ -199,7 +218,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         atoms.push({ graphic, width: graphic.width });
         continue;
       }
-      const value = input.text(token);
+      const value = context.text(token);
       totalText += value.text.length;
       if (totalText > 200000) throw new Error('PDFの文字数上限を超えています。');
       for (const char of value.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')) {
@@ -212,16 +231,43 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         });
       }
     }
-    const width =
-      phrase.block === 'HEADER'
-        ? bodyWidth / (headerCount > 1 ? 2 : 1) - 4
-        : bodyWidth - phrase.left - phrase.right;
     const ascent = Math.max(
       phrase.fontSize,
       ...atoms.map((a) => a.graphic?.ascent ?? a.graphic?.height ?? 0),
     );
     const descent = Math.max(phrase.fontSize * 0.5, ...atoms.map((a) => a.graphic?.descent ?? 0));
-    prepared.push({ phrase, font, lines: wrap(atoms, width), leading: ascent + descent, ascent });
+    return { phrase, font, lines: wrap(atoms, width), leading: ascent + descent, ascent };
+  };
+  const prepared = await Promise.all(
+    def.phrases.map((phrase) =>
+      prepare(
+        phrase,
+        phrase.block === 'HEADER'
+          ? bodyWidth / (headerCount > 1 ? 2 : 1) - 4
+          : bodyWidth - phrase.left - phrase.right,
+        { phrase, ...input, ...(phrase.block === 'FOOTER' ? input.footer : {}) },
+      ),
+    ),
+  );
+  const tables = [];
+  for (const table of input.tables ?? []) {
+    const sum = table.widths.reduce((a, b) => a + b, 0);
+    if (sum <= 0 || table.headings.length !== table.widths.length)
+      throw new Error('PDF表のカラム幅が不正です。');
+    const widths = table.widths.map((width) => (bodyWidth * width) / Math.max(100, sum));
+    const cells = (row: ReportCellInput[]) => {
+      if (row.length !== widths.length) throw new Error('PDF表のセル数が不正です。');
+      return Promise.all(row.map((cell, i) => prepare(cell.phrase, widths[i]! - 4, cell)));
+    };
+    tables.push({
+      widths,
+      caption: table.caption
+        ? await prepare(table.caption.phrase, bodyWidth, table.caption)
+        : undefined,
+      headings: await cells(table.headings),
+      rows: await Promise.all(table.rows.map(cells)),
+      total: table.total ? await cells(table.total) : undefined,
+    });
   }
   const headers = prepared.filter((p) => p.phrase.block === 'HEADER');
   const rows: { cells: Prepared[]; height: number }[] = [];
@@ -331,7 +377,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
   };
   let page = newPage(),
     y = bodyTop;
-  for (const p of prepared.filter((p) => p.phrase.block === 'PARAGRAPH')) {
+  const drawParagraph = (p: Prepared) => {
     if (p.leading > bodyTop - limit) throw new Error('PDF行がページ内に収まりません。');
     for (const line of p.lines) {
       if (y - p.leading < limit) {
@@ -349,7 +395,106 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
       y -= p.leading;
     }
     y -= p.phrase.spacingAfter;
+  };
+  for (const p of prepared.filter((p) => p.phrase.block === 'PARAGRAPH')) drawParagraph(p);
+  for (const table of tables) {
+    const height = (cells: Prepared[]) =>
+      Math.max(...cells.map((p) => p.lines.length * p.leading)) + 4;
+    const headingHeight = height(table.headings);
+    if (headingHeight + 20 > bodyTop - limit)
+      throw new Error('PDF表見出しがページ内に収まりません。');
+    const drawCells = (
+      cells: Prepared[],
+      offsets: number[],
+      counts: number[],
+      rowHeight: number,
+      shade = false,
+    ) => {
+      let x = left;
+      cells.forEach((p, i) => {
+        const width = table.widths[i]!;
+        page.drawRectangle({
+          x,
+          y: y - rowHeight,
+          width,
+          height: rowHeight,
+          borderWidth: 0.5,
+          borderColor: rgb(0, 0, 0),
+          ...(shade ? { color: rgb(0.9, 0.9, 0.9) } : {}),
+        });
+        p.lines
+          .slice(offsets[i], offsets[i]! + counts[i]!)
+          .forEach((line, n) =>
+            drawLine(page, p, line, x + 2, y - 2 - p.ascent - n * p.leading, width - 4),
+          );
+        x += width;
+      });
+      y -= rowHeight;
+    };
+    const heading = () =>
+      drawCells(
+        table.headings,
+        table.headings.map(() => 0),
+        table.headings.map((p) => p.lines.length),
+        headingHeight,
+        true,
+      );
+    const captionHeight = table.caption
+      ? table.caption.lines.length * table.caption.leading + table.caption.phrase.spacingAfter
+      : 0;
+    const first = table.rows[0] ?? table.total;
+    const firstHeight = first
+      ? Math.min(height(first), Math.max(...first.map((p) => p.leading)) + 4)
+      : 0;
+    if (captionHeight + headingHeight + firstHeight > bodyTop - limit)
+      throw new Error('PDF表キャプション・見出しがページ内に収まりません。');
+    if (y - captionHeight - headingHeight - firstHeight < limit) {
+      page = newPage();
+      y = bodyTop;
+    }
+    if (table.caption) drawParagraph(table.caption);
+    heading();
+    const allRows = [...table.rows, ...(table.total ? [table.total] : [])];
+    for (const [index, cells] of allRows.entries()) {
+      // Keep the last data row and total together when their combined height fits a page.
+      const next = index === table.rows.length - 1 ? table.total : undefined;
+      const together = height(cells) + (next ? height(next) : 0);
+      if (y - together < limit && together + headingHeight <= bodyTop - limit) {
+        page = newPage();
+        y = bodyTop;
+        heading();
+      }
+      const offsets = cells.map(() => 0);
+      while (cells.some((p, i) => offsets[i]! < p.lines.length)) {
+        const counts = cells.map((p, i) =>
+          Math.min(
+            p.lines.length - offsets[i]!,
+            Math.max(0, Math.floor((y - limit - 4) / p.leading)),
+          ),
+        );
+        if (cells.some((p, i) => offsets[i]! < p.lines.length && counts[i] === 0)) {
+          if (y === bodyTop - headingHeight)
+            throw new Error('PDF表の行・画像がページ内に収まりません。');
+          page = newPage();
+          y = bodyTop;
+          heading();
+          continue;
+        }
+        const rowHeight = Math.max(...cells.map((p, i) => counts[i]! * p.leading)) + 4;
+        drawCells(cells, offsets, counts, rowHeight, index === table.rows.length);
+        counts.forEach((n, i) => {
+          offsets[i] = offsets[i]! + n;
+        });
+        if (cells.some((p, i) => offsets[i]! < p.lines.length)) {
+          page = newPage();
+          y = bodyTop;
+          heading();
+        }
+      }
+    }
+    y -= 6;
   }
+  for (const p of prepared.filter((p) => p.phrase.block === 'FOOTER')) drawParagraph(p);
   const bytes = await pdf.save({ useObjectStreams: false });
   if (bytes.length > 16 * 1024 * 1024) throw new Error('PDF出力サイズの上限(16MB)を超えています。');
   return bytes;

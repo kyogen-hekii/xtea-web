@@ -28,7 +28,8 @@ export const MODEL_ID_MAX_LENGTH = 128;
 /** XF310 names the header predicate separately in the original XML. An explicit Web value wins. */
 export function functionFixedWhere(fn: ModelFunction): string {
   return (
-    fn.attributes.FixedWhere ?? (fn.type === 'XF310' ? (fn.attributes.HeaderFixedWhere ?? '') : '')
+    fn.attributes.FixedWhere ??
+    (['XF310', 'XF390'].includes(fn.type) ? (fn.attributes.HeaderFixedWhere ?? '') : '')
   );
 }
 
@@ -997,7 +998,9 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
             'warning',
           );
         else if (
-          !['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(target.type)
+          !['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(
+            target.type,
+          )
         )
           issue(fn.id, '登録後の呼出で未対応の機能タイプです: ' + target.type, 'warning');
       }

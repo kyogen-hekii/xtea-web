@@ -219,7 +219,7 @@ test('native table: string order, Hold retains exact attributes, release diagnos
   );
 });
 
-test('native function/detail: alias targets, summary phases, unavailable report owners and held release remain editable and roundtrip', async ({
+test('native function/detail: alias targets, summary phases, XF390 report owner and held release remain editable and roundtrip', async ({
   page,
 }) => {
   const { id, base } = await nativeProject(page);
@@ -262,10 +262,16 @@ test('native function/detail: alias targets, summary phases, unavailable report 
   await page.getByRole('button', { name: /REPORT.*XF390/ }).click();
   const report = page.locator('.detail-editor-panel .script-definition');
   await report.locator('summary').click();
-  await expect(report.getByRole('status')).toContainText('実行owner未対応');
+  await expect(report.getByRole('status')).toHaveCount(0);
+  await expect(
+    report
+      .getByRole('combobox', { name: 'イベント・段階を選択', exact: true })
+      .locator('option')
+      .filter({ hasText: 'AR / AR()' }),
+  ).toHaveCount(1);
   await report
     .getByRole('textbox', { name: 'スクリプト', exact: true })
-    .fill('// editable unsupported report');
+    .fill('// editable XF390 report');
   await report.getByRole('checkbox', { name: 'ルールを保留', exact: true }).check();
   await save(page);
   await page.reload();
@@ -275,7 +281,7 @@ test('native function/detail: alias targets, summary phases, unavailable report 
     page
       .locator('.detail-editor-panel .script-definition')
       .getByRole('textbox', { name: 'スクリプト', exact: true }),
-  ).toHaveValue('// editable unsupported report');
+  ).toHaveValue('// editable XF390 report');
   const saved = await (await page.request.get(base + '/application')).json();
   const header = saved.definition.documents[0].functions.find(
     (fn: { id: string }) => fn.id === 'HEADER',
@@ -294,7 +300,7 @@ test('native function/detail: alias targets, summary phases, unavailable report 
   );
   expect(result.details[0].scripts[0]).toMatchObject({
     phase: 'AR()',
-    text: '// editable unsupported report',
+    text: '// editable XF390 report',
     attributes: { Future: 'report', Hold: 'T' },
   });
 });

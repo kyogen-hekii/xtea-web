@@ -32,6 +32,7 @@ import {
   functionFixedWhere,
   functionKeyFields,
   reportReadTable,
+  type HeaderDetailReportBlock,
   type ReportDefinition,
   recordButtons,
   recordTabs,
@@ -113,7 +114,7 @@ function context(db: DatabaseSync, functionId: string) {
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
   if (!table) fail('使用するテーブルが見つかりません。');
-  if (!['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310'].includes(fn.type))
+  if (!['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
   if (table.attributes.ActiveWhere || table.attributes.RangeKey)
     fail('テーブルのActiveWhere・範囲キーはまだ実行できません。');
@@ -127,7 +128,7 @@ function context(db: DatabaseSync, functionId: string) {
   }
   if (
     fn.fields
-      .concat(fn.type === 'XF310' ? [] : fn.columns, fn.filters)
+      .concat(['XF310', 'XF390'].includes(fn.type) ? [] : fn.columns, fn.filters)
       .some((field) => !sourceField(active.document, table, field.source))
   )
     fail('この機能に存在しない項目が指定されています。設計を確認してください。');
@@ -422,11 +423,11 @@ function* referenceSteps(
     );
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
-    if (fn?.type === 'XF200' || fn?.type === 'XF290')
+    if (fn?.type === 'XF200' || ['XF290', 'XF390'].includes(fn?.type ?? ''))
       for (const field of target.fields) {
         const source = (reference.alias || reference.target) + '.' + field.id;
         if (
-          !fn.fields.some(
+          !fn?.fields.some(
             (item) => item.source === source && optionTokens(item.options).includes('PROMPT_LIST'),
           )
         )
@@ -434,7 +435,7 @@ function* referenceSteps(
       }
     // XF290 clears through the component setter, not a raw DB NULL load:
     // Empty INTEGER exposes internal zero, FLOAT formats zero, DATE NULL is a no-op.
-    if (fn?.type === 'XF290')
+    if (['XF290', 'XF390'].includes(fn?.type ?? ''))
       rules.applyFilterReflection(
         result,
         Object.fromEntries(
@@ -449,7 +450,9 @@ function* referenceSteps(
     const referenceSources = reference.fields.map((id) =>
       id.includes('.') ? id : table.id + '.' + id,
     );
-    const keyValues = fn?.type === 'XF290' ? rules.reportValues(result, referenceSources) : result;
+    const keyValues = ['XF290', 'XF390'].includes(fn?.type ?? '')
+      ? rules.reportValues(result, referenceSources)
+      : result;
     const referenceValues = referenceSources.map((source) => keyValues[source] ?? null);
     // XF200's isKeyNullable/isKeyNull are independent predicates on the composite key.
     const nullableKey = reference.fields.some(
@@ -458,15 +461,14 @@ function* referenceSteps(
     );
     // XF290:1680–1688 delegates to each retained component's isNull(). In
     // particular INTEGER 0 is null, but FLOAT Decimal=2 internal "0.00" is not.
-    const reportNulls =
-      fn?.type === 'XF290'
-        ? new Set(
-            rules.reportNullSources(
-              result,
-              reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id)),
-            ),
-          )
-        : undefined;
+    const reportNulls = ['XF290', 'XF390'].includes(fn?.type ?? '')
+      ? new Set(
+          rules.reportNullSources(
+            result,
+            reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id)),
+          ),
+        )
+      : undefined;
     const nullKey = reportNulls
       ? reference.fields.some((id) => reportNulls.has(id.includes('.') ? id : table.id + '.' + id))
       : referenceValues.some((value) => value === null || value === '');
@@ -488,7 +490,8 @@ function* referenceSteps(
     // Its only skip is the nullable/component-null guard, not the other owners' empty-key fallback.
     if (
       (nullableKey && nullKey) ||
-      (fn?.type !== 'XF290' && referenceValues.every((value) => value === null || value === ''))
+      (!['XF290', 'XF390'].includes(fn?.type ?? '') &&
+        referenceValues.every((value) => value === null || value === ''))
     ) {
       if (validateReferenceStages && !nullableKey && reference.attributes.Optional !== 'T')
         markMissingReference();
@@ -538,11 +541,13 @@ function* referenceSteps(
     // including BR(alias) assignments; required BU/BC validation above still applies.
     // XF200 separately clears its reference cells before the lookup.
     const fetched = new Set(referenceFetchedFields(document, table, reference));
-    if (row || !['XF100', 'XF110', 'XF200', 'XF290', 'XF310'].includes(fn?.type ?? ''))
+    if (row || !['XF100', 'XF110', 'XF200', 'XF290', 'XF310', 'XF390'].includes(fn?.type ?? ''))
       for (const field of target.fields.filter((field) => !field.virtual && fetched.has(field.id)))
         result[(reference.alias || reference.target) + '.' + field.id] = row
-          ? fn?.type === 'XF290'
-            ? reportReadValue(field, wire(row[field.id]))
+          ? ['XF290', 'XF390'].includes(fn?.type ?? '')
+            ? fn?.type === 'XF390' && fn.details.length === 0
+              ? reportDetailReadValue(field, wire(row[field.id]))
+              : reportReadValue(field, wire(row[field.id]))
             : wire(row[field.id], field.type === 'CHAR')
           : null;
     // A successful reference load restores physical-read origin/snapshots, even
@@ -2218,6 +2223,165 @@ export async function readReportRecord(
       false,
     ),
   );
+}
+/** XF390:818–1018: each block owns a retained column scope; BR runs per source row,
+ * then AR/reference phases, then reference/virtual ordering. No terminal empty AR. */
+export async function readHeaderDetailReportBlock(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  fn: ModelFunction,
+  block: HeaderDetailReportBlock,
+  headerValues: RecordValues,
+) {
+  const { detail } = block;
+  const scoped = {
+    ...detailFunction(fn, detail),
+    details: [],
+    attributes: {
+      ...detail.attributes,
+      // XF390:2764–2771 defaults to Detail KeyFields, not table PK. Supply the
+      // validated block order locally; do not change other query owners' defaults.
+      OrderBy: block.order
+        .map((order) => order.source + (order.descending ? '(D)' : '(A)'))
+        .join(';'),
+    },
+  };
+  const dependencies = [...block.columns.map((c) => c.source), ...block.order.map((o) => o.source)];
+  const definition: ReportDefinition = {
+    page: [595, 842],
+    margins: [0, 0, 0, 0],
+    pageNumbers: false,
+    keys: block.keyFields,
+    phrases: [
+      {
+        id: 'dependencies',
+        block: 'PARAGRAPH',
+        fontSize: 12,
+        fontId: '',
+        style: 'NORMAL',
+        alignment: 'LEFT',
+        left: 0,
+        right: 0,
+        spacingAfter: 0,
+        tokens: dependencies.map((source) => ({ kind: 'DataSource', args: [source], raw: source })),
+      },
+    ],
+  };
+  const table = reportReadTable(document, { ...scoped, details: [] }, definition);
+  const unsupported = unsupportedRulePhase(
+    [...table.scripts, ...scoped.scripts],
+    'AR',
+    ruleReferencePhases(table),
+  );
+  if (unsupported !== undefined) fail('PDF明細読取ルールの実行段階は未対応です: ' + unsupported);
+  for (const ref of table.references) {
+    const target = document.tables.find((t) => t.id === ref.target)!;
+    compileReferencePredicate(db, target, ref);
+  }
+  const condition = {
+    sql: block.headerFields.map((_, i) => quote(block.keyFields[i]!) + ' = ?').join(' AND '),
+    params: block.headerFields.map((id, i) =>
+      boundValue(block.table, block.keyFields[i]!, headerValues[fn.table + '.' + id] ?? null),
+    ),
+  };
+  const query = compileQuery(db, document, block.table, scoped, {}, condition);
+  const statement = db.prepare(
+    'SELECT * FROM ' + query.from + query.where + ' ORDER BY ' + query.ordering + ' LIMIT 10001',
+  );
+  statement.setReadBigInts(true);
+  const rows = statement.all(...query.params);
+  if (rows.length > 10000) fail('PDF明細は各表10000行以内です。省略せず処理を中止しました。');
+  const scope: RecordValues = {};
+  const records: AppRecord[] = [];
+  for (const row of rows) {
+    for (const source of Object.keys(scope)) delete scope[source];
+    Object.assign(scope, headerValues);
+    const empty = Object.fromEntries(
+      table.fields.map((f) => [
+        f.id,
+        [
+          'INTEGER',
+          'SMALLINT',
+          'BIGINT',
+          'DECIMAL',
+          'NUMERIC',
+          'REAL',
+          'FLOAT',
+          'DOUBLE',
+          'DOUBLE PRECISION',
+        ].includes(f.type)
+          ? '0'
+          : '',
+      ]),
+    );
+    rules.initialize(table, empty, scope);
+    const prepared = await rules.evaluateAsync(table, scoped, empty, 'BR', '', undefined, scope);
+    const values = Object.fromEntries(
+      table.fields.map((field) => [
+        field.id,
+        field.virtual
+          ? (prepared[field.id] ?? null)
+          : reportDetailReadValue(field, wire(row[field.id])),
+      ]),
+    );
+    await runRuleStepsAsync(
+      rules,
+      referenceSteps(
+        db,
+        rules,
+        document,
+        table,
+        values,
+        scoped,
+        scope,
+        'AR',
+        values,
+        undefined,
+        scope,
+        undefined,
+        false,
+        true,
+        undefined,
+        [],
+        false,
+      ),
+    );
+    const snapshot = rules.reportValues(scope);
+    // XF390:168–177 detail bindings include header fields; detail-local aliases win.
+    for (const source of Object.keys(headerValues))
+      if (!sourceField(document, block.table, source) && Object.hasOwn(snapshot, source))
+        headerValues[source] = snapshot[source]!;
+    records.push({
+      key: Object.fromEntries(block.keyFields.map((id) => [id, wire(row[id])])),
+      values: { ...snapshot },
+      revision: '0',
+      fieldStates: offeredStates(rules, scope),
+    });
+  }
+  const ordered = query.evaluated
+    ? selectEvaluated(records, { ...query.evaluated, where: '', params: [] }, 0, -1).records
+    : records;
+  return ordered;
+}
+function reportDetailReadValue(field: ModelTable['fields'][number], value: string | null) {
+  // XF390_DetailColumn:3285–3317 converts numeric NULL/empty to zero.
+  if (
+    (value === null || value === '') &&
+    [
+      'INTEGER',
+      'SMALLINT',
+      'BIGINT',
+      'DECIMAL',
+      'NUMERIC',
+      'REAL',
+      'FLOAT',
+      'DOUBLE',
+      'DOUBLE PRECISION',
+    ].includes(field.type)
+  )
+    return '0';
+  return reportReadValue(field, value);
 }
 function loadHeader(...args: Parameters<typeof loadHeaderSteps>): AppRecord {
   return runRuleSteps(args[1], loadHeaderSteps(...args));

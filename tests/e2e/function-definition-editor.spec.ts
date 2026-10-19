@@ -349,7 +349,9 @@ for (const mode of ['new', 'imported'] as const) {
       }
       if (type === 'XF290' || type === 'XF390') {
         await expect(attributes.getByRole('status')).toContainText(
-          type === 'XF290' ? '呼出元の処理キーでPDFを生成' : '実行・PDF生成は未対応',
+          type === 'XF290'
+            ? '呼出元の処理キーでPDFを生成'
+            : '見出しキーと最大10個の明細表からPDFを生成',
         );
         const phrases = panel.getByRole('region', { name: '帳票の句', exact: true });
         const count = await phrases.getByRole('group').count();
@@ -458,12 +460,17 @@ for (const mode of ['new', 'imported'] as const) {
         (record: { values: Record<string, string> }) => record.values['H.ID'],
       ),
     ).toEqual(['B', 'A']);
-    const unsupported = await page.request.post(base + '/execute/F390/start', {
+    const report = await page.request.post(base + '/execute/F390/start', {
       data: { requestId: crypto.randomUUID(), definitionRevision: 3, parameters: {} },
     });
-    const unavailable = await unsupported.json();
-    expect(unsupported.ok()).toBe(false);
-    expect(unavailable.error).toContain('この経路で起動できる機能がありません');
+    // XF390 now reaches its owning engine. This design-editing fixture still lacks
+    // processing keys/executable report dependencies; it must not produce a PDF.
+    expect(report.ok()).toBe(true);
+    const invalidReport = await report.json();
+    expect(invalidReport.status).toBe('failed');
+    expect(invalidReport.error).toBeTruthy();
+    expect(invalidReport.error).not.toContain('この経路で起動できる機能がありません');
+    expect(invalidReport.outputs).toBeUndefined();
     expect(errors).toEqual([]);
   });
 }
