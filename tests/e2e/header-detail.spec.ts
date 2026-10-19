@@ -216,7 +216,11 @@ test('native definitions open header tabs from a list, edit a child and retain p
   await expect(list.getByRole('cell', { name: 'Aのプロジェクト', exact: true })).toBeVisible();
   await list.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
+  const editorLink = page.getByRole('link', { name: '画面・ルールを設計', exact: true });
+  await editorLink.click();
+  // Both retained panes have this function button. Wait for the route render so
+  // the locator cannot acquire the Runner button just before its pane is hidden.
+  await expect(editorLink).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: /プロジェクトの詳細.*PLAN_INQUIRY/ }).click();
   await expect(
     page
