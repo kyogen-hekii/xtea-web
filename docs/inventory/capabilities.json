@@ -1178,7 +1178,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
-      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05、帳票での参照実行はR15/R16・R23/R24依存。利用可能な条件1–5は実装済み (docs/review/reports/E08-8bbe3d45.md)。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。",
+      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05、XF390参照実行はR23/R24依存。XF290の複合・非表示依存キー、起動条件、異なる型/キー構造の編集→PDFを統合済み。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。",
       "sources": [
         "driver/help/Table.HTML"
       ],
@@ -1188,6 +1188,10 @@
         "packages/model/src/reference-editing.ts",
         "tests/e2e/reference-editor.spec.ts",
         "docs/review/reports/E08-8bbe3d45.md",
+        "docs/review/reports/E08-f05767bb.md",
+        "packages/model/src/report-definition.ts",
+        "packages/storage/src/application-reference-report.test.ts",
+        "tests/fixtures/calibration-references.ts",
         "docs/record-continuation-runtime.md"
       ],
       "verification": {
@@ -3584,7 +3588,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
-      "remaining": "ファイル/ディレクトリ選択は認可済みホストパス契約と共有chooser adapter（S26/I07）の製品判断待ち。XF290 R15/R16、XF390 R23/R24はowner待ち。R22見出しDELETE BD/ADの型付き入力・入れ子プロンプト・取引を含む利用可能な基準は統合済み。原版GUI/Mac比較は未検証。",
+      "remaining": "ファイル/ディレクトリ選択は認可済みホストパス契約と共有chooser adapter（S26/I07）の製品判断待ち。XF390 R23/R24はowner待ち。XF290の型付き入力・入れ子プロンプト・復元/replay・取消/例外・共有取引を含む利用可能な基準は統合済み。原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3593,6 +3597,9 @@
         "packages/model/src/input-field.ts",
         "apps/web/src/ExecutionInputDialog.tsx",
         "docs/tasks/S23-evidence.md",
+        "docs/review/reports/S23-de4ccdff.md",
+        "packages/storage/src/application-input-dialog-report.test.ts",
+        "tests/fixtures/input-dialog-report.ts",
         "docs/review/reports/S23-cc08eec4.md",
         "packages/storage/src/application-input-dialog-delete.test.ts",
         "tests/fixtures/input-dialog-delete.ts",
@@ -3633,7 +3640,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "複数選択・整列・初期選択と取消を扱う",
-      "remaining": "XF290 R15/R16、XF390 R23/R24の対話owner待ち。R22見出しDELETE BD/ADを含む利用可能なAPI/200件超/順序/幅/取消/復元/replay/取引は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
+      "remaining": "XF390 R23/R24の対話owner待ち。XF290を含む利用可能なAPI/200件超/順序/幅/取消/復元/replay/取引は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3645,6 +3652,9 @@
         "docs/inventory/driver-checklist-reference.md",
         "docs/inventory/driver-checklist-reference.json",
         "docs/tasks/S24-evidence.md",
+        "docs/review/reports/S24-84dfd221.md",
+        "packages/storage/src/application-check-list-report.test.ts",
+        "tests/fixtures/check-list-report.ts",
         "docs/review/reports/S24-c702dec5.md",
         "packages/storage/src/application-check-list-delete.test.ts",
         "tests/fixtures/check-list-delete.ts",
@@ -4046,20 +4056,33 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "全変更種と依存関係・取消",
+      "remaining": "外部DB接続/DDLはI04/I05 adapter待ち。任意の管理外CHECK/generated/FK等を再構築時に改変する所有権・写像契約は製品判断待ち（保持したままの追加・桁拡張は実装済み）。RangeKey U04、未対応のSQL default/predicate・物理型は共有adapter待ち。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": [
         "driver/help/MainMenu.HTML",
         "driver/help/Table.HTML"
       ],
       "implementationEvidence": [
-        "packages/storage/src/application-store.ts"
+        "packages/storage/src/application-store.ts",
+        "packages/storage/src/application-migration.ts",
+        "packages/storage/src/application-migration-triggers.ts",
+        "packages/storage/src/sqlite.ts",
+        "apps/web/src/ApplicationMigrationOptions.tsx",
+        "apps/web/src/ApplicationStudio.tsx",
+        "docs/tasks/O02-evidence.md",
+        "docs/review/reports/O02-0e4996f6.md"
       ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": [
-          "packages/storage/src/application.test.ts"
+          "packages/storage/src/application.test.ts",
+          "packages/storage/src/application-apply.test.ts",
+          "packages/storage/src/application-apply-review.test.ts",
+          "packages/storage/src/application-apply-review2.test.ts",
+          "apps/server/src/application-apply.test.ts",
+          "apps/server/src/application-apply-integration.test.ts",
+          "tests/e2e/application-apply.spec.ts"
         ],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "note": "利用可能な条件1–5は独立レビュー後に統合。記録 docs/review/reports/O02-0e4996f6.md、full gate .scratch/gate/daa215cc5637.json。外部adapter/管理外制約の再構築契約は未解決、原版GUI/Mac比較は未検証。"
       },
       "compatibility": "unverified"
     },
