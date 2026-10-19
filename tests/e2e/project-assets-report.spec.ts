@@ -1,0 +1,174 @@
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { portableReportAssetsFixture } from '../fixtures/portable-report-assets';
+import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
+
+test('I07 portable XF390 fonts/images/attachment references survive UI package import/reload and feed the real PDF consumer', async ({
+  page,
+  browser,
+}) => {
+  const f = portableReportAssetsFixture();
+  const create = async (name: string) =>
+    (await (await page.request.post('/api/projects', { data: { name } })).json()).project
+      .id as string;
+  const source = await create('Portable XF390 source');
+  const target = await create('Portable XF390 restored');
+  const base = '/api/projects/' + source;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [revision, asset] of f.assets.entries())
+    expect((await page.request.put(base + '/assets', { data: { revision, asset } })).ok()).toBe(
+      true,
+    );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#/projects/' + source);
+  await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
+  const exporting = page.waitForEvent('download');
+  await page.getByRole('button', { name: '定義・ファイルを書き出す' }).click();
+  const bytes = readFileSync((await (await exporting).path())!);
+  const bundle = JSON.parse(bytes.toString());
+  for (const asset of f.assets)
+    expect(bundle.assets.find((a: { path: string }) => a.path === asset.path)).toEqual(asset);
+  await page.goto('/#/projects/' + target);
+  await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page
+    .getByLabel('可搬パッケージを取り込む')
+    .setInputFiles({ name: 'report-assets.json', mimeType: 'application/json', buffer: bytes });
+  await expect(page.getByLabel('可搬パッケージを取り込む')).toBeHidden();
+  await page.reload();
+  const restored = '/api/projects/' + target;
+  expect(await (await page.request.get(restored + '/assets/portable')).json()).toEqual(bundle);
+  const inventory = await (await page.request.get(restored + '/assets')).json();
+  expect(inventory.diagnostics).toContainEqual(
+    expect.objectContaining({
+      status: 'configured',
+      location: expect.stringContaining('/PrintFont/'),
+    }),
+  );
+  for (const asset of f.assets)
+    expect(
+      await (
+        await page.request.get(restored + '/assets/download?path=' + encodeURIComponent(asset.path))
+      ).body(),
+    ).toEqual(Buffer.from(asset.base64, 'base64'));
+  const plan = await (
+    await page.request.get(restored + '/application/plan/' + f.document.id)
+  ).json();
+  const applied = await page.request.post(restored + '/application/apply', {
+    data: { revision: 1, documentId: f.document.id, planToken: plan.planToken },
+  });
+  expect(applied.ok(), await applied.text()).toBe(true);
+  await page.goto('/#/projects/' + target + '/run');
+  // Apply was issued by another client; reload the mounted Studio's applied-state snapshot.
+  await page.reload();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await link.click();
+  const pdf = await inspectReportGraphics(readFileSync((await (await downloading).path())!));
+  expect(pdf.unicodeText.match(/日本語/g)).toHaveLength(7);
+  expect(pdf.operators.join('\n').match(/\/Image-[\d]+ Do/g)).toHaveLength(5);
+  const images = pdf.pdf.context
+    .enumerateIndirectObjects()
+    .flatMap(([, object]) =>
+      object instanceof PDFRawStream &&
+      object.dict.get(PDFName.of('Subtype'))?.toString() === '/Image' &&
+      object.dict.get(PDFName.of('ColorSpace'))?.toString() === '/DeviceRGB'
+        ? [[...decodePDFRawStream(object).decode()]]
+        : [],
+    );
+  expect(images).toEqual([[255, 0, 0, 255, 0, 0]]);
+  expect(
+    pdf.pdf.context
+      .enumerateIndirectObjects()
+      .some(([, object]) => object.toString().includes('/FontFile2')),
+  ).toBe(true);
+  const href = new URL((await link.getAttribute('href'))!, page.url()).href;
+  expect((await page.request.get(href.replace(target, source))).status()).toBe(404);
+  const foreign = await browser.newContext();
+  try {
+    expect((await foreign.request.get(href)).status()).toBe(404);
+  } finally {
+    await foreign.close();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('I07 XF390 consumer rejects missing/foreign assets and unsafe paths without PDF or caller commit', async ({
+  page,
+}) => {
+  const create = async () =>
+    (
+      await (
+        await page.request.post('/api/projects', { data: { name: 'Rejected portable report' } })
+      ).json()
+    ).project.id as string;
+  const source = await create();
+  const original = portableReportAssetsFixture();
+  // Foreign project deliberately owns every needed asset under identical identities.
+  for (const [revision, asset] of original.assets.entries())
+    expect(
+      (
+        await page.request.put(`/api/projects/${source}/assets`, { data: { revision, asset } })
+      ).ok(),
+    ).toBe(true);
+  for (const kind of [
+    'foreign image',
+    'foreign font',
+    'unsafe image',
+    'network folder',
+    'encoding',
+  ]) {
+    const f = portableReportAssetsFixture();
+    if (kind === 'unsafe image')
+      f.report.phrases![0]!.attributes.Value = '&Image(../pictures/mark.png;0;0;12;12)';
+    if (kind === 'network folder')
+      f.document.attributes.ImageFileFolder = 'https://127.0.0.1/private';
+    if (kind === 'encoding')
+      f.document.editorSystem!.printFonts[0]!.attributes.PDFEncoding = 'UniJIS-UCS2-H';
+    const target = await create();
+    const base = '/api/projects/' + target;
+    const assets = f.assets.filter(
+      (a) =>
+        !(kind === 'foreign image' && a.kind === 'image') &&
+        !(kind === 'foreign font' && a.kind === 'font'),
+    );
+    expect(
+      (
+        await page.request.put(base + '/assets/portable', {
+          data: {
+            revision: 0,
+            definitionRevision: 0,
+            bundle: { format: 'xtea-project-assets', version: 1, definition: f.definition, assets },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+    const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
+    const applied = await page.request.post(base + '/application/apply', {
+      data: { revision: 1, documentId: f.document.id, planToken: plan.planToken },
+    });
+    expect(applied.ok(), await applied.text()).toBe(true);
+    const state = await (
+      await page.request.post(base + '/execute/' + f.root.id + '/start', {
+        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(state.status, JSON.stringify(state)).toBe('failed');
+    expect(state.error).toMatch(/PDF/);
+    expect(state.outputs).toBeUndefined();
+    expect(state.commits).toBe(0);
+    expect(
+      (await (await page.request.get(base + '/execute/Portable_List/records')).json()).total,
+    ).toBe(0);
+  }
+});

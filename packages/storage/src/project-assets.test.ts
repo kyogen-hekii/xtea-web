@@ -67,7 +67,7 @@ test('portable definitions/assets retain identities, metadata and exact bytes ac
   store.importAssets(target, 0, 0, bundle);
   store = new ProjectStore(directory);
   expect(store.exportAssets(target)).toEqual(bundle);
-  expect(store.assets(target).diagnostics.some((entry) => entry.status === 'unsupported')).toBe(
+  expect(store.assets(target).diagnostics.some((entry) => entry.status === 'configured')).toBe(
     true,
   );
   for (const asset of fixtures) expect(store.projectAsset(target, asset.path)).toEqual(asset);

@@ -5,8 +5,34 @@ import {
   resolveAsset,
   assetReference,
   assetDiagnostics,
+  resolvePrintFont,
 } from './project-assets';
 import { applicationSchema, newDocument, modelFunctionSchema } from './application';
+
+test('PDF font diagnostics and renderer share explicit supported encodings/types without host substitution', () => {
+  const assets = [{ path: 'fonts/body.ttf', kind: 'font' as const, mime: 'font/ttf' }];
+  expect(resolvePrintFont('Helvetica', 'Cp1252', [])).toEqual({
+    status: 'standard',
+    name: 'Helvetica',
+  });
+  expect(resolvePrintFont('<CURRENT>\\fonts\\body.ttf', 'Identity-H', assets)).toEqual({
+    status: 'asset',
+    path: 'fonts/body.ttf',
+  });
+  expect(resolvePrintFont('fonts/body.ttf', 'Cp1252', assets).status).toBe('unsupported');
+  expect(resolvePrintFont('Helvetica', 'Identity-H', []).status).toBe('unsupported');
+  expect(
+    resolvePrintFont('fonts/body.ttf', 'Identity-H', [{ ...assets[0]!, mime: 'font/collection' }])
+      .status,
+  ).toBe('unsupported');
+  expect(
+    resolvePrintFont('fonts/body.ttf', 'Identity-H', [{ ...assets[0]!, kind: 'attachment' }])
+      .status,
+  ).toBe('unsupported');
+  expect(resolvePrintFont('HeiseiMin-W3', 'UniJIS-UCS2-H', []).status).toBe('missing');
+  expect(resolvePrintFont('../fonts/body.ttf', 'Identity-H', assets).status).toBe('blocked');
+  expect(resolvePrintFont('fonts/BODY.ttf', 'Identity-H', assets).status).toBe('ambiguous');
+});
 
 test('CURRENT and both native separators refer to project namespace, never cwd', () => {
   expect(assetPath('logo.png', '<CURRENT>\\images')).toBe('images/logo.png');
@@ -239,7 +265,7 @@ test('image phrase token boundaries trim like XF290:615-624 / XF390:1127-1136 (R
   expect(resolveAsset('logo.png ', [{ path: 'images/logo.png' }], 'images').status).toBe('blocked');
 });
 
-test('font definitions and report image references are inspected without claiming rendering', () => {
+test('font definitions and report image references are inspected without claiming byte/glyph validation', () => {
   const doc = newDocument('runtime', 'runtime', 'Runtime');
   doc.attributes.ImageFileFolder = '<CURRENT>\\images';
   doc.editorSystem = {
@@ -272,9 +298,7 @@ test('font definitions and report image references are inspected without claimin
     result.some((entry) => entry.reference === 'fonts/body.ttf' && entry.status === 'resolved'),
   ).toBe(true);
   expect(
-    result.some(
-      (entry) => entry.status === 'unsupported' && entry.reference.includes('Identity-H'),
-    ),
+    result.some((entry) => entry.status === 'configured' && entry.reference.includes('Identity-H')),
   ).toBe(true);
   expect(result.some((entry) => entry.status === 'dynamic')).toBe(true);
   expect(definition).toEqual(before);

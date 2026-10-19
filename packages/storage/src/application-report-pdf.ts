@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, degrees, type PDFFont, type PDFPage } 
 import fontkit from '@pdf-lib/fontkit';
 import {
   editorSystemOf,
-  resolveAsset,
+  resolvePrintFont,
   type ModelDocument,
   type ModelFunction,
   type ProjectAsset,
@@ -83,6 +83,7 @@ export async function resolveReportFont(
   if (matches.length !== 1) throw new Error('PDF印刷フォントIDが未定義または重複しています: ' + id);
   const a = matches[0]!.attributes;
   const name = a.PDFFontName ?? '';
+  const resolution = resolvePrintFont(name, a.PDFEncoding ?? '', assets);
   const standards: Record<string, string[]> = {
     Helvetica: [
       StandardFonts.Helvetica,
@@ -103,25 +104,13 @@ export async function resolveReportFont(
       StandardFonts.CourierBoldOblique,
     ],
   };
-  if (standards[name]) {
-    if (a.PDFEncoding && !['Cp1252', 'WinAnsi', 'WinAnsiEncoding'].includes(a.PDFEncoding))
-      throw new Error('標準PDFフォントのエンコーディングはCp1252です: ' + a.PDFEncoding);
+  if (resolution.status === 'standard') {
     const index = style === 'BOLD' ? 1 : style === 'ITALIC' ? 2 : style === 'BOLDITALIC' ? 3 : 0;
-    return pdf.embedFont(standards[name]![index]!);
+    return pdf.embedFont(standards[resolution.name]![index]!);
   }
-  const resolution = resolveAsset(name, assets);
-  if (resolution.status !== 'resolved')
+  if (resolution.status !== 'asset')
     throw new Error('PDFフォント: ' + resolution.reason + ' (' + name + ')');
   const asset = assets.find((asset) => asset.path === resolution.path)!;
-  if (
-    asset.kind !== 'font' ||
-    !['font/ttf', 'font/otf', 'font/woff', 'font/woff2'].includes(asset.mime)
-  )
-    throw new Error(
-      'PDFでは単体TTF/OTF/WOFF/WOFF2フォントを指定してください（TTC・旧CJK名は未対応）: ' + name,
-    );
-  if (a.PDFEncoding && a.PDFEncoding !== 'Identity-H')
-    throw new Error('埋込PDFフォントはIdentity-Hを指定してください: ' + a.PDFEncoding);
   try {
     return await pdf.embedFont(Buffer.from(asset.base64, 'base64'), { subset: true });
   } catch {

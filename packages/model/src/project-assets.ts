@@ -178,6 +178,46 @@ function phraseToken(value: string) {
   return value.slice(start, end);
 }
 
+/** Shared PDF font policy for inspection and XF290/XF390. A configured font is
+ * not proof of decodability/glyph coverage: the renderer validates actual bytes.
+ * Session:671–682 names fonts independently of ImageFileFolder; no host fallback. */
+export function resolvePrintFont(
+  name: string,
+  encoding: string,
+  assets: readonly (Pick<ProjectAsset, 'path'> & Partial<Pick<ProjectAsset, 'kind' | 'mime'>>)[],
+):
+  | { status: 'standard'; name: 'Helvetica' | 'Times-Roman' | 'Courier' }
+  | { status: 'asset'; path: string }
+  | { status: 'unsupported' | 'blocked' | 'missing' | 'ambiguous'; reason: string } {
+  if (name === 'Helvetica' || name === 'Times-Roman' || name === 'Courier') {
+    if (encoding && !['Cp1252', 'WinAnsi', 'WinAnsiEncoding'].includes(encoding))
+      return {
+        status: 'unsupported',
+        reason: '標準PDFフォントのエンコーディングはCp1252です: ' + encoding,
+      };
+    return { status: 'standard', name };
+  }
+  const found = resolveAsset(name, assets);
+  if (found.status !== 'resolved') return found;
+  const asset = assets.find((asset) => asset.path === found.path)!;
+  if (
+    (asset.kind !== undefined && asset.kind !== 'font') ||
+    (asset.mime !== undefined &&
+      !['font/ttf', 'font/otf', 'font/woff', 'font/woff2'].includes(asset.mime))
+  )
+    return {
+      status: 'unsupported',
+      reason:
+        'PDFでは単体TTF/OTF/WOFF/WOFF2フォントを指定してください（TTC・旧CJK名は未対応）: ' + name,
+    };
+  if (encoding && encoding !== 'Identity-H')
+    return {
+      status: 'unsupported',
+      reason: '埋込PDFフォントはIdentity-Hを指定してください: ' + encoding,
+    };
+  return { status: 'asset', path: found.path };
+}
+
 export type AssetDiagnostic = {
   location: string;
   reference: string;
@@ -186,7 +226,7 @@ export type AssetDiagnostic = {
 };
 export function assetDiagnostics(
   definition: ApplicationDefinition,
-  assets: readonly Pick<ProjectAsset, 'path'>[],
+  assets: readonly (Pick<ProjectAsset, 'path'> & Partial<Pick<ProjectAsset, 'kind' | 'mime'>>)[],
 ): AssetDiagnostic[] {
   const result: AssetDiagnostic[] = [];
   const check = (location: string, reference: string, folder = '') => {
@@ -209,12 +249,19 @@ export function assetDiagnostics(
       });
     for (const font of editorSystemOf(doc).printFonts) {
       const attrs = font.attributes;
+      const resolved = resolvePrintFont(attrs.PDFFontName ?? '', attrs.PDFEncoding ?? '', assets);
       result.push({
         location: doc.id + '/PrintFont/' + (attrs.ID ?? font.id),
         reference: JSON.stringify(attrs),
-        status: 'unsupported',
+        status:
+          resolved.status === 'asset' || resolved.status === 'standard'
+            ? 'configured'
+            : resolved.status,
         message:
-          'PDF描画・旧フォント名・PDFEncodingの実行検証は未対応です。代替フォントへの置換は行いません。',
+          resolved.status === 'asset' || resolved.status === 'standard'
+            ? 'XF290/XF390 PDFフォント設定。実行時に実バイト・文字収録を検証します。代替フォントへの置換は行いません。'
+            : resolved.reason +
+              '（旧フォント名はプロジェクト内フォントへ明示的に変更してください。自動置換は行いません。）',
       });
       if (/[\\/]|\.(?:ttf|otf|ttc|woff2?)$/i.test(attrs.PDFFontName ?? ''))
         check(doc.id + '/PDFFontName', attrs.PDFFontName!);
