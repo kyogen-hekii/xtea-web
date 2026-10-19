@@ -59,6 +59,20 @@ function setup(prefix: string, imported: boolean) {
     store.applyApplication(id, revision + 1, document.id);
     return revision + 1;
   };
+  // Simulate an already-published pre-O02 definition for runtime guard regressions.
+  // New publications must reject these definitions before they become active.
+  const installLegacyActive = () => {
+    const revision = store.application(id).activeRevision!;
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=?').run(
+        JSON.stringify(definition),
+        revision,
+      );
+    } finally {
+      db.close();
+    }
+  };
   saveApply();
   const create = (fn: string, values: Record<string, string | null>) =>
     store.writeApplicationRecord(id, fn, 'create', { definitionRevision: 1, values });
@@ -113,6 +127,7 @@ function setup(prefix: string, imported: boolean) {
     run,
     raw,
     saveApply,
+    installLegacyActive,
   };
 }
 
@@ -205,6 +220,9 @@ for (const imported of [false, true])
       const source = f.document.sourceTree;
       const ref = f.entry.references[0]!;
       f.entry.references = [ref]; // no downstream dependency may activate this reference
+      // Keep unrelated list definitions valid after removing their displayed alias.
+      for (const fn of f.document.functions)
+        fn.columns = fn.columns.filter((column) => !column.source.startsWith('destination.'));
       if (implicitKey) {
         ref.targetFields = [];
         ref.fields = [f.entry.id + '.TENANT', f.entry.id + '.CODE'];
@@ -281,7 +299,12 @@ for (const imported of [false, true])
     expect(f.raw()).toEqual(before);
     phase.text = originalText;
     f.entry.references[1]!.attributes.FixedWhere = 'STATE = (SELECT 1)';
-    f.saveApply();
+    const activeBefore = f.store.application(f.id).activeRevision;
+    expect(() => f.saveApply()).toThrow('固定検索条件');
+    expect(f.store.application(f.id).activeRevision).toBe(activeBefore);
+    expect(f.raw()).toEqual(before);
+    // Preserve the report-level guard for historical definitions too.
+    f.installLegacyActive();
     const malformed = await f.run('null');
     expect(malformed.status).toBe('failed');
     expect(malformed.error).toContain('固定検索条件');
@@ -297,9 +320,13 @@ for (const imported of [false, true])
 for (const attribute of ['DB', 'RangeKey'])
   test(`E08 XF290 ${attribute} reference dependency is refused explicitly, not simulated locally`, async () => {
     const f = setup('Blocked', false);
-    f.destination.attributes[attribute] = attribute === 'DB' ? 'remote' : 'NO';
-    f.saveApply();
     const before = f.raw();
+    const activeBefore = f.store.application(f.id).activeRevision;
+    f.destination.attributes[attribute] = attribute === 'DB' ? 'remote' : 'NO';
+    expect(() => f.saveApply()).toThrow(attribute === 'DB' ? '外部DB' : '範囲キー');
+    expect(f.store.application(f.id).activeRevision).toBe(activeBefore);
+    expect(f.raw()).toEqual(before);
+    f.installLegacyActive();
     const state = await f.run('null');
     expect(state.status).toBe('failed');
     expect(state.error).toContain(attribute === 'DB' ? '外部DB' : '範囲キー');
