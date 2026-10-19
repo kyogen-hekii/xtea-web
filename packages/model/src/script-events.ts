@@ -138,9 +138,11 @@ export function scriptTargets(context: ScriptContext, table?: ModelTable): Scrip
       'BR',
       '',
       '主テーブル読込前',
-      role === 'detail' || ['XF100', 'XF110'].includes(type)
-        ? '各ソース行（0行では実行なし）/ ReadScope=QUERYは旧Web検索前'
-        : '主テーブル検索前（主レコード未発見でも実行）',
+      type === 'XF390' && role === 'detail'
+        ? '各ソース行（0行では実行なし）'
+        : role === 'detail' || ['XF100', 'XF110'].includes(type)
+          ? '各ソース行（0行では実行なし）/ ReadScope=QUERYは旧Web検索前'
+          : '主テーブル検索前（主レコード未発見でも実行）',
     );
     references(type === 'XF310' ? 'AR,BU' : 'AR');
     // Evaluator automatic reads stop at AR(); only screen owners provide the

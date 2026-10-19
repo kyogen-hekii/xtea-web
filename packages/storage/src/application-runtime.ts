@@ -2291,7 +2291,10 @@ export async function readHeaderDetailReportBlock(
   const unsupported = unsupportedRulePhase(
     [...table.scripts, ...scoped.scripts],
     'AR',
-    ruleReferencePhases(table),
+    // Inactive references are valid targets, not unsupported phases. Dispatch
+    // uses the projected active references, but validation uses the definition
+    // (as the report header does), including on an empty detail block.
+    ruleReferencePhases(block.table),
   );
   if (unsupported !== undefined) fail('PDF明細読取ルールの実行段階は未対応です: ' + unsupported);
   for (const ref of table.references) {
@@ -3492,8 +3495,10 @@ function* prepareWriteSteps(
     ...table.references.map((ref) => ref.alias || ref.target),
   ]);
   const retainPhaseFailures = (current: RecordValues) => {
-    if (!aggregateValidation) return;
-    // XF310 counts final errors after each script group, not just after AR().
+    if (!aggregateValidation && fn.type !== 'XF200') return;
+    // XF200:1331–1389/4436–4456 and XF310 count final errors after each
+    // complete script group, not just after AR(). Same-phase clearing remains
+    // valid; a later group cannot erase an earlier veto on this attempt.
     // Detail groups count their own columns, never the shared header cells.
     for (const [source, state] of Object.entries(offeredStates(rules, current)))
       if (ownedAliases.has(source.split('.')[0]!) && state.invalid && !phaseFailures.has(source))
@@ -3521,9 +3526,12 @@ function* prepareWriteSteps(
     [],
     // XF310 removeRow fetches BD references with toBeChecked=false (:2176).
     // Script phase vetoes still accumulate; only missing-reference checks differ.
-    aggregateValidation && operation !== 'delete',
+    fn.type === 'XF200' || (aggregateValidation && operation !== 'delete'),
   );
   for (const [source, message] of phaseFailures) rules.setFieldError(scope, source, message);
+  // Aggregate validation has a separate summary boundary. XF200 must refuse
+  // before CHECK/persistence even if AR() cleared every current field error.
+  if (fn.type === 'XF200') rules.assertValid(scope, table);
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );

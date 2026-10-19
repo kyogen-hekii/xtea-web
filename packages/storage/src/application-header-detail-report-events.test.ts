@@ -1,0 +1,306 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { ApplicationDefinition, ExecutionState } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import {
+  headerDetailReportEventsFixture,
+  headerReportPhases,
+  type HeaderReportReference,
+} from '../../../tests/fixtures/header-detail-report-events';
+import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
+
+function setup(
+  reference: HeaderReportReference = 'found',
+  waits = false,
+  native = false,
+  change?: (f: ReturnType<typeof headerDetailReportEventsFixture>) => void,
+  count = 2,
+) {
+  const f = headerDetailReportEventsFixture(
+    native ? 'ImportedOutput' : 'WebOutput',
+    reference,
+    waits,
+    count,
+  );
+  change?.(f);
+  let definition: ApplicationDefinition = JSON.parse(JSON.stringify(f.definition));
+  if (native) {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Events',
+      files: [
+        {
+          name: 'events.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+        },
+      ],
+    });
+    definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+    );
+  }
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 's02-xf390-')));
+  const id = store.create({ name: 'Events' }).id;
+  store.saveApplication(id, 0, definition);
+  const documentId = definition.documents[0]!.id;
+  store.applyApplication(id, 1, documentId);
+  const input = { requestId: randomUUID(), definitionRevision: 1, parameters: {} };
+  const start = () => store.startExecution(id, f.root.id, input, 'owner');
+  const reply = (state: ExecutionState) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, values: {}, choice: 0, cancel: false },
+      'owner',
+    );
+  const raw = () => {
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      return {
+        tables: f.document.tables.map((table) => {
+          const statement = db.prepare(
+            'SELECT * FROM ' + quote(physicalTable(db, documentId, table.id)) + ' ORDER BY rowid',
+          );
+          statement.setReadBigInts(true);
+          return statement.all();
+        }),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  return { ...f, store, id, input, start, reply, raw };
+}
+
+for (const native of [false, true])
+  for (const reference of ['found', 'missing', 'nullable'] as const)
+    test(`S02 XF390 ${native ? 'native' : 'Web'}/${reference}: exact header and independent block/reference targets, Hold and resumed input/child no replay`, async () => {
+      const f = setup(reference, true, native);
+      const before = f.raw();
+      const saved = f.store.application(f.id).definition.documents[0]!;
+      const savedReport = saved.functions.find((fn) => fn.id === f.report.id)!;
+      for (const owner of [
+        ...saved.tables.filter((t) => [f.table.id, f.lines.id, f.notes.id].includes(t.id)),
+        savedReport,
+        ...savedReport.details,
+      ]) {
+        expect(
+          owner.scripts.filter((s) => s.attributes.Hold === 'T').map((s) => [s.event, s.phase]),
+        ).toEqual(
+          'keys' in owner
+            ? [
+                ['AR', 'AS()'],
+                ['AR', 'BR(unknown)'],
+              ]
+            : [['AR', '']],
+        );
+      }
+      let state = await f.start();
+      expect(await f.start()).toEqual(state);
+      for (const title of [
+        'Header BR wait',
+        'Header reference wait',
+        'Detail child wait',
+        'Detail child wait',
+        'Detail terminal wait',
+      ]) {
+        expect(state.status, state.error).toBe('waiting');
+        expect(state.pending!.dialog.title).toBe(title);
+        expect(state.outputs).toBeUndefined();
+        expect(f.raw()).toEqual(before);
+        expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(state);
+        const previous = state;
+        state = await f.reply(previous);
+        expect(await f.reply(previous)).toEqual(state);
+      }
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({ RETURN_CODE: '00', EVENTS: f.expected });
+      expect(state.outputs).toHaveLength(1);
+      const pdf = await inspectPdf(
+        f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner').bytes,
+      );
+      for (const line of [
+        'H / Reference party / ' + f.headerAlpha,
+        'L1 / Reference party / ' + f.detailAlpha,
+        'L2 / Reference party / ' + f.detailAlpha,
+        'N1 / Reference party / ' + f.detailAlpha,
+      ])
+        expect(pdf.text).toContain(line);
+      expect(f.raw().tables.map((rows) => rows.length)).toEqual([1, 3, 3, 2]);
+      expect(f.raw().history.length - before.history.length).toBe(9);
+      // Event-only mutations affect actual PDF values, not the stored input rows.
+      expect(f.raw().tables[2]![0]!.TEXT).toBe('Item 1');
+    });
+
+for (const [label, ownerIndex] of [
+  ['H', 0],
+  ['L', 1],
+  ['N', 2],
+] as const)
+  for (const phase of headerReportPhases)
+    test(`S02 XF390 ${label}/${phase} exception rolls back caller and rule effects, never publishes partial PDF`, async () => {
+      const f = setup('found', false, false, (f) => {
+        const table = [f.table, f.lines, f.notes][ownerIndex]!;
+        const script = table.scripts.find((s) => s.id === label + '-table-' + phase)!;
+        script.text += `var op=instance.createTableOperator('Insert','${f.lookup.id}');op.setValueOf('CODE','effect');op.execute();throw Error('stop:${label}/${phase}');`;
+        const owner = [f.report, f.first, f.second][ownerIndex]!;
+        owner.scripts.find((s) => s.id === label + '-owner-' + phase)!.text =
+          "throw Error('continued after failure');";
+      });
+      const before = f.raw();
+      const state = await f.start();
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain('stop:' + label + '/' + phase);
+      expect(state.outputs).toBeUndefined();
+      expect(f.raw()).toEqual(before);
+    });
+
+test('S02 XF390 late terminal failure after all input/child replies rolls back buffered blocks and audit/versions', async () => {
+  const f = setup('found', true, false, (f) => {
+    f.second.scripts.find((s) => s.phase === 'AR()')!.text +=
+      "throw Error('late resumed failure');";
+  });
+  const before = f.raw();
+  let state = await f.start();
+  for (let i = 0; i < 5; i++) {
+    expect(state.status, state.error).toBe('waiting');
+    state = await f.reply(state);
+  }
+  expect(state.status).toBe('failed');
+  expect(state.error).toContain('late resumed failure');
+  expect(state.outputs).toBeUndefined();
+  expect(f.raw()).toEqual(before);
+});
+
+for (const role of ['header-table', 'function', 'detail-table', 'detail'] as const)
+  for (const phase of ['AS()', '', 'BR(unknown)'])
+    test(`S02 XF390 released ${role} ${phase || 'empty'} keeps target and refuses unsupported AR before publication`, async () => {
+      const f = setup('found', false, false, (f) => {
+        const owner =
+          role === 'header-table'
+            ? f.table
+            : role === 'function'
+              ? f.report
+              : role === 'detail-table'
+                ? f.lines
+                : f.first;
+        // This roundtrip re-applies committed data: omit the blank-key probe used
+        // by nullable cases, because ordinary publication validates required PKs.
+        f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace("['Q','']", "['Q']");
+        // Place all three unsupported targets at each role, not only the fixture's alternating Hold distribution.
+        owner.scripts.push({
+          id: 'released',
+          name: 'released',
+          event: 'AR',
+          phase,
+          text: "throw Error('released unsupported rule ran');",
+          attributes: { Hold: 'F' },
+        });
+      });
+      const held = f.store.application(f.id).definition;
+      const document = held.documents[0]!;
+      const report = document.functions.find((fn) => fn.id === f.report.id)!;
+      const owner =
+        role === 'header-table'
+          ? document.tables.find((t) => t.id === f.table.id)!
+          : role === 'function'
+            ? report
+            : role === 'detail-table'
+              ? document.tables.find((t) => t.id === f.lines.id)!
+              : report.details[0]!;
+      const script = owner.scripts.find((s) => s.id === 'released')!;
+      script.attributes.Hold = 'T';
+      f.store.saveApplication(f.id, 1, held);
+      f.store.applyApplication(f.id, 2, document.id);
+      const heldRun = await f.store.startExecution(
+        f.id,
+        f.root.id,
+        { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+        'owner',
+      );
+      expect(heldRun.status, heldRun.error).toBe('completed');
+      const released = f.store.application(f.id).definition;
+      const releasedDocument = released.documents[0]!;
+      const releasedReport = releasedDocument.functions.find((fn) => fn.id === f.report.id)!;
+      const releasedOwner =
+        role === 'header-table'
+          ? releasedDocument.tables.find((t) => t.id === f.table.id)!
+          : role === 'function'
+            ? releasedReport
+            : role === 'detail-table'
+              ? releasedDocument.tables.find((t) => t.id === f.lines.id)!
+              : releasedReport.details[0]!;
+      const releasedScript = releasedOwner.scripts.find((s) => s.id === 'released')!;
+      expect(releasedScript).toMatchObject({ event: 'AR', phase, attributes: { Hold: 'T' } });
+      releasedScript.attributes.Hold = 'F';
+      releasedDocument.functions.find((fn) => fn.id === f.root.id)!.scripts[0]!.text =
+        `instance.parmMap.put('KEY','before');instance.callFunction('${f.report.id}');`;
+      f.store.saveApplication(f.id, 2, released);
+      f.store.applyApplication(f.id, 3, releasedDocument.id);
+      const before = f.raw();
+      const state = await f.store.startExecution(
+        f.id,
+        f.root.id,
+        { requestId: randomUUID(), definitionRevision: 3, parameters: {} },
+        'owner',
+      );
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain('実行段階は未対応');
+      expect(state.error).not.toContain('released unsupported rule ran');
+      expect(state.outputs).toBeUndefined();
+      expect(f.raw()).toEqual(before);
+    });
+
+test('S02 XF390 missing header resumes BR then closes01 without any AR or block dispatch', async () => {
+  const f = setup('found', true, false, (f) => {
+    f.table.scripts[0]!.text = f.table.scripts[0]!.text.replace(
+      "_KEY.value='one'",
+      "_KEY.value='absent'",
+    );
+    f.report.scripts[0]!.text +=
+      "instance.returnMap.put('EVENTS',instance.getVariant('trace').join('|'));";
+    for (const table of [f.table, f.lines, f.notes])
+      for (const script of table.scripts)
+        if (script.event === 'AR' || table !== f.table)
+          script.text = "throw Error('event after missing header');";
+  });
+  const pending = await f.start();
+  expect(pending.status, pending.error).toBe('waiting');
+  const done = await f.reply(pending);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '01', EVENTS: 'H.t.BR|H.o.BR' });
+  expect(done.outputs).toEqual([]);
+});
+
+test('S02 XF390 empty blocks dispatch no BR/AR and leave completed header output intact', async () => {
+  const f = setup(
+    'found',
+    false,
+    true,
+    (f) => {
+      f.second.attributes.FixedWhere = 'N=999';
+      for (const table of [f.lines, f.notes])
+        for (const script of table.scripts) script.text = "throw Error('empty block event');";
+    },
+    0,
+  );
+  const done = await f.start();
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.EVENTS).toBe(f.expected.split('|N0.')[0]);
+  expect(
+    (await inspectPdf(f.store.executionOutput(f.id, done.id, done.outputs![0]!.id, 'owner').bytes))
+      .text,
+  ).toContain('H / Reference party / Second party');
+});

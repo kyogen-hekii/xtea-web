@@ -54,6 +54,35 @@ const table = () => {
   }));
   return result;
 };
+test('S02 integrated XF390 header/detail plans retain ordered inactive targets, Hold and native report-only phases', () => {
+  const t = table();
+  for (const role of ['header', 'detail'] as const) {
+    const context = { type: 'XF390', role };
+    const targets = scriptTargets(context, t);
+    expect(targets.every((target) => target.supported)).toBe(true);
+    expect(targets.map((target) => [target.events, target.phase])).toEqual([
+      ['BR', ''],
+      ['AR', 'BR()'],
+      ['AR', 'BR(z)'],
+      ['AR', 'AR(z)'],
+      ['AR', 'BR(a)'],
+      ['AR', 'AR(a)'],
+      ['AR', 'AR()'],
+    ]);
+    if (role === 'detail') expect(targets[0]!.condition).not.toContain('QUERY');
+    // Declared-but-inactive aliases remain valid authoring targets.
+    expect(scriptTargetProblems(rule('inactive', 'AR', 'BR(a)'), [context], t)).toEqual([]);
+    for (const phase of ['AS()', '', 'BR(unknown)']) {
+      const held = rule('held', 'AR', phase);
+      held.attributes.Hold = 'T';
+      expect(scriptTargetProblems(held, [context], t)).toEqual([]);
+      held.attributes.Hold = 'F';
+      expect(scriptTargetProblems(held, [context], t)).toHaveLength(1);
+    }
+    for (const event of ['BC', 'AC', 'BU', 'AU', 'BD', 'AD'])
+      expect(scriptTargetProblems(rule('write', event, ''), [context], t)).toHaveLength(1);
+  }
+});
 test('definition reorder retains identities, source text, held exact events and unknown metadata; boundaries do not edit', () => {
   const original = [
     rule('one'),
