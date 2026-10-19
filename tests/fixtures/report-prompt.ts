@@ -1,10 +1,10 @@
-import { newFunction } from '@xtea/model';
+import { newDetail, newField, newFunction, newTable } from '@xtea/model';
 import { retainedPromptFixture } from './prompt-exchange';
 import { reportFixture, reportRule } from './report-pdf';
 import { batchGroupingFixture } from './batch-grouping';
 
 /** Real report owner, separate primary table, compound-key screen callers and typed InputDialog. */
-export function reportPromptFixture(prefix = 'ReportPrompt') {
+export function reportPromptFixture(prefix = 'ReportPrompt', type: 'XF290' | 'XF390' = 'XF290') {
   const f = retainedPromptFixture(prefix);
   const output = reportFixture(prefix + 'Output');
   const { report, table, edit } = output;
@@ -12,6 +12,26 @@ export function reportPromptFixture(prefix = 'ReportPrompt') {
   f.doc.tables.push(...output.document.tables);
   f.doc.functions.push(report, edit);
   report.name = 'Prompt PDF';
+  report.type = type;
+  const lines = newTable(prefix + '_PrintLines', 'Report lines');
+  lines.fields = [
+    { ...newField('OWNER', 'Owner'), nullable: false },
+    { ...newField('SEQ', 'Sequence'), type: 'INTEGER', nullable: false },
+    newField('TEXT', 'Report detail'),
+  ];
+  lines.keys = [{ type: 'PK', fields: ['OWNER', 'SEQ'] }];
+  const lineEdit = newFunction(prefix + '_PrintLineEdit', lines, 'XF200');
+  if (type === 'XF390') {
+    const block = newDetail('lines', table, lines);
+    block.headerFields = ['KEY'];
+    block.keyFields = ['OWNER', 'SEQ'];
+    block.attributes = { FontID: 'BODY', FontSize: '10', OrderBy: lines.id + '.SEQ(A)' };
+    block.columns = [{ source: lines.id + '.TEXT', caption: 'Detail', options: '', visible: true }];
+    report.details = [block];
+    report.headerKeys = ['KEY'];
+    f.doc.tables.push(lines);
+    f.doc.functions.push(lineEdit);
+  }
   report.phrases = [
     {
       ...report.phrases![1]!,
@@ -133,6 +153,8 @@ export function reportPromptFixture(prefix = 'ReportPrompt') {
     report,
     reportTable: table,
     reportEdit: edit,
+    lines,
+    lineEdit,
     record,
     filter,
     headerCaller: header,
@@ -140,9 +162,46 @@ export function reportPromptFixture(prefix = 'ReportPrompt') {
   };
 }
 
+/** XF390 has no PromptCallField UI. Its real detail rule may request an InputDialog prompter.
+ * Native cancelWithMessage here sets01 after PDF creation began; unlike a header cancellation,
+ * it does not suppress the PDF. InputDialog non99 GET and field00-only GET still differ. */
+export function detailReportPromptFixture(prefix = 'DetailReportPrompt') {
+  const f = reportPromptFixture(prefix, 'XF390');
+  f.lines.scripts = [
+    reportRule(
+      'detailExchange',
+      'AR',
+      'AR()',
+      `
+    if(!/^report-.*\\.pdf$/.test(String(instance.returnMap.get('FILE_NAME'))))throw Error('FILE_NAME must precede detail rules');
+    var header=instance.getVariant('header');
+    var detail=${f.lines.id}_TEXT;detail.marker=91;instance.setVariant('detail',detail);
+    ${f.reportTable.scripts[0]!.text}
+    if(header!==instance.getVariant('header') || header.marker!==73 || header.getOldValue()!=='Actual report bytes')throw Error('report header lifetime lost');
+    if(detail!==instance.getVariant('detail') || detail.marker!==91 || detail.getOldValue()!=='Independent report detail')throw Error('report detail lifetime lost');
+    instance.returnMap.put('DETAIL',detail.getValue());
+  `,
+    ),
+  ];
+  f.reportTable.scripts = [
+    reportRule(
+      'headerLifetime',
+      'AR',
+      'AR()',
+      `
+    ${f.reportTable.id}_TITLE.marker=73;instance.setVariant('header',${f.reportTable.id}_TITLE);
+  `,
+    ),
+  ];
+  return f;
+}
+
 /** XF110 owns two additional component callers in its edit stage. */
-export function groupedReportPromptFixture(prefix = 'GroupedReport') {
-  const f = reportPromptFixture(prefix);
+export function groupedReportPromptFixture(
+  prefix = 'GroupedReport',
+  type: 'XF290' | 'XF390' = 'XF290',
+) {
+  const f = reportPromptFixture(prefix, type);
   const group = batchGroupingFixture(prefix + 'Group');
   group.batch.scripts = [];
   f.doc.tables.push(...group.document.tables);
