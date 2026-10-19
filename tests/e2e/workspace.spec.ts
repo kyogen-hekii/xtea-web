@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('creates a model, designs screens, applies it and edits real data through the shared runtime', async ({
+test('creates a model, designs screens, applies it and edits real data through the shared runtime @gate-preflight', async ({
   page,
 }) => {
   const errors: string[] = [];

@@ -1,25 +1,39 @@
 #!/usr/bin/env node
 // Integration gate. The tier follows the diff against --base (default main):
 //   docs  - only docs/** or *.md changed: check.
-//   quick - default: check, unit tests affected by the diff, build, E2E specs related to the diff.
+//   quick - default: check, build, browser preflight, affected units (or exact-input reuse), related E2E.
 //   full  - --full: every unit test and every E2E spec. Required on the integration tip before main.
 // Quick E2E = changed specs + specs importing changed fixtures + --spec args, plus the specs an LLM
 // selector judges affected by the product diff (XTEA_GATE_SELECTOR_MODELS, first model that answers).
 // Infrastructure changes, an "all" answer, or no selector answer run every spec.
 // Writes .scratch/gate/<sha>.json (verdict) and .log; exit 0 only when every step passes on a clean tree.
-import { execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  createWriteStream,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { createSlots } from './gate-slots.mjs';
 import { join, relative, resolve } from 'node:path';
 import { assertGateRuntime } from './gate-runtime.mjs';
 
-try {
-  assertGateRuntime();
-} catch (error) {
-  console.error(error.message);
-  process.exit(1);
-}
+import {
+  childEnvironment,
+  captureServiceCommand,
+  executeStages,
+  gateStages,
+  PREFLIGHT_SPECS,
+  runCommand,
+  resolveNpmCli,
+  validatePreflight,
+} from './gate-runner.mjs';
+import { findUnitEvidence, saveUnitEvidence, unitFingerprint } from './gate-unit-cache.mjs';
 const runtime = {
   node: process.version,
   sqlite: process.versions.sqlite,
@@ -33,7 +47,9 @@ const values = (name) =>
 const git = (...a) =>
   execFileSync('git', a, { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 }).trim();
 // The checkout being gated is the one the command runs in, so --dry-run also works on old commits.
-const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+const root = realpathSync.native(
+  execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim(),
+);
 
 const sha = git('rev-parse', 'HEAD');
 const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
@@ -66,6 +82,9 @@ const SELECTORS = (
 const outDir = resolve(root, '.scratch/gate');
 mkdirSync(outDir, { recursive: true });
 const out = resolve(outDir, sha.slice(0, 12));
+const runOut = `${out}.${randomUUID()}`;
+const vpCli = resolve(root, 'node_modules/vite-plus/bin/vp');
+const playwrightCli = resolve(root, 'node_modules/@playwright/test/cli.js');
 
 // Unit and E2E steps take one of XTEA_GATE_SLOTS (default 2) machine-wide slots; see gate-slots.mjs.
 const mainRoot = resolve(
@@ -73,6 +92,8 @@ const mainRoot = resolve(
     .split('\n')[0]
     .replace(/^worktree /, ''),
 );
+// Outside task/integration checkouts: task cleanup must not remove the executed source evidence.
+const unitEvidenceDir = resolve(mainRoot, '../../worktrees/xtea-web/.orchestration/gate-unit');
 const { withSlot } = createSlots({
   dir: join(mainRoot, '.scratch', 'gate-slots'),
   slots: Math.max(1, Number(process.env.XTEA_GATE_SLOTS) || 2),
@@ -81,19 +102,7 @@ const { withSlot } = createSlots({
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
 
 function capture(cmd, args, timeoutMs) {
-  return new Promise((done) => {
-    // pi -p waits for stdin EOF when stdin is a pipe, so give it none.
-    const child = spawn(cmd, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    const timer = setTimeout(() => child.kill(), timeoutMs);
-    child.stdout.on('data', (c) => (stdout += c));
-    child.stderr.on('data', (c) => (stdout += c));
-    child.on('error', (e) => (stdout += String(e)));
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      done({ code, stdout });
-    });
-  });
+  return captureServiceCommand(cmd, args, { cwd: root, timeoutMs });
 }
 
 function parseJson(text) {
@@ -235,64 +244,60 @@ const freePort = () =>
     });
   });
 
-function run(name, command, env = {}) {
-  return new Promise((done) => {
-    const started = Date.now();
-    let tail = '';
-    log.write(`\n===== ${name}: ${command}\n`);
-    const child = spawn(command, { cwd: root, shell: true, env: { ...process.env, ...env } });
-    const collect = (chunk) => {
-      log.write(chunk);
-      tail = (tail + chunk.toString()).slice(-20_000);
-    };
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
-    child.on('close', (code) => {
-      const seconds = Math.round((Date.now() - started) / 1000);
-      const result = {
-        name,
-        command,
-        exit: code,
-        ok: code === 0,
-        seconds,
-        summary: summarize(name, tail),
-      };
-      console.log(
-        `${result.ok ? 'PASS' : 'FAIL'} ${name} (${seconds}s)${result.summary ? ' ' + result.summary : ''}`,
-      );
-      Object.defineProperty(result, 'tail', { value: tail }); // for retry decisions, not the verdict
-      done(result);
-    });
+async function run(name, args, extra = {}) {
+  const result = await runCommand({
+    name,
+    command: process.execPath,
+    args,
+    cwd: root,
+    env: childEnvironment(process.env, extra),
+    log,
+    logPath: `${runOut}.${name}.log`,
   });
+  result.log = relative(root, result.log).replaceAll('\\', '/');
+  console.log(`${result.ok ? 'PASS' : 'FAIL'} ${name} (${result.seconds}s) ${result.summary}`);
+  return result;
 }
 
-// Best-effort counts so the verdict JSON is readable without opening the log.
-function summarize(name, text) {
-  const plain = text.replace(/\x1b\[[0-9;]*m/g, '');
-  if (name === 'unit') return plain.match(/Tests\s+([^\n]+)/)?.[1]?.trim() ?? '';
-  if (name === 'e2e')
-    return [...plain.matchAll(/(\d+) (passed|failed|flaky|skipped)/g)].map((m) => m[0]).join(', ');
-  return '';
-}
-
-// Vitest gives each worker a fixed 60s to start; under load a jsdom worker can miss it while every test
-// that ran passed. Rerun only those files once instead of failing the gate on infrastructure.
 async function unitStep() {
-  const first = await run(
+  const request = unitFingerprint({ root, base });
+  if (tier !== 'full') {
+    const hit = findUnitEvidence(root, request, unitEvidenceDir, tier);
+    if (hit) {
+      console.log(`REUSE unit from ${hit.provenance.sha.slice(0, 12)}: ${hit.summary}`);
+      return hit;
+    }
+  }
+  const result = await run(
     'unit',
-    tier === 'full' ? 'npm test' : `npx vp test run --changed ${base} --passWithNoTests`,
+    [vpCli, 'test', 'run', ...(tier === 'full' ? [] : ['--changed', base, '--passWithNoTests'])],
+    process.env.XTEA_NATIVE_SAMPLE === undefined
+      ? {}
+      : { XTEA_NATIVE_SAMPLE: process.env.XTEA_NATIVE_SAMPLE },
   );
-  const plain = first.tail.replace(/\x1b\[[0-9;]*m/g, '');
-  const files = [
-    ...plain.matchAll(/Failed to start \w+ worker for test files (.+?)\.\s*$/gm),
-  ].flatMap((m) => m[1].split(', '));
-  if (first.ok || !files.length || /\d+ failed/.test(first.summary)) return first;
-  const retry = await run('unit-retry', `npx vp test run ${files.map((f) => `"${f}"`).join(' ')}`);
-  return {
-    ...first,
-    ok: retry.ok,
-    workerStartRetry: { files, ok: retry.ok, summary: retry.summary },
+  result.reused = false;
+  result.cache = {
+    eligible: request.eligible,
+    reason: request.reason,
+    fingerprint: request.fingerprint,
   };
+  // Recheck after execution: concurrent input/dependency/tree changes cannot mint reusable evidence.
+  const after = request.eligible ? unitFingerprint({ root, base }) : request;
+  if (
+    after.eligible &&
+    after.fingerprint === request.fingerprint &&
+    JSON.stringify(after.coverage) === JSON.stringify(request.coverage)
+  ) {
+    result.evidence = saveUnitEvidence({
+      root,
+      sha,
+      request,
+      coverage: tier === 'full' ? { kind: 'full' } : request.coverage,
+      result,
+      dir: unitEvidenceDir,
+    });
+  } else if (request.eligible) result.cache.reason = 'inputs changed during unit execution';
+  return result;
 }
 
 console.log(`gate ${tier} ${sha.slice(0, 12)} vs ${baseRef} (${changed.length} changed files)`);
@@ -302,49 +307,97 @@ if (flag('dry-run')) {
   console.log(JSON.stringify(tier === 'docs' ? null : await selectE2E(), null, 2));
   process.exit(0);
 }
-const log = createWriteStream(out + '.log');
-const steps = [];
+const log = createWriteStream(runOut + '.log', { flags: 'wx' });
 let e2e = null;
-steps.push(await run('check', 'npm run check'));
-if (tier !== 'docs') {
-  steps.push(await run('gate-runtime', 'node --test tools/gate-runtime.test.mjs'));
-  steps.push(await withSlot('unit', unitStep));
-  steps.push(await run('build', 'npm run build'));
-  e2e = await selectE2E();
-  const chosen = e2e.all ? [] : Object.keys(e2e.picked);
-  if (!steps.at(-1).ok) {
-    steps.push({ name: 'e2e', ok: false, skipped: 'build failed' });
-  } else if (!e2e.all && chosen.length === 0) {
-    console.log('SKIP e2e (no related spec)');
-  } else {
-    const env = {
-      XTEA_E2E_PORT: String(await freePort()),
-      XTEA_BROWSER_CHANNEL: process.env.XTEA_BROWSER_CHANNEL ?? 'msedge',
-    };
-    steps.push(
-      await withSlot('e2e', () => run('e2e', ['npx playwright test', ...chosen].join(' '), env)),
+const browserEnv = async () => ({
+  XTEA_E2E_PORT: String(await freePort()),
+  XTEA_BROWSER_CHANNEL: process.env.XTEA_BROWSER_CHANNEL ?? 'msedge',
+});
+const stages = gateStages(tier, {
+  runtime: async () => {
+    assertGateRuntime();
+    return { name: 'runtime', ok: true, ...runtime };
+  },
+  tooling: () =>
+    run('tooling', [
+      '--test',
+      ...readdirSync(resolve(root, 'tools'))
+        .filter((file) => /^gate.*\.test\.mjs$/.test(file))
+        .map((file) => `tools/${file}`),
+    ]),
+  check: () => run('check', [resolveNpmCli(), 'run', 'check']),
+  build: () => run('build', [resolveNpmCli(), 'run', 'build']),
+  preflight: () =>
+    withSlot('preflight', async () =>
+      validatePreflight(
+        await run(
+          'preflight',
+          [
+            playwrightCli,
+            'test',
+            ...PREFLIGHT_SPECS,
+            '--grep',
+            '@gate-preflight',
+            '--max-failures=1',
+            '--retries=0',
+            '--forbid-only',
+            '--reporter=json',
+            '--output',
+            `${runOut}.preflight-artifacts`,
+          ],
+          await browserEnv(),
+        ),
+      ),
+    ),
+  unit: () => withSlot('unit', unitStep),
+  e2e: async () => {
+    e2e = await selectE2E();
+    const chosen = e2e.all ? [] : Object.keys(e2e.picked);
+    if (!e2e.all && chosen.length === 0)
+      return { name: 'e2e', ok: true, skipped: 'no related spec' };
+    return withSlot('e2e', async () =>
+      run(
+        'e2e',
+        [
+          playwrightCli,
+          'test',
+          ...chosen,
+          '--max-failures=1',
+          '--retries=0',
+          '--forbid-only',
+          '--output',
+          `${runOut}.e2e-artifacts`,
+        ],
+        await browserEnv(),
+      ),
     );
-  }
-}
-log.end();
+  },
+});
+const steps = await executeStages(stages);
+await new Promise((done) => log.end(done));
+copyFileSync(runOut + '.log', out + '.log');
 
-const ok = !dirty && steps.every((s) => s.ok);
+const finalDirty =
+  dirty ||
+  git('status', '--porcelain', '--untracked-files=no') !== '' ||
+  git('rev-parse', 'HEAD') !== sha;
+const ok = !finalDirty && steps.every((s) => s.ok);
 const verdict = {
   ok,
   tier,
   sha,
   branch,
   base: { ref: baseRef, sha: base },
-  dirty,
+  dirty: finalDirty,
   runtime,
   changed,
   e2e,
   finishedAt: new Date().toISOString(),
   steps,
-  log: relative(root, out + '.log').replaceAll('\\', '/'),
+  log: relative(root, runOut + '.log').replaceAll('\\', '/'),
 };
 writeFileSync(out + '.json', JSON.stringify(verdict, null, 2) + '\n');
 console.log(
-  `${ok ? 'GATE PASS' : 'GATE FAIL'} ${tier} ${sha.slice(0, 12)}${dirty ? ' (dirty tree: not valid evidence)' : ''} -> ${relative(root, out + '.json')}`,
+  `${ok ? 'GATE PASS' : 'GATE FAIL'} ${tier} ${sha.slice(0, 12)}${finalDirty ? ' (dirty tree: not valid evidence)' : ''} -> ${relative(root, out + '.json')}`,
 );
 process.exit(ok ? 0 : 1);

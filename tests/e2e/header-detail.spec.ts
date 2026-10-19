@@ -95,7 +95,7 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   await page.screenshot({ path: '.scratch/aggregate-mobile.png', fullPage: true });
 });
 
-test('native definitions open header tabs from a list, edit a child and retain parent context', async ({
+test('native definitions open header tabs from a list, edit a child and retain parent context @gate-preflight', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -154,7 +154,13 @@ test('native definitions open header tabs from a list, edit a child and retain p
         await page.request.post(base + '/execute/PLAN_TASK_EDIT/records', {
           data: {
             definitionRevision: 1,
-            values: { YEAR: '2026', OWNER: code, SEQ: '1', LABEL: code + 'の作業', COST: '12.34' },
+            values: {
+              YEAR: '2026',
+              OWNER: code,
+              SEQ: '1',
+              LABEL: code + 'の作業',
+              COST: '12.34',
+            },
           },
         })
       ).ok(),
