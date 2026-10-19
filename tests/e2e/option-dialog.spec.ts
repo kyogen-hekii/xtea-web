@@ -2,6 +2,15 @@ import { expect, test } from '@playwright/test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
 import { optionOwnerFixture } from '../fixtures/option-owners';
 import {
+  optionHeaderReportFixture,
+  optionHeaderReportStages,
+  optionHeaderReportTitles,
+  optionHeaderReportWidths,
+  optionHeaderReportCounts,
+  type OptionHeaderReportMode,
+  type OptionHeaderReportStage,
+} from '../fixtures/option-header-detail-report';
+import {
   optionReportFixture,
   optionReportStages,
   optionReportTitles,
@@ -861,6 +870,283 @@ for (const alternate of [false, true])
         expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
         expect(done.outputs ?? []).toEqual([]);
         expect(observe()).toEqual(committed);
+      }
+      expect(errors).toEqual([]);
+    });
+
+const headerReportCases: {
+  mode: OptionHeaderReportMode;
+  outcome: 'finish' | 'decline' | 'failure' | 'cancel';
+  direct?: boolean;
+  stop?: OptionHeaderReportStage;
+}[] = [
+  { mode: 'ordinary', outcome: 'finish', direct: true },
+  { mode: 'ordinary', outcome: 'finish' },
+  { mode: 'ordinary', outcome: 'decline', stop: 'H:second' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'H:third' },
+  { mode: 'ordinary', outcome: 'cancel', stop: 'H:nested' },
+  { mode: 'ordinary', outcome: 'decline', stop: 'L:second' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'L:third' },
+  { mode: 'ordinary', outcome: 'cancel', stop: 'L:nested' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'N:fresh' },
+  { mode: 'checkpoint', outcome: 'cancel', stop: 'L:third' },
+  { mode: 'rollback', outcome: 'finish' },
+  { mode: 'check', outcome: 'finish' },
+];
+for (const alternate of [false, true])
+  for (const { mode, outcome, direct = false, stop } of headerReportCases)
+    test(`XF390 options ${alternate ? 'imported compound' : 'Web single'} ${mode} ${direct ? 'direct' : 'common child'} ${outcome} ${stop ?? ''}: header/detail repeats, child, widths, restore and shared transactions`, async ({
+      page,
+    }) => {
+      const f = optionHeaderReportFixture(alternate, mode);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: f.prefix } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const launch = async (fn: string, parameters = {}) =>
+        (
+          await page.request.post(base + '/execute/' + fn + '/start', {
+            data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters },
+          })
+        ).json();
+      const seeded = await launch(f.seed.id);
+      expect(seeded.status, seeded.error).toBe('completed');
+      const observe = () => {
+        const db = new DatabaseSync(
+          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+          { readOnly: true },
+        );
+        try {
+          return {
+            tables: f.document.tables.map((t) => {
+              const q = db.prepare(
+                'SELECT * FROM ' +
+                  quote(physicalTable(db, f.document.id, t.id)) +
+                  ' ORDER BY rowid',
+              );
+              q.setReadBigInts(true);
+              return q.all();
+            }),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const attributes = async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes;
+      const baseline = observe();
+      let committed = baseline;
+      const started = await launch(direct ? f.report.id : f.root.id, {
+        ...f.key,
+        OUTCOME: outcome,
+        STOP: stop ?? '',
+      });
+      expect(started.status, started.error).toBe('waiting');
+      const replyURL = base + '/execute/runs/' + started.id + '/reply';
+      const state = async () =>
+        (await page.request.get(base + '/execute/runs/' + started.id)).json();
+      await page.goto('/#/projects/' + project.id + '/run');
+      for (let i = 0; i < optionHeaderReportStages.length; i++) {
+        const stage = optionHeaderReportStages[i]!;
+        const dialog = page.getByRole('dialog', { name: optionHeaderReportTitles[i], exact: true });
+        await expect(dialog).toBeVisible();
+        if (mode === 'checkpoint' && stage === 'L:third') {
+          committed = observe();
+          expect(committed.tables.at(-1)!.map((r) => r.CODE)).toEqual([
+            'PARENT',
+            'H_BEFORE',
+            'H_AFTER',
+            'H_CHILD',
+            'H_TAIL',
+            'L_BEFORE',
+            'L_AFTER',
+            'L_CHILD',
+          ]);
+          expect(committed.history.length - baseline.history.length).toBe(8);
+          expect(committed.versions.length - baseline.versions.length).toBe(8);
+          expect(await attributes()).toMatchObject({
+            optionParent: 'pending',
+            optionH: 'pending',
+            optionHTail: 'pending',
+            optionL: 'pending',
+            optionLChild: 'pending',
+          });
+        }
+        expect(observe()).toEqual(committed);
+        const pending = await state();
+        expect(pending.outputs ?? []).toEqual([]);
+        await page.reload();
+        const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
+        await expect(options).toHaveCount(optionHeaderReportCounts[i]!);
+        await expect(options.nth(0)).toHaveText('Same');
+        await expect(options.nth(1)).toHaveText('Same');
+        await expect(options.nth(0)).toBeFocused();
+        await expect(options.nth(0)).toHaveAttribute('aria-pressed', 'true');
+        expect((await state()).pending.stepId).toBe(pending.pending.stepId);
+        expect(pending.pending.dialog.width).toBe(optionHeaderReportWidths[i]);
+        expect(await dialog.evaluate((el) => el.getBoundingClientRect().width)).toBeCloseTo(
+          Math.max(220, optionHeaderReportWidths[i]!),
+          0,
+        );
+        if (stage.endsWith(':third')) {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await expect
+            .poll(() => dialog.evaluate((el) => el.getBoundingClientRect().width))
+            .toBeLessThanOrEqual(358);
+          expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+          await page.setViewportSize({ width: 1280, height: 720 });
+        }
+        for (const patch of [
+          { choice: 99 },
+          { choice: 1, values: { invented: 'x' } },
+          { choice: 1, action: 'save' },
+          { cancel: true, choice: 1 },
+          { choice: 1, stepId: crypto.randomUUID() },
+        ]) {
+          expect(
+            (
+              await page.request.post(replyURL, {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, ...patch },
+              })
+            ).ok(),
+          ).toBe(false);
+          expect(await state()).toEqual(pending);
+          expect(observe()).toEqual(committed);
+        }
+        if (stage === stop && outcome === 'cancel') {
+          expect(
+            (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
+          ).toBe(true);
+          expect(
+            (
+              await page.request.post(replyURL, {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, choice: 1 },
+              })
+            ).ok(),
+          ).toBe(false);
+          await page.reload();
+          break;
+        }
+        const responded = page.waitForResponse(
+          (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+        );
+        if (stage === stop && outcome === 'decline')
+          await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+        else if (stage.endsWith(':second') && outcome === 'finish') await dialog.press('Escape');
+        else {
+          await options.nth(0).press('ArrowDown');
+          if (stage.endsWith(':third')) await options.nth(1).press('ArrowDown');
+          await options.nth(stage.endsWith(':third') ? 2 : 1).press('Enter');
+        }
+        const response = await responded;
+        expect(response.ok()).toBe(true);
+        const next = await response.json();
+        const answer = response.request().postDataJSON();
+        const replay = await page.request.post(replyURL, { data: answer });
+        expect(replay.ok()).toBe(true);
+        expect(await replay.json()).toEqual(next);
+        expect(
+          (
+            await page.request.post(replyURL, { data: { ...answer, cancel: false, choice: 0 } })
+          ).status(),
+        ).toBe(409);
+        if (stage === stop) break;
+      }
+      let done = await state();
+      if (outcome === 'finish') {
+        if (mode === 'check') {
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({ CHECK: 0 });
+          expect(done.commits).toBe(1);
+          expect(done.outputs ?? []).toEqual([]);
+          expect(observe()).toEqual(baseline);
+          expect((await attributes()).optionH).toBeUndefined();
+          expect((await attributes()).optionL).toBeUndefined();
+        } else {
+          const checkpoint = observe();
+          const codes =
+            mode === 'rollback'
+              ? ['L_TAIL', 'N_BEFORE']
+              : [
+                  ...(direct ? [] : ['PARENT']),
+                  'H_BEFORE',
+                  'H_AFTER',
+                  'H_CHILD',
+                  'H_TAIL',
+                  'L_BEFORE',
+                  'L_AFTER',
+                  'L_CHILD',
+                  'L_TAIL',
+                  'N_BEFORE',
+                ];
+          expect(checkpoint.tables.at(-1)!.map((r) => r.CODE)).toEqual(codes);
+          expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
+          expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
+          expect(done.commits).toBe(1);
+          if (!direct) {
+            const caller = page.getByRole('dialog', {
+              name: 'Caller after header report',
+              exact: true,
+            });
+            await expect(caller).toBeVisible();
+            await page.reload();
+            expect(observe()).toEqual(checkpoint);
+            expect((await attributes()).optionCallerAfter).toBeUndefined();
+            await caller.getByRole('button', { name: 'Finish', exact: true }).click();
+            await expect(caller).toHaveCount(0);
+            done = await state();
+            expect(done.commits).toBe(2);
+            expect(observe().history.length - checkpoint.history.length).toBe(1);
+            expect(observe().versions.length - checkpoint.versions.length).toBe(1);
+          }
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({
+            H_FIRST: 1,
+            H_SECOND: -1,
+            H_NESTED: 1,
+            H_THIRD: 2,
+            H_COUNT: 4,
+            L_FIRST: 1,
+            L_SECOND: -1,
+            L_NESTED: 1,
+            L_THIRD: 2,
+            L_COUNT: 4,
+            N_FRESH: 1,
+          });
+          expect(done.outputs).toHaveLength(1);
+          expect((await attributes()).optionH).toBe(mode === 'rollback' ? undefined : 'pending');
+        }
+      } else {
+        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+        if (outcome !== 'cancel')
+          expect(done.error).toContain(
+            `option ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+          );
+        expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
+        expect(done.outputs ?? []).toEqual([]);
+        expect(observe()).toEqual(committed);
+        expect((await attributes()).optionLTail).toBeUndefined();
       }
       expect(errors).toEqual([]);
     });
