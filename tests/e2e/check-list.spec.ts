@@ -1,5 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { checkListFixture } from '../fixtures/check-list';
+import {
+  checkListReportFixture,
+  checkListReportStages,
+  checkListReportTitle,
+  type CheckListReportMode,
+  type CheckListReportStage,
+} from '../fixtures/check-list-report';
+import { DatabaseSync } from 'node:sqlite';
 import { executionFixture } from '../fixtures/execution';
 import { headerRule, headerTabsFixture } from '../fixtures/header-tabs';
 import { retainedCheckListFixture } from '../fixtures/check-list-retained';
@@ -663,3 +671,263 @@ for (const type of ['XF110', 'XF310'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+const reportCheckCases: {
+  mode: CheckListReportMode;
+  outcome: 'finish' | 'decline' | 'failure' | 'cancel';
+  direct?: boolean;
+  stop?: CheckListReportStage;
+}[] = [
+  { mode: 'ordinary', outcome: 'finish', direct: true },
+  { mode: 'ordinary', outcome: 'finish' },
+  { mode: 'ordinary', outcome: 'decline', stop: 'BR(party)' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'AR()' },
+  { mode: 'ordinary', outcome: 'cancel', stop: 'child' },
+  { mode: 'checkpoint', outcome: 'failure', stop: 'AR()' },
+  { mode: 'rollback', outcome: 'finish' },
+  { mode: 'check', outcome: 'finish' },
+];
+for (const alternate of [false, true])
+  for (const { mode, outcome, direct = false, stop } of reportCheckCases)
+    test(`XF290 checklist ${alternate ? 'imported compound' : 'Web single'} ${mode} ${direct ? 'direct' : 'common'} ${outcome}: BR/AR/child selections survive reload and shared checkpoints`, async ({
+      page,
+    }) => {
+      const f = checkListReportFixture(alternate, mode);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: f.prefix } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const [fn, values] of [
+        [f.prefix + '_PartyEdit', { CODE: 'P', LABEL: 'Reference party' }],
+        [f.edit.id, { ...f.key, TITLE: 'Checklist report record', LOOKUP: 'P' }],
+      ] as const)
+        expect(
+          (
+            await page.request.post(base + '/execute/' + fn + '/records', {
+              data: { definitionRevision: 1, values },
+            })
+          ).ok(),
+        ).toBe(true);
+      const observe = () => {
+        const db = new DatabaseSync(
+          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+          { readOnly: true },
+        );
+        try {
+          return {
+            tables: f.document.tables.map((t) =>
+              db
+                .prepare(
+                  'SELECT * FROM ' +
+                    quoteIdentifier(physicalTable(db, f.document.id, t.id)) +
+                    ' ORDER BY rowid',
+                )
+                .all(),
+            ),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const attributes = async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes;
+      const baseline = observe();
+      let committed = baseline;
+      const started = await (
+        await page.request.post(
+          base + '/execute/' + (direct ? f.report.id : f.root.id) + '/start',
+          {
+            data: {
+              requestId: crypto.randomUUID(),
+              definitionRevision: 1,
+              parameters: { ...f.key, OUTCOME: outcome, STOP: stop ?? '' },
+            },
+          },
+        )
+      ).json();
+      expect(started.status, started.error).toBe('waiting');
+      const url = base + '/execute/runs/' + started.id;
+      const state = async () => (await page.request.get(url)).json();
+      await page.goto('/#/projects/' + project.id + '/run');
+      for (const stage of checkListReportStages) {
+        const dialog = page.getByRole('dialog', { name: checkListReportTitle(stage), exact: true });
+        await expect(dialog).toBeVisible();
+        if (mode === 'checkpoint' && stage === 'AR()') {
+          committed = observe();
+          expect(committed.tables[1]!.map((r) => r.CODE)).toEqual([
+            'P',
+            'PARENT',
+            'EVENT_0',
+            'EVENT_1',
+            'EVENT_2',
+            'EVENT_3',
+            'CHILD',
+          ]);
+          expect(committed.history.length - baseline.history.length).toBe(6);
+          expect(committed.versions.length - baseline.versions.length).toBe(6);
+          expect(await attributes()).toMatchObject({
+            checkParent: 'pending',
+            checkChild: 'pending',
+          });
+        }
+        expect(observe()).toEqual(committed);
+        const pending = await state();
+        await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
+        await expect(
+          dialog.getByRole('checkbox', { name: 'Alpha', exact: true }),
+        ).not.toBeChecked();
+        await dialog.getByRole('checkbox', { name: 'Alpha', exact: true }).focus();
+        await page.keyboard.press('Space');
+        await page.reload();
+        await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
+        await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
+        await expect(dialog.getByRole('status')).toContainText('2件を選択');
+        await expect(dialog.locator('.checklist-rows label')).toHaveText(['Alpha', 'Beta']);
+        expect(await state()).toEqual(pending);
+        expect(observe()).toEqual(committed);
+        for (const patch of [
+          { checked: ['forged'] },
+          { checked: ['A', 'A'] },
+          { checked: ['A'], action: 'save' },
+          { checked: ['A'], stepId: crypto.randomUUID() },
+        ]) {
+          expect(
+            (
+              await page.request.post(url + '/reply', {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, ...patch },
+              })
+            ).ok(),
+          ).toBe(false);
+          expect(await state()).toEqual(pending);
+          expect(observe()).toEqual(committed);
+        }
+        if (stage === stop && outcome === 'cancel') {
+          expect((await page.request.delete(url, { data: {} })).ok()).toBe(true);
+          expect(
+            (
+              await page.request.post(url + '/reply', {
+                data: {
+                  stepId: pending.pending.stepId,
+                  cancel: false,
+                  values: {},
+                  checked: ['B', 'A'],
+                },
+              })
+            ).ok(),
+          ).toBe(false);
+          await page.reload();
+          break;
+        }
+        const responded = page.waitForResponse(
+          (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+        );
+        if (stage === stop && outcome === 'decline')
+          await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+        else if (stage === 'BR()' && outcome === 'finish') await page.keyboard.press('Escape');
+        else await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+        const response = await responded;
+        expect(response.ok()).toBe(true);
+        const next = await response.json();
+        const answer = response.request().postDataJSON();
+        const replay = await page.request.post(url + '/reply', { data: answer });
+        expect(replay.ok()).toBe(true);
+        expect(await replay.json()).toEqual(next);
+        expect(
+          (
+            await page.request.post(url + '/reply', {
+              data: { ...answer, cancel: false, checked: ['B'] },
+            })
+          ).status(),
+        ).toBe(409);
+        if (stage === stop) break;
+      }
+      let done = await state();
+      if (outcome === 'finish') {
+        if (mode === 'check') {
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({ CHECK: 0 });
+          expect(done.commits).toBe(1);
+          expect(done.outputs ?? []).toEqual([]);
+          expect(observe()).toEqual(baseline);
+          expect((await attributes()).check0).toBeUndefined();
+        } else {
+          const checkpoint = observe();
+          const codes =
+            mode === 'rollback'
+              ? ['P', 'EVENT_4']
+              : [
+                  'P',
+                  ...(direct ? [] : ['PARENT']),
+                  'EVENT_0',
+                  'EVENT_1',
+                  'EVENT_2',
+                  'EVENT_3',
+                  'CHILD',
+                  'EVENT_4',
+                ];
+          expect(checkpoint.tables[1]!.map((r) => r.CODE)).toEqual(codes);
+          expect(checkpoint.history.length - baseline.history.length).toBe(codes.length - 1);
+          expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length - 1);
+          expect(done.commits).toBe(1);
+          if (!direct) {
+            const caller = page.getByRole('dialog', {
+              name: checkListReportTitle('caller'),
+              exact: true,
+            });
+            await expect(
+              caller.getByRole('checkbox', { name: 'Alpha', exact: true }),
+            ).not.toBeChecked();
+            await caller.getByRole('checkbox', { name: 'Alpha', exact: true }).check();
+            await page.reload();
+            await expect(
+              caller.getByRole('checkbox', { name: 'Alpha', exact: true }),
+            ).toBeChecked();
+            expect(observe()).toEqual(checkpoint);
+            expect((await attributes()).checkCallerAfter).toBeUndefined();
+            await caller.getByRole('button', { name: '選択を確定', exact: true }).click();
+            await expect(caller).toHaveCount(0);
+            done = await state();
+            expect(observe()).toEqual(checkpoint); // Report close survives parent rollback.
+          }
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({
+            child: 'A;B',
+            'AR()': 'A;B',
+            TRACE: 'BR|BR()|BR(party)|AR(party)|AR()|',
+          });
+          expect(done.outputs).toHaveLength(1);
+          expect((await attributes()).check0).toBe(mode === 'rollback' ? undefined : 'pending');
+        }
+      } else {
+        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+        if (outcome !== 'cancel')
+          expect(done.error).toContain(
+            `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+          );
+        expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
+        expect(done.outputs ?? []).toEqual([]);
+        expect(observe()).toEqual(committed);
+      }
+      const final = observe();
+      await page.reload();
+      expect(observe()).toEqual(final);
+      expect(errors).toEqual([]);
+    });
