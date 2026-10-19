@@ -28,20 +28,27 @@ Split each `model:effort` at the last colon into the wrapper's `--model` and `--
 
 Work from `workspace/xtea-web` (main). Read `AGENTS.md`, inspect git/worktree state, the relevant issue documents and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
 
-The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Follow "Priority: M1 first" below, and within it prefer unblocked items that others depend on and `partial` items whose remaining criteria can all be finished now; see "Unit of work". Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
+The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Apply the XF390 priority override in "Priority: M1 first" before ordinary M1 selection; within the active priority prefer unblocked items that others depend on and `partial` items whose remaining criteria can all be finished now; see "Unit of work". Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
 
 A run plan is active only while not `state: completed`. Mark it completed when its batch reaches the boundary below; a completed plan is history and does not veto the next invocation. A direct user request to pause, stop, or limit scope overrides continuation.
 
 ## Priority: M1 first
 
-Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list 69 capability items; until every one of them is `implemented` or parked on an external blocker, select only those items:
+**User priority override (2026-10-19): finish XF390 first.** R23 (header/detail PDF reports) and R24 (legacy formats and output events) are shared dependencies of unfinished M1 items. Select unfinished R23/R24 before any ordinary M1 item, even though both are outside M1.
+
+- During this override, batches contain only unfinished R23/R24; do not add dependent M1 items or other work to fill the four worker slots. If R24 needs R23's engine or changes the same behavior, implement it after that prerequisite is integrated rather than forcing parallel work.
+- Keep the override active until both items meet their whole-item criteria, pass the normal gate and independent review, and are `implemented` on local main. Do not promote dependent items merely because XF390 exists.
+- If a concrete external dependency or product decision blocks one item, park it with evidence and continue the other only if selectable. If neither is selectable, end the batch with a completed run plan and the blockers; do not fall through to other work while this override remains unresolved.
+- After both are implemented and integrated, resume the ordinary M1 selection below from the next batch. Other M1-external items keep their existing priority.
+
+Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list 69 capability items. Once the XF390 override is satisfied, until every M1 item is `implemented` or parked on an external blocker, select only those items:
 
 1. Work through the groups in order: G01 DB API, numbering and rules → G02 calls, input, list and form → G03 batch list and header/detail updates → G04 Editor editing and diagnostics → G05 ER and model editing → G06 form PDF, Excel and assets → G07 backup and restore. G00 (original comparison definitions) and G08 (integrated acceptance) come last, because they verify the others.
 2. Fill a batch from the earliest unfinished group first; take items from the next group only when the earlier group has no unblocked, unassigned item left.
 3. Choose an item outside M1 only when no M1 item is selectable, and say so in the run plan.
 4. Report M1 progress (implemented of 69, and per group) in every batch report.
 
-The 73 items outside M1 wait until M1 is done; the user will decide later which of them to keep.
+Except for the explicitly prioritized R23/R24, the 73 items outside M1 wait until M1 is done; the user will decide later which of them to keep.
 
 ## Unit of work: one whole ledger item
 
@@ -54,7 +61,7 @@ Each worker owns one item of `docs/inventory/capabilities.json` and takes it to 
 
 ## Batch boundary
 
-Default batch: `workers` different ledger items. Choose fewer only when fewer items are unblocked; items may touch the same shared files, because integration is sequential. Avoid only two items that change the same behavior. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
+Default batch: `workers` different ledger items. Choose fewer when fewer items are eligible and unblocked under the active priority, including the R23/R24-only override; items may touch the same shared files, because integration is sequential. Avoid only two items that change the same behavior. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
 
 ## The loop for each issue
 
