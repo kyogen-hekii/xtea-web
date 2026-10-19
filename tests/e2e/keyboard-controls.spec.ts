@@ -1291,13 +1291,39 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       true,
     );
     if (type === 'XF310') {
+      // A disabled OUTPUT may mean the CHECK request is still pending, not that
+      // its returned definition disabled the button. Hold the response to exercise
+      // both states deterministically, including a correctly ignored busy Escape.
+      let releaseCheck!: () => void;
+      const checkHeld = new Promise<void>((resolve) => {
+        releaseCheck = resolve;
+      });
+      let checkFetched!: () => void;
+      const serverChecked = new Promise<void>((resolve) => {
+        checkFetched = resolve;
+      });
+      const replies: unknown[] = [];
+      page.on('request', (request) => {
+        if (request.url().endsWith('/reply')) replies.push(request.postDataJSON());
+      });
+      await page.route('**/reply', async (route) => {
+        if (route.request().postDataJSON().action !== 'check') return route.continue();
+        const response = await route.fetch();
+        checkFetched();
+        await checkHeld;
+        await route.fulfill({ response });
+      });
       await focus.fill('blocked');
-      await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
+      const checkButton = dialog.getByRole('button', { name: '入力を確認', exact: true });
+      await checkButton.click();
+      await serverChecked;
+      await expect(checkButton).toBeDisabled();
       await expect(output).toBeDisabled();
       const prior = requests;
-      await focus.press('F2');
-      await focus.press('F6');
+      for (const key of ['F2', 'F6', 'Escape']) await focus.press(key);
       expect(requests).toBe(prior);
+      expect(replies).toHaveLength(1);
+      await expect(dialog).toBeVisible();
       const checked = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
       expect(
         (
@@ -1306,8 +1332,26 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
           })
         ).status(),
       ).toBe(409);
+      releaseCheck();
+      // Wait for actual browser readiness; server state and disabled OUTPUT alone
+      // do not acknowledge that the browser consumed the CHECK result.
+      await expect(checkButton).toBeEnabled();
+      await expect(dialog.getByRole('alert')).toContainText('入力内容を確認しました');
+      await expect(output).toBeDisabled();
+      for (const key of ['F2', 'F6']) await focus.press(key);
+      expect(requests).toBe(prior);
+      expect(replies).toHaveLength(1);
+      await page.unrouteAll({ behavior: 'wait' });
     }
+    const closing = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') && response.request().postDataJSON().cancel === true,
+    );
     await focus.press('Escape');
+    const closed = await closing;
+    expect(closed.ok()).toBe(true);
+    if (type === 'XF310')
+      expect(closed.request().postDataJSON()).toMatchObject({ cancel: true, source: 'MENU' });
     await expect(dialog).toHaveCount(0);
   });
 

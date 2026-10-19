@@ -333,7 +333,17 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await page.reload();
     dialog = page.getByRole('dialog', { name: 'Repeated descending' });
     await expect(dialog.getByRole('status')).toContainText('0件を選択');
+    const cancelling = page.waitForResponse((response) => response.url().endsWith('/reply'));
     await page.keyboard.press('Escape');
+    const cancelled = await cancelling;
+    expect(cancelled.ok()).toBe(true);
+    // Checklist Escape is a plain -1 reply, never the screen-specific MENU route.
+    expect(cancelled.request().postDataJSON()).toEqual({
+      stepId: expect.any(String),
+      cancel: true,
+      checked: [],
+      values: {},
+    });
     dialog = page.getByRole('dialog', { name: 'Window close' });
     await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
     dialog = page.getByRole('dialog', { name: 'Ascending reuse' });
