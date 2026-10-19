@@ -3680,14 +3680,18 @@
       "id": "S24",
       "area": "スクリプト・共通API",
       "title": "チェックリストダイアログ",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P05",
       "acceptance": "複数選択・整列・初期選択と取消を扱う",
-      "remaining": "XF390 R23/R24の対話owner待ち。XF290を含む利用可能なAPI/200件超/順序/幅/取消/復元/replay/取引は統合済み。未ソート順など記録したWeb差と原版GUI/Mac比較は未検証。",
+      "remaining": "原版GUI・配布版全呼出スタック・Windows/Mac比較は未検証。未ソート順など記録したWeb差の比較を継続する。全実装条件はXF390を含め統合済み。Evidence: docs/review/reports/S24-d9d7fa9f.md.",
       "sources": [
         "driver/help/Session.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/S24-d9d7fa9f.md",
+        "packages/storage/src/application-check-list-header-detail-report.test.ts",
+        "tests/fixtures/check-list-header-detail-report.ts",
+        "tests/e2e/check-list.spec.ts",
         "packages/storage/src/application-check-list.ts",
         "packages/storage/src/application-execution.ts",
         "apps/web/src/ExecutionCheckList.tsx",
