@@ -215,12 +215,23 @@ export function reportReadTable(
     if (scripts.some((ids) => ids.has(table.id + '_' + field.id)))
       used.add(table.id + '.' + field.id);
   const enabled = new Set<string>();
+  const requiredAliases = new Set<string>();
   for (const ref of [...table.references].reverse()) {
     const alias = ref.alias || ref.target;
-    if (ref.displayFields.some((field) => used.has(alias + '.' + field))) {
+    // XF290:279–299 activates from declared Fields, not the target keys fetched
+    // by SELECT (:1542–1558,1583–1590). Canonical hidden-key completion also
+    // activates prerequisites, but only for an enabled downstream reference.
+    // Keep that requirement separate from phrase/script usage: a lookup-only
+    // target key, or a dormant branch's dependency, must not trigger events.
+    if (
+      ref.displayFields.some((field) => used.has(alias + '.' + field)) ||
+      requiredAliases.has(alias)
+    ) {
       enabled.add(ref.id);
-      for (const source of ref.fields)
+      for (const source of ref.fields) {
         used.add(source.includes('.') ? source : table.id + '.' + source);
+        if (source.includes('.')) requiredAliases.add(source.slice(0, source.indexOf('.')));
+      }
     }
   }
   return {

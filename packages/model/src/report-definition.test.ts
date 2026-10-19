@@ -3,6 +3,7 @@ import { reportDefinition, reportReadTable } from './report-definition';
 import { reportEventsFixture } from '../../../tests/fixtures/report-events';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
 import { newField } from './application';
+import { referenceProblems } from './reference-editing';
 
 for (const getter of [
   (primary: string) => `instance.getFieldObjectByID('${primary}','KEY')`,
@@ -61,6 +62,74 @@ test('RV-INT-01 phrase dependencies retain chained reference keys without materi
   const plan = reportReadTable(f.document, f.report, reportDefinition(f.document, f.report));
   expect(plan.fields.map((field) => field.id)).toEqual(['KEY', 'LOOKUP']);
   expect(plan.references).toEqual(f.table.references);
+});
+
+test('E08-RV-01 implicit prerequisite fields activate only the used downstream dependency closure', () => {
+  const f = reportEventsFixture();
+  f.table.scripts = [];
+  f.report.scripts = [];
+  f.table.references[0]!.displayFields = [];
+  f.table.references[1]!.fields = ['zed.LABEL'];
+  f.table.references.push(
+    { ...structuredClone(f.table.references[0]!), id: 'unrelated', alias: 'unused' },
+    {
+      ...structuredClone(f.table.references[1]!),
+      id: 'unused-dependent',
+      alias: 'unusedLeaf',
+      fields: ['unused.LABEL'],
+    },
+  );
+  f.report.phrases![1]!.attributes.Value = '&DataSource(alpha.LABEL)';
+  const before = structuredClone(f.table);
+  expect(
+    referenceProblems(f.document, f.table).filter((issue) => issue.severity === 'error'),
+  ).toEqual([]);
+  expect(
+    referenceProblems(f.document, f.table).some((issue) => issue.message.includes('自動取得')),
+  ).toBe(true);
+  const plan = reportReadTable(f.document, f.report, reportDefinition(f.document, f.report));
+  expect(plan.references.map((ref) => ref.alias)).toEqual(['zed', 'alpha']);
+  expect(plan.fields.map((field) => field.id)).toEqual(['KEY', 'LOOKUP']);
+  expect(f.table).toEqual(before); // activation never rewrites explicit fetched fields/metadata
+});
+
+for (const implicitKey of [false, true])
+  for (const usage of ['phrase', 'script'] as const)
+    test(`E08-RV-03 ${usage}/PK fallback=${implicitKey}: lookup-only target keys do not activate references, even with dormant dependents`, () => {
+      const f = reportEventsFixture();
+      f.table.scripts = [];
+      f.report.scripts =
+        usage === 'script' ? [reportRule('key-only', 'AR', 'AR()', 'alpha_CODE.value;')] : [];
+      const ref = f.table.references[1]!;
+      ref.targetFields = implicitKey ? [] : ['CODE'];
+      f.table.references = [ref];
+      f.report.phrases![1]!.attributes.Value =
+        usage === 'phrase' ? '&DataSource(alpha.CODE)' : `&DataSource(${f.table.id}.TITLE)`;
+      const plan = () =>
+        reportReadTable(f.document, f.report, reportDefinition(f.document, f.report));
+      // XF290:279–299 activates from Fields, not ToKeyFields/target PK (:1542–1558).
+      expect(plan().references).toEqual([]);
+      f.table.references.push({
+        ...structuredClone(ref),
+        id: 'dormant-dependent',
+        alias: 'unused',
+        fields: ['alpha.CODE'],
+      });
+      expect(plan().references).toEqual([]); // only an enabled dependent may require this key
+      ref.displayFields.push('CODE');
+      expect(plan().references).toEqual([ref]); // explicitly declared Fields still activate
+    });
+
+test('E08-RV-03 lookup-only target keys still activate when required by an enabled downstream reference', () => {
+  const f = reportEventsFixture();
+  f.table.scripts = [];
+  f.report.scripts = [];
+  f.table.references[0]!.displayFields = [];
+  f.table.references[1]!.fields = ['zed.CODE'];
+  f.report.phrases![1]!.attributes.Value = '&DataSource(alpha.LABEL)';
+  const plan = reportReadTable(f.document, f.report, reportDefinition(f.document, f.report));
+  expect(plan.references).toEqual(f.table.references);
+  expect(plan.fields.map((field) => field.id)).toEqual(['KEY', 'LOOKUP']);
 });
 
 test('S02-1016-RV02 phrase/direct dependencies retain every declared field on active references only', () => {
