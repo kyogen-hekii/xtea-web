@@ -455,7 +455,8 @@ export function definitionInspection(document: ModelDocument): {
     // These additional native usage attributes have no canonical editor slots.
     for (const key of ['BatchTable', 'StructureTable'] as const)
       table(fn.attributes[key] ?? '', loc, key);
-    if (!fn.details.length) table(fn.attributes.DetailTable ?? '', loc, 'DetailTable');
+    if (!fn.details.length && !(fn.type === 'XF390' && fn.outputDefinitionVersion))
+      table(fn.attributes.DetailTable ?? '', loc, 'DetailTable');
     for (const key of [
       'DetailFunction',
       'HeaderFunction',
@@ -466,13 +467,13 @@ export function definitionInspection(document: ModelDocument): {
         use('function', fn.attributes[key] ?? '', loc, key);
     fn.headerKeys.forEach((id, i) => field(fn.table, id, loc, `headerKeys[${i + 1}]`));
     const keyFields = fn.attributes.KeyFields ?? '';
-    if (keyFields) fieldList(keyFields, fn.table, loc, 'KeyFields');
+    if (keyFields && fn.type !== 'XF390') fieldList(keyFields, fn.table, loc, 'KeyFields');
     else if (fn.type === 'XF100')
       document.tables
         .find((t) => t.id === fn.table)
         ?.keys.find((key) => key.type === 'PK')
         ?.fields.forEach((id, i) => field(fn.table, id, loc, `KeyFields(PK)[${i + 1}]`));
-    fieldList(fn.attributes.OrderBy ?? '', fn.table, loc, 'OrderBy');
+    if (fn.type !== 'XF390') fieldList(fn.attributes.OrderBy ?? '', fn.table, loc, 'OrderBy');
     fields(fn.batchFields ?? [], loc, 'batchFields', fn.attributes.BatchTable ?? fn.table);
     fieldList(
       fn.attributes.BatchKeyFields ?? '',
@@ -503,7 +504,7 @@ export function definitionInspection(document: ModelDocument): {
       fn.attributes.HeaderFunction,
       fn.type === 'XF100' || fn.type === 'XF110',
     );
-    fields(fn.columns, loc, 'columns', fn.table);
+    if (fn.type !== 'XF390') fields(fn.columns, loc, 'columns', fn.table);
     if (fn.type === 'XF100') {
       fn.buttons.forEach((button, index) => {
         if ((button.position ?? index) > 6)
@@ -567,9 +568,8 @@ export function definitionInspection(document: ModelDocument): {
       );
       fieldList(detail.attributes.OrderBy ?? '', detail.table, loc, `${at}.OrderBy`);
     }
-    // XF390's Detail children are not projected by legacy import. Once a canonical
-    // detail is supplied it wins: never reintroduce stale source references.
-    if (fn.type === 'XF390' && fn.details.length === 0)
+    // Pre-projection drafts only. Versioned canonical deletions win over snapshots.
+    if (fn.type === 'XF390' && !fn.outputDefinitionVersion && fn.details.length === 0)
       for (const native of nativeChildren(fn, 'Detail')) {
         const at = `sourceTree.Detail[${native.id}]`;
         table(native.attributes.Table ?? '', loc, `${at}.table`);

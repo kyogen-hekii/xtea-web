@@ -48,6 +48,8 @@ export function scriptHostEnvironment(
     const __functionType = ${JSON.stringify(functionType)};
     const __compiledDynamic = new Map();
     let __dynamicTab = null;
+    let __reportFieldBindings = null;
+    let __reportEvaluator = null;
     let __dynamicBatchEditing = false;
     let __dynamicCancel = false;
     let __dynamicDepth = 0;
@@ -59,10 +61,10 @@ export function scriptHostEnvironment(
       __dynamicDepth++;
       try {
         if (String(text)==='') return;
-        const cache = __functionType==='XF100' || (__functionType==='XF110' && !__dynamicBatchEditing) ? 'list' : __functionType==='XF300' && __dynamicTab!==null ? 'detail:'+__dynamicTab : null;
+        const cache = __functionType==='XF100' || (__functionType==='XF110' && !__dynamicBatchEditing) ? 'list' : ['XF300','XF390'].includes(__functionType) && __dynamicTab!==null ? 'detail:'+__dynamicTab : null;
         const source = cache!==null && __compiledDynamic.has(cache) ? __compiledDynamic.get(cache) : String(text);
         try {
-          const value = (0,eval)(source);
+          const value = __functionType==='XF390' && __reportEvaluator ? __reportEvaluator(source) : (0,eval)(source);
           if (cache!==null && !__compiledDynamic.has(cache)) __compiledDynamic.set(cache,source);
           return value;
         } catch (error) {
@@ -121,7 +123,7 @@ export function scriptHostEnvironment(
           else if (__functionType==='XF310') instance.returnMap.put('RETURN_CODE','21');
         } catch (error) { __dynamicCancel=true; throw error; }
       },
-      getFieldObjectByID: (table,field) => __functionType==='XF000' ? null : (__cells[String(table)+'_'+String(field)] ?? null),
+      getFieldObjectByID: (table,field) => __functionType==='XF000' ? null : (__reportFieldBindings && Object.hasOwn(__reportFieldBindings,String(table)+'_'+String(field)) ? __reportFieldBindings[String(table)+'_'+String(field)] : (__cells[String(table)+'_'+String(field)] ?? null)),
       setVariant: (key,value) => { __variants.put(key,value); },
       getVariant: (key) => __variants.containsKey(key) ? __variants.get(key) : '',
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),

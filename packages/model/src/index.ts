@@ -8,6 +8,7 @@ export * from './application';
 export * from './function-definitions';
 export * from './report-definition';
 export * from './header-detail-report';
+export * from './script-bindings';
 export * from './reference-editing';
 export * from './detail-row-add';
 export * from './detail-row-add-schema';

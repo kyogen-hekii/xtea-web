@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 import { reportDefinition, reportReadTable } from './report-definition';
 import { reportEventsFixture } from '../../../tests/fixtures/report-events';
+import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
-import { newField } from './application';
+import { newField, type ModelFunction } from './application';
 import { referenceProblems } from './reference-editing';
 
 for (const getter of [
@@ -130,6 +131,57 @@ test('E08-RV-03 lookup-only target keys still activate when required by an enabl
   const plan = reportReadTable(f.document, f.report, reportDefinition(f.document, f.report));
   expect(plan.references).toEqual(f.table.references);
   expect(plan.fields.map((field) => field.id)).toEqual(['KEY', 'LOOKUP']);
+});
+
+for (const owner of ['table', 'function'] as const)
+  for (const active of [false, true])
+    test(`R24 RV-01 ${owner} direct identifiers only collect declared reference fields, active=${active}`, () => {
+      const f = headerDetailReportFixture('DeclaredDependencies');
+      const ref = f.lines.references[0]!;
+      ref.alias = 'party';
+      f.lookup.fields.push(newField('UNDECLARED', 'Unlisted non-key field'));
+      f.lines.scripts = [];
+      const scoped: ModelFunction = {
+        ...f.report,
+        table: f.lines.id,
+        details: [],
+        headerKeys: f.first.keyFields,
+        scripts: [],
+      };
+      const script = reportRule(
+        'dependencies',
+        'AR',
+        'AR()',
+        `party_CODE;party_UNDECLARED;${f.lines.id}_TEXT.value;${active ? 'party_LABEL.value;' : ''}`,
+      );
+      if (owner === 'table') f.lines.scripts.push(script);
+      else scoped.scripts = [script];
+      const definition = { ...reportDefinition(f.document, scoped), phrases: [] };
+      const before = structuredClone(f.lines);
+      const plan = reportReadTable(f.document, scoped, definition);
+      expect(plan.references).toEqual(active ? [ref] : []);
+      expect(plan.fields.map((field) => field.id)).toEqual([
+        'OWNER',
+        'SEQ',
+        'TEXT',
+        ...(active ? ['LOOKUP'] : []),
+      ]);
+      expect(f.lines).toEqual(before);
+    });
+
+test('R24 RV-01 explicit output/order sources and active downstream keys still collect undeclared reference dependencies', () => {
+  const f = reportEventsFixture();
+  f.report.type = 'XF390';
+  f.table.scripts = [];
+  f.report.scripts = [reportRule('direct', 'AR', 'AR()', 'zed_CODE;alpha_LABEL;')];
+  // The same DataSource tokens carry explicit header/column/order dependencies.
+  f.report.phrases![1]!.attributes.Value = '&DataSource(zed.LABEL)&DataSource(zed.CODE)';
+  const plan = () => reportReadTable(f.document, f.report, reportDefinition(f.document, f.report));
+  expect(plan().references[0]!.displayFields).toEqual(['LABEL', 'VIRTUAL', 'CODE']);
+  f.report.phrases![1]!.attributes.Value = '&DataSource(zed.LABEL)';
+  expect(plan().references[0]!.displayFields).toEqual(['LABEL', 'VIRTUAL']);
+  f.table.references[1]!.fields = ['zed.CODE'];
+  expect(plan().references[0]!.displayFields).toEqual(['LABEL', 'VIRTUAL', 'CODE']);
 });
 
 test('S02-1016-RV02 phrase/direct dependencies retain every declared field on active references only', () => {

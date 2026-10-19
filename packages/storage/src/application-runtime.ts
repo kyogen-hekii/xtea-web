@@ -376,7 +376,8 @@ function* referenceSteps(
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
     onValidationStage?.(result);
   };
-  initializeReferenceFields(document, table, result);
+  // XF390 initializes references before BR, not here or after BR(alias).
+  if (fn?.type !== 'XF390') initializeReferenceFields(document, table, result);
   if (fn && !retained) {
     rules.initialize(table, values, result, previous, previousScope);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
@@ -423,7 +424,7 @@ function* referenceSteps(
     );
     // XF200 clears the reference fields after BR(alias), including virtual fields.
     // Primary-table virtual values set by BR are retained by the primary DB load.
-    if (fn?.type === 'XF200' || ['XF290', 'XF390'].includes(fn?.type ?? ''))
+    if (fn?.type === 'XF200' || fn?.type === 'XF290')
       for (const field of target.fields) {
         const source = (reference.alias || reference.target) + '.' + field.id;
         if (
@@ -435,7 +436,7 @@ function* referenceSteps(
       }
     // XF290 clears through the component setter, not a raw DB NULL load:
     // Empty INTEGER exposes internal zero, FLOAT formats zero, DATE NULL is a no-op.
-    if (['XF290', 'XF390'].includes(fn?.type ?? ''))
+    if (fn?.type === 'XF290')
       rules.applyFilterReflection(
         result,
         Object.fromEntries(
@@ -489,7 +490,7 @@ function* referenceSteps(
     // XF290:690 queries every nonnullable key, including the empty STRING literal.
     // Its only skip is the nullable/component-null guard, not the other owners' empty-key fallback.
     if (
-      (nullableKey && nullKey) ||
+      (nullableKey && nullKey && !(fn?.type === 'XF390' && rules.isReportDetailScope(result))) ||
       (!['XF290', 'XF390'].includes(fn?.type ?? '') &&
         referenceValues.every((value) => value === null || value === ''))
     ) {
@@ -540,12 +541,24 @@ function* referenceSteps(
     // A miss skips AR(alias) and preserves initialized or previously loaded cells,
     // including BR(alias) assignments; required BU/BC validation above still applies.
     // XF200 separately clears its reference cells before the lookup.
-    const fetched = new Set(referenceFetchedFields(document, table, reference));
+    const fetched = new Set(
+      referenceFetchedFields(document, table, reference).filter(
+        (id) =>
+          fn?.type !== 'XF390' ||
+          rules.isReportReadSource(result, (reference.alias || reference.target) + '.' + id),
+      ),
+    );
     if (row || !['XF100', 'XF110', 'XF200', 'XF290', 'XF310', 'XF390'].includes(fn?.type ?? ''))
-      for (const field of target.fields.filter((field) => !field.virtual && fetched.has(field.id)))
+      for (const field of target.fields.filter(
+        (field) =>
+          !field.virtual &&
+          fetched.has(field.id) &&
+          (fn?.type !== 'XF390' ||
+            Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id)),
+      ))
         result[(reference.alias || reference.target) + '.' + field.id] = row
           ? ['XF290', 'XF390'].includes(fn?.type ?? '')
-            ? fn?.type === 'XF390' && fn.details.length === 0
+            ? fn?.type === 'XF390' && rules.isReportDetailScope(result)
               ? reportDetailReadValue(field, wire(row[field.id]))
               : reportReadValue(field, wire(row[field.id]))
             : wire(row[field.id], field.type === 'CHAR')
@@ -563,11 +576,13 @@ function* referenceSteps(
       rules.captureOld(
         result,
         target.fields
-          .filter((field) => !field.virtual)
+          .filter((field) => !field.virtual && (fn.type !== 'XF390' || fetched.has(field.id)))
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
       );
     if (fn && event.split(',').includes('AR') && row) {
-      const physicalFields = target.fields.filter((field) => !field.virtual);
+      const physicalFields = target.fields.filter(
+        (field) => !field.virtual && (fn.type !== 'XF390' || fetched.has(field.id)),
+      );
       // XF100:1054–1056 guards reference readers with hasValueOf(), unlike
       // primary reads and XF110/XF300 references. Native SELECT excludes virtual
       // fields, falling back to target keys when none remain (6027–6046).
@@ -580,7 +595,8 @@ function* referenceSteps(
       );
       const colorFields = target.fields.filter(
         (field) =>
-          fn.type !== 'XF100' || selectedFields.has(field.attributes.PhysicalID || field.id),
+          (fn.type !== 'XF100' || selectedFields.has(field.attributes.PhysicalID || field.id)) &&
+          (fn.type !== 'XF390' || fetched.has(field.id)),
       );
       rules.markColumnRead(
         result,
@@ -2156,7 +2172,10 @@ export async function readReportRecord(
   for (const ref of table.references) {
     const alias = ref.alias || ref.target;
     const target = document.tables.find((table) => table.id === ref.target)!;
-    for (const field of target.fields) scope[alias + '.' + field.id] = initialValue(field, alias);
+    for (const field of target.fields.filter(
+      (field) => fn.type !== 'XF390' || ref.displayFields.includes(field.id),
+    ))
+      scope[alias + '.' + field.id] = initialValue(field, alias);
   }
   // Native fetchTableRecord applies caller parameters with setValue before BR.
   // Reuse the guest setter (including formatted numerics), not physical-read rules.
@@ -2293,6 +2312,12 @@ export async function readHeaderDetailReportBlock(
   const rows = statement.all(...query.params);
   if (rows.length > 10000) fail('PDF明細は各表10000行以内です。省略せず処理を中止しました。');
   const scope: RecordValues = {};
+  rules.setReportDetailScope(scope, block.keyFields, [
+    ...table.fields.map((field) => table.id + '.' + field.id),
+    ...table.references.flatMap((ref) =>
+      ref.displayFields.map((id) => (ref.alias || ref.target) + '.' + id),
+    ),
+  ]);
   const records: AppRecord[] = [];
   for (const row of rows) {
     for (const source of Object.keys(scope)) delete scope[source];
@@ -2315,7 +2340,15 @@ export async function readHeaderDetailReportBlock(
           : '',
       ]),
     );
+    // Native initializes every column (including reference/virtual columns) before
+    // each row's BR. Local aliases shadow copied header aliases from the outset.
+    for (const ref of table.references) {
+      const target = document.tables.find((t) => t.id === ref.target)!;
+      for (const field of target.fields.filter((field) => ref.displayFields.includes(field.id)))
+        scope[(ref.alias || ref.target) + '.' + field.id] = reportDetailReadValue(field, '');
+    }
     rules.initialize(table, empty, scope);
+    rules.initializeReportDetailColumns(scope);
     const prepared = await rules.evaluateAsync(table, scoped, empty, 'BR', '', undefined, scope);
     const values = Object.fromEntries(
       table.fields.map((field) => [
@@ -2349,8 +2382,8 @@ export async function readHeaderDetailReportBlock(
     );
     const snapshot = rules.reportValues(scope);
     // XF390:168–177 detail bindings include header fields; detail-local aliases win.
-    for (const source of Object.keys(headerValues))
-      if (!sourceField(document, block.table, source) && Object.hasOwn(snapshot, source))
+    for (const source of rules.sharedHeaderSources(scope))
+      if (Object.hasOwn(headerValues, source) && Object.hasOwn(snapshot, source))
         headerValues[source] = snapshot[source]!;
     records.push({
       key: Object.fromEntries(block.keyFields.map((id) => [id, wire(row[id])])),
@@ -2362,6 +2395,18 @@ export async function readHeaderDetailReportBlock(
   const ordered = query.evaluated
     ? selectEvaluated(records, { ...query.evaluated, where: '', params: [] }, 0, -1).records
     : records;
+  if (query.evaluated && ordered.length) {
+    // XF390:969–1010 replays visible buffered columns through setValue while
+    // emitting the sorted rows. Held column objects therefore end at the last
+    // OUTPUT row; hidden order/key columns retain the last primary-read values.
+    const last = ordered.at(-1)!;
+    rules.applyFilterReflection(
+      scope,
+      Object.fromEntries(
+        block.columns.map((column) => [column.source, last.values[column.source] ?? null]),
+      ),
+    );
+  }
   return ordered;
 }
 function reportDetailReadValue(field: ModelTable['fields'][number], value: string | null) {

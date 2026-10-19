@@ -238,6 +238,17 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
       node.attributes[name] = functionAttributeValue(fn, name);
     // The Web FixedWhere alias must never override a later native edit on reimport.
     if (['XF310', 'XF390'].includes(fn.type)) delete node.attributes.FixedWhere;
+    // XF390 always exports the edited canonical blocks, never a second executable
+    // legacy snapshot (which would resurrect a removed last Detail on reimport).
+    if (fn.type === 'XF390')
+      for (const key of [
+        'DetailTable',
+        'DetailTableKey',
+        'TableFontID',
+        'TableFontSize',
+        'KeyFields',
+      ])
+        delete node.attributes[key];
     fields(
       node,
       'Field',

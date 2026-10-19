@@ -198,6 +198,8 @@ export const modelFunctionSchema = z
     group: z.string().max(128),
     table: z.string().max(128),
     headerKeys: z.array(id).default([]),
+    /** R24: one-time old XF390 projection; prevents deleted blocks from resurrecting. */
+    outputDefinitionVersion: z.literal(1).optional(),
     /** XF310 candidate source; optional so older definitions remain unchanged. */
     addRowList: z
       .object({
@@ -261,7 +263,54 @@ export const modelFunctionSchema = z
     scripts: z.array(modelScriptSchema),
     attributes,
   })
-  .strict();
+  .strict()
+  .transform((fn) => {
+    if (fn.type !== 'XF390' || fn.outputDefinitionVersion) return fn;
+    fn.outputDefinitionVersion = 1;
+    // XF390:349–367 clones the Function only in the absence of modern Detail.
+    // TableKey is retained metadata: the native reader actually uses KeyFields/PK.
+    if (!fn.details.length && fn.attributes.DetailTable) {
+      const a = fn.attributes;
+      const list = (value: string | undefined) => (value || '').split(';').filter(Boolean);
+      // XF390_HeaderTable:2233–2249 reads root KeyFields for the header.
+      // The legacy clone ALSO reads it for detail keys; HeaderKeyFields on that
+      // clone is only the header-to-detail relation, not the header search key.
+      fn.headerKeys = list(a.KeyFields);
+      fn.details = [
+        {
+          id: 'legacy-output',
+          name: '',
+          table: a.DetailTable!,
+          headerFields: list(a.HeaderKeyFields),
+          keyFields: list(a.KeyFields),
+          columns: fn.columns,
+          filters: [],
+          buttons: [],
+          scripts: [],
+          attributes: {
+            ...a,
+            Caption: '',
+            CaptionFontSize: '',
+            CaptionFontStyle: '',
+            Table: a.DetailTable!,
+            TableKey: a.DetailTableKey || '',
+            FontID: a.TableFontID || '',
+            FontSize: a.TableFontSize || 'NaN',
+          },
+        },
+      ];
+      fn.columns = [];
+      // The old root FixedWhere belongs to the cloned detail, not the header.
+      fn.attributes = { ...a, FixedWhere: a.HeaderFixedWhere || '' };
+    } else if (fn.sourceNodeId) {
+      // Modern HeaderKeyFields is the canonical exchange contract. Older native
+      // roots with Detail blocks may still specify the Java-era KeyFields slot.
+      if (!fn.headerKeys.length)
+        fn.headerKeys = (fn.attributes.KeyFields || '').split(';').filter(Boolean);
+      fn.attributes = { ...fn.attributes, FixedWhere: fn.attributes.HeaderFixedWhere || '' };
+    }
+    return fn;
+  });
 export const modelDocumentSchema = z
   .object({
     id,
@@ -717,6 +766,7 @@ export function newFunction(functionId: string, table: ModelTable, type: string)
     id: functionId,
     name: table.name + (type === 'XF100' ? '一覧' : '編集'),
     type,
+    ...(type === 'XF390' ? { outputDefinitionVersion: 1 as const } : {}),
     group: table.group,
     table: table.id,
     headerKeys: [],
@@ -1037,7 +1087,7 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           const problem = field && filterOperandProblem(field, filter.options);
           if (problem) issue(fn.id, problem);
         }
-      if (fn.type === 'XF390' && fn.columns.length) {
+      if (fn.type === 'XF390' && !fn.details.length && fn.columns.length) {
         const detailTable = document.tables.find((item) => item.id === fn.attributes.DetailTable);
         for (const field of fn.columns)
           if (!detailTable || !sourceField(document, detailTable, field.source))

@@ -448,7 +448,7 @@ test('XF390 completed child output is not downloadable while caller waits and di
   // Native successful report close was a real shared checkpoint, not undone by parent cancellation.
   expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(1);
 });
-test('XF390 accepts ten independent blocks and rejects eleven or root legacy columns explicitly', () => {
+test('XF390 accepts ten independent blocks, rejects eleven and ignores obsolete root columns', () => {
   const f = headerDetailReportFixture();
   f.report.details = Array.from({ length: 10 }, (_, i) => ({ ...f.first, id: 'block' + i }));
   expect(headerDetailReportDefinition(f.document, f.report).blocks).toHaveLength(10);
@@ -456,5 +456,5 @@ test('XF390 accepts ten independent blocks and rejects eleven or root legacy col
   expect(() => headerDetailReportDefinition(f.document, f.report)).toThrow('1〜10');
   f.report.details = [f.first];
   f.report.columns = f.first.columns;
-  expect(() => headerDetailReportDefinition(f.document, f.report)).toThrow('R24');
+  expect(headerDetailReportDefinition(f.document, f.report).blocks).toHaveLength(1);
 });

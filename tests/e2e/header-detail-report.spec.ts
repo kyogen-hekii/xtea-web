@@ -7,10 +7,13 @@ import {
   importLegacyFiles,
 } from '@xtea/legacy-import';
 import { headerDetailReportFixture } from '../fixtures/header-detail-report';
+import { legacyHeaderDetailXml } from '../fixtures/header-detail-report-legacy';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 
-for (const imported of [false, true]) {
-  test(`XF390 ${imported ? 'imported compound Inspection' : 'Web Dispatch'}: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download`, async ({
+for (const form of ['web', 'modern', 'legacy']) {
+  const imported = form !== 'web';
+  const legacy = form === 'legacy';
+  test(`XF390 ${legacy ? 'legacy imported single-detail' : imported ? 'imported compound Inspection' : 'Web Dispatch'}: edit/save/apply, multi-block PDF, repeated headings, totals, footer and private download`, async ({
     page,
     browser,
   }) => {
@@ -19,7 +22,9 @@ for (const imported of [false, true]) {
     f.first.columns[2]!.caption = 'Old quantity';
     let definition: ApplicationDefinition = f.definition;
     if (imported) {
-      const xml = exportRuntimeFunctionsXml(f.document);
+      const xml = legacy
+        ? legacyHeaderDetailXml(f.document)
+        : exportRuntimeFunctionsXml(f.document);
       const { bundle, sources } = importLegacyFiles({
         name: 'Inspection',
         files: [{ name: 'inspection.xeaf', base64: Buffer.from(xml).toString('base64') }],
@@ -50,8 +55,13 @@ for (const imported of [false, true]) {
     await items.getByLabel(f.lines.id + '.TEXT の見出し', { exact: true }).fill('Edited heading');
     await items.getByLabel(f.lines.id + '.QTY の見出し', { exact: true }).fill('');
     const notes = panel.getByRole('region', { name: '明細定義 2', exact: true });
-    await notes.getByLabel('明細名', { exact: true }).fill('Edited notes');
-    await notes.getByLabel('明細属性 FontSize', { exact: true }).fill('11');
+    if (!legacy) {
+      await notes.getByLabel('明細名', { exact: true }).fill('Edited notes');
+      await notes.getByLabel('明細属性 FontSize', { exact: true }).fill('11');
+    } else {
+      await expect(panel.getByRole('region', { name: '明細定義 2', exact: true })).toHaveCount(0);
+      await items.getByLabel('明細属性 FontSize', { exact: true }).fill('9');
+    }
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect
       .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
@@ -101,8 +111,10 @@ for (const imported of [false, true]) {
     expect(pdf.text).toContain('Quantity');
     expect(pdf.text).not.toContain('Old description');
     expect(pdf.text).not.toContain('Old quantity');
-    expect(pdf.text).toContain('Edited notes');
-    expect(pdf.text).toContain('Selected note');
+    if (!legacy) {
+      expect(pdf.text).toContain('Edited notes');
+      expect(pdf.text).toContain('Selected note');
+    }
     expect(pdf.text).toContain('EDITED END OF REPORT');
     expect(pdf.text).not.toContain('WRONG PARENT');
     expect(pdf.text).not.toContain('EXCLUDED');

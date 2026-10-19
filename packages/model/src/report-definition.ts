@@ -211,11 +211,15 @@ export function reportReadTable(
   for (const ref of table.references) {
     const alias = ref.alias || ref.target;
     const target = document.tables.find((table) => table.id === ref.target);
-    for (const field of target?.fields ?? []) {
+    // Script reachability is not a local field declaration. XF390:420–448,
+    // 2806–2836 (and XF290:240–260,1854–1885) admits reference bindings only
+    // from that reference's Fields. Undeclared direct names may resolve to
+    // inherited header objects; collecting them here would incorrectly shadow
+    // those objects when another declared field activates the local reference.
+    for (const field of target?.fields.filter((field) => ref.displayFields.includes(field.id)) ??
+      []) {
       const binding = alias + '_' + field.id;
-      // XF290:230–299 / XFScript:6908 collects datasource bindings, not getter
-      // method names. getFieldObjectByID only looks up already collected fields;
-      // even a literal primary-key getter must not activate unrelated references.
+      // Getters only look up already collected fields, never declare them.
       // Preserve every declared display field once a reference is active below.
       if (scripts.some((ids) => ids.has(binding))) used.add(alias + '.' + field.id);
     }
@@ -252,7 +256,25 @@ export function reportReadTable(
     fields: table.fields.filter((field) => used.has(table.id + '.' + field.id)),
     // XF290:279–299 adds every declared Fields entry AFTER activation. Do not
     // feed these additional fields back into the activation/dependency predicate.
-    references: table.references.filter((ref) => enabled.has(ref.id)),
+    references: table.references
+      .filter((ref) => enabled.has(ref.id))
+      .map((ref) =>
+        fn.type !== 'XF390'
+          ? ref
+          : {
+              ...ref,
+              // XF390 adds declared Fields plus explicit phrase/column/order and
+              // downstream-key dependencies, not undeclared script-only bindings.
+              displayFields: [
+                ...new Set([
+                  ...ref.displayFields,
+                  ...[...used]
+                    .filter((source) => source.startsWith((ref.alias || ref.target) + '.'))
+                    .map((source) => source.slice(source.indexOf('.') + 1)),
+                ]),
+              ],
+            },
+      ),
   };
 }
 export type ReportDefinition = ReturnType<typeof reportDefinition>;

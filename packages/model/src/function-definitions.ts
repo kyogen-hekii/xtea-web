@@ -201,7 +201,9 @@ export function functionAttributeValue(fn: ModelFunction, name: string): string 
       // optional, not-yet-projected content (such as phrases). Never revive a snapshot.
       return fn.scripts.find((script) => script.event === 'execute')?.text ?? '';
     default: {
-      if (fn.type === 'XF310') {
+      // Compatibility root controls alias the first canonical block, never an
+      // obsolete imported snapshot. Import normalization itself follows native keys.
+      if (['XF310', 'XF390'].includes(fn.type)) {
         const detail = fn.details[0];
         if (name === 'DetailTable') return detail?.table ?? '';
         if (name === 'DetailKeyFields') return detail?.keyFields.join(';') ?? '';
@@ -264,7 +266,7 @@ export function editFunctionAttribute(
     }
     default: {
       if (
-        fn.type === 'XF310' &&
+        ['XF310', 'XF390'].includes(fn.type) &&
         name.startsWith('Detail') &&
         ['DetailTable', 'DetailKeyFields', 'DetailFixedWhere', 'DetailOrderBy'].includes(name)
       ) {
@@ -350,7 +352,7 @@ export function functionDefinitionProblems(
       )
         add('Margins', 'Margins: 左;右;上;下 の非負数を指定してください。');
     }
-    if (fn.attributes.KeyFields) {
+    if (fn.type === 'XF290' && fn.attributes.KeyFields) {
       const keys = fn.attributes.KeyFields.split(';').map((value) => value.trim());
       const table = _document.tables.find((table) => table.id === fn.table);
       if (

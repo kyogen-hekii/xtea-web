@@ -20,9 +20,8 @@ export function headerDetailReportDefinition(document: ModelDocument, fn: ModelF
   const definition = reportDefinition(document, fn);
   if (!fn.details.length || fn.details.length > 10)
     throw new Error(
-      'XF390の表ブロックは1〜10個です。旧単一表形式はDetailへ変換してください (R24)。',
+      'XF390の表ブロックは1〜10個です。旧形式ではDetailTableとルートColumnを指定してください。',
     );
-  if (fn.columns.length) throw new Error('XF390の旧ルートColumnはDetailへ変換してください (R24)。');
   const header = document.tables.find((t) => t.id === fn.table)!;
   const ids = new Set<string>();
   const blocks = fn.details.map((detail) => {

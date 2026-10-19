@@ -3411,6 +3411,11 @@ export class ScriptExecution {
           this.commitReturn(result.returnMap, functionId);
           return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
         }
+        const id = randomUUID();
+        const name = 'report-' + id + '.pdf';
+        // XF390:592–595 stamps FILE_NAME after the header read, before ANY
+        // detail rule. The name is inert until successful bytes are published.
+        rules.setReportFileName(name);
         const states = rules.states(scope);
         const colors = Object.fromEntries(
           Object.keys(scope).map((source) => [
@@ -3440,6 +3445,9 @@ export class ScriptExecution {
           );
           this.guard();
           if (cancelled) break;
+          // Read the actual header objects, not the detail namespace: a local
+          // alias can shadow a header cell whose held reference was still edited.
+          Object.assign(detailHeaderValues, rules.reportValues(scope));
           tables.push(
             headerDetailReportTable(
               this.db,
@@ -3459,11 +3467,6 @@ export class ScriptExecution {
           this.commitReturn(result.returnMap, functionId);
           return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
         }
-        const id = randomUUID();
-        // Native stamps FILE_NAME before writing; retain an inert portable name on
-        // rendering failure, never a host path or a handle to unavailable bytes.
-        const name = 'report-' + id + '.pdf';
-        rules.setReportFileName(name);
         const bytes = await renderReportPdf({
           document: this.document,
           fn,
@@ -3480,7 +3483,13 @@ export class ScriptExecution {
               this.document,
               fn,
               detailHeaderValues,
-              colors,
+              Object.fromEntries(
+                Object.entries(rules.states(scope)).map(([binding, state]) => [
+                  Object.keys(scope).find((source) => source.replace('.', '_') === binding) ||
+                    binding,
+                  state.color || 'black',
+                ]),
+              ),
               this.reportAdapters.format,
             );
             return { text, values: detailHeaderValues, externalValue: text.externalValue };
@@ -3494,7 +3503,7 @@ export class ScriptExecution {
         )
           throw new Error('一連のPDF出力の上限(20件/32MB)を超えています。');
         closing = true;
-        const result = rules.finalizeReportReturn({ name, id });
+        const result = rules.finalizeReportReturn({ name, id }, fn.type === 'XF390');
         capture(result.graph);
         validateReturnMap(result.returnMap, functionId);
         const output: ReportOutput = { id, name, mime: 'application/pdf', bytes };

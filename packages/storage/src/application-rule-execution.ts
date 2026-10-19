@@ -9,6 +9,7 @@ import { matchesRuleEvent } from './application-rule-events';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   sourceField,
+  retainedScriptBindings,
   batchColumnEditable,
   batchFields,
   batchFieldEditable,
@@ -102,6 +103,26 @@ export class RuleExecution {
   private retainedReadScopes?: Map<string, number>;
   private batchReadScopes = new Map<string, number>();
   private sharedLoaded = false;
+  private reportDetailScopes = new WeakSet<RecordValues>();
+  private reportDetailKeys = new WeakMap<RecordValues, string[]>();
+  private reportDetailSources = new WeakMap<RecordValues, Set<string>>();
+  private reportBinding?: number;
+
+  /** XF390:168–177: one binding set per block, not per table or per row. */
+  setReportDetailScope(scope: RecordValues, keys: string[], sources: string[]) {
+    this.reportDetailScopes.add(scope);
+    this.reportDetailKeys.set(scope, keys);
+    this.reportDetailSources.set(scope, new Set(sources));
+  }
+  /** Reachable metadata is not a declared native column (:168–173,467–485). */
+  isReportReadSource(scope: RecordValues, source: string) {
+    return this.reportDetailScopes.has(scope)
+      ? !!this.reportDetailSources.get(scope)?.has(source)
+      : Object.hasOwn(scope, source);
+  }
+  isReportDetailScope(scope: RecordValues) {
+    return this.reportDetailScopes.has(scope);
+  }
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
@@ -176,6 +197,18 @@ export class RuleExecution {
       handle.dispose();
     };
     bridge('__evaluator', (input: EvaluatorRequest) => evaluators.request(input));
+    bridge('__reportCompile', (text: string) =>
+      retainedScriptBindings(
+        text +
+          '\n' +
+          this.document.scripts
+            .filter(
+              (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
+            )
+            .map((script) => script.text)
+            .join('\n'),
+      ),
+    );
     bridge('__session', (input: { name: string; args: unknown[] }) => {
       evaluators.assertActive();
       if (!Object.hasOwn(methods, input.name))
@@ -222,8 +255,39 @@ export class RuleExecution {
       const __scopes=Object.create(null);
       const __headerCells=Object.create(null);
       const __batchCells=Object.create(null);
+      // Retained native Bindings are guest objects, never serialized snapshots.
+      // Declaration lowering preserves ordinary JavaScript function-local scopes;
+      // instance/Maps and inherited header cells stay actual shared guest objects.
+      const __reportBindings=Object.create(null);
+      let __reportBindingId=null;
+      function __newReportBinding() {
+        const bindings=Object.assign(Object.create(null),__cells,{instance});
+        const proxy=new Proxy(bindings, {
+          has:(_,key)=>typeof key==='string' && !['__reportSource','eval'].includes(key),
+          get:(target,key)=>{
+            if(key===Symbol.unscopables) return undefined;
+            if(Object.hasOwn(target,key)) return target[key];
+            // Host adapters are lexical bindings, not global-object properties.
+            if(typeof key!=='string' || !/^[A-Za-z_$][\\w$]*$/.test(key)) return undefined;
+            try { return eval(key); } catch { return undefined; }
+          },
+          set:(target,key,value)=>{target[key]=value;return true;}
+        });
+        return {bindings,run:function(__reportSource){with(proxy){return eval(__reportSource);}}};
+      }
+      function __evalReportScript(id,text,names) {
+        const binding=__reportBindings[id] ??= __newReportBinding();
+        __reportBindingId=id;
+        __reportFieldBindings=binding.bindings;
+        for(const name of names) if(!Object.hasOwn(binding.bindings,name)) binding.bindings[name]=undefined;
+        return binding.run(text);
+      }
       ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, this.document.functions.find((fn) => fn.id === this.functionId)?.type, this.transfer)}
       ${scriptDialogEnvironment}
+      __reportEvaluator=(text)=>{
+        const compiled=JSON.parse(__reportCompile(JSON.stringify(text)));
+        return __evalReportScript(__reportBindingId,compiled.text,compiled.names);
+      };
       function __expose(cells,sublist) {
         // Remove the bindings actually exposed, including batch-only overlay names.
         for (const [key,cell] of Object.entries(__cells)) if (globalThis[key]===cell) delete globalThis[key];
@@ -240,6 +304,7 @@ export class RuleExecution {
       function __activate(id,entries,sublist,batchScope) {
         __dynamicBatchEditing=sublist;
         if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF300' && Object.values(entries).some(spec=>spec.headerOwner)) __dynamicTab=null;
+        if (${JSON.stringify(this.document.functions.find((fn) => fn.id === this.functionId)?.type)}==='XF390') __dynamicTab=Object.values(entries).some(spec=>spec.reportColumn) ? id : null;
         const cells=__scopes[id] ??= Object.create(null);
         for (const spec of Object.values(entries)) {
           const key=spec.alias+'_'+spec.definition.id;
@@ -250,7 +315,8 @@ export class RuleExecution {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
             if (!inherited) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
-          if (spec.report) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
+          if (spec.report && (!spec.header || spec.headerOwner)) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
+          if (spec.reportColumn) cell.key=spec.reportKey;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
               (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value)))
@@ -431,6 +497,8 @@ export class RuleExecution {
         ? this.document.tables.find((item) => item.id === owner.table)
         : undefined;
     const scopeId = this.id(scope);
+    if (owner?.type === 'XF390') this.reportBinding = scopeId;
+    const reportDetail = owner?.type === 'XF390' && this.reportDetailScopes.has(scope);
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
     if (owner?.type === 'XF310') {
       this.scopeTables.set(scopeId, scopeTable);
@@ -464,9 +532,12 @@ export class RuleExecution {
         // Physical owner resolution is separate from XF310's header-priority
         // public binding overlay (:1028–1035 vs :1369–1376,1517–1560).
         const headerField = headerTable && sourceField(this.document, headerTable, source);
-        const localField = sourceField(this.document, scopeTable, source);
+        const localField =
+          reportDetail && !this.isReportReadSource(scope, source)
+            ? undefined
+            : sourceField(this.document, scopeTable, source);
         const isHeader =
-          (!!headerField && (!localField || scopeTable.id === owner?.table)) ||
+          (!!headerField && (!localField || (scopeTable.id === owner?.table && !reportDetail))) ||
           (owner?.type === 'XF300' && alias === owner.table);
         const resolved = localField || headerField;
         const target = resolved?.table ?? this.document.tables.find((item) => item.id === alias);
@@ -479,7 +550,8 @@ export class RuleExecution {
               definition,
               table: target.id,
               alias,
-              report: ['XF290', 'XF390'].includes(owner?.type ?? ''),
+              report: owner?.type === 'XF290' || (owner?.type === 'XF390' && isHeader),
+              reportColumn: reportDetail && !isHeader,
               reportPrimary:
                 ['XF290', 'XF390'].includes(owner?.type ?? '') &&
                 target.id === scopeTable.id &&
@@ -488,37 +560,42 @@ export class RuleExecution {
                 !!owner &&
                 ['XF290', 'XF390'].includes(owner.type) &&
                 alias === scopeTable.id &&
-                (owner.type === 'XF390'
-                  ? scopeTable.id === owner.table
-                    ? owner.headerKeys.length
-                      ? owner.headerKeys
+                (reportDetail
+                  ? (this.reportDetailKeys.get(scope) ?? primaryKey(scopeTable))
+                  : owner.type === 'XF390'
+                    ? scopeTable.id === owner.table
+                      ? owner.headerKeys.length
+                        ? owner.headerKeys
+                        : primaryKey(scopeTable)
                       : primaryKey(scopeTable)
-                    : primaryKey(scopeTable)
-                  : owner.attributes.KeyFields
-                    ? owner.attributes.KeyFields.split(';').map((key) => key.trim())
-                    : primaryKey(scopeTable)
+                    : owner.attributes.KeyFields
+                      ? owner.attributes.KeyFields.split(';').map((key) => key.trim())
+                      : primaryKey(scopeTable)
                 ).includes(fieldId),
-              kind: ['XF290', 'XF390'].includes(owner?.type ?? '')
-                ? 'static-header'
-                : isBatchScope
-                  ? 'batch'
-                  : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
-                    ? 'column'
-                    : owner?.type === 'XF110'
-                      ? 'detail110'
-                      : owner?.type === 'XF300'
-                        ? table.id === owner.table || alias === owner.table
-                          ? 'static-header'
-                          : 'column'
-                        : owner?.type === 'XF310' && !isHeader
-                          ? 'detail310'
-                          : 'screen',
+              kind:
+                reportDetail && !isHeader
+                  ? 'column'
+                  : ['XF290', 'XF390'].includes(owner?.type ?? '')
+                    ? 'static-header'
+                    : isBatchScope
+                      ? 'batch'
+                      : owner?.type === 'XF100' || (owner?.type === 'XF110' && !this.batchEditing)
+                        ? 'column'
+                        : owner?.type === 'XF110'
+                          ? 'detail110'
+                          : owner?.type === 'XF300'
+                            ? table.id === owner.table || alias === owner.table
+                              ? 'static-header'
+                              : 'column'
+                            : owner?.type === 'XF310' && !isHeader
+                              ? 'detail310'
+                              : 'screen',
               controls:
                 owner?.type === 'XF110' && this.batchEditing && !isBatchScope
                   ? 'detail110'
                   : undefined,
               header: isHeader,
-              headerOwner: isHeader && scopeTable.id === owner?.table,
+              headerOwner: isHeader && scopeTable.id === owner?.table && !reportDetail,
               value,
               read: fromRead,
               locked: (() => {
@@ -764,6 +841,14 @@ export class RuleExecution {
     }
   }
 
+  /** XF390_DetailColumn.initialize: reset local columns, never inherited headers. */
+  initializeReportDetailColumns(scope: RecordValues) {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
+      if(cell.kind==='column') { cell.color='black'; cell.columnOrigin='initialize'; cell.ruleAssigned=false; }
+    }`).dispose();
+  }
+
   /** XF290 component internal strings for SQL keys/PDF/DataSourceImage/Barcode.
    * Never replace raw scope values: retain original ZIPNO/DIAL text, and avoid
    * Long getter boxes losing precision. XF290:892–954,1646,1834; XFTextField:5054–5112.
@@ -773,7 +858,7 @@ export class RuleExecution {
     const result = this
       .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      return [source,cell?.report ? cell.reportInternalValue() : null];
+      return [source,cell?.report ? cell.reportInternalValue() : cell?.kind==='column' ? cell.columnReplyValue() : null];
     })))`);
     try {
       return JSON.parse(this.vm!.getString(result)) as RecordValues;
@@ -788,7 +873,7 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const result = this.serialize(`JSON.stringify(${JSON.stringify(sources)}.filter(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      return cell?.report && cell.isNull();
+      return cell && (cell.report || cell.kind==='column') && cell.isNull();
     }))`);
     try {
       return JSON.parse(this.vm!.getString(result)) as string[];
@@ -958,7 +1043,10 @@ export class RuleExecution {
   /** XF290 output publication: drain guest getters before the report checkpoint.
    * FILE_NAME (:424) is independent of close's string99 commit suppression.
    * OUTPUT_ID is its Web-only portable handle; both retain shared Map roots. */
-  finalizeReportReturn(output?: { name: string; id: string }): {
+  finalizeReportReturn(
+    output?: { name: string; id: string },
+    preserveFileName = false,
+  ): {
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
     graph: MapTransfer;
@@ -971,7 +1059,7 @@ export class RuleExecution {
         (${retainsDeleteCode})(code,code instanceof LongBox ? read(code,'text') : undefined);
         const output=${JSON.stringify(output ?? null)};
         if(output) {
-          Object.defineProperty(map.data,'FILE_NAME',{value:output.name,writable:true,enumerable:true,configurable:true});
+          if(!${preserveFileName}) Object.defineProperty(map.data,'FILE_NAME',{value:output.name,writable:true,enumerable:true,configurable:true});
           Object.defineProperty(map.data,'OUTPUT_ID',{value:output.id,writable:true,enumerable:true,configurable:true});
         }
       }
@@ -1154,19 +1242,46 @@ export class RuleExecution {
   }
 
   private *sources(scripts: ModelScript[], label: string) {
+    const binding = this.reportBinding;
+    const wrap = (text: string) => {
+      if (binding === undefined) return '(0,eval)(' + JSON.stringify(text) + ')';
+      const lowered = retainedScriptBindings(text);
+      return (
+        '__evalReportScript(' +
+        binding +
+        ',' +
+        JSON.stringify(lowered.text) +
+        ',' +
+        JSON.stringify(lowered.names) +
+        ')'
+      );
+    };
+    if (binding !== undefined) {
+      // XF390:1257–1277 appends ScriptFunctions to EACH actual rule eval.
+      const shared = this.document.scripts
+        .filter((script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T')
+        .map((script) => script.text)
+        .join('\n');
+      for (const script of scripts.filter((script) => script.text !== ''))
+        yield {
+          text: wrap(script.text + '\n' + shared),
+          label: (script.name || script.id) + ' [' + label + ']',
+        };
+      return;
+    }
     if (!this.sharedLoaded) {
       this.sharedLoaded = true;
       for (const shared of this.document.scripts.filter(
         (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
       ))
         yield {
-          text: '(0,eval)(' + JSON.stringify(shared.text) + ')',
+          text: wrap(shared.text),
           label: shared.name || shared.id,
         };
     }
     for (const script of scripts)
       yield {
-        text: '(0,eval)(' + JSON.stringify(script.text) + ')',
+        text: wrap(script.text),
         label: (script.name || script.id) + ' [' + label + ']',
       };
   }
