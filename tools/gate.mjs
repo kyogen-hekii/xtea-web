@@ -12,6 +12,19 @@ import { createWriteStream, mkdirSync, readdirSync, readFileSync, writeFileSync 
 import { createServer } from 'node:net';
 import { createSlots } from './gate-slots.mjs';
 import { join, relative, resolve } from 'node:path';
+import { assertGateRuntime } from './gate-runtime.mjs';
+
+try {
+  assertGateRuntime();
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+const runtime = {
+  node: process.version,
+  sqlite: process.versions.sqlite,
+  execPath: process.execPath,
+};
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
@@ -283,6 +296,7 @@ async function unitStep() {
 }
 
 console.log(`gate ${tier} ${sha.slice(0, 12)} vs ${baseRef} (${changed.length} changed files)`);
+console.log(`runtime ${runtime.node}, SQLite ${runtime.sqlite}, ${runtime.execPath}`);
 if (flag('dry-run')) {
   // Show the tier and E2E selection without running anything or writing a verdict.
   console.log(JSON.stringify(tier === 'docs' ? null : await selectE2E(), null, 2));
@@ -293,6 +307,7 @@ const steps = [];
 let e2e = null;
 steps.push(await run('check', 'npm run check'));
 if (tier !== 'docs') {
+  steps.push(await run('gate-runtime', 'node --test tools/gate-runtime.test.mjs'));
   steps.push(await withSlot('unit', unitStep));
   steps.push(await run('build', 'npm run build'));
   e2e = await selectE2E();
@@ -321,6 +336,7 @@ const verdict = {
   branch,
   base: { ref: baseRef, sha: base },
   dirty,
+  runtime,
   changed,
   e2e,
   finishedAt: new Date().toISOString(),

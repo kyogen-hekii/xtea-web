@@ -146,6 +146,13 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   page,
 }) => {
   test.setTimeout(60000);
+  // Exercise real in-flight page transitions rather than depending on local response speed.
+  await page.route('**/execute/runs/*/reply', async (route) => {
+    const reply = route.request().postDataJSON();
+    if (reply.action === 'batchQuery' && reply.query?.offset > 0)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    await route.continue();
+  });
   const f = batchFixture('BatchLargeBrowser');
   f.seed.scripts[0]!.text = f.seed.scripts[0]!.text.replace('i<=3;', 'i<=251;');
   const { project } = await (
@@ -170,6 +177,11 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   for (let offset = 0; offset < 251; offset += 50) {
     if (offset) await dialog.getByRole('button', { name: '次のページ', exact: true }).click();
+    // check() is idempotent: on the outgoing, already-selected page it can return
+    // before the query finishes. Wait for the incoming page's actual data first.
+    await expect(
+      dialog.getByRole('cell', { name: 'row' + (251 - offset), exact: true }),
+    ).toBeVisible();
     await dialog.getByRole('checkbox', { name: '表示中の全行を選択', exact: true }).check();
     await expect(
       dialog.getByText(`${Math.min(offset + 50, 251)}件を選択 / 対象 251件`, { exact: true }),
