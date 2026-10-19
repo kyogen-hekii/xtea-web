@@ -3,6 +3,8 @@ import { inputDialogFixture, inputDialogDecimalFallbackFixture } from '../fixtur
 import { inputPromptFixture } from '../fixtures/prompt-exchange';
 import { inputDialogCallerFixture } from '../fixtures/input-dialog-callers';
 import { inputDialogDeleteFixture } from '../fixtures/input-dialog-delete';
+import { inputDialogReportFixture, inputReportPhases } from '../fixtures/input-dialog-report';
+import { inspectPdf } from '../fixtures/pdf-inspection';
 import {
   inputCancelReviewFixture,
   inputLongReviewFixture,
@@ -769,4 +771,231 @@ test('RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore 
     status: 'completed',
     result: { OBJECT: { code: 8, parts: [false, 0, ''] }, LABEL: 'Second object' },
   });
+});
+
+async function prepareReportInput(page: Page, alternate = false, preview = false) {
+  const f = inputDialogReportFixture(alternate, preview);
+  const { base, id } = await prepare(page, f.definition);
+  for (const [functionId, values] of [
+    [f.edit.id, { ...f.key, TITLE: 'Report input record', LOOKUP: 'P' }],
+    [f.partyEdit, { CODE: 'P', LABEL: 'Reference party' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + functionId + '/records', {
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  const snapshot = () => {
+    const db = openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
+    try {
+      return {
+        tables: f.document.tables.map((table) =>
+          db
+            .prepare(
+              'SELECT * FROM ' +
+                quote(physicalTable(db, f.document.id, table.id)) +
+                ' ORDER BY rowid',
+            )
+            .all(),
+        ),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const before = snapshot();
+  const response = page.waitForResponse((res) => res.url().endsWith('/' + f.root.id + '/start'));
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const started = await (await response).json();
+  expect(started.status, started.error).toBe('waiting');
+  return { ...f, base, id, snapshot, before, runId: started.id as string };
+}
+
+for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
+  test(`XF290 InputDialog ${design}: all native BR/AR phases, typed nested prompts, error/cancel, retained VM, reload and real PDF/checkpoint`, async ({
+    page,
+  }) => {
+    const h = await prepareReportInput(page, design === 'ImportedDate', design === 'Preview');
+    const prompt = page.getByRole('dialog', { name: 'Report input prompt', exact: true });
+    const nested = page.getByRole('dialog', { name: 'Report nested input', exact: true });
+    for (const phase of inputReportPhases) {
+      const dialog = page.getByRole('dialog', { name: 'Report ' + phase + ' input', exact: true });
+      await expect(dialog.getByLabel('Report code', { exact: true })).toBeFocused();
+      await expect(dialog.getByLabel('Report disabled')).toBeDisabled();
+      await expect(dialog.getByLabel('Report locked')).toHaveCount(0);
+      expect(h.snapshot()).toEqual(h.before);
+      if (phase === 'BR') {
+        const runUrl = h.base + '/execute/runs/' + h.runId;
+        const offered = await (await page.request.get(runUrl)).json();
+        const forged = await page.request.post(runUrl + '/reply', {
+          data: {
+            stepId: offered.pending.stepId,
+            cancel: true,
+            values: { '6': 'forged hidden field' },
+          },
+        });
+        expect(forged.ok()).toBe(false);
+        expect(await (await page.request.get(runUrl)).json()).toEqual(offered);
+        await dialog.getByLabel('Report code', { exact: true }).fill('explode');
+        await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
+        await page.reload();
+        await prompt.getByRole('button', { name: '確定', exact: true }).click();
+        await expect(dialog.locator('.input-dialog-message')).toContainText(
+          'report input prompt exploded',
+        );
+        await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('explode');
+      }
+      await dialog.getByLabel('Report amount').fill('1.234');
+      await dialog.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(dialog.getByRole('alert')).toContainText('Report amount');
+      await dialog.getByLabel('Report amount').fill('2.25');
+      await dialog.getByLabel('Report code', { exact: true }).fill('draft');
+      await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
+      await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('draft');
+      await page.reload();
+      await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
+      await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('draft');
+      await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
+      await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
+      await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
+      await page.reload();
+      await nested.getByLabel('Nested value').press('Escape');
+      await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('nested draft');
+      await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
+      await nested.getByLabel('Nested value').fill('chosen');
+      await nested.getByRole('button', { name: '確定', exact: true }).click();
+      await prompt.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('chosen');
+      await expect(dialog.getByLabel('Report amount')).toHaveValue('0.00');
+      await expect(dialog.getByLabel('Report flag')).not.toBeChecked();
+      await expect(dialog.getByLabel('Report empty')).toHaveValue('');
+      await page.reload();
+      await expect(dialog.getByLabel('Report date')).toHaveValue('2024-02-29');
+      await expect(dialog.getByLabel('Report choice')).toHaveValue('0');
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      expect(h.snapshot()).toEqual(h.before);
+      await dialog.getByLabel('Report amount').fill('2.25');
+      const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
+      await dialog.getByRole('button', { name: '確定', exact: true }).click();
+      const replied = await response;
+      const state = await replied.json();
+      const runUrl = h.base + '/execute/runs/' + h.runId + '/reply';
+      const payload = replied.request().postDataJSON();
+      expect(await (await page.request.post(runUrl, { data: payload })).json()).toEqual(state);
+      expect(
+        (
+          await page.request.post(runUrl, {
+            data: { ...payload, values: { unknown: 'changed replay' } },
+          })
+        ).ok(),
+      ).toBe(false);
+      if (phase === 'AR()') {
+        expect(state.commits).toBe(1);
+        if (design === 'Preview') {
+          expect(state.status, state.error).toBe('completed');
+          expect(state.outputs ?? []).toEqual([]);
+          expect(h.snapshot()).toEqual(h.before);
+        } else {
+          expect(state.pending?.dialog.title, state.error).toBe('Caller after input report');
+          expect(h.snapshot().tables[2]).toHaveLength(11);
+          expect(h.snapshot().history.length - h.before.history.length).toBe(11);
+          expect(h.snapshot().versions.length - h.before.versions.length).toBe(11);
+          await page.reload();
+          const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
+          await page
+            .getByRole('dialog', { name: 'Caller after input report' })
+            .getByLabel('Caller value')
+            .press('Enter');
+          expect(await (await final).json()).toMatchObject({
+            status: 'completed',
+            commits: 2,
+            result: {
+              OWNER: 'retained',
+              CHILD_CODE: '00',
+              INPUT4: { code: 'chosen', amount: 2.25, locked: 'returned' },
+            },
+          });
+          expect(h.snapshot().tables[2]).toHaveLength(12);
+          expect(h.snapshot().tables.slice(0, 2)).toEqual(h.before.tables.slice(0, 2));
+          const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+          const url = await link.getAttribute('href');
+          const pdf = await page.request.get(url!);
+          expect(pdf.ok()).toBe(true);
+          expect((await inspectPdf(await pdf.body())).text).toContain(
+            'Report input record / Reference party',
+          );
+        }
+      } else expect(state.status, state.error).toBe('waiting');
+    }
+  });
+
+for (const index of [0, 4])
+  for (const operation of ['commit', 'rollback', 'normal99'] as const)
+    test(`XF290 ${inputReportPhases[index]} InputDialog prompt ${operation}: shared boundary survives reload and later input decline`, async ({
+      page,
+    }) => {
+      const h = await prepareReportInput(page);
+      for (const phase of inputReportPhases.slice(0, index))
+        await page
+          .getByRole('dialog', { name: 'Report ' + phase + ' input', exact: true })
+          .getByRole('button', { name: '確定', exact: true })
+          .click();
+      const dialog = page.getByRole('dialog', {
+        name: 'Report ' + inputReportPhases[index] + ' input',
+        exact: true,
+      });
+      await dialog.getByLabel('Report code', { exact: true }).fill(operation);
+      await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
+      const prompt = page.getByRole('dialog', { name: 'Report input prompt', exact: true });
+      await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
+      await page.reload();
+      expect(h.snapshot()).toEqual(h.before);
+      await prompt.getByRole('button', { name: '確定', exact: true }).click();
+      await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
+      await expect(dialog.locator('.input-dialog-message')).not.toContainText('候補の呼出を終了');
+      const checkpoint = h.snapshot();
+      if (operation === 'commit') {
+        expect(checkpoint.tables[2]).toHaveLength(3 + 2 * index);
+        expect(checkpoint.history.length - h.before.history.length).toBe(3 + 2 * index);
+        expect(checkpoint.versions.length - h.before.versions.length).toBe(3 + 2 * index);
+      } else expect(checkpoint).toEqual(h.before);
+      await page.reload();
+      await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
+      const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
+      await dialog.getByLabel('Report code', { exact: true }).press('Escape');
+      const done = await (await response).json();
+      expect(done.status).toBe('failed');
+      expect(done.error).toContain('Report input declined');
+      expect(done.outputs ?? []).toEqual([]);
+      expect(h.snapshot()).toEqual(checkpoint);
+    });
+
+test('XF290 nested InputDialog execution cancellation after reload rolls back all pending effects', async ({
+  page,
+}) => {
+  const h = await prepareReportInput(page, true);
+  const dialog = page.getByRole('dialog', { name: 'Report BR input', exact: true });
+  await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
+  await page
+    .getByRole('dialog', { name: 'Report input prompt', exact: true })
+    .getByRole('button', { name: 'Prompt valueを検索して選択' })
+    .click();
+  await expect(
+    page.getByRole('dialog', { name: 'Report nested input', exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  expect(h.snapshot()).toEqual(h.before);
+  const cancelled = await page.request.delete(h.base + '/execute/runs/' + h.runId, { data: {} });
+  expect((await cancelled.json()).status).toBe('cancelled');
+  expect(h.snapshot()).toEqual(h.before);
+  await page.reload();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
 });
