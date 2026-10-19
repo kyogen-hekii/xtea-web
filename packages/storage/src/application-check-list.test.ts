@@ -289,6 +289,17 @@ test('owner, stale step, replay mismatch, extraneous action and definition chang
   expect(() => f.reply(first, { action: 'save', checked: ['A'] })).toThrow('チェック');
   expect(() => f.reply(first, { values: { forged: 'value' }, checked: ['A'] })).toThrow('チェック');
   expect(() => f.reply(first, { cancel: true, checked: ['forged'] })).toThrow('チェック');
+  for (const patch of [
+    { choice: 0 },
+    { source: 'foreign-control' },
+    { query: { search: '', offset: 0, direction: 'asc' as const } },
+    { selection: { key: { ID: '1' }, revision: 'foreign' } },
+    { selections: [] },
+  ]) {
+    expect(() => f.reply(first, { checked: ['A'], ...patch })).toThrow('チェック');
+    expect(() => f.reply(first, { cancel: true, checked: [], ...patch })).toThrow('チェック');
+    expect(f.store.executionState(f.id, first.id, 'owner')).toEqual(first);
+  }
   const second = await f.reply(first, { checked: ['A'] });
   expect(second.pending?.dialog.title).toBe('Second');
   expect(await f.reply(first, { checked: ['A'] })).toEqual(second);

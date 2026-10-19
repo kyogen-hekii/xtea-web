@@ -7,6 +7,17 @@ import {
   type CheckListReportMode,
   type CheckListReportStage,
 } from '../fixtures/check-list-report';
+import {
+  checkListHeaderReportFixture,
+  checkListHeaderReportStages as outputStages,
+  checkListHeaderReportTitle as outputTitle,
+  checkListHeaderReportCode as outputCode,
+  checkListHeaderReportPrefix as outputPrefix,
+  type CheckListHeaderReportMode,
+  type CheckListHeaderReportStage,
+} from '../fixtures/check-list-header-detail-report';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { executionFixture } from '../fixtures/execution';
 import { headerRule, headerTabsFixture } from '../fixtures/header-tabs';
@@ -671,6 +682,274 @@ for (const type of ['XF110', 'XF310'] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+const outputCheckCases: {
+  mode: CheckListHeaderReportMode;
+  outcome: 'finish' | 'decline' | 'failure' | 'cancel' | 'native';
+  direct?: boolean;
+  stop?: CheckListHeaderReportStage | 'caller';
+}[] = [
+  { mode: 'ordinary', outcome: 'finish', direct: true },
+  { mode: 'ordinary', outcome: 'finish' },
+  { mode: 'ordinary', outcome: 'decline', stop: 'L:BR(unit)' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'N:AR()' },
+  { mode: 'ordinary', outcome: 'cancel', stop: 'L:child' },
+  { mode: 'checkpoint', outcome: 'failure', stop: 'L:AR()' },
+  { mode: 'rollback', outcome: 'finish' },
+  { mode: 'check', outcome: 'finish' },
+  { mode: 'ordinary', outcome: 'failure', stop: 'caller' },
+  { mode: 'ordinary', outcome: 'native', stop: 'H:BR', direct: true },
+  { mode: 'ordinary', outcome: 'native', stop: 'L:BR', direct: true },
+];
+for (const alternate of [false, true])
+  for (const { mode, outcome, direct = false, stop } of outputCheckCases)
+    test(`XF390 checklist ${alternate ? 'imported compound' : 'Web single'} ${mode} ${direct ? 'direct' : 'common'} ${outcome} ${stop ?? ''}: header/detail/reference/output choices restore without replay across shared checkpoints`, async ({
+      page,
+    }) => {
+      test.setTimeout(60000);
+      const f = checkListHeaderReportFixture(alternate, mode);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: f.prefix } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const invoke = async (fn: string, parameters = {}) =>
+        (
+          await page.request.post(base + '/execute/' + fn + '/start', {
+            data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters },
+          })
+        ).json();
+      const seeded = await invoke(f.seed.id);
+      expect(seeded.status, seeded.error).toBe('completed');
+      const observe = () => {
+        const db = new DatabaseSync(
+          join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+          { readOnly: true },
+        );
+        try {
+          return {
+            tables: f.document.tables.map((t) => {
+              const q = db.prepare(
+                'SELECT * FROM ' +
+                  quoteIdentifier(physicalTable(db, f.document.id, t.id)) +
+                  ' ORDER BY rowid',
+              );
+              q.setReadBigInts(true);
+              return q.all();
+            }),
+            history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+            versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          };
+        } finally {
+          db.close();
+        }
+      };
+      const attributes = async () =>
+        (await (await page.request.get(base + '/execute')).json()).session.attributes;
+      const baseline = observe();
+      let committed = baseline;
+      const started = await invoke(direct ? f.report.id : f.root.id, {
+        ...f.key,
+        OUTCOME: outcome,
+        STOP: stop ?? '',
+      });
+      expect(started.status, started.error).toBe('waiting');
+      const url = base + '/execute/runs/' + started.id;
+      const state = async () => (await page.request.get(url)).json();
+      await page.goto('/#/projects/' + project.id + '/run');
+      const answer = async (stage: string) => {
+        const dialog = page.getByRole('dialog', { name: outputTitle(stage), exact: true });
+        await expect(dialog).toBeVisible();
+        const pending = await state();
+        expect(pending.pending.dialog).toMatchObject({
+          kind: 'checklist',
+          width: 620,
+          rows: [
+            { key: 'A', label: 'Alpha', selected: false },
+            { key: 'B', label: 'Beta', selected: true },
+          ],
+        });
+        expect(pending.outputs ?? []).toEqual([]);
+        await expect(
+          page.getByRole('link', { name: 'PDFをダウンロード', exact: true }),
+        ).toHaveCount(0);
+        await expect(
+          dialog.getByRole('checkbox', { name: 'Alpha', exact: true }),
+        ).not.toBeChecked();
+        await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
+        await dialog.getByRole('checkbox', { name: 'Alpha', exact: true }).focus();
+        await page.keyboard.press('Space');
+        await page.reload();
+        await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
+        await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
+        await expect(dialog.getByRole('status')).toContainText('2件を選択');
+        await expect(dialog.locator('.checklist-rows label')).toHaveText(['Alpha', 'Beta']);
+        expect(await state()).toEqual(pending);
+        expect(observe()).toEqual(committed);
+        for (const patch of [
+          { checked: ['forged'] },
+          { checked: ['A', 'A'] },
+          { checked: ['A'], choice: 0 },
+          { checked: ['A'], source: 'foreign-owner' },
+          { checked: ['A'], stepId: crypto.randomUUID() },
+        ]) {
+          expect(
+            (
+              await page.request.post(url + '/reply', {
+                data: { stepId: pending.pending.stepId, cancel: false, values: {}, ...patch },
+              })
+            ).ok(),
+          ).toBe(false);
+          expect(await state()).toEqual(pending);
+          expect(observe()).toEqual(committed);
+        }
+        if (stage === stop && outcome === 'cancel') {
+          expect((await page.request.delete(url, { data: {} })).ok()).toBe(true);
+          expect(
+            (
+              await page.request.post(url + '/reply', {
+                data: { stepId: pending.pending.stepId, checked: ['A', 'B'] },
+              })
+            ).ok(),
+          ).toBe(false);
+          await page.reload();
+          return;
+        }
+        const responded = page.waitForResponse(
+          (r) => r.url().endsWith('/reply') && r.request().method() === 'POST',
+        );
+        if (stage === stop && outcome === 'decline')
+          await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+        else if (stage.endsWith(':BR()') && outcome === 'finish')
+          await page.keyboard.press('Escape');
+        else await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+        const response = await responded;
+        expect(response.ok()).toBe(true);
+        const next = await response.json();
+        const reply = response.request().postDataJSON();
+        const replay = await page.request.post(url + '/reply', { data: reply });
+        expect(replay.ok()).toBe(true);
+        expect(await replay.json()).toEqual(next);
+        expect(
+          (
+            await page.request.post(url + '/reply', {
+              data: { ...reply, cancel: false, checked: ['B'] },
+            })
+          ).status(),
+        ).toBe(409);
+      };
+      for (const stage of outputStages) {
+        if (mode === 'checkpoint' && stage === 'L:AR()') {
+          committed = observe();
+          expect(committed.tables.at(-1)!.map((r) => r.CODE)).toEqual(outputPrefix);
+          expect(committed.history.length - baseline.history.length).toBe(outputPrefix.length);
+          expect(committed.versions.length - baseline.versions.length).toBe(outputPrefix.length);
+          expect(await attributes()).toMatchObject({
+            checkPARENT: 'pending',
+            checkH_child: 'pending',
+            checkL_child: 'pending',
+          });
+        }
+        await answer(stage);
+        if (
+          (stage === stop && !['finish', 'native'].includes(outcome)) ||
+          (await state()).status !== 'waiting'
+        )
+          break;
+      }
+      let done = await state();
+      if (outcome === 'finish' || outcome === 'native' || stop === 'caller') {
+        if (mode === 'check') {
+          expect(done.status, done.error).toBe('completed');
+          expect(done.result).toMatchObject({ CHECK: 0 });
+          expect(done.commits).toBe(1);
+          expect(done.outputs ?? []).toEqual([]);
+          expect(observe()).toEqual(baseline);
+          expect((await attributes()).checkH_BR).toBeUndefined();
+        } else {
+          const codes = (
+            outcome === 'native' && stop === 'H:BR'
+              ? outputStages.slice(0, 7)
+              : mode === 'rollback'
+                ? outputStages.slice(12)
+                : outputStages
+          ).map(outputCode);
+          if (!direct && mode !== 'rollback') codes.unshift('PARENT');
+          const checkpoint = observe();
+          expect(checkpoint.tables.at(-1)!.map((r) => r.CODE)).toEqual(codes);
+          expect(checkpoint.tables.slice(0, -1)).toEqual(baseline.tables.slice(0, -1));
+          expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
+          expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
+          expect(done.commits).toBe(1);
+          if (!direct) {
+            committed = checkpoint;
+            expect((await attributes()).checkcaller).toBeUndefined();
+            await answer('caller');
+            done = await state();
+            expect(observe()).toEqual(checkpoint); // Successful report close survives caller rollback/failure.
+          }
+          if (stop === 'caller') {
+            expect(done.status).toBe('failed');
+            expect(done.error).toContain('checklist failure: caller');
+            expect(done.outputs ?? []).toEqual([]);
+          } else {
+            expect(done.status, done.error).toBe('completed');
+            expect(done.result.RETURN_CODE).toBe(outcome === 'native' ? '01' : '00');
+            if (outcome === 'native' && stop === 'H:BR') expect(done.outputs ?? []).toEqual([]);
+            else {
+              expect(done.result.TRACE).toBe(outputStages.join('|'));
+              expect(done.outputs).toHaveLength(1);
+              const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+              await expect(link).toBeVisible();
+              const event = page.waitForEvent('download');
+              await link.click();
+              const download = await event;
+              const pdf = await inspectPdf(readFileSync((await download.path())!));
+              for (const text of [
+                'H selected A;B',
+                'L selected A;B',
+                'N selected A;B',
+                'END OF REPORT',
+              ])
+                expect(pdf.text).toContain(text);
+            }
+          }
+        }
+      } else {
+        expect(done.status, done.error).toBe(outcome === 'cancel' ? 'cancelled' : 'failed');
+        if (outcome !== 'cancel')
+          expect(done.error).toContain(
+            `checklist ${outcome === 'decline' ? 'declined' : 'failure'}: ${stop}`,
+          );
+        expect(done.commits).toBe(mode === 'checkpoint' ? 1 : 0);
+        expect(done.outputs ?? []).toEqual([]);
+        expect(observe()).toEqual(committed);
+      }
+      const final = observe();
+      await page.reload();
+      expect(observe()).toEqual(final);
+      const probe = await invoke(f.probe.id);
+      expect(probe.result).toMatchObject({
+        SELECTED: outcome === 'decline' || outcome === 'cancel' ? '' : 'A;B',
+        COUNT: 2,
+      });
+      expect(errors).toEqual([]);
+    });
 
 const reportCheckCases: {
   mode: CheckListReportMode;

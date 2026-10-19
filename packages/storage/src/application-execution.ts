@@ -743,7 +743,12 @@ export class ScriptExecution {
     if (dialog.kind === 'checklist') {
       const offered = new Set(dialog.rows.map((row) => row.key));
       if (
-        input.action ||
+        input.action !== undefined ||
+        input.source !== undefined ||
+        input.query !== undefined ||
+        input.choice !== undefined ||
+        input.selection !== undefined ||
+        input.selections !== undefined ||
         Object.keys(input.values).length ||
         (!input.cancel && !input.checked) ||
         (input.checked &&
