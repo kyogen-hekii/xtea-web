@@ -2544,12 +2544,15 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
-      "remaining": "Remaining implementation dependencies: XF290 R15/R16 and XF390 R23/R24 retained owners; R21 native ADD_SELECTED source evidence. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R29-03e3ec9b.md.",
+      "remaining": "Remaining implementation dependencies: XF390 R23/R24 retained owner; R21 native ADD_SELECTED source evidence. XF290 lifetime criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R29-21e3c2c7.md.",
       "sources": [
         "driver/help/Instance.HTML",
         "driver/help/Function000.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R29-21e3c2c7.md",
+        "packages/storage/src/application-call-report-lifetime.test.ts",
+        "tests/fixtures/report-call-lifetime.ts",
         "docs/review/reports/R29-163acd47.md",
         "packages/storage/src/application-call-owner-lifetime.test.ts",
         "packages/storage/src/application-aggregate-route-close.test.ts",
@@ -2623,11 +2626,14 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
-      "remaining": "Remaining implementation dependencies: XF290 R15/R16 and XF390 R23/R24 output owners; R02 timer/console; R21 native ADD_SELECTED source evidence. All available criteria including R22 header DELETE/pre-BC paths integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-8064f13b.md.",
+      "remaining": "Remaining implementation dependencies: XF390 R23/R24 output owner; R02 timer/console; R21 native ADD_SELECTED source evidence. XF290 Map/continuation contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-20f76174.md.",
       "sources": [
         "driver/help/Instance.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R30-20f76174.md",
+        "packages/storage/src/application-report-argument-contracts.test.ts",
+        "tests/fixtures/report-arguments.ts",
         "docs/review/reports/R30-528ebf0b.md",
         "packages/storage/src/application-retained-argument-contracts.test.ts",
         "packages/storage/src/application-argument-resume-review.test.ts",
@@ -2712,13 +2718,15 @@
       "status": "partial",
       "workPackage": "P06",
       "acceptance": "定義したボタンと無効指定を全画面型で適用する",
-      "remaining": "残る依存: XF290 R15–R16、XF390 R23–R24、R21 native ADD_SELECTED原典不足、Excel OUTPUT R32、許可済みローカル/相対help resolver S26/I07。R22見出しDELETE/BC前採番・REMOVE_ROW定義キー接続は統合済み。原版の確認前即時検査との差、キー操作/GUI/Mac比較は未検証。",
+      "remaining": "残る依存: XF390 R23–R24、R21 native ADD_SELECTED原典不足、S26 active-help viewer/相対リンク/host-file認可方針。XF290監査、R32 OUTPUTキー、I07認可済みhelp downloadは統合済み。原版キー操作/GUI/Mac比較は未検証。Evidence: docs/review/reports/R31-3e5d9656.md.",
       "sources": [
         "driver/help/Function100.HTML",
         "driver/help/Function300.HTML",
         "driver/help/Function310.HTML"
       ],
       "implementationEvidence": [
+        "docs/review/reports/R31-3e5d9656.md",
+        "apps/web/src/RuntimeMenuHelp.tsx",
         "docs/review/reports/R31-7adffa90.md",
         "docs/review/reports/R31-476b56f8.md",
         "apps/web/src/AggregateEditor.tsx",
@@ -3525,7 +3533,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "選択肢を組み立て同期的な結果と取消を返す",
-      "remaining": "未実装ownerに依存する対話: XF290 R15/R16、XF390 R23/R24。R22見出しDELETE BD/ADを含む利用可能なAPI/幅/取消/復元/replay/取引は統合済み。原版GUI/Mac比較は未検証。",
+      "remaining": "未実装ownerに依存する対話: XF390 R23/R24。XF290を含む利用可能なAPI/幅/取消/復元/replay/取引は統合済み。原版GUI/Mac比較は未検証。Evidence: docs/review/reports/S22-c7703631.md.",
       "sources": [
         "driver/help/Session.HTML"
       ],
@@ -3533,6 +3541,9 @@
         "packages/storage/src/application-script-dialogs.ts",
         "apps/web/src/ExecutionOption.tsx",
         "docs/option-dialog-runtime.md",
+        "docs/review/reports/S22-c7703631.md",
+        "packages/storage/src/application-option-report.test.ts",
+        "tests/fixtures/option-report.ts",
         "docs/review/reports/S22-b9153d27.md",
         "packages/storage/src/application-option-delete.test.ts",
         "tests/fixtures/option-delete.ts",
