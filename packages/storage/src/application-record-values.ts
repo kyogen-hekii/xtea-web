@@ -13,6 +13,7 @@ import {
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
 import { sqlValue } from './legacy-data';
+import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
 import { compileReferencePredicate } from './application-reference-predicate';
 
 /** Shared value and referential checks for screen writes and script evaluators. */
@@ -71,6 +72,12 @@ export function normalizeFieldValue(
   )
     fail(field.name + ': 入力桁数を超えています。', field.id);
   validateFieldInput(field, value, isKey);
+  if (virtualFloatingField(field)) {
+    if (value !== null) virtualFloatingValue(field, value);
+    // REFLECT still goes through the native guest setter; keep its transfer text
+    // instead of changing exact decimal text or the existing setter semantics.
+    return value;
+  }
   try {
     const padded = value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value;
     sqlValue(

@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { temporalFilterKey, type ModelField } from '@xtea/model';
 import { sqlValue } from './legacy-data';
+import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
 import { registerExactDecimalFunctions, registerExactRangeFunctions } from './application-decimal';
 
 export const decimalField = (field: ModelField) => ['DECIMAL', 'NUMERIC'].includes(field.type);
@@ -37,6 +38,7 @@ export function registerQueryFunctions(db: DatabaseSync) {
   registered.add(db);
 }
 export function bindQueryValue(field: ModelField, input: string): SQLInputValue {
+  if (virtualFloatingField(field)) return virtualFloatingValue(field, input);
   let value = input;
   if (decimalField(field) && /^-?\d+(\.\d+)?$/.test(value)) {
     const [whole, fraction = ''] = value.split('.');

@@ -25,9 +25,17 @@ export function filterOperand(options: string): FilterOperand {
 export const temporalFilterField = (field: ModelField) =>
   ['DATE', 'TIME', 'TIMESTAMP', 'DATETIME'].includes(field.type);
 export const numericFilterField = (field: ModelField) =>
-  ['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'].includes(
-    field.type,
-  );
+  [
+    'SMALLINT',
+    'INTEGER',
+    'BIGINT',
+    'DECIMAL',
+    'NUMERIC',
+    'FLOAT',
+    'DOUBLE',
+    'REAL',
+    'DOUBLE PRECISION',
+  ].includes(field.type);
 
 /** Validate only operand semantics here; defaults/history and candidates have separate owners. */
 export function filterOperandProblem(field: ModelField, options: string): string | undefined {

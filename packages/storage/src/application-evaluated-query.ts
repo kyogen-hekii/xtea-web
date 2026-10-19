@@ -3,6 +3,7 @@ import type { AppRecord } from '@xtea/model';
 import { bindQueryValue, registerQueryFunctions } from './application-sql';
 import { quoteIdentifier as quote } from './application-store';
 import type { EvaluatedQuery } from './application-query';
+import { virtualFloatingField } from './application-virtual-floating';
 
 /** Isolated transient values, using the same typed SQLite comparisons as physical queries. */
 export function selectEvaluated(
@@ -22,7 +23,9 @@ export function selectEvaluated(
               quote(name) +
               (['SMALLINT', 'INTEGER', 'BIGINT', 'BOOLEAN'].includes(field.type)
                 ? ' INTEGER'
-                : ' TEXT'),
+                : virtualFloatingField(field)
+                  ? ' REAL'
+                  : ' TEXT'),
           )
           .join(', ') +
         ')',
