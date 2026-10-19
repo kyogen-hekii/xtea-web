@@ -18,3 +18,5 @@ Baseline: `590e9967895b`. Evidence motivating the change: R24 quick gates repeat
 ## Integration evidence
 
 [Independent review and coordinator verification](../review/reports/GATE-01982947.md).
+
+Completed: independent code review, fresh full integration gate and an actual quick reuse of its broad unit result. See the linked record for canonical gate JSONs, timings and limits.
