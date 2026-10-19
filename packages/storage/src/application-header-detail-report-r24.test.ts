@@ -284,7 +284,12 @@ test.each(['commit-error', 'rollback-success', 'cancel', 'return99'] as const)(
         kind === 'cancel' ? '01' : kind === 'return99' ? '99' : '00',
       );
       if (kind === 'cancel' || kind === 'return99') {
-        expect(state.outputs).toEqual([]);
+        expect(state.outputs).toHaveLength(kind === 'cancel' ? 1 : 0);
+        if (kind === 'cancel') {
+          const pdf = await inspectPdf(f.output(state).bytes);
+          expect(pdf.text).toContain('Item 1');
+          expect(pdf.text).toContain('END OF REPORT');
+        }
         expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(1);
         if (kind === 'return99') {
           // Rejected parent output is discarded; a direct normal99 still renders.
@@ -307,6 +312,95 @@ test.each(['commit-error', 'rollback-success', 'cancel', 'return99'] as const)(
         expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(0);
       }
     }
+  },
+);
+
+// XF390:179–185 checks isClosing only before PDF creation. :835–870 and
+// :939–1017 do not stop rows/blocks/output after cancelWithMessage in a detail.
+for (const stage of ['header', 'first detail', 'second detail'] as const)
+  for (const phase of ['BR', 'AR()'] as const)
+    test(`R24 ${stage} ${phase} native cancel: code01, stage-specific PDF and complete remaining rows/blocks`, async () => {
+      const f = setup(false, 2, (f) => {
+        f.table.scripts.push(
+          reportRule('trace-init', 'BR', '', "instance.setVariant('trace',[]);"),
+        );
+        for (const [table, key, label] of [
+          [f.lines, 'SEQ', 'L'],
+          [f.notes, 'N', 'N'],
+        ] as const)
+          table.scripts.push(
+            reportRule(
+              'trace-' + label,
+              'AR',
+              'AR()',
+              `instance.getVariant('trace').push('${label}'+${table.id}_${key}.value);instance.returnMap.put('TRACE',instance.getVariant('trace').join('|'));`,
+            ),
+          );
+        const owner = stage === 'header' ? f.report : stage === 'first detail' ? f.lines : f.notes;
+        owner.scripts.push(
+          reportRule(
+            'native-cancel',
+            phase === 'BR' ? 'BR' : 'AR',
+            phase === 'BR' ? '' : phase,
+            "instance.cancelWithMessage('native stage cancellation');",
+          ),
+        );
+      });
+      const verify = async (state: ExecutionState) => {
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result?.RETURN_CODE).toBe('01');
+        expect(state.outputs).toHaveLength(stage === 'header' ? 0 : 1);
+        if (stage === 'header') {
+          expect(state.result?.TRACE).toBeUndefined();
+          expect(state.result).not.toHaveProperty('FILE_NAME');
+        } else {
+          expect(state.result?.TRACE).toBe('L1|L2|N1');
+          expect(state.result?.FILE_NAME).toMatch(/\.pdf$/);
+          const pdf = await inspectPdf(f.output(state).bytes);
+          for (const text of ['Item 1', 'Item 2', 'Selected note', 'END OF REPORT'])
+            expect(pdf.text).toContain(text);
+          expect(pdf.text.indexOf('Selected note')).toBeLessThan(pdf.text.indexOf('END OF REPORT'));
+        }
+      };
+      const common = await f.start();
+      await verify(common);
+      expect(common.commits).toBe(1);
+      expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(1);
+      const direct = await f.store.startExecution(
+        f.id,
+        f.report.id,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: { KEY: 'one' } },
+        'owner',
+      );
+      await verify(direct);
+    });
+
+test.each(['error', 'external'] as const)(
+  'R24 detail native cancel then %s still aborts pending work and publishes no PDF',
+  async (ending) => {
+    const f = setup(false, 2, (f) => {
+      f.lines.scripts.push(
+        reportRule(
+          'cancel-then-abort',
+          'AR',
+          'AR()',
+          `instance.cancelWithMessage('native detail cancel');
+          ${ending === 'error' ? "throw Error('real failure after cancel');" : "session.getOptionDialog().request('External stop after native cancel');"}`,
+        ),
+      );
+    });
+    let state = await f.start();
+    if (ending === 'external') {
+      expect(state.pending?.dialog.title).toBe('External stop after native cancel');
+      state = await f.store.cancelExecution(f.id, state.id, 'owner');
+      expect(state.status).toBe('cancelled');
+    } else {
+      expect(state.status).toBe('failed');
+      expect(state.error).toContain('real failure after cancel');
+    }
+    expect(state.outputs ?? []).toEqual([]);
+    expect(state.commits).toBe(0);
+    expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(0);
   },
 );
 

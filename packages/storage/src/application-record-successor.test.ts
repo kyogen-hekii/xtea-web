@@ -15,7 +15,7 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 
 function setup(
-  type: 'XF110' | 'XF310' | 'XF290',
+  type: 'XF110' | 'XF310' | 'XF290' | 'XF390',
   imported = false,
   configure?: (f: ReturnType<typeof recordSuccessorFixture>) => void,
 ) {
@@ -228,81 +228,128 @@ test('XF110 successor explicit child commit then 99 preserves child and parent c
 });
 
 for (const imported of [false, true])
-  for (const outcome of ['success', 'cancel', '99', 'error', 'commitError', 'renderError'] as const)
-    test(`${imported ? 'imported' : 'web-created'} XF290 successor ${outcome}: inserted composite keys, report checkpoint/output and durable parent 10`, async () => {
-      const f = setup('XF290', imported, (f) => {
-        // XF290 reads table rules, not a substitute script-only child. Its PDF
-        // phrases read the inserted header through the real report owner.
-        f.table.scripts.push(
+  for (const checkpoint of [false, true])
+    test(`${imported ? 'imported' : 'web-created'} XF390 successor stopped during detail wait preserves only real checkpoints`, async () => {
+      const f = setup('XF390', imported, (f) => {
+        f.detail.scripts.push(
           f.script(
-            'report-outcome',
+            'stop-report',
             'AR',
             'AR()',
-            `var dialog=session.getOptionDialog();dialog.addOption('Resume report');dialog.request('Report checkpoint');
+            `var op=instance.createTableOperator('Insert','${f.log.id}');op.addValue('ID','CHILD');op.execute();
+            ${checkpoint ? 'instance.commit();' : ''}
+            op=instance.createTableOperator('Insert','${f.log.id}');op.addValue('ID','PENDING');op.execute();
+            var dialog=session.getOptionDialog();dialog.addOption('Resume');dialog.request('Stop report');`,
+          ),
+        );
+      });
+      const waiting = await f.insert();
+      expect(waiting.pending?.dialog.title).toBe('Stop report');
+      expect(waiting.commits).toBe(checkpoint ? 2 : 1);
+      const durable = f.snapshot();
+      expect(durable.header).toMatchObject([{ TITLE: 'inserted header' }]);
+      expect(durable.detail).toMatchObject([{ LABEL: 'inserted detail' }]);
+      expect(durable.log.map((row) => row.ID)).toEqual(checkpoint ? ['CHILD'] : []);
+      const stopped = await f.store.cancelExecution(f.id, waiting.id, 'owner');
+      expect(stopped.status).toBe('cancelled');
+      expect(stopped.outputs ?? []).toEqual([]);
+      expect(f.snapshot()).toEqual(durable);
+      expect(() => f.reply(waiting, { choice: 0 })).toThrow();
+    });
+
+for (const type of ['XF290', 'XF390'] as const)
+  for (const imported of [false, true])
+    for (const outcome of [
+      'success',
+      'cancel',
+      'headerCancel',
+      '99',
+      'error',
+      'commitError',
+      'renderError',
+    ] as const)
+      test(`${imported ? 'imported' : 'web-created'} ${type} successor ${outcome}: inserted composite keys, report checkpoint/output and durable parent 10`, async () => {
+        const f = setup(type, imported, (f) => {
+          // XF390 must reach the actual inserted detail, after header-key exchange.
+          // XF290 has no detail reader and exercises its real header table rules.
+          (type === 'XF390' && outcome !== 'headerCancel' ? f.detail : f.table).scripts.push(
+            f.script(
+              'report-outcome',
+              'AR',
+              'AR()',
+              `${type === 'XF390' && outcome !== 'headerCancel' ? `if(String(${f.detail.id}_YEAR.value)!=='2026' || String(${f.detail.id}_OWNER.value).trim()!=='NEW' || String(${f.detail.id}_LABEL.value)!=='inserted detail') throw Error('inserted detail missing');` : ''}
+            var dialog=session.getOptionDialog();dialog.addOption('Resume report');dialog.request('Report checkpoint');
             var op=instance.createTableOperator('Insert','${f.log.id}');op.addValue('ID','REPORT');op.execute();
             ${outcome === 'commitError' ? "instance.commit();op=instance.createTableOperator('Insert','" + f.log.id + "');op.addValue('ID','PENDING');op.execute();" : ''}
             ${outcome === '99' ? "instance.returnMap.put('RETURN_CODE','99');" : ''}
-            ${outcome === 'cancel' ? "instance.cancelWithMessage('report cancelled');" : ''}
+            ${outcome === 'cancel' || outcome === 'headerCancel' ? "instance.cancelWithMessage('report cancelled');" : ''}
             ${outcome === 'error' || outcome === 'commitError' ? "throw Error('report successor failed');" : ''}`,
-          ),
+            ),
+          );
+          if (outcome === 'renderError') f.child.phrases![0]!.attributes.FontID = 'missing-font';
+        });
+        const waiting = await f.insert();
+        expect(waiting.pending?.dialog.title, JSON.stringify(waiting)).toBe('Report checkpoint');
+        expect(waiting.commits).toBe(1);
+        const inserted = f.snapshot();
+        expect(inserted.header).toMatchObject([
+          { TENANT: 2026, CODE: 'NEW     ', TITLE: 'inserted header' },
+        ]);
+        expect(inserted.detail).toMatchObject([
+          { YEAR: 2026, OWNER: 'NEW     ', LABEL: 'inserted detail' },
+        ]);
+        expect(inserted.log).toEqual([]);
+        expect(f.store.executionState(f.id, waiting.id, 'owner')).toEqual(waiting);
+        let state = await f.reply(waiting, { choice: 0 });
+        const replayed = state;
+        expect(await f.reply(waiting, { choice: 0 })).toEqual(replayed);
+        expect(() => f.reply(waiting, { cancel: true })).toThrow();
+        const failed = ['99', 'error', 'commitError', 'renderError'].includes(outcome);
+        if (failed) {
+          expect(state.pending?.dialog.title, JSON.stringify(state)).toBe('登録後の処理');
+          expect(state.pending?.dialog.message).toContain('登録は完了');
+          expect(state.pending?.dialog.message).toContain(
+            outcome === '99'
+              ? '正常に終了しませんでした'
+              : outcome === 'renderError'
+                ? 'フォント'
+                : 'report successor failed',
+          );
+          state = await f.reply(state, { choice: 0 });
+          expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+          expect(state.result).not.toHaveProperty('CHILD_ONLY');
+          expect(state.result).not.toHaveProperty('FILE_NAME');
+        } else f.success(state);
+        expect(state.status, state.error).toBe('completed');
+        const childCommitted = ['success', 'cancel', 'headerCancel', 'commitError'].includes(
+          outcome,
         );
-        if (outcome === 'renderError') f.child.phrases![0]!.attributes.FontID = 'missing-font';
+        expect(state.commits).toBe(childCommitted ? 2 : 1);
+        const saved = f.snapshot();
+        expect(saved.header).toEqual(inserted.header);
+        expect(saved.detail).toEqual(inserted.detail);
+        expect(saved.log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
+        if (!childCommitted) expect(saved).toEqual(inserted);
+        else {
+          expect(saved.history.length).toBe(inserted.history.length + 1);
+          expect(saved.versions.length).toBe(inserted.versions.length + 1);
+        }
+        // XF390:179–185 suppresses PDF only for header cancel. Detail cancel
+        // returns01 but completes the PDF, which XF200 delivers independently.
+        const hasPdf = outcome === 'success' || (type === 'XF390' && outcome === 'cancel');
+        expect(state.outputs ?? []).toHaveLength(hasPdf ? 1 : 0);
+        if (hasPdf) {
+          const output = f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner');
+          expect(output.name).toMatch(/^report-[\da-f-]+\.pdf$/);
+          expect(output.mime).toBe('application/pdf');
+          expect(Buffer.from(output.bytes).subarray(0, 5).toString()).toBe('%PDF-');
+          const pdf = await inspectPdf(output.bytes);
+          expect(pdf.text).toContain('2,026 / NEW / inserted header');
+          if (type === 'XF390') expect(pdf.text).toContain('inserted detail');
+          expect(f.store.executionOutput(f.id, state.id, output.id, 'owner').bytes).toEqual(
+            output.bytes,
+          );
+          expect(() => f.store.executionOutput(f.id, state.id, output.id, 'intruder')).toThrow();
+        }
+        expect(f.snapshot()).toEqual(saved);
       });
-      const waiting = await f.insert();
-      expect(waiting.pending?.dialog.title, JSON.stringify(waiting)).toBe('Report checkpoint');
-      expect(waiting.commits).toBe(1);
-      const inserted = f.snapshot();
-      expect(inserted.header).toMatchObject([
-        { TENANT: 2026, CODE: 'NEW     ', TITLE: 'inserted header' },
-      ]);
-      expect(inserted.detail).toMatchObject([
-        { YEAR: 2026, OWNER: 'NEW     ', LABEL: 'inserted detail' },
-      ]);
-      expect(inserted.log).toEqual([]);
-      expect(f.store.executionState(f.id, waiting.id, 'owner')).toEqual(waiting);
-      let state = await f.reply(waiting, { choice: 0 });
-      const replayed = state;
-      expect(await f.reply(waiting, { choice: 0 })).toEqual(replayed);
-      expect(() => f.reply(waiting, { cancel: true })).toThrow();
-      const failed = ['99', 'error', 'commitError', 'renderError'].includes(outcome);
-      if (failed) {
-        expect(state.pending?.dialog.title, JSON.stringify(state)).toBe('登録後の処理');
-        expect(state.pending?.dialog.message).toContain('登録は完了');
-        expect(state.pending?.dialog.message).toContain(
-          outcome === '99'
-            ? '正常に終了しませんでした'
-            : outcome === 'renderError'
-              ? 'フォント'
-              : 'report successor failed',
-        );
-        state = await f.reply(state, { choice: 0 });
-        expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
-        expect(state.result).not.toHaveProperty('CHILD_ONLY');
-        expect(state.result).not.toHaveProperty('FILE_NAME');
-      } else f.success(state);
-      expect(state.status, state.error).toBe('completed');
-      const childCommitted = ['success', 'cancel', 'commitError'].includes(outcome);
-      expect(state.commits).toBe(childCommitted ? 2 : 1);
-      const saved = f.snapshot();
-      expect(saved.header).toEqual(inserted.header);
-      expect(saved.detail).toEqual(inserted.detail);
-      expect(saved.log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
-      if (!childCommitted) expect(saved).toEqual(inserted);
-      else {
-        expect(saved.history.length).toBe(inserted.history.length + 1);
-        expect(saved.versions.length).toBe(inserted.versions.length + 1);
-      }
-      expect(state.outputs ?? []).toHaveLength(outcome === 'success' ? 1 : 0);
-      if (outcome === 'success') {
-        const output = f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner');
-        expect(output.name).toMatch(/^report-[\da-f-]+\.pdf$/);
-        expect(output.mime).toBe('application/pdf');
-        expect(Buffer.from(output.bytes).subarray(0, 5).toString()).toBe('%PDF-');
-        expect((await inspectPdf(output.bytes)).text).toContain('2,026 / NEW / inserted header');
-        expect(f.store.executionOutput(f.id, state.id, output.id, 'owner').bytes).toEqual(
-          output.bytes,
-        );
-        expect(() => f.store.executionOutput(f.id, state.id, output.id, 'intruder')).toThrow();
-      }
-      expect(f.snapshot()).toEqual(saved);
-    });

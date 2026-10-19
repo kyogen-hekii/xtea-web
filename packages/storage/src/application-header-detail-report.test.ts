@@ -151,7 +151,7 @@ test.each(['font', 'rule', 'fixed', 'width'])(
     expect(f.store.applicationList(f.id, 'Dispatch_List', {}, 'owner').total).toBe(0);
   },
 );
-test('XF390 missing key errors, missing row closes01, native cancel closes01 and external cancellation retains no pending rows', async () => {
+test('XF390 missing key errors, missing row/header cancel closes01 without PDF and external cancellation retains no pending rows', async () => {
   const f = setup(false, 2);
   const run = (parameters: Record<string, unknown>) =>
     f.store.startExecution(
@@ -166,8 +166,8 @@ test('XF390 missing key errors, missing row closes01, native cancel closes01 and
   expect(missing.result?.RETURN_CODE).toBe('01');
   expect(missing.outputs).toEqual([]);
   const cancel = setup(false, 2, (f) =>
-    f.lines.scripts.push(
-      reportRule('cancel', 'BR', '', "instance.cancelWithMessage('no output');"),
+    f.table.scripts.push(
+      reportRule('cancel', 'BR', '', "instance.cancelWithMessage('no output before PDF');"),
     ),
   );
   const cancelled = await cancel.start();

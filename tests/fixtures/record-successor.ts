@@ -1,9 +1,20 @@
-import { newFunction, newTable, newField, type ModelScript, type ScreenField } from '@xtea/model';
+import {
+  newFunction,
+  newTable,
+  newField,
+  newDetail,
+  type ModelScript,
+  type ScreenField,
+} from '@xtea/model';
 import { headerDetailFixture } from './header-detail';
 import { reportFixture } from './report-pdf';
+import { legacyHeaderDetailXml } from './header-detail-report-legacy';
 
 /** Composite-key insertion followed by a real common-runtime successor. */
-export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' | 'XF290') {
+export function recordSuccessorFixture(
+  prefix: string,
+  type: 'XF110' | 'XF310' | 'XF290' | 'XF390',
+) {
   const definition = headerDetailFixture(prefix);
   const document = definition.documents[0]!;
   const [table, detail] = document.tables;
@@ -11,7 +22,11 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' |
   const child =
     type === 'XF310'
       ? document.functions.find((fn) => fn.type === 'XF310')!
-      : newFunction(prefix + (type === 'XF290' ? '_AFTER_REPORT' : '_AFTER_BATCH'), table!, type);
+      : newFunction(
+          prefix + (['XF290', 'XF390'].includes(type) ? '_AFTER_REPORT' : '_AFTER_BATCH'),
+          table!,
+          type,
+        );
   if (type === 'XF310')
     child.details[0]!.columns = child.details[0]!.columns.filter((column) =>
       column.source.startsWith(detail!.id + '.'),
@@ -26,7 +41,7 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' |
     ];
     document.functions.push(child);
   }
-  if (type === 'XF290') {
+  if (type === 'XF290' || type === 'XF390') {
     const report = reportFixture(prefix);
     document.editorSystem = report.document.editorSystem;
     child.attributes = { ...report.report.attributes };
@@ -40,6 +55,21 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' |
         },
       },
     ];
+    if (type === 'XF390') {
+      const block = newDetail('inserted-lines', table!, detail!);
+      block.name = 'Inserted lines';
+      block.attributes = { FontID: 'BODY', FontSize: '10', RowNoWidth: '5' };
+      block.columns = [
+        {
+          source: detail!.id + '.LABEL',
+          caption: 'Inserted detail',
+          visible: true,
+          options: '',
+          attributes: { Width: '95', Alignment: 'LEFT' },
+        },
+      ];
+      child.details = [block];
+    }
     document.functions.push(child);
   }
   form.name = '後続処理付き登録';
@@ -66,7 +96,7 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' |
       op.addValue('SEQ',1);op.addValue('LABEL','inserted detail');op.execute();`,
     ),
   );
-  (type === 'XF290' ? table!.scripts : child.scripts).push(
+  (['XF290', 'XF390'].includes(type) ? table!.scripts : child.scripts).push(
     script(
       'key-exchange',
       'AR',
@@ -82,6 +112,7 @@ export function recordSuccessorFixture(prefix: string, type: 'XF110' | 'XF310' |
 
 /** Native fixture syntax (XF310 owns top-level DetailTable/Column, not XF300 Detail nodes). */
 export function recordSuccessorXml(f: ReturnType<typeof recordSuccessorFixture>) {
+  if (f.child.type === 'XF390') return legacyHeaderDetailXml(f.document);
   const escape = (text: string) =>
     text
       .replaceAll('&', '&amp;')

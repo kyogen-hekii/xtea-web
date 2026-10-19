@@ -3444,7 +3444,10 @@ export class ScriptExecution {
             detailHeaderValues,
           );
           this.guard();
-          if (cancelled) break;
+          // XF390:179–185 checks isClosing only before PDF creation. Native
+          // cancelWithMessage in detail BR/AR sets01, but :835–1017 still reads
+          // all rows/blocks and completes the PDF. guard()/exceptions continue
+          // to abort external cancellation and real rule/render failures.
           // Read the actual header objects, not the detail namespace: a local
           // alias can shadow a header cell whose held reference was still edited.
           Object.assign(detailHeaderValues, rules.reportValues(scope));
@@ -3459,13 +3462,6 @@ export class ScriptExecution {
               this.reportAdapters.format,
             ),
           );
-        }
-        if (cancelled) {
-          closing = true;
-          const result = rules.finalizeReportReturn();
-          capture(result.graph);
-          this.commitReturn(result.returnMap, functionId);
-          return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
         }
         const bytes = await renderReportPdf({
           document: this.document,

@@ -200,123 +200,136 @@ for (const type of ['XF110', 'XF310'] as const)
       await expect(page.getByRole('dialog')).toHaveCount(0);
     });
 
-for (const outcome of ['success', 'cancel', '99', 'error', 'commitError', 'renderError'] as const)
-  test(`XF290 report successor ${outcome}: durable insertion, child output/checkpoint and parent 10 in browser`, async ({
-    page,
-  }) => {
-    const f = recordSuccessorFixture('BrowserReport' + outcome, 'XF290');
-    f.form.attributes = {};
-    f.table.scripts.push(
-      f.script(
-        'report-outcome',
-        'AR',
-        'AR()',
-        `
+for (const type of ['XF290', 'XF390'] as const)
+  for (const outcome of [
+    'success',
+    'cancel',
+    'headerCancel',
+    '99',
+    'error',
+    'commitError',
+    'renderError',
+  ] as const)
+    test(`${type} report successor ${outcome}: durable insertion, child output/checkpoint and parent 10 in browser`, async ({
+      page,
+    }) => {
+      const f = recordSuccessorFixture('BrowserReport' + type + outcome, type);
+      f.form.attributes = {};
+      (type === 'XF390' && outcome !== 'headerCancel' ? f.detail : f.table).scripts.push(
+        f.script(
+          'report-outcome',
+          'AR',
+          'AR()',
+          `
+        ${type === 'XF390' && outcome !== 'headerCancel' ? `if(String(${f.detail.id}_YEAR.value)!=='2026' || String(${f.detail.id}_OWNER.value).trim()!=='NEW' || String(${f.detail.id}_LABEL.value)!=='inserted detail') throw Error('inserted detail missing');` : ''}
         var op=instance.createTableOperator('Insert','${f.log.id}');op.addValue('ID','REPORT');op.execute();
         ${outcome === 'commitError' ? "instance.commit();op=instance.createTableOperator('Insert','" + f.log.id + "');op.addValue('ID','PENDING');op.execute();" : ''}
         var dialog=session.getOptionDialog();dialog.addOption('Resume report');dialog.request('Report checkpoint');
         ${outcome === '99' ? "instance.returnMap.put('RETURN_CODE','99');" : ''}
-        ${outcome === 'cancel' ? "instance.cancelWithMessage('report cancelled');" : ''}
+        ${outcome === 'cancel' || outcome === 'headerCancel' ? "instance.cancelWithMessage('report cancelled');" : ''}
         ${outcome === 'error' || outcome === 'commitError' ? "throw Error('browser report failed');" : ''}
       `,
-      ),
-    );
-    if (outcome === 'renderError') f.child.phrases![0]!.attributes.FontID = 'missing-font';
-    const { project } = await (
-      await page.request.post('/api/projects', { data: { name: 'Report successor ' + outcome } })
-    ).json();
-    const base = '/api/projects/' + project.id;
-    expect(
-      (
-        await page.request.put(base + '/application', {
-          data: { revision: 0, definition: f.definition },
-        })
-      ).ok(),
-    ).toBe(true);
-    await page.goto('/#/projects/' + project.id + '/editor');
-    await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
-    await page.getByLabel('登録後に続けて入力する', { exact: true }).check();
-    await page.getByLabel('登録後に開く機能', { exact: true }).selectOption(f.child.id);
-    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-    await expect
-      .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
-      .toBe(2);
-    await page.reload();
-    await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
-    await expect(page.getByLabel('登録後に開く機能', { exact: true })).toHaveValue(f.child.id);
-    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
-    await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
-    await expect(page.getByRole('button', { name: new RegExp(f.form.id) })).toBeVisible();
-    await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
-    await page.getByRole('button', { name: '新規登録', exact: true }).click();
-    const form = page.getByRole('dialog', { name: f.form.name + 'を登録', exact: true });
-    await form.getByLabel('年度', { exact: true }).fill('2026');
-    await form.getByLabel('コード', { exact: true }).fill('NEW');
-    await form.getByLabel('プロジェクト名', { exact: true }).fill('inserted header');
-    await form.getByRole('button', { name: '保存する', exact: true }).click();
-    const read = () => {
-      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
-      try {
-        const rows = (table: string) =>
-          db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table))).all();
-        return { header: rows(f.table.id), detail: rows(f.detail.id), log: rows(f.log.id) };
-      } finally {
-        db.close();
-      }
-    };
-    const checkpoint = page.getByRole('dialog', { name: 'Report checkpoint', exact: true });
-    await expect(checkpoint).toBeVisible();
-    expect(read().header).toMatchObject([{ TITLE: 'inserted header' }]);
-    expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
-    expect(read().log.map((row) => row.ID)).toEqual(outcome === 'commitError' ? ['REPORT'] : []);
-    await expect(page.getByRole('dialog', { name: '続けて登録', exact: true })).toHaveCount(0);
-    await page.reload();
-    await expect(checkpoint).toBeVisible();
-    const replied = page.waitForResponse((response) =>
-      /\/runs\/[^/]+\/reply$/.test(response.url()),
-    );
-    await checkpoint.getByRole('button', { name: 'Resume report', exact: true }).click();
-    let result = await (await replied).json();
-    if (['99', 'error', 'commitError', 'renderError'].includes(outcome)) {
-      const notice = page.getByRole('dialog', { name: '登録後の処理', exact: true });
-      await expect(notice).toContainText('登録は完了');
-      await expect(notice).toContainText(
-        outcome === '99'
-          ? '正常に終了しませんでした'
-          : outcome === 'renderError'
-            ? 'フォント'
-            : 'browser report failed',
+        ),
       );
-      const closed = page.waitForResponse((response) =>
+      if (outcome === 'renderError') f.child.phrases![0]!.attributes.FontID = 'missing-font';
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: 'Report successor ' + outcome } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      await page.goto('/#/projects/' + project.id + '/editor');
+      await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
+      await page.getByLabel('登録後に続けて入力する', { exact: true }).check();
+      await page.getByLabel('登録後に開く機能', { exact: true }).selectOption(f.child.id);
+      await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+      await expect
+        .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
+        .toBe(2);
+      await page.reload();
+      await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
+      await expect(page.getByLabel('登録後に開く機能', { exact: true })).toHaveValue(f.child.id);
+      await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+      await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+      await expect(page.getByRole('button', { name: new RegExp(f.form.id) })).toBeVisible();
+      await page.goto('/#/projects/' + project.id + '/run');
+      await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
+      await page.getByRole('button', { name: '新規登録', exact: true }).click();
+      const form = page.getByRole('dialog', { name: f.form.name + 'を登録', exact: true });
+      await form.getByLabel('年度', { exact: true }).fill('2026');
+      await form.getByLabel('コード', { exact: true }).fill('NEW');
+      await form.getByLabel('プロジェクト名', { exact: true }).fill('inserted header');
+      await form.getByRole('button', { name: '保存する', exact: true }).click();
+      const read = () => {
+        const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+        try {
+          const rows = (table: string) =>
+            db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, table))).all();
+          return { header: rows(f.table.id), detail: rows(f.detail.id), log: rows(f.log.id) };
+        } finally {
+          db.close();
+        }
+      };
+      const checkpoint = page.getByRole('dialog', { name: 'Report checkpoint', exact: true });
+      await expect(checkpoint).toBeVisible();
+      expect(read().header).toMatchObject([{ TITLE: 'inserted header' }]);
+      expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
+      expect(read().log.map((row) => row.ID)).toEqual(outcome === 'commitError' ? ['REPORT'] : []);
+      await expect(page.getByRole('dialog', { name: '続けて登録', exact: true })).toHaveCount(0);
+      await page.reload();
+      await expect(checkpoint).toBeVisible();
+      const replied = page.waitForResponse((response) =>
         /\/runs\/[^/]+\/reply$/.test(response.url()),
       );
-      await notice.getByRole('button', { name: '閉じる', exact: true }).last().click();
-      result = await (await closed).json();
-    }
-    expect(result.status, result.error).toBe('completed');
-    expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
-    expect(result.result).not.toHaveProperty('FILE_NAME');
-    expect(result.result).not.toHaveProperty('CHILD_ONLY');
-    const childCommitted = ['success', 'cancel', 'commitError'].includes(outcome);
-    expect(result.commits).toBe(childCommitted ? 2 : 1);
-    expect(read().log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
-    expect(read().header).toMatchObject([{ TITLE: 'inserted header' }]);
-    expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
-    expect(result.outputs ?? []).toHaveLength(outcome === 'success' ? 1 : 0);
-    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
-    if (outcome === 'success') {
-      await expect(link).toBeVisible();
-      const download = page.waitForEvent('download');
-      await link.click();
-      const file = await download;
-      expect(file.suggestedFilename()).toBe(result.outputs[0].name);
-      const bytes = readFileSync((await file.path())!);
-      expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
-      expect((await inspectPdf(bytes)).text).toContain('2,026 / NEW / inserted header');
-    } else await expect(link).toHaveCount(0);
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-  });
+      await checkpoint.getByRole('button', { name: 'Resume report', exact: true }).click();
+      let result = await (await replied).json();
+      if (['99', 'error', 'commitError', 'renderError'].includes(outcome)) {
+        const notice = page.getByRole('dialog', { name: '登録後の処理', exact: true });
+        await expect(notice).toContainText('登録は完了');
+        await expect(notice).toContainText(
+          outcome === '99'
+            ? '正常に終了しませんでした'
+            : outcome === 'renderError'
+              ? 'フォント'
+              : 'browser report failed',
+        );
+        const closed = page.waitForResponse((response) =>
+          /\/runs\/[^/]+\/reply$/.test(response.url()),
+        );
+        await notice.getByRole('button', { name: '閉じる', exact: true }).last().click();
+        result = await (await closed).json();
+      }
+      expect(result.status, result.error).toBe('completed');
+      expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+      expect(result.result).not.toHaveProperty('FILE_NAME');
+      expect(result.result).not.toHaveProperty('CHILD_ONLY');
+      const childCommitted = ['success', 'cancel', 'headerCancel', 'commitError'].includes(outcome);
+      expect(result.commits).toBe(childCommitted ? 2 : 1);
+      expect(read().log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
+      expect(read().header).toMatchObject([{ TITLE: 'inserted header' }]);
+      expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
+      const hasPdf = outcome === 'success' || (type === 'XF390' && outcome === 'cancel');
+      expect(result.outputs ?? []).toHaveLength(hasPdf ? 1 : 0);
+      const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+      if (hasPdf) {
+        await expect(link).toBeVisible();
+        const download = page.waitForEvent('download');
+        await link.click();
+        const file = await download;
+        expect(file.suggestedFilename()).toBe(result.outputs[0].name);
+        const bytes = readFileSync((await file.path())!);
+        expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+        const pdf = await inspectPdf(bytes);
+        expect(pdf.text).toContain('2,026 / NEW / inserted header');
+        if (type === 'XF390') expect(pdf.text).toContain('inserted detail');
+      } else await expect(link).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
 
 for (const afterInsert of [false, true]) {
   test(
