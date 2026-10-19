@@ -2850,10 +2850,10 @@
       "id": "S02",
       "area": "スクリプト・共通API",
       "title": "全イベントの順序と対象",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P03",
       "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
-      "remaining": "Remaining implementation dependency: absent XF390 R23/R24 header/detail/reference event owners. XF290 event selection, binding, Hold, nullable/component guards, waits and no-row01 criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S02-8e873f13.md.",
+      "remaining": "Original distribution/GUI, Windows/Mac and recovery comparison remains unverified, including documented Web event adaptations. All implementation criteria, XF390 event owners and XF200 phase veto accumulation integrated. Evidence: docs/review/reports/S02-85349fc4.md.",
       "sources": [
         "driver/help/Table.HTML",
         "driver/help/Function110.HTML",
@@ -2883,6 +2883,7 @@
         "docs/inventory/driver-header-execution-reference.md",
         "docs/review/reports/S02-276ec710.md",
         "docs/review/reports/S02-8e873f13.md",
+        "docs/review/reports/S02-85349fc4.md",
         "packages/model/src/report-definition.ts",
         "packages/storage/src/application-report-events.test.ts",
         "tests/e2e/report-events.spec.ts"
@@ -2905,9 +2906,13 @@
           "packages/storage/src/application-header-delete-events.test.ts",
           "packages/storage/src/application-reference-check-events.test.ts",
           "packages/storage/src/application-rule-events-review.test.ts",
-          "tests/e2e/rule-events.spec.ts"
+          "tests/e2e/rule-events.spec.ts",
+          "packages/storage/src/application-header-detail-report-events.test.ts",
+          "packages/storage/src/application-record-phase-veto.test.ts",
+          "tests/e2e/header-detail-report-events.spec.ts",
+          "tests/e2e/record-phase-veto.spec.ts"
         ],
-        "note": "Latest independent review docs/review/reports/S02-8e873f13.md; integration review docs/review/reports/batch1-728fad10.md; clean full gate .scratch/gate/728fad10b039.json. Available XF290 criteria integrated; only XF390 implementation dependency remains. Prior evidence retained; original comparison unverified."
+        "note": "Whole-item independent review docs/review/reports/S02-85349fc4.md; integration 5308f5a9b389, clean full gate .scratch/gate/5308f5a9b389.json PASS. All six implementation criteria complete; prior evidence retained; original comparison unverified."
       },
       "compatibility": "unverified"
     },
