@@ -4,6 +4,7 @@ import {
   autoNumberId,
   primaryKey,
   referenceDependencyFields,
+  retainedScriptBindings,
   type ModelDocument,
   type ModelTable,
   type RecordValues,
@@ -247,6 +248,10 @@ export class TableEvaluators {
       return {
         id,
         detailRowNoID: evaluatorDetailRowNoID(table) ?? '',
+        scriptFunctions: this.document.scripts
+          .filter((script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T')
+          .map((script) => script.text)
+          .join('\n'),
         table: { ...table, references: refs },
       };
     }
@@ -254,6 +259,8 @@ export class TableEvaluators {
     if (!entry) throw new Error('TableEvaluatorが見つかりません。');
     const { table } = entry;
     const [arg] = input.args;
+    if (input.action === 'compile')
+      return retainedScriptBindings(String(arg), { guardTypeof: true });
     if (input.action === 'diagnostic')
       return evaluatorDiagnostic(
         this.db,

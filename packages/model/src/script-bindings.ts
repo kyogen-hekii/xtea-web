@@ -7,8 +7,10 @@ const syntax = (value: unknown): value is Syntax =>
 /** Native ScriptEngine Bindings retain script-level var/functions between evals.
  * Lower declarations (not application rules) to assignments in a retained guest
  * environment. Nested function scopes and eval-local let/const remain JavaScript.
- * Parse first: strings/comments/regex and nested functions are never regex-rewritten. */
-export function retainedScriptBindings(text: string) {
+ * Parse first: strings/comments/regex are never regex-rewritten. With guardTypeof,
+ * bare-identifier typeof uses the guest's __bindingTypeof scope hook, including
+ * inside nested functions. The hook must retain native lexical/TDZ lookup. */
+export function retainedScriptBindings(text: string, { guardTypeof = false } = {}) {
   const tree = parse(text, { ecmaVersion: 'latest', sourceType: 'script' });
   const names = new Set<string>();
   const edits: { start: number; end: number; text: string }[] = [];
@@ -77,5 +79,34 @@ export function retainedScriptBindings(text: string) {
   visit(tree);
   for (const edit of edits.sort((a, b) => b.start - a.start))
     text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
-  return { names: [...names], text: hoisted.join('\n') + '\n' + text };
+  text = hoisted.join('\n') + '\n' + text;
+  if (guardTypeof) {
+    // Run after declaration lowering so initializers and hoisted/nested function
+    // bodies get the same lookup semantics without overlapping source edits.
+    const lookups: { start: number; end: number; text: string }[] = [];
+    const guard = (node: unknown) => {
+      if (!syntax(node)) return;
+      if (
+        node.type === 'UnaryExpression' &&
+        node.operator === 'typeof' &&
+        syntax(node.argument) &&
+        node.argument.type === 'Identifier'
+      ) {
+        lookups.push({
+          start: node.start,
+          end: node.end,
+          text: `__bindingTypeof(${JSON.stringify(node.argument.name)},()=>${source(node)})`,
+        });
+        return;
+      }
+      for (const value of Object.values(node)) {
+        if (Array.isArray(value)) value.forEach(guard);
+        else if (syntax(value)) guard(value);
+      }
+    };
+    guard(parse(text, { ecmaVersion: 'latest', sourceType: 'script' }));
+    for (const lookup of lookups.sort((a, b) => b.start - a.start))
+      text = text.slice(0, lookup.start) + lookup.text + text.slice(lookup.end);
+  }
+  return { names: [...names], text };
 }

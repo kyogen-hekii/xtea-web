@@ -84,6 +84,62 @@ function setup(
   return { db, document, table, physical, state, rows, run };
 }
 
+test('RV-S08-1020-02: missing reads fail, while typeof preserves native lookup and lexical TDZ semantics', () => {
+  const { db, run } = setup('LookupValues');
+  try {
+    expect(
+      run(`
+        const results={};
+        try { ev.evalScript('probe','missingEvaluatorFlag;'); } catch(error) { results.read=error.message; }
+        results.internalNames=[];
+        for(const name of ['key','target','bindings','cells','proxy','typeofIdentifier']) {
+          var failed=false;try { ev.evalScript('missing local',name+';'); } catch(error) { failed=error.message.includes(name); }
+          ev.evalScript('typeof local','instance.setVariant("missingType",typeof '+name+');');
+          results.internalNames.push([failed,instance.getVariant('missingType')]);
+        }
+        ev.evalScript('typeof',
+          'var absent=typeof missingEvaluatorFlag;'+
+          'function inspect(value){return [typeof value,typeof missingNestedFlag];}'+
+          'var local=inspect(4);'+
+          'var tdz=false;try { typeof later; let later; } catch(error) { tdz=error instanceof ReferenceError; }'+
+          'var parameter=(value=>typeof value)(false);'+
+          'Object.defineProperty(this,"throwingFlag",{get(){throw new ReferenceError("getter failure");}});'+
+          'var getter=false;try { typeof throwingFlag; } catch(error) { getter=error instanceof ReferenceError && error.message==="getter failure"; }'+
+          'instance.setVariant("lookups",[absent,local,tdz,parameter,getter,typeof missingAfterGetter]);');
+        results.types=instance.getVariant('lookups');
+        session.setAttribute('Result',JSON.stringify(results));
+      `),
+    ).toEqual({
+      read: expect.stringContaining('missingEvaluatorFlag'),
+      internalNames: Array.from({ length: 6 }, () => [true, 'undefined']),
+      types: ['undefined', ['number', 'undefined'], true, 'boolean', true, 'undefined'],
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test('RV-S08-1020-03: top-level this exposes Evaluator fields, instance and independent retained state', () => {
+  const { db, run } = setup('ThisValues');
+  try {
+    expect(
+      run(`
+        ev.evalScript('this fields', 'this.ThisValues_LABEL.value="changed";'+
+          'if(this.instance!==instance) throw Error("this.instance");'+
+          'this.memo={count:1};var declared=7;'+
+          'if(this.declared!==declared || this.absent!==undefined) throw Error("this declarations");');
+        const sibling=instance.createTableEvaluator('ThisValues');
+        sibling.evalScript('sibling this', 'if(this.memo!==undefined || typeof memo!=="undefined") throw Error("this leaked");this.memo={count:40};');
+        ev.evalScript('retained this', 'memo.count++;if(this.memo!==memo || this.declared!==7) throw Error("this lost state");this.instance.setVariant("thisCount",memo.count);');
+        sibling.evalScript('sibling retained', 'if(memo.count!==40) throw Error("sibling overwritten");');
+        session.setAttribute('Result',JSON.stringify([ev.getValueOf('ThisValues_LABEL'),instance.getVariant('thisCount'),typeof memo]));
+      `),
+    ).toEqual(['changed', 2, 'undefined']);
+  } finally {
+    db.close();
+  }
+});
+
 test('Evaluator matches the captured original CRUD counts/events/counters and corrects delete checkOnly', () => {
   const reference = JSON.parse(
     readFileSync(

@@ -47,10 +47,51 @@ export const evaluatorEnvironment = `
       field.setError('参照先の'+this.definition.targetName+'が見つかりません。'); }
     getSelectSQL() { return this.evaluator.request('diagnostic',{kind:'reference',index:this.index,values:this.evaluator.values(true)}); }
   }
+  // A non-strict runner is required for the retained Bindings proxy. Class
+  // methods are strict and cannot contain a with statement. Only declaration
+  // lowering runs on the host; all objects/closures stay in this guest VM.
+  // Keep only reserved adapter parameters in the runner's enclosing scope, so
+  // native typeof fallback cannot accidentally resolve constructor locals.
+  function __newEvaluatorRunner(__evaluatorScope,__bindingTypeof) {
+    return function(__evaluatorSource){with(__evaluatorScope){return eval(__evaluatorSource);}};
+  }
+  function __newEvaluatorBinding(cells) {
+    const bindings=Object.assign(Object.create(null),cells,{instance});
+    let typeofIdentifier;
+    function __bindingTypeof(key,read) {
+      const saved=typeofIdentifier; typeofIdentifier=key;
+      try { return read(); } finally { typeofIdentifier=saved; }
+    }
+    const proxy=new Proxy(bindings, {
+      has:(target,key)=>{
+        if(typeof key!=='string' || ['__evaluatorSource','eval','__bindingTypeof'].includes(key)) return false;
+        if(key===typeofIdentifier) {
+          // Only this operand may bypass the catch-all assignment scope. An
+          // absent identifier then reaches native typeof, while lexical TDZ and
+          // throwing getters still fail normally. Consume before any getter or
+          // nested evaluation can run; no broad ReferenceError catch is needed.
+          typeofIdentifier=undefined;
+          return Object.hasOwn(target,key);
+        }
+        return true;
+      },
+      get:(target,key)=>{
+        if(key===Symbol.unscopables) return undefined;
+        if(Object.hasOwn(target,key)) return target[key];
+        if(typeof key!=='string' || !/^[A-Za-z_$][\\w$]*$/.test(key)) return undefined;
+        // Preserve access to shared host adapters and legacy caller objects.
+        // Script declarations/assignments never write into that fallback scope.
+        return (0,eval)(key);
+      },
+      set:(target,key,value)=>{target[key]=value;return true;}
+    });
+    return {bindings,run:__newEvaluatorRunner(proxy,__bindingTypeof).bind(bindings)};
+  }
   class TableEvaluator {
     constructor(table) {
       const result=JSON.parse(__evaluator(JSON.stringify({action:'create',args:[String(table)]})));
-      this.id=result.id; this.table=result.table; this.keys=[]; this.order=''; this.selected=false;
+      this.id=result.id; this.table=result.table; this.scriptFunctions=result.scriptFunctions;
+      this.keys=[]; this.order=''; this.selected=false;
       this.cells=Object.create(null);
       const pk=this.table.keys.find(key=>key.type==='PK')?.fields || [];
       // Host selection also drives persistence/SQL, using the native INTEGER basic type.
@@ -65,6 +106,7 @@ export const evaluatorEnvironment = `
         this.cells[ref.alias+'_'+field.id]=cell;
       }
       this.referencesList=this.table.references.map((ref,index)=>new EvaluatorReference(this,ref,index));
+      this.binding=__newEvaluatorBinding(this.cells); this.compiledScripts=new Map();
       this.exceptionText='';
     }
     request(action,...args) { return JSON.parse(__evaluator(JSON.stringify({id:this.id,action,args}))); }
@@ -111,8 +153,23 @@ export const evaluatorEnvironment = `
         result[(scoped ? field.alias+'.' : '')+field.definition.id]=field.raw==null ? null : String(field.raw);
       return result;
     }
-    evalScript(name,text) { return this.withFields(()=>{ try { return (0,eval)(String(text)); }
-      catch(error) { throw new Error(String(name)+': '+error.message); } }); }
+    // Native :173–181 appends shared functions to each Evaluator evaluation.
+    // XF390 keeps its caller declarations in separate header/block Bindings;
+    // relying on those functions having been installed globally loses helpers.
+    evaluate(text) {
+      let compiled=this.compiledScripts.get(text);
+      if(!compiled) {
+        compiled=this.request('compile',String(text)+'\\n'+this.scriptFunctions);
+        this.compiledScripts.set(text,compiled);
+      }
+      for(const name of compiled.names) if(!Object.hasOwn(this.binding.bindings,name)) this.binding.bindings[name]=undefined;
+      return this.binding.run(compiled.text);
+    }
+    evalScript(name,text) {
+      if (String(text)==='') return;
+      return this.withFields(()=>{ try { return this.evaluate(String(text)); }
+        catch(error) { throw new Error(String(name)+': '+error.message); } });
+    }
     runScript(event,phase) { this.event(String(event),String(phase)); }
     withFields(action) {
       const saved=new Map();
@@ -122,8 +179,8 @@ export const evaluatorEnvironment = `
       }
     }
     event(event,phase) { this.withFields(()=>{
-      for (const script of this.table.scripts) if (script.attributes.Hold!=='T' && script.event.split(/[,;]/).map(value=>value.trim()).includes(event) && (!phase || script.phase===phase))
-        (0,eval)(script.text);
+      for (const script of this.table.scripts) if (script.text!=='' && script.attributes.Hold!=='T' && script.event.split(/[,;]/).map(value=>value.trim()).includes(event) && (!phase || script.phase===phase))
+        this.evaluate(script.text);
     }); }
     references(event) {
       for (const ref of this.table.references) for (const field of ref.fieldDefinitions) this.cells[ref.alias+'_'+field.id].value=null;

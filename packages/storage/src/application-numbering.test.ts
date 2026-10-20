@@ -362,9 +362,14 @@ test('AUTO_NUMBER validates before reserving; checkOnly previews explicit number
     const before = controls();
     expect(
       run(
-        `ev.setValueOf('$TABLE_LABEL','preview'); const count=ev.insert(true); session.setAttribute('Result',JSON.stringify({count,preview,id:ev.getValueOf('$TABLE_ID')}));`,
+        // Native Evaluator declarations/assignments remain local even after
+        // checkOnly. Read the simulated reservation through its shared Instance,
+        // rather than relying on the former write-through to caller globals.
+        `ev.setValueOf('$TABLE_LABEL','preview'); const count=ev.insert(true);
+         ev.evalScript('read preview', "instance.setVariant('NumberingPreview',preview);");
+         session.setAttribute('Result',JSON.stringify({count,preview:instance.getVariant('NumberingPreview'),callerPreview:preview,id:ev.getValueOf('$TABLE_ID')}));`,
       ),
-    ).toEqual({ count: 0, preview: 'C00010', id: '' });
+    ).toEqual({ count: 0, preview: 'C00010', callerPreview: '', id: '' });
     expect(controls()).toEqual(before);
     expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
     expect(

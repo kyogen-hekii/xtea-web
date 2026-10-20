@@ -1,6 +1,10 @@
 import { expect, test } from '../fixtures/runtime-test';
+import type { ApplicationDefinition } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import { evaluatorReportFixture } from '../fixtures/evaluator-report';
+import { evaluatorHeaderDetailReportFixture } from '../fixtures/evaluator-header-detail-report';
+import { legacyHeaderDetailXml } from '../fixtures/header-detail-report-legacy';
+import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import {
   evaluatorBoundaryReportFixture,
   evaluatorNullReferenceReportFixture,
@@ -98,90 +102,119 @@ for (const type of ['INTEGER', 'SMALLINT', 'BIGINT'] as const)
     );
   });
 
-for (const mode of ['save', 'crud', 'preview', 'lateFailure', 'uncaught'] as const)
-  test(`XF290 Evaluator ${mode}: actual report invocation survives reload during nested child wait`, async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    const f = evaluatorReportFixture('BrowserReport_' + mode);
-    // The menu launches the real common -> report -> Evaluator -> child route.
-    f.root.scripts[0]!.text =
-      `instance.parmMap.put('MODE','${mode}');instance.parmMap.put('WAIT',true);` +
-      f.root.scripts[0]!.text;
-    const { project } = await (
-      await page.request.post('/api/projects', {
-        data: { name: 'Report evaluator ' + mode },
-      })
-    ).json();
-    const base = '/api/projects/' + project.id;
-    expect(
-      (
-        await page.request.put(base + '/application', {
-          data: { revision: 0, definition: f.definition },
+for (const variant of ['XF290', 'header', 'detail', 'legacy-header', 'legacy-detail'] as const)
+  for (const mode of ['save', 'crud', 'preview', 'lateFailure', 'uncaught'] as const)
+    test(`${variant === 'XF290' ? variant : 'XF390 ' + variant} Evaluator ${mode}: actual report invocation survives reload during nested child wait`, async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const legacy = variant.startsWith('legacy-');
+      const location = variant.endsWith('detail') ? 'detail' : 'header';
+      const f =
+        variant === 'XF290'
+          ? evaluatorReportFixture('BrowserReport_' + mode)
+          : evaluatorHeaderDetailReportFixture('BrowserBlocks_' + mode, legacy, location);
+      // The menu launches the real common -> report -> Evaluator -> child route.
+      f.root.scripts[0]!.text =
+        `instance.parmMap.put('MODE','${mode}');instance.parmMap.put('WAIT',true);` +
+        f.root.scripts[0]!.text;
+      let definition: ApplicationDefinition = f.definition;
+      if (legacy) {
+        const { bundle, sources } = importLegacyFiles({
+          name: 'Browser legacy Evaluator',
+          files: [
+            {
+              name: 'evaluator.xeaf',
+              base64: Buffer.from(legacyHeaderDetailXml(f.document)).toString('base64'),
+            },
+          ],
+        });
+        definition = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+        );
+      }
+      const { project } = await (
+        await page.request.post('/api/projects', {
+          data: { name: 'Report evaluator ' + mode },
         })
-      ).ok(),
-    ).toBe(true);
-    expect(
-      (
-        await page.request.post(base + '/application/apply', {
-          data: { revision: 1, documentId: f.document.id },
-        })
-      ).ok(),
-    ).toBe(true);
-    const rows = async (id: string) => {
-      const response = await page.request.get(base + '/execute/' + id + '/records');
-      expect(response.ok(), await response.text()).toBe(true);
-      return response.json();
-    };
-    await page.goto('/#/projects/' + project.id + '/run');
-    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
-    await expect(
-      page.getByRole('dialog', { name: 'Report evaluator wait', exact: true }),
-    ).toBeVisible();
-    // Public record queries are blocked while the connection has a retained run;
-    // the unit suite separately checks the committed DB snapshot during this wait.
-    for (const list of ['_WorkList', '_List']) {
-      const blocked = await page.request.get(
-        base + '/execute/' + f.document.id + list + '/records',
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: definition.documents[0]!.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const rows = async (id: string) => {
+        const response = await page.request.get(base + '/execute/' + id + '/records');
+        expect(response.ok(), await response.text()).toBe(true);
+        return response.json();
+      };
+      await page.goto('/#/projects/' + project.id + '/run');
+      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await expect(
+        page.getByRole('dialog', { name: 'Report evaluator wait', exact: true }),
+      ).toBeVisible();
+      // Public record queries are blocked while the connection has a retained run;
+      // the unit suite separately checks the committed DB snapshot during this wait.
+      for (const list of ['_WorkList', '_List']) {
+        const blocked = await page.request.get(
+          base + '/execute/' + f.document.id + list + '/records',
+        );
+        expect(blocked.status()).toBe(409);
+        expect((await blocked.json()).error).toContain('実行・入力待ち');
+      }
+      await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(
+        0,
       );
-      expect(blocked.status()).toBe(409);
-      expect((await blocked.json()).error).toContain('実行・入力待ち');
-    }
-    await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
-    await page.reload();
-    const replied = page.waitForResponse((r) => /\/runs\/[^/]+\/reply$/.test(r.url()));
-    await page
-      .getByRole('dialog', { name: 'Report evaluator wait', exact: true })
-      .getByRole('button', { name: 'Resume report evaluator', exact: true })
-      .click();
-    const response = await replied;
-    expect(response.ok(), await response.text()).toBe(true);
-    const done = await response.json();
-    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
-    if (mode === 'uncaught') {
-      expect(done.status, done.error).toBe('failed');
-      expect(done.error).toContain('report evaluator late failure');
-      expect(done.outputs).toBeUndefined();
-      await expect(link).toHaveCount(0);
-      expect((await rows(f.document.id + '_List')).total).toBe(0);
-    } else {
-      expect(done.status, done.error).toBe('completed');
-      expect(done.result.COUNT).toBe(mode === 'preview' ? 0 : mode === 'lateFailure' ? -1 : 1);
-      expect(done.commits).toBe(1);
-      await expect(link).toBeVisible();
-      const downloading = page.waitForEvent('download');
-      await link.click();
-      const download = await downloading;
-      const bytes = readFileSync((await download.path())!);
-      expect((await inspectPdf(bytes)).text).toContain('Evaluator ' + mode);
-      expect((await rows(f.document.id + '_List')).total).toBe(1);
-    }
-    const work = await rows(f.document.id + '_WorkList');
-    const saved = mode === 'save' || mode === 'crud';
-    expect(work.total).toBe(saved ? 3 : 0);
-    expect(work.records.map((r: { key: { CODE: string } }) => r.key.CODE).sort()).toEqual(
-      saved ? ['CHILD', 'INNER', 'OUTER'] : [],
-    );
-    expect(errors).toEqual([]);
-  });
+      await page.reload();
+      const replied = page.waitForResponse((r) => /\/runs\/[^/]+\/reply$/.test(r.url()));
+      await page
+        .getByRole('dialog', { name: 'Report evaluator wait', exact: true })
+        .getByRole('button', { name: 'Resume report evaluator', exact: true })
+        .click();
+      const response = await replied;
+      expect(response.ok(), await response.text()).toBe(true);
+      const done = await response.json();
+      const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+      if (mode === 'uncaught') {
+        expect(done.status, done.error).toBe('failed');
+        expect(done.error).toContain('report evaluator late failure');
+        expect(done.outputs).toBeUndefined();
+        await expect(link).toHaveCount(0);
+        expect((await rows(f.document.id + '_List')).total).toBe(0);
+      } else {
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result.COUNT).toBe(mode === 'preview' ? 0 : mode === 'lateFailure' ? -1 : 1);
+        expect(done.commits).toBe(1);
+        await expect(link).toBeVisible();
+        const downloading = page.waitForEvent('download');
+        await link.click();
+        const download = await downloading;
+        const bytes = readFileSync((await download.path())!);
+        const text = (await inspectPdf(bytes)).text;
+        expect(text).toContain(location === 'detail' ? 'Uncommitted record' : 'Evaluator ' + mode);
+        if (variant !== 'XF290') {
+          expect(done.result.BLOCKS).toBe(legacy ? 1 : 2);
+          expect(text.match(/Detail restored/g)).toHaveLength(legacy ? 1 : 2);
+        }
+        expect((await rows(f.document.id + '_List')).total).toBe(1);
+      }
+      const work = await rows(f.document.id + '_WorkList');
+      const saved = mode === 'save' || mode === 'crud';
+      expect(work.total).toBe(saved ? 3 : 0);
+      expect(work.records.map((r: { key: { CODE: string } }) => r.key.CODE).sort()).toEqual(
+        saved ? ['CHILD', 'INNER', 'OUTER'] : [],
+      );
+      expect(errors).toEqual([]);
+    });

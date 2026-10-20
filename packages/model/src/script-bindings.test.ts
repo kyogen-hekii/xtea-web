@@ -39,6 +39,36 @@ test('retained binding lowering preserves declarations, closures, hoisting, loop
   expect(() => retainedScriptBindings('var = invalid')).toThrow();
 });
 
+test('guarded typeof visits lowered initializers and nested scopes without changing native lexical/TDZ semantics', () => {
+  const compiled = retainedScriptBindings(
+    `var absent=typeof missing;
+     function inspect(value){return [typeof value,typeof missingNested];}
+     var nested=inspect(3), arrow=(value=>typeof value)(false);
+     var tdz=false;try { typeof later; let later; } catch(error) { tdz=error instanceof ReferenceError; }
+     var property=typeof ({value:4}).value, text='typeof decoy';`,
+    { guardTypeof: true },
+  );
+  const bindings = Object.fromEntries(compiled.names.map((name) => [name, undefined]));
+  const lookups: string[] = [];
+  runInNewContext('(function(){with(bindings){eval(__source)}})()', {
+    bindings,
+    __source: compiled.text,
+    __bindingTypeof: (key: string, read: () => unknown) => {
+      lookups.push(key);
+      return read();
+    },
+  });
+  expect(bindings).toMatchObject({
+    absent: 'undefined',
+    nested: ['number', 'undefined'],
+    arrow: 'boolean',
+    tdz: true,
+    property: 'number',
+    text: 'typeof decoy',
+  });
+  expect(lookups).toEqual(['missing', 'value', 'missingNested', 'value', 'later']);
+});
+
 test.each([
   'function f(){return f;} var held=f; f=7; var result=held();',
   'function* f(){yield f;} var held=f; f=7; var result=held().next().value;',
