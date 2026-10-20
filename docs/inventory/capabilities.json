@@ -2972,7 +2972,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
-      "remaining": "Remaining implementation dependencies: I04/I05 external subDB connection/shared transaction/recovery design; absent XF390 R23/R24 report owners. XF290 shared boundaries, missing-row01, normal99 versus error-close, committed/uncommitted recovery and separate-connection state criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S09-0ca23058.md.",
+      "remaining": "Remaining implementation dependency: I04/I05 external subDB connection/shared transaction/recovery design. XF290 and XF390 old/new report shared boundaries, missing-row01, normal99 versus error-close, committed/uncommitted recovery, ownership and separate-connection state criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S09-adc56d2b.md.",
       "sources": ["driver/help/Instance.HTML", "driver/help/Function000.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-rules.ts",
@@ -3008,7 +3008,9 @@
         "docs/review/reports/S09-0ca23058.md",
         "packages/storage/src/application-report-transactions.test.ts",
         "tests/e2e/report-transactions.spec.ts",
-        "docs/tasks/S09-20261016-evidence.md"
+        "docs/tasks/S09-20261016-evidence.md",
+        "docs/tasks/S09-20261020-evidence.md",
+        "docs/review/reports/S09-adc56d2b.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3039,7 +3041,7 @@
           "tests/e2e/nested-transactions.spec.ts",
           "packages/storage/src/application-delete-transactions.test.ts"
         ],
-        "note": "Latest independent review docs/review/reports/S09-0ca23058.md; integration review docs/review/reports/batch1-728fad10.md; clean full gate .scratch/gate/728fad10b039.json. XF290 boundaries/normal99/error-close/01 integrated. I04/I05 and XF390 remain dependencies; prior evidence retained; original comparison unverified."
+        "note": "Latest independent review docs/review/reports/S09-adc56d2b.md; clean full gate .scratch/gate/c6d1c6ca3f9a.json. XF290 and XF390 boundaries/normal99/error-close/01 integrated. Only I04/I05 remains an implementation dependency; prior evidence retained; original comparison unverified."
       },
       "compatibility": "unverified"
     },
