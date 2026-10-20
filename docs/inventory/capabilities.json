@@ -2702,9 +2702,12 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "Remaining implementation dependencies: absent XF390 R23 field owner; native BYTEA/BINARY/BLOB representation and object/file lifetime S19; native numeric boxing/provenance U17. XF290 scalar/current-only oldValue, component/internal SQL/PDF values and shared numeric grammar integrated; I07 is no longer blocked. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-c7cae5c3.md.",
+      "remaining": "Remaining implementation dependencies: native BYTEA/BINARY/BLOB representation and object/file lifetime S19; native numeric boxing/provenance U17. All available XF390 scalar/current-old, NULL, sorted-buffer, reference and retained lifetime criteria integrated; XF310 CLOB old-value regression corrected. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-609e9959.md.",
       "sources": ["driver/help/Table.HTML"],
       "implementationEvidence": [
+        "docs/review/reports/S03-609e9959.md",
+        "packages/storage/src/application-header-detail-report-field-values.test.ts",
+        "packages/storage/src/application-header-detail-report-field-values-review.test.ts",
         "docs/review/reports/S03-c7cae5c3.md",
         "packages/storage/src/application-report-values.ts",
         "packages/model/src/java-numeric-input.ts",
