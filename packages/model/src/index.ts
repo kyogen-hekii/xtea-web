@@ -44,6 +44,7 @@ export * from './modeler-table-io';
 export * from './modeler-webpage-io';
 export * from './project-content';
 export * from './project-assets';
+export * from './project-backup';
 export * from './modeler-search';
 export {
   modelerScanScopes,

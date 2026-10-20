@@ -4,6 +4,7 @@ import { api, readResponse, errorMessage } from './api';
 import { Icon, Notice, Loading } from './components';
 import { ApplicationStudio } from './ApplicationStudio';
 import { ProjectAssets } from './ProjectAssets';
+import { ProjectBackup } from './ProjectBackup';
 
 export type ProjectSection =
   | 'modeler'
@@ -58,6 +59,7 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
           </div>
           <ApplicationStudio project={project} section={section} />
           <ProjectAssets id={project.id} />
+          <ProjectBackup id={project.id} />
         </>
       )}
     </div>

@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
+  applicationSchema,
   contentPath,
   assetIdentity,
   resolveAsset,
@@ -65,6 +66,7 @@ import {
   referenceOptions,
 } from './application-runtime';
 import { openDatabase, transaction } from './sqlite';
+import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
 import type { RuntimeUser } from './application-filter-history';
 export type { RuntimeUser } from './application-filter-history';
@@ -117,6 +119,45 @@ export {
 } from './application-script-syntax';
 
 export class ProjectStore {
+  private restoreManager?: ProjectRestores;
+  private restores() {
+    return (this.restoreManager ??= new ProjectRestores(this.root, (parent, id) => {
+      new ProjectStore(parent).application(id);
+    }));
+  }
+  previewBackup(bytes: Buffer) {
+    return this.restores().preview(bytes);
+  }
+  confirmRestore(id: string) {
+    return this.restores().confirm(id);
+  }
+  cancelRestore(id: string) {
+    return this.restores().cancel(id);
+  }
+  exportBackup(id: string) {
+    try {
+      return this.withApplication(
+        id,
+        (db, initial) => {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            return captureProjectBackup(this.directory(id), db, initial);
+          } finally {
+            if (db.isTransaction) db.exec('ROLLBACK');
+          }
+        },
+        false,
+        false,
+      );
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      throw new StorageError(
+        'バックアップを取得できません。書込中の場合は完了・中止後に再試行してください。原因: ' +
+          (error instanceof Error ? error.message : String(error)),
+        409,
+      );
+    }
+  }
   private readonly sessions = new Map<string, RuntimeSession>();
   /** Only explicit direct XF100 reads (refresh nonce) retain the all-row snapshot for paging. */
   private readonly listingCache = new Map<
@@ -477,6 +518,7 @@ export class ProjectStore {
     id: string,
     action: (db: DatabaseSync, initial: ApplicationDefinition) => T,
     allowIdleAggregate = false,
+    initialize = true,
   ): T {
     if (this.runningProjects.has(id) && !allowIdleAggregate)
       throw new StorageError(
@@ -500,11 +542,16 @@ export class ProjectStore {
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     if (project.template !== 'legacy')
       initial = applicationFromV1(db, this.definition(id), project);
+    // Restored unsaved/design-only projects retain the original initial document identities.
+    if (existsSync(join(this.directory(id), 'initial.json')))
+      initial = applicationSchema.parse(
+        JSON.parse(readFileSync(join(this.directory(id), 'initial.json'), 'utf8')),
+      );
     try {
       // Complete additive platform initialization before issuing application
       // snapshots. Later asset/preview reads must not invalidate an inspected
       // plan by creating their own schema; actual asset writes still do.
-      if (!allowIdleAggregate) {
+      if (!allowIdleAggregate && initialize) {
         migrateAssets(db);
         migrateDetailDefinitions(db, initial, this.directory(id));
       }

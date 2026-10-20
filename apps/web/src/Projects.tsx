@@ -3,6 +3,7 @@ import type { Project, ProjectInput } from '@xtea/model';
 import { api, readResponse, errorMessage, ApiError } from './api';
 import { Icon, Modal, Notice, Loading } from './components';
 import { ImportProject } from './ImportProject';
+import { RestoreBackup } from './ProjectBackup';
 
 export function Projects() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -11,6 +12,7 @@ export function Projects() {
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [search, setSearch] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -54,6 +56,9 @@ export function Projects() {
           <p className="subtitle">業務のデータと画面を、ひとつのプロジェクトに。</p>
         </div>
         <div className="heading-actions">
+          <button className="button secondary" onClick={() => setRestoring(true)}>
+            バックアップから復元
+          </button>
           <button className="button secondary" onClick={() => setImporting(true)}>
             <Icon name="folder" />
             旧X-TEAを取り込む
@@ -199,6 +204,7 @@ export function Projects() {
       </p>
       {dialog && <NewProject onClose={() => setDialog(false)} onCreate={create} />}
       {importing && <ImportProject onClose={() => setImporting(false)} />}
+      {restoring && <RestoreBackup onClose={() => setRestoring(false)} />}
     </div>
   );
 }

@@ -30,6 +30,7 @@ import {
 } from '@xtea/model';
 import { LegacyImportError } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
+import { projectBackupRoutes } from './project-backup';
 import {
   ProjectStore,
   StorageError,
@@ -136,7 +137,8 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
     onError: (c) => c.json({ error: '取込チャンクは2MB以内です。' }, 413),
   });
   app.use('/api/*', (c, next) =>
-    /^\/api\/projects\/[^/]+\/assets\/portable\/transfers\/[^/]+$/.test(c.req.path) &&
+    (/^\/api\/projects\/[^/]+\/assets\/portable\/transfers\/[^/]+$/.test(c.req.path) ||
+      /^\/api\/restores\/uploads\/[^/]+$/.test(c.req.path)) &&
     c.req.method === 'PUT'
       ? portableChunkLimit(c, next)
       : /^\/api\/projects\/[^/]+\/assets(?:\/portable)?$/.test(c.req.path) && c.req.method === 'PUT'
@@ -199,6 +201,7 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
   );
   // Assets have a separate typed client to keep Hono's combined route type bounded.
   app.route('/', projectAssetRoutes(store));
+  app.route('/', projectBackupRoutes(store));
   // The merged value exposes the syntax route on the main web client.
   const appWithSyntax = app.route('/', scriptSyntaxApp);
   return appWithSyntax
