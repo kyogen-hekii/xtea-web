@@ -2,6 +2,142 @@ import { test, expect } from '../fixtures/runtime-test';
 import { newField } from '@xtea/model';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { batchFixture } from '../fixtures/batch-list';
+import { readFileSync } from 'node:fs';
+import { headerDetailReportFieldValuesFixture } from '../fixtures/header-detail-report-field-values';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+import {
+  reportFieldValuesReviewFixture,
+  tinyReportDecimal,
+} from '../fixtures/header-detail-report-field-values-review';
+
+for (const mode of ['null', 'values'] as const)
+  test(`RV-S03-B2 sorted buffer ${mode}: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites`, async ({
+    page,
+  }) => {
+    const f = reportFieldValuesReviewFixture('BrowserBuffer' + mode, mode);
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Sorted field buffer review' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    const response = page.waitForResponse((res) =>
+      res.url().endsWith('/execute/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const state = await (await response).json();
+    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+    if (mode === 'null') {
+      expect(state.status).toBe('failed');
+      expect(state.commits).toBe(0);
+      expect(state.outputs).toBeUndefined();
+      await expect(page.getByRole('alert')).toContainText('NULL');
+      await expect(link).toHaveCount(0);
+    } else {
+      expect(state.status, state.error).toBe('waiting');
+      const wait = page.getByRole('dialog', { name: 'Review buffer wait', exact: true });
+      await expect(wait).toBeVisible();
+      await page.reload();
+      await wait.getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(link).toBeVisible();
+      const downloading = page.waitForEvent('download');
+      await link.click();
+      const pdf = await inspectPdf(readFileSync((await (await downloading).path())!));
+      expect(pdf.text).toContain('BUFFER=0 CLOB=[ x ]');
+      expect(pdf.text).toContain('9,007,199,254,740,994');
+    }
+    const rows = (
+      await (
+        await page.request.get(
+          base + '/execute/' + f.lines.id.replace('_Lines', '_LinesList') + '/records',
+        )
+      ).json()
+    ).records;
+    if (mode === 'null') expect(rows).toEqual([]);
+    else {
+      expect(rows[0].values[f.lines.id + '.PRICE']).toBe(tinyReportDecimal);
+      expect(rows[1].values[f.lines.id + '.PRICE']).toBe(tinyReportDecimal.slice(0, -1) + '2');
+      expect(rows[0].values[f.lines.id + '.QTY']).toBe('9007199254740993');
+    }
+  });
+
+test('XF390 typed NULL/current-old fields and independent sorted blocks survive header, detail and child browser restoration into real PDF', async ({
+  page,
+}) => {
+  const f = headerDetailReportFieldValuesFixture('Browser390Values');
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'XF390 field lifetime' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  for (const [name, button] of [
+    ['S03 header wait', 'Continue'],
+    ['S03 detail wait', 'Continue'],
+    ['S03 child wait', 'Return'],
+  ]) {
+    const dialog = page.getByRole('dialog', { name, exact: true });
+    await expect(dialog).toBeVisible();
+    await page.reload();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: button, exact: true }).click();
+  }
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await link.click();
+  const pdf = await inspectPdf(readFileSync((await (await downloading).path())!));
+  for (const value of [
+    'HEADER=1,234',
+    '2026/10/20 12:34:56',
+    'ROW1 string/string',
+    'ROW2 number/number',
+    'ROW3 number/number',
+    'Separate binding',
+    'Selected note',
+  ])
+    expect(pdf.text).toContain(value);
+  expect(pdf.text.indexOf('Row 3')).toBeLessThan(pdf.text.indexOf('Row 1'));
+  const rows = (
+    await (await page.request.get(base + '/execute/Browser390Values_LinesList/records')).json()
+  ).records;
+  expect(rows[0].values[f.lines.id + '.QTY']).toBeNull();
+  expect(rows[0].values[f.lines.id + '.PRICE']).toBeNull();
+  expect(rows[1].values[f.lines.id + '.QTY']).toBe('0');
+  expect(rows[2].values[f.lines.id + '.QTY']).toBe('9007199254740993');
+  expect(rows[2].values[f.lines.id + '.PRICE']).toBe('999999999.12');
+  expect(rows[0].values[f.lines.id + '.STAMP']).toBe('2026-10-20 12:34:56');
+  expect(errors).toEqual([]);
+});
 
 test('same-raw XF110 NULL draft survives browser restoration and PREV/NEXT before CHECK', async ({
   page,

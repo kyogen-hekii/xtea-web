@@ -56,7 +56,7 @@ export const fieldEnvironment = `
     }
     isDetail() { return ['detail110','detail310'].includes(this.kind); }
     detailNumeric() { return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type); }
-    detailLiteral() { return ['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type); }
+    detailLiteral() { return ['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'].includes(this.definition.type); }
     detailAssignment(value) {
       if(value==null || value==='') return this.detailNumeric() || this.definition.type==='DATE' ? '' : value==null ? null : '';
       if(this.detailNumeric()) {
@@ -119,10 +119,15 @@ export const fieldEnvironment = `
           return internal;
         }
       }
-      return raw === null ? this.getNullValue() : raw;
+      // Editable components expose empty internal text even for the distinct
+      // CLOB basic type; column objects retain its actual NULL sentinel.
+      return raw === null ? type==='CLOB' && ['screen','batch','static-header'].includes(this.kind) ? '' : this.getNullValue() : raw;
     }
     columnValue() {
       const type=this.definition.type;
+      // XFUtility:869–870,1005–1052: CLOB is not a literal STRING. Its
+      // initialize sentinel is NULL and its basic-type setter preserves objects/text.
+      if(type==='CLOB') return this.raw;
       const integer=['INTEGER','SMALLINT','BIGINT'].includes(type);
       const float=['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(type);
       if(integer || float) {
@@ -140,9 +145,23 @@ export const fieldEnvironment = `
       while(end>start && value.charCodeAt(end-1)<=32)end--;
       return value.slice(start,end);
     }
+    // XF390:934–936 buffers the *internal object*'s toString(), not raw DB text.
+    // Preserve Long identity; FLOAT is a Double whose Java text may enter the
+    // shared E/30-digit setter branch when sorted rows are emitted (:979–980).
+    reportColumnBufferValue() {
+      const value=this.getValue();
+      if(value==null) throw Error('NULL値のPDF明細バッファは作成できません。');
+      if(this.detailNumeric() && typeof value==='number' && this.columnOrigin!=='initialize') {
+        if(['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type)) return BigInt(this.raw).toString();
+        return __javaNumeric.numberText(value);
+      }
+      return String(value);
+    }
     // DB/display transfer stays exact; the script-facing column getter is Long/Double.
     columnReplyValue() { return this.detailNumeric() && this.raw!=null && this.raw!=='' ? this.raw : this.columnValue(); }
-    get oldValue() { return this.report || this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.isDetail() ? this.previousOrigin==='read' ? this.detailValue(this.previous,'read') : this.kind==='detail310' && this.previous===null ? this.getNullValue() : this.detailValue(this.previous,'set') : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
+    // XF310:7810–7818 uses its own NULL-old fallback, not the shared type sentinel
+    // (notably CLOB): numeric old NULL is 0, every nonnumeric old NULL is empty text.
+    get oldValue() { return this.report || this.kind==='batch' ? this.value : this.kind==='static-header' ? (this.raw==null?'':String(this.raw)) : this.kind==='column' ? this.value : this.isDetail() ? this.previousOrigin==='read' ? this.detailValue(this.previous,'read') : this.kind==='detail310' && this.previous===null ? (this.detailNumeric()?0:'') : this.detailValue(this.previous,'set') : this.kind==='evaluator' ? (this.previous === null ? this.getNullValue() : this.previous) : this.scriptValue(this.previous, true); }
     set oldValue(value) {
       if (!['column','static-header','batch'].includes(this.kind)) {
         this.previous=this.isDetail() || this.kind==='screen' && this.detailNumeric() ? this.detailAssignment(value) : value === undefined ? null : value;
@@ -167,6 +186,9 @@ export const fieldEnvironment = `
     get valueChanged() {
       // Report isValueChanged invokes both getters; an invalid component still throws.
       if(this.report) { this.getValue(); this.getOldValue(); return false; }
+      // XF390:3359 invokes current.equals(current), unlike listing columns'
+      // unconditional false. Explicit literal NULL therefore fails visibly.
+      if(this.reportColumn && this.getValue()===null) throw Error('NULL値の変更比較はできません。');
       if(['column','batch'].includes(this.kind)) return false;
       const current=this.value, old=this.oldValue;
       if(['screen','detail110','detail310'].includes(this.kind) && ['INTEGER','SMALLINT','BIGINT'].includes(this.definition.type))
@@ -181,10 +203,12 @@ export const fieldEnvironment = `
     getOldValue() { return this.oldValue; } setOldValue(value) { this.oldValue=value; }
     isValueChanged() { return this.valueChanged; }
     getNullValue() {
-      if (['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB','DATE','TIME','TIMESTAMP'].includes(this.definition.type)) return '';
+      if (['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'].includes(this.definition.type)) return '';
       return ['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'].includes(this.definition.type) ? 0 : null;
     }
     isNull() {
+      // XFUtility.isNullValue has no CLOB branch (unlike STRING/DATE/TIME).
+      if(this.definition.type==='CLOB') return false;
       // Reports test the component's internal value, not their throwing numeric getter.
       const value=this.report ? this.detailNumeric() ? this.reportComponentNumber(this.raw) : this.scriptValue(this.raw,false) : this.value;
       // XFUtility.isNullValue tests numeric sentinels by toString(), including
@@ -201,7 +225,7 @@ export const fieldEnvironment = `
       if (['SMALLINT','BIGINT'].includes(type)) return 'INTEGER';
       if (['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'].includes(type)) return 'FLOAT';
       if (type==='TIMESTAMP') return 'DATETIME';
-      if (['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','CLOB'].includes(type)) return 'STRING';
+      if (['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT'].includes(type)) return 'STRING';
       if (type==='BLOB') return 'BYTEA';
       return type==='CHAR'?'STRING':type;
     }
@@ -282,7 +306,7 @@ export const fieldEnvironment = `
       // receive empty strings from XFUtility instead. Preserve report DATE state.
       if(this.report && this.definition.type==='DATE' && value==null) return;
       if(this.report && this.detailNumeric() && (value==null || value==='')) value=this.reportComponentNumber(value);
-      if (!this.report && value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
+      if (!this.report && !this.reportColumn && value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
       this.floatRead=false;
       if (this.isDetail()) this.columnOrigin=fromRead?'read':'set';
       if (this.kind==='evaluator' && value != null) {

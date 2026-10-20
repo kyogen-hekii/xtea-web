@@ -316,7 +316,7 @@ export class RuleExecution {
             if (!inherited) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
           if (spec.report && (!spec.header || spec.headerOwner)) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
-          if (spec.reportColumn) cell.key=spec.reportKey;
+          if (spec.reportColumn) { cell.reportColumn=true; cell.key=spec.reportKey; }
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
               (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value)))
@@ -858,7 +858,28 @@ export class RuleExecution {
     const result = this
       .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      return [source,cell?.report ? cell.reportInternalValue() : cell?.kind==='column' ? cell.columnReplyValue() : null];
+      const value=cell?.report ? cell.reportInternalValue() : cell?.kind==='column' ? cell.columnReplyValue() : null;
+      // Raw/SQL/output snapshot, deliberately distinct from the XF390 sorted
+      // column buffer below. Never box exact raw Long text as Number.
+      return [source,value==null ? null : String(value)];
+    })))`);
+    try {
+      return JSON.parse(this.vm!.getString(result)) as RecordValues;
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** XF390:934–936: only visible sorted columns call internalValue.toString().
+   * NULL must throw here even without a script asking valueChanged. Hidden
+   * fields, SQL predicates and physical-order rows do not cross this boundary. */
+  reportColumnBuffer(scope: RecordValues, sources: string[]): RecordValues {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .serialize(`JSON.stringify(Object.fromEntries(${JSON.stringify(sources)}.map(source => {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if(!cell) throw Error('PDF明細列が見つかりません: '+source);
+      return [source,cell.reportColumnBufferValue()];
     })))`);
     try {
       return JSON.parse(this.vm!.getString(result)) as RecordValues;

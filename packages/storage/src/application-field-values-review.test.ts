@@ -3,7 +3,14 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { newField, type BatchDialog, type ExecutionReply, type ExecutionState } from '@xtea/model';
+import {
+  newField,
+  type AggregateDialog,
+  type AggregateWrite,
+  type BatchDialog,
+  type ExecutionReply,
+  type ExecutionState,
+} from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { batchGroupingFixture } from '../../../tests/fixtures/batch-grouping';
@@ -543,6 +550,125 @@ test('RV-07: actual XF310 detail SQL NULL and zero survive CHECK with source nul
   for (const row of store.applicationAggregate(id, fn.id, { TENANT: '2026', CODE: 'A' }).rows) {
     expect(row.values[detail.id + '.N']).toBe(row.key.SEQ === '1' ? null : '0');
     expect(row.values[detail.id + '.COST']).toBe(row.key.SEQ === '1' ? null : '0.00');
+  }
+});
+
+// XF310.java:7806–7826: a nonnumeric NULL old object always exposes empty text,
+// independently of XFUtility's CLOB NULL sentinel used by XF390 columns.
+test('RV-S03-B2-03: actual XF310 virtual CLOB old NULL falls back to empty through CHECK and save', async () => {
+  const prefix = 'AggregateClobOld',
+    definition = headerDetailFixture(prefix),
+    document = definition.documents[0]!;
+  const detail = document.tables[1]!,
+    fn = document.functions.find((fn) => fn.type === 'XF310')!;
+  detail.fields.push({
+    ...newField('LOB', 'Virtual CLOB'),
+    type: 'CLOB',
+    virtual: true,
+    attributes: { TypeOptions: 'VIRTUAL' },
+  });
+  fn.details[0]!.columns.push({
+    source: detail.id + '.LOB',
+    caption: 'Virtual CLOB',
+    options: '',
+    visible: true,
+  });
+  fn.details[0]!.scripts.push(
+    {
+      id: 'clob-old',
+      name: '',
+      event: 'BU',
+      phase: 'BR()',
+      attributes: {},
+      text: `
+      var cell=${detail.id}_LOB, key='lob'+${detail.id}_SEQ.value, held=instance.getVariant(key);
+      if(cell.kind!=='detail310' || cell.getBasicType()!=='CLOB' || cell.getNullValue()!==null) throw Error('wrong CLOB owner/basic sentinel');
+      if(held && held!==cell) throw Error('CLOB object replaced');
+      instance.setVariant(key,cell);
+      cell.setValue('');cell.setOldValue(null);
+      if(cell.getOldValue()!=='') throw Error('XF310 CLOB old NULL must expose empty text');
+      if(cell.getValue()!=='' || cell.isValueChanged()) throw Error('XF310 empty CLOB falsely changed');
+      cell.setValue(' x ');
+      if(cell.getValue()!==' x ' || cell.getOldValue()!=='' || !cell.isValueChanged()) throw Error('CLOB assignment/old snapshot');
+      cell.setOldValue(' x ');
+      if(cell.getOldValue()!==' x ' || cell.isValueChanged()) throw Error('CLOB old setter trimmed');
+      cell.setValue('');cell.setOldValue(null);
+    `,
+    },
+    {
+      id: 'clob-after',
+      name: '',
+      event: 'AU',
+      phase: '',
+      attributes: {},
+      text: `
+      var cell=${detail.id}_LOB, seq=${detail.id}_SEQ.value;
+      if(cell!==instance.getVariant('lob'+seq) || cell.getValue()!=='' || cell.getOldValue()!=='' || cell.isValueChanged()) throw Error('CLOB snapshot lost at AU');
+      instance.returnMap.put('CLOB_OLD_'+seq,'empty');
+    `,
+    },
+  );
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-clob-old-'))),
+    id = store.create({ name: prefix }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { TENANT: '2026', CODE: 'A', TITLE: 'header' },
+  });
+  for (const seq of ['1', '2'])
+    store.writeApplicationRecord(id, prefix + '_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before', COST: null },
+    });
+  let state = await store.startExecution(
+    id,
+    fn.id,
+    { requestId: randomUUID(), definitionRevision: 1, parameters: { TENANT: '2026', CODE: 'A' } },
+    'owner',
+  );
+  const view = (state: ExecutionState) => {
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending?.dialog.kind).toBe('aggregate');
+    return state.pending!.dialog as AggregateDialog;
+  };
+  const snapshot = view(state).snapshot;
+  expect(store.executionState(id, state.id, 'owner')).toEqual(state);
+  const input: AggregateWrite = {
+    definitionRevision: 1,
+    key: snapshot.header.key,
+    revision: snapshot.revision,
+    header: {},
+    rows: snapshot.rows.map((row) => ({
+      operation: 'update',
+      key: row.key,
+      revision: row.revision,
+      values: { LABEL: 'after' },
+    })),
+  };
+  for (const action of ['check', 'save'] as const) {
+    state = await store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, action, aggregate: input },
+      'owner',
+    );
+    if (action === 'check') expect(view(state).message).toContain('まだ保存');
+  }
+  expect(state.status, state.error).toBe('completed');
+  expect(state.result).toMatchObject({
+    RETURN_CODE: '20',
+    CLOB_OLD_1: 'empty',
+    CLOB_OLD_2: 'empty',
+  });
+  for (const seq of ['1', '2']) {
+    const row = store.applicationRecord(id, prefix + '_TASK_EDIT', {
+      YEAR: '2026',
+      OWNER: 'A',
+      SEQ: seq,
+    });
+    expect(row.values[detail.id + '.LABEL']).toBe('after');
+    expect(row.values[detail.id + '.COST']).toBeNull();
   }
 });
 

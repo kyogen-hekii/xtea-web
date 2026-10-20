@@ -138,7 +138,7 @@ test('XF110 batch fields retain current as old and ignore old setters for every 
 });
 
 test.each(['TEXT', 'LONG VARCHAR', 'LONGVARCHAR', 'CLOB'])(
-  '%s screen NULL uses the STRING sentinel without replacing stored NULL',
+  '%s screen NULL uses component text without conflating CLOB basic/null semantics',
   (type) => {
     const f = fixture('TextSentinel');
     const fn = f.functions.find((item) => item.type === 'XF200')!;
@@ -154,7 +154,7 @@ test.each(['TEXT', 'LONG VARCHAR', 'LONGVARCHAR', 'CLOB'])(
         undefined,
         `
       const text=${f.table.id}_LABEL;
-      if(text.getBasicType()!=='STRING' || text.value!=='' || text.oldValue!=='' || !text.isNull() || text.valueChanged) throw Error('STRING sentinel');
+      if(text.getBasicType()!==${JSON.stringify(type === 'CLOB' ? 'CLOB' : 'STRING')} || text.value!=='' || text.oldValue!=='' || text.isNull()!==${type !== 'CLOB'} || text.valueChanged) throw Error('component/basic-type sentinel');
     `,
       );
       expect(scope[f.table.id + '.LABEL']).toBeNull();

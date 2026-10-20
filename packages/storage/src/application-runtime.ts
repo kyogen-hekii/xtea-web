@@ -103,7 +103,7 @@ import { tableFieldChoices, validateFieldChoices } from './application-field-opt
 import { recordListCandidates } from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
-import { reportReadValue } from './application-report-values';
+import { reportDetailReadValue, reportReadValue } from './application-report-values';
 
 /** The original XF300 frame holds 20 detail arrays; a larger definition fails like the original. */
 const MAX_DETAIL_TABS = 20;
@@ -2322,6 +2322,7 @@ export async function readHeaderDetailReportBlock(
     ),
   ]);
   const records: AppRecord[] = [];
+  const buffers = new Map<AppRecord, RecordValues>();
   for (const row of rows) {
     for (const source of Object.keys(scope)) delete scope[source];
     Object.assign(scope, headerValues);
@@ -2340,7 +2341,9 @@ export async function readHeaderDetailReportBlock(
           'DOUBLE PRECISION',
         ].includes(f.type)
           ? '0'
-          : '',
+          : f.type === 'CLOB'
+            ? null
+            : '',
       ]),
     );
     // Native initializes every column (including reference/virtual columns) before
@@ -2348,7 +2351,8 @@ export async function readHeaderDetailReportBlock(
     for (const ref of table.references) {
       const target = document.tables.find((t) => t.id === ref.target)!;
       for (const field of target.fields.filter((field) => ref.displayFields.includes(field.id)))
-        scope[(ref.alias || ref.target) + '.' + field.id] = reportDetailReadValue(field, '');
+        scope[(ref.alias || ref.target) + '.' + field.id] =
+          field.type === 'CLOB' ? null : reportDetailReadValue(field, '');
     }
     rules.initialize(table, empty, scope);
     rules.initializeReportDetailColumns(scope);
@@ -2388,48 +2392,43 @@ export async function readHeaderDetailReportBlock(
     for (const source of rules.sharedHeaderSources(scope))
       if (Object.hasOwn(headerValues, source) && Object.hasOwn(snapshot, source))
         headerValues[source] = snapshot[source]!;
-    records.push({
+    const record: AppRecord = {
       key: Object.fromEntries(block.keyFields.map((id) => [id, wire(row[id])])),
       values: { ...snapshot },
       revision: '0',
       fieldStates: offeredStates(rules, scope),
-    });
+    };
+    if (query.evaluated)
+      buffers.set(
+        record,
+        rules.reportColumnBuffer(
+          scope,
+          block.columns.map((column) => column.source),
+        ),
+      );
+    records.push(record);
   }
   const ordered = query.evaluated
     ? selectEvaluated(records, { ...query.evaluated, where: '', params: [] }, 0, -1).records
     : records;
-  if (query.evaluated && ordered.length) {
-    // XF390:969–1010 replays visible buffered columns through setValue while
-    // emitting the sorted rows. Held column objects therefore end at the last
-    // OUTPUT row; hidden order/key columns retain the last primary-read values.
-    const last = ordered.at(-1)!;
-    rules.applyFilterReflection(
-      scope,
-      Object.fromEntries(
-        block.columns.map((column) => [column.source, last.values[column.source] ?? null]),
-      ),
-    );
+  if (query.evaluated) {
+    // XF390:969–1010 replays EVERY visible buffered column through its setter
+    // before external formatting/totals, not just the final retained row. Keep
+    // raw DB/ordering snapshots separate from the native string buffer. Hidden
+    // order/key columns retain the last physical read; held visible objects end
+    // at the last output row, including Double exponent normalization/rounding.
+    for (const record of ordered) {
+      rules.applyFilterReflection(scope, buffers.get(record)!);
+      Object.assign(
+        record.values,
+        rules.reportValues(
+          scope,
+          block.columns.map((column) => column.source),
+        ),
+      );
+    }
   }
   return ordered;
-}
-function reportDetailReadValue(field: ModelTable['fields'][number], value: string | null) {
-  // XF390_DetailColumn:3285–3317 converts numeric NULL/empty to zero.
-  if (
-    (value === null || value === '') &&
-    [
-      'INTEGER',
-      'SMALLINT',
-      'BIGINT',
-      'DECIMAL',
-      'NUMERIC',
-      'REAL',
-      'FLOAT',
-      'DOUBLE',
-      'DOUBLE PRECISION',
-    ].includes(field.type)
-  )
-    return '0';
-  return reportReadValue(field, value);
 }
 function loadHeader(...args: Parameters<typeof loadHeaderSteps>): AppRecord {
   return runRuleSteps(args[1], loadHeaderSteps(...args));

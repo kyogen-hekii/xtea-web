@@ -30,3 +30,27 @@ export function reportReadValue(field: ModelField, value: string | null): string
   if (field.type === 'TIMESTAMP') value = value?.replaceAll('-', '/') ?? null;
   return value === null ? '' : asciiTrim(value);
 }
+
+/** XF390_DetailColumn:3285–3317 stores NULL/empty numeric reads as string
+ * sentinels, unlike a non-NULL Long/Double. Preserve the raw NULL/empty here;
+ * ScriptField.columnOrigin='read' supplies the typed sentinel without rewriting
+ * persistence data. Detail literals (including DATE/TIMESTAMP) only ASCII-trim:
+ * they are not header XFTextField components and must not acquire slash dates. */
+export function reportDetailReadValue(field: ModelField, value: string | null): string | null {
+  if (field.virtual) return value;
+  if (
+    [
+      'INTEGER',
+      'SMALLINT',
+      'BIGINT',
+      'DECIMAL',
+      'NUMERIC',
+      'REAL',
+      'FLOAT',
+      'DOUBLE',
+      'DOUBLE PRECISION',
+    ].includes(field.type)
+  )
+    return value === null || value === '' ? value : reportReadValue(field, value);
+  return value === null ? '' : asciiTrim(value);
+}
