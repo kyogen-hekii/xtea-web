@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   definitionSearchKey,
   moveScript,
@@ -280,6 +280,32 @@ function ScriptPanel({
     if (expanded) setExpanded(false);
   }
   const selection = useRef<[number, number]>([0, 0]);
+  const [selectionEdit, setSelectionEdit] = useState<{
+    identity: string;
+    text: string;
+    start: number;
+    end: number;
+  }>();
+  // Restore the toolbar edit's caret in its React commit, before another input
+  // can select/paste or move focus. A later animation frame could steal that
+  // newer selection even when the textarea text itself has not changed yet.
+  useLayoutEffect(() => {
+    if (!selectionEdit) return;
+    setSelectionEdit(undefined);
+    const node = textarea.current;
+    if (
+      !node ||
+      nameMode ||
+      disabled ||
+      selectionEdit.identity !== identity ||
+      node.value !== selectionEdit.text.replaceAll('\r\n', '\n')
+    )
+      return;
+    const [start, end] = clampSelection(node.value, selectionEdit.start, selectionEdit.end);
+    node.focus();
+    node.setSelectionRange(start, end);
+    selection.current = [start, end];
+  }, [selectionEdit, identity, script.text, nameMode, disabled]);
   useEffect(() => setCompletion(undefined), [identity, script.text]);
   const activeCompletion =
     completion &&
@@ -316,12 +342,8 @@ function ScriptPanel({
     if (nameMode || disabled) return;
     selection.current = [next.start, next.end];
     setCompletion(undefined);
-    const slot = identity;
+    setSelectionEdit({ ...next, identity });
     onChange({ text: next.text });
-    requestAnimationFrame(() => {
-      if (latest.current === slot && textarea.current?.value === next.text.replaceAll('\r\n', '\n'))
-        navigate(next.start, next.end);
-    });
   }
   function lines(operation: 'indent' | 'format' | 'comment') {
     const node = textarea.current;

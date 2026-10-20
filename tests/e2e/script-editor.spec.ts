@@ -116,6 +116,57 @@ test('function and detail: local editing aids, read-only names, check and save/r
   await check(page.locator('.script-definition').first());
 });
 
+test('toolbar caret restoration cannot overwrite a newer select-all before paste and completion', async ({
+  page,
+}) => {
+  const { id, base } = await setup(page);
+  await editor(page, id, 'Aid_START');
+  const panel = page.locator('.script-definition').first();
+  await panel.locator('summary').click();
+  const code = panel.getByRole('textbox', { name: 'スクリプト', exact: true });
+  await code.fill('var a = 1;\nvar b = 2;');
+  await code.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(11, 16));
+  // Deterministically exercise a slow frame followed by newer user selection.
+  // Do not change textarea content or completion behavior from test code.
+  const frames = await page.evaluateHandle(() => {
+    const original = window.requestAnimationFrame;
+    const queued: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => {
+      queued.push(callback);
+      return -queued.length;
+    };
+    return () => {
+      window.requestAnimationFrame = original;
+      for (const callback of queued.splice(0)) callback(performance.now());
+    };
+  });
+  try {
+    await panel.getByRole('combobox', { name: '項目を挿入' }).selectOption('Aid_LOG_ID.value');
+    await panel.getByRole('combobox', { name: 'APIを挿入' }).selectOption('session.');
+    await code.selectText();
+    await frames.evaluate((flush) => flush());
+    expect(
+      await code.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]),
+    ).toEqual([0, (await code.inputValue()).length]);
+    await page.keyboard.insertText('session.getTo');
+    await code.press('Control+Space');
+    await panel
+      .getByRole('listbox', { name: '補完候補' })
+      .getByRole('option', { name: 'session.getToday()' })
+      .click();
+    await expect(code).toHaveValue('session.getToday()');
+    await page.getByRole('button', { name: '設計を保存' }).click();
+    const saved = await (await page.request.get(base + '/application')).json();
+    expect(
+      saved.definition.documents[0].functions.find((fn: { id: string }) => fn.id === 'Aid_START')
+        .scripts[0].text,
+    ).toBe('session.getToday()');
+  } finally {
+    await frames.evaluate((flush) => flush());
+    await frames.dispose();
+  }
+});
+
 test('format preserves multiline literals and comments; Unicode local replace uses original caret offsets', async ({
   page,
 }) => {
