@@ -2925,7 +2925,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "参照・イベント・入力検査込みで表を操作する",
-      "remaining": "Remaining implementation dependencies: U04 RangeKey contract; I04/I05 external subDB connection/shared transaction/recovery design; absent XF390 R23/R24 callers. XF290 Evaluator caller criteria, numeric-zero/actual-NULL references and INTEGER/SMALLINT/BIGINT detail numbering integrated. Original failure-case and Windows/Mac comparison remains unverified; delete(checkOnly) correction remains intentional. Evidence: docs/review/reports/S08-3a2dd4c1.md.",
+      "remaining": "Remaining implementation dependencies: U04 RangeKey application/expiry/reference-order contract; I04/I05 external subDB connection/shared transaction/crash-recovery design. XF390 legacy/multiple-detail Evaluator callers and independent retained bindings are integrated. Original failure-case and Windows/Mac comparison remains unverified; delete(checkOnly) correction remains intentional. Evidence: docs/review/reports/S08-c034b49a.md.",
       "sources": ["driver/help/Instance.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-table-evaluator.ts",
@@ -2934,6 +2934,10 @@
         "docs/review/reports/S08-851d4c08.md",
         "docs/review/reports/S08-51710200.md",
         "docs/review/reports/S08-3a2dd4c1.md",
+        "docs/review/reports/S08-c034b49a.md",
+        "packages/storage/src/application-evaluator-bindings.test.ts",
+        "packages/storage/src/application-evaluator-header-detail-report.test.ts",
+        "tests/fixtures/evaluator-header-detail-report.ts",
         "packages/storage/src/application-evaluator-definition.ts",
         "packages/storage/src/application-evaluator-report.test.ts",
         "packages/storage/src/application-evaluator-boundaries.test.ts",
@@ -2957,7 +2961,7 @@
           "packages/storage/src/header-detail.test.ts",
           "tests/e2e/table-evaluator.spec.ts"
         ],
-        "note": "Latest independent review docs/review/reports/S08-3a2dd4c1.md; integration review docs/review/reports/batch1-728fad10.md; clean full gate .scratch/gate/728fad10b039.json. XF290 callers, numeric-zero/NULL references and basic-integer detail numbering integrated. U04/I04/I05/XF390 remain dependencies; prior evidence retained; original comparison unverified."
+        "note": "Latest independent review docs/review/reports/S08-c034b49a.md; full gate .scratch/gate/90a0f09cf34a.json PASS. XF390 callers, independent Evaluator bindings and failure/this regressions integrated; prior evidence retained. Only U04/I04/I05 remain implementation dependencies; original comparison unverified."
       },
       "compatibility": "unverified"
     },
