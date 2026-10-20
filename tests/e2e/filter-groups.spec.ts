@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { batchFilterGroupsFixture, filterGroupsFixture } from '../fixtures/filter-groups';
 import { readFileSync } from 'node:fs';

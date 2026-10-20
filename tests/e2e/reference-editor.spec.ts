@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Locator } from '@playwright/test';
+import { expect, test, type Page, type Locator } from '../fixtures/runtime-test';
 import { readFileSync } from 'node:fs';
 import {
   importedReferenceEditorFixture,

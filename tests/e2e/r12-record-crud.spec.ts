@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { r12CrudFixture } from '../fixtures/r12-record-crud';
 
 test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, query/edit, check, delete no/reload/yes', async ({

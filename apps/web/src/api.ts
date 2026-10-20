@@ -1,7 +1,9 @@
 import { hc } from 'hono/client';
 import type { AppType } from '@xtea/server/app';
 
-export const api = hc<AppType>('/');
+import { runtimeFetch } from './runtime-fetch';
+
+export const api = hc<AppType>('/', { fetch: runtimeFetch });
 export class ApiError extends Error {
   constructor(
     message: string,

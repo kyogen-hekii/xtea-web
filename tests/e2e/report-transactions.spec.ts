@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { reportTransactionFixture } from '../fixtures/report-transactions';

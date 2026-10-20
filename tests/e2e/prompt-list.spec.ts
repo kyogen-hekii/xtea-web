@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from '../fixtures/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
 
 async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {

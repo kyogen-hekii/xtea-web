@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { fieldOptionsFixture } from '../fixtures/field-options';
 
 test('designers set code and fixed choices; forms store codes, exact decimals and empty false while filters show names', async ({

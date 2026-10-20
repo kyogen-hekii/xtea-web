@@ -108,7 +108,11 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         secure: new URL(c.req.url).protocol === 'https:',
       });
     }
-    c.set('runtimeClient', client);
+    const tab = c.req.header('X-Xtea-Tab');
+    if (tab !== undefined && !z.uuid().safeParse(tab).success)
+      return c.json({ error: 'タブの識別子が不正です。再読み込みしてください。' }, 422);
+    // Legacy API callers without a tab retain their cookie-only namespace.
+    c.set('runtimeClient', tab ? `xtea-tab:${tab}:${client}` : client);
     await next();
   });
   const importLimit = bodyLimit({

@@ -5,7 +5,7 @@ import {
   type Page,
   type Response,
   type Route,
-} from '@playwright/test';
+} from '../fixtures/runtime-test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
 
 async function setup(

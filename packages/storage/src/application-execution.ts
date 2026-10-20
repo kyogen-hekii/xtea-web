@@ -121,6 +121,22 @@ export class ScriptExecution {
   private pending?: ReturnType<typeof deferred<ExecutionReply>>;
   private replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
   private stopped = false;
+  private cancelWaiters = new Set<(error: Error) => void>();
+  private outputAbort = new AbortController();
+  /** Do not retain a transaction while an asynchronous output adapter is stalled. */
+  private async cancellable<T>(work: Promise<T>): Promise<T> {
+    let interrupt!: (error: Error) => void;
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      interrupt = reject;
+    });
+    this.cancelWaiters.add(interrupt);
+    try {
+      if (this.stopped) throw new Error('処理を中止しました。');
+      return await Promise.race([work, cancelled]);
+    } finally {
+      this.cancelWaiters.delete(interrupt);
+    }
+  }
   private dirty = false;
   private operations = 0;
   private failedChild = false;
@@ -663,10 +679,12 @@ export class ScriptExecution {
     private keepDatabaseOpen = false,
     private reportAdapters: ReportAdapters = {},
   ) {
+    this.document = structuredClone(document);
+    this.parameters = structuredClone(parameters);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
     this.checkpoint = structuredClone(session);
-    bindSession(db, session, document);
+    bindSession(db, session, this.document);
   }
 
   start(): Promise<ExecutionState> {
@@ -1286,6 +1304,8 @@ export class ScriptExecution {
       return Promise.resolve(this.state);
     if (this.stopped) return this.next.promise;
     this.stopped = true;
+    this.outputAbort.abort(new Error(message));
+    for (const interrupt of this.cancelWaiters) interrupt(new Error(message));
     if (this.pending) {
       this.next = deferred<ExecutionState>();
       const pending = this.pending;
@@ -3468,34 +3488,37 @@ export class ScriptExecution {
             ),
           );
         }
-        const bytes = await renderReportPdf({
-          document: this.document,
-          fn,
-          definition: def,
-          assets: readAssets(this.db).assets,
-          values: reportValues,
-          text,
-          externalValue: text.externalValue,
-          graphics: this.reportAdapters.graphics,
-          tables,
-          footer: (() => {
-            const text = reportTextResolver(
-              this.db,
-              this.document,
-              fn,
-              detailHeaderValues,
-              Object.fromEntries(
-                Object.entries(rules.states(scope)).map(([binding, state]) => [
-                  Object.keys(scope).find((source) => source.replace('.', '_') === binding) ||
-                    binding,
-                  state.color || 'black',
-                ]),
-              ),
-              this.reportAdapters.format,
-            );
-            return { text, values: detailHeaderValues, externalValue: text.externalValue };
-          })(),
-        });
+        const bytes = await this.cancellable(
+          renderReportPdf({
+            signal: this.outputAbort.signal,
+            document: this.document,
+            fn,
+            definition: def,
+            assets: readAssets(this.db).assets,
+            values: reportValues,
+            text,
+            externalValue: text.externalValue,
+            graphics: this.reportAdapters.graphics,
+            tables,
+            footer: (() => {
+              const text = reportTextResolver(
+                this.db,
+                this.document,
+                fn,
+                detailHeaderValues,
+                Object.fromEntries(
+                  Object.entries(rules.states(scope)).map(([binding, state]) => [
+                    Object.keys(scope).find((source) => source.replace('.', '_') === binding) ||
+                      binding,
+                    state.color || 'black',
+                  ]),
+                ),
+                this.reportAdapters.format,
+              );
+              return { text, values: detailHeaderValues, externalValue: text.externalValue };
+            })(),
+          }),
+        );
         this.guard();
         if (
           this.outputs.size >= 20 ||

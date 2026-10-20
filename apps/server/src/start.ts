@@ -30,7 +30,8 @@ export function startServer(options: { development?: boolean; webRoot?: string }
   const origins = ['http://127.0.0.1:' + port, 'http://localhost:' + port];
   if (options.development) origins.push('http://127.0.0.1:5173', 'http://localhost:5173');
   const root = process.env.XTEA_DATA_DIR ?? defaultDataDirectory();
-  const app = createApp(new ProjectStore(root), origins);
+  const store = new ProjectStore(root);
+  const app = createApp(store, origins);
   if (!options.development) {
     const webRoot = options.webRoot ?? fileURLToPath(new URL('../web/', import.meta.url));
     if (!existsSync(join(webRoot, 'index.html')))
@@ -61,8 +62,9 @@ export function startServer(options: { development?: boolean; webRoot?: string }
       ),
     );
   });
-  const close = () =>
-    new Promise<void>((resolve, reject) => {
+  const close = async () => {
+    // Stop accepting requests before releasing transaction owners.
+    const closed = new Promise<void>((resolve, reject) => {
       if (!server.listening) {
         resolve();
         return;
@@ -70,5 +72,8 @@ export function startServer(options: { development?: boolean; webRoot?: string }
       server.close((error) => (error ? reject(error) : resolve()));
       if ('closeIdleConnections' in server) server.closeIdleConnections();
     });
+    await store.closeExecutions();
+    await closed;
+  };
   return { server, close, ready };
 }

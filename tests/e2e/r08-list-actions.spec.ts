@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { readXlsx } from '../fixtures/read-xlsx';
 import { isRetainedQuery } from './retained-query';

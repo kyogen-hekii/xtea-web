@@ -24,6 +24,8 @@ export type ReportGraphic = {
 /** R16 extension: prepare/validate all graphics before layout or runtime commit.
  * Line/Rect use absolute PDF coordinates and should return zero width/height. */
 export type ReportGraphicRenderer = (input: {
+  /** Cooperative adapter interruption; late results are never published. */
+  signal?: AbortSignal;
   pdf: PDFDocument;
   font: PDFFont;
   token: ReportToken;
@@ -50,6 +52,7 @@ export type ReportTableInput = {
   total?: ReportCellInput[];
 };
 export type RenderReportInput = {
+  signal?: AbortSignal;
   document: ModelDocument;
   fn: ModelFunction;
   definition: ReportDefinition;
@@ -182,12 +185,15 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         resolveReportFont(pdf, input.document, phrase.fontId, phrase.style, input.assets),
       );
     const font = await fonts.get(key)!;
+    input.signal?.throwIfAborted();
     const glyphs = new Set(font.getCharacterSet());
     const atoms: Atom[] = [];
     for (const token of phrase.tokens) {
+      input.signal?.throwIfAborted();
       if (['Image', 'DataSourceImage', 'Barcode', 'Line', 'Rect'].includes(token.kind)) {
         if (!input.graphics) throw new Error('PDF描画アダプター未接続 (R16): ' + token.kind);
         const graphic = await input.graphics({
+          signal: input.signal,
           pdf,
           font,
           token,
@@ -196,12 +202,13 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
           document: input.document,
           fn: context.fn ?? input.fn,
           values: context.values ?? {},
-          externalValue:
-            context.externalValue ??
-            (() => {
-              throw new Error('PDFデータソース外部表現アダプター未接続');
-            }),
+          externalValue: (source) => {
+            input.signal?.throwIfAborted();
+            if (!context.externalValue) throw new Error('PDFデータソース外部表現アダプター未接続');
+            return context.externalValue(source);
+          },
         });
+        input.signal?.throwIfAborted();
         if (![graphic.width, graphic.height].every((v) => Number.isFinite(v) && v >= 0))
           throw new Error('PDF描画サイズが不正です。');
         atoms.push({ graphic, width: graphic.width });

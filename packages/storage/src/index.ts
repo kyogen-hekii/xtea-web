@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { claimExecutionRequest } from './execution-requests';
 import {
   existsSync,
   mkdirSync,
@@ -196,6 +197,14 @@ export class ProjectStore {
       }
   }
   private readonly runningProjects = new Set<string>();
+  private shuttingDown = false;
+  private assertAcceptingWork() {
+    if (this.shuttingDown)
+      throw new StorageError(
+        'サーバーを終了しています。保存済みデータを確認してから再接続してください。',
+        503,
+      );
+  }
   private readonly executions = new Map<
     string,
     {
@@ -225,7 +234,9 @@ export class ProjectStore {
   }
 
   private authenticatedUser(project: string, client: string) {
-    const user = this.resolveUser?.(project, client);
+    // A tab is an isolation namespace, never an authentication credential.
+    const identity = /^xtea-tab:[0-9a-f-]{36}:(.+)$/i.exec(client)?.[1] ?? client;
+    const user = this.resolveUser?.(project, identity);
     if (
       user &&
       (typeof user.ID !== 'string' ||
@@ -520,6 +531,7 @@ export class ProjectStore {
     allowIdleAggregate = false,
     initialize = true,
   ): T {
+    this.assertAcceptingWork();
     if (this.runningProjects.has(id) && !allowIdleAggregate)
       throw new StorageError(
         'このプロジェクトは処理の実行・入力待ちです。実行中の処理を完了または中止してください。',
@@ -714,6 +726,7 @@ export class ProjectStore {
     },
     client: string = this.localClient,
   ): Promise<ExecutionState> {
+    this.assertAcceptingWork();
     this.get(id);
     const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
     for (const [key, entry] of this.executions) {
@@ -770,6 +783,12 @@ export class ProjectStore {
     // Read-only preview requests must not try to migrate via a second connection.
     try {
       migrateAssets(db);
+      claimExecutionRequest(
+        join(this.directory(id), '.execution-requests.sqlite3'),
+        client,
+        session.user?.ID,
+        input.requestId,
+      );
     } catch (error) {
       db.close();
       throw error;
@@ -792,8 +811,7 @@ export class ProjectStore {
       },
       () => {
         this.runningProjects.delete(id);
-        const entry = this.executions.get(execution.state.id);
-        if (entry) entry.finishedAt = Date.now();
+        this.finishExecution(execution.state.id);
       },
       this.checkLists.get(sessionKey)!.dialog,
       () => this.sessions.get(sessionKey),
@@ -817,6 +835,13 @@ export class ProjectStore {
     });
     return first;
   }
+  private finishExecution(executionId: string) {
+    const entry = this.executions.get(executionId);
+    if (!entry) return;
+    entry.finishedAt = Date.now();
+    // Reclaim replay graphs/VM state even if no subsequent request arrives.
+    setTimeout(() => this.executions.delete(executionId), 600001).unref();
+  }
   private execution(id: string, executionId: string, client: string = this.localClient) {
     this.get(id);
     const entry = this.executions.get(executionId);
@@ -827,7 +852,27 @@ export class ProjectStore {
       entry.userId !== this.authenticatedUser(id, client)?.ID
     )
       throw new StorageError('実行中の処理が見つかりません。', 404);
+    if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) {
+      this.executions.delete(executionId);
+      throw new StorageError(
+        '処理の有効時間が終了しました。再実行前に保存済みデータを確認してください。',
+        404,
+      );
+    }
     return entry.execution;
+  }
+  /** Graceful shutdown cancels live owners and awaits rollback/connection disposal. */
+  async closeExecutions() {
+    // Synchronous admission barrier precedes the first await and owner snapshot.
+    // Already-admitted HTTP bodies may finish parsing while shutdown drains.
+    this.shuttingDown = true;
+    await Promise.all(
+      [...this.executions.values()].map((entry) =>
+        entry.execution.cancel('サーバーを終了するため処理を中止しました。'),
+      ),
+    );
+    for (const entry of this.aggregateFrames.values()) entry.frame.close();
+    this.aggregateFrames.clear();
   }
   executionOutput(
     id: string,
@@ -948,6 +993,7 @@ export class ProjectStore {
     client?: string,
     restore = false,
   ) {
+    this.assertAcceptingWork();
     const owner = client ?? this.localClient;
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
     for (const [cached, entry] of this.aggregateFrames)
@@ -1041,6 +1087,7 @@ export class ProjectStore {
     input: AggregateAdditionInput,
     client?: string,
   ) {
+    this.assertAcceptingWork();
     const owner = client ?? this.localClient;
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
@@ -1090,8 +1137,7 @@ export class ProjectStore {
       },
       () => {
         this.runningProjects.delete(id);
-        const run = this.executions.get(execution.state.id);
-        if (run) run.finishedAt = Date.now();
+        this.finishExecution(execution.state.id);
         this.invalidateListingCache(id);
       },
       this.checkLists.get(sessionKey)!.dialog,

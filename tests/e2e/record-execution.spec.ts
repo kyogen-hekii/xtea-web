@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 
 test('a suspended record shows dynamic controls, keeps rejected input through reload and resumes its parent after save', async ({

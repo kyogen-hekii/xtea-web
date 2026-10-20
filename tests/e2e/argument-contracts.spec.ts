@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '../fixtures/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import type { ExecutionState } from '@xtea/model';

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 
 test('the editor saves fixed header/detail conditions; applying them scopes the runtime and clearing restores rows', async ({

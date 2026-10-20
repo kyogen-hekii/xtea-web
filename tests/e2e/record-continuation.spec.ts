@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { recordContinuationFixture } from '../fixtures/record-continuation';
 import { recordDetailFixture } from '../fixtures/record-detail-numbering';
 import { recordSuccessorFixture } from '../fixtures/record-successor';

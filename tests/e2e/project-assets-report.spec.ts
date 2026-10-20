@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';

@@ -26,6 +26,8 @@ import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation
 import { ExecutionReturnContext, ExecutionOutputContext } from './ExecutionReturnContext';
 import { RuntimeHelpContext } from './runtime-controls';
 import { RuntimeMenuHelp } from './RuntimeMenuHelp';
+import { lostRuntime } from './runtime-fetch';
+import { downloadRuntimeFile } from './runtime-download';
 
 export function ApplicationRunner({
   id,
@@ -93,6 +95,7 @@ export function ApplicationRunner({
   const [menuId, setMenuId] = useState('');
   const [error, setError] = useState('');
   const [menuMessage, setMenuMessage] = useState('');
+  const [recoveryWarning, setRecoveryWarning] = useState('');
   const [outputRun, setOutputRun] = useState<ExecutionState>();
   useEffect(() => {
     if (!activeRevision) return;
@@ -103,13 +106,19 @@ export function ApplicationRunner({
     void api.api.projects[':id'].execute
       .$get({ param: { id } })
       .then(readResponse)
-      .then((result) => {
+      .then(async (result) => {
         if (live) {
           const launch = launchFunction(result.document);
           if (launch.error) {
             setError(launch.error);
             return;
           }
+          const expired = await lostRuntime(id, !!result.execution);
+          if (!live) return;
+          if (expired)
+            setRecoveryWarning(
+              '前の処理は終了または期限切れです。サーバー再起動後は入力を復元できません。保存済みデータを確認してから再実行してください。',
+            );
           setActive(result);
           onLaunch?.(result.document.id);
           setFunctionId(
@@ -118,8 +127,8 @@ export function ApplicationRunner({
               (launch.id || result.document.functions[0]?.id) ??
               '',
           );
-          setChosenFunction(!!launch.id && !result.execution);
-          setStartupFunctionId(result.execution ? '' : launch.id);
+          setChosenFunction(!expired && !!launch.id && !result.execution);
+          setStartupFunctionId(result.execution || expired ? '' : launch.id);
         }
       })
       .catch((error) => {
@@ -212,6 +221,7 @@ export function ApplicationRunner({
       }}
     >
       <section>
+        {recoveryWarning && <Notice>{recoveryWarning}</Notice>}
         {stale && (
           <div role="alert">
             <p>{stale}</p>
@@ -297,7 +307,6 @@ export function ApplicationRunner({
               <a
                 key={output.id}
                 className="button secondary"
-                download
                 href={
                   '/api/projects/' +
                   encodeURIComponent(id) +
@@ -306,6 +315,19 @@ export function ApplicationRunner({
                   '/outputs/' +
                   output.id
                 }
+                download
+                onClick={(event) => {
+                  event.preventDefault();
+                  void downloadRuntimeFile(
+                    '/api/projects/' +
+                      encodeURIComponent(id) +
+                      '/execute/runs/' +
+                      outputRun.id +
+                      '/outputs/' +
+                      output.id,
+                    undefined,
+                  ).catch((error) => setError(errorMessage(error)));
+                }}
               >
                 PDFをダウンロード{outputRun.outputs!.length > 1 ? ` (${index + 1})` : ''}
               </a>

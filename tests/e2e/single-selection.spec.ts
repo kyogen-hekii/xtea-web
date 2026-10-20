@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { newFunction } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { promptFixture } from '../fixtures/prompt';

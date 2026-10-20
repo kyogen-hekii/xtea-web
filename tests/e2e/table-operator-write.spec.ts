@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 
 test('write adapters execute through browser scripts with two renamed definitions', async ({

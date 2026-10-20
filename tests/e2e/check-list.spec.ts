@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { checkListFixture } from '../fixtures/check-list';
 import {
   checkListReportFixture,

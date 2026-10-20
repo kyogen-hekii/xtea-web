@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import {

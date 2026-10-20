@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
 
 test('empty BOOLEAN false stays visible on initialization/reset and differs from explicit unspecified', async ({

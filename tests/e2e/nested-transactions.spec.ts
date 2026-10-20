@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { batchFixture } from '../fixtures/batch-list';

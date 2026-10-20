@@ -1,0 +1,99 @@
+import { createServer } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, vi } from 'vite-plus/test';
+import { ProjectStore } from '@xtea/storage';
+import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-recovery';
+import { startServer } from './start';
+
+test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shutdown admission closes', async () => {
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const address = listener.address();
+  if (!address || typeof address === 'string') throw new Error('No test port');
+  const port = address.port;
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+  const root = mkdtempSync(join(tmpdir(), 'xtea-shutdown-'));
+  writeFileSync(join(root, 'index.html'), '<title>shutdown</title>');
+  const projects = join(root, 'projects');
+  const store = new ProjectStore(projects);
+  const f = concurrencyRecoveryFixture('ShutdownAdmission');
+  const ids = ['running', 'delayed'].map((name) => {
+    const id = store.create({ name }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    return id;
+  });
+  vi.stubEnv('XTEA_PORT', String(port));
+  vi.stubEnv('XTEA_DATA_DIR', projects);
+  const server = startServer({ webRoot: root });
+  try {
+    await server.ready;
+    const payload = JSON.stringify({
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    });
+    const running = await (
+      await fetch(
+        `http://127.0.0.1:${port}/api/projects/${ids[0]}/execute/${f.controller.id}/start`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', connection: 'close' },
+          body: payload,
+        },
+      )
+    ).json();
+    expect(running.status, running.error).toBe('waiting');
+    const admitted = new Promise<void>((resolve) => server.server.once('request', () => resolve()));
+    const delayed = httpRequest({
+      hostname: '127.0.0.1',
+      port,
+      path: `/api/projects/${ids[1]}/execute/${f.controller.id}/start`,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(payload),
+        connection: 'close',
+      },
+    });
+    const response = new Promise<{ status: number; data: string }>((resolve, reject) => {
+      delayed.on('error', reject);
+      delayed.on('response', (response) => {
+        let data = '';
+        response.on('data', (chunk) => {
+          data += String(chunk);
+        });
+        response.on('end', () => resolve({ status: response.statusCode!, data }));
+      });
+    });
+    delayed.flushHeaders();
+    await admitted;
+    const closed = server.close(); // Snapshot cancellation begins before the delayed body is delivered.
+    delayed.end(payload);
+    const result = await response;
+    await closed;
+    expect(result.status, result.data).toBe(503);
+    const reopened = new ProjectStore(projects);
+    for (let i = 0; i < ids.length; i++) {
+      const rows = reopened
+        .applicationList(ids[i]!, f.child.id, {}, 'observer')
+        .records.map((row) => row.key.ID);
+      expect(rows).toEqual(i === 0 ? ['committed'] : []);
+      // A new independent connection can write immediately: no retained late owner or SQL lock.
+      reopened.writeApplicationRecord(
+        ids[i]!,
+        f.form.id,
+        'create',
+        { definitionRevision: 1, values: { ID: 'after-close', LABEL: 'unlocked' } },
+        'observer',
+      );
+    }
+  } finally {
+    await server.close();
+    vi.unstubAllEnvs();
+  }
+});

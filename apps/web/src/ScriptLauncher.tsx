@@ -1,3 +1,4 @@
+import { runtimeFetch } from './runtime-fetch';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   AppPage,
@@ -71,7 +72,7 @@ export function ScriptLauncher({
   const publishOutputs = useContext(ExecutionOutputContext);
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
-    const response = await fetch(base + path, {
+    const response = await runtimeFetch(base + path, {
       method,
       headers: { 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -101,7 +102,7 @@ export function ScriptLauncher({
     current.current = next;
     if (!mounted.current) {
       if (['waiting', 'running'].includes(next.status))
-        void fetch(base + '/runs/' + next.id, {
+        void runtimeFetch(base + '/runs/' + next.id, {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: '{}',
@@ -173,7 +174,7 @@ export function ScriptLauncher({
       // React StrictMode immediately mounts again; only a real departure cancels the run.
       setTimeout(() => {
         if (!mounted.current && run && ['waiting', 'running'].includes(run.status))
-          void fetch(base + '/runs/' + run.id, {
+          void runtimeFetch(base + '/runs/' + run.id, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
             body: '{}',
@@ -276,7 +277,7 @@ export function ScriptLauncher({
           if (mounted.current) setBusy(false);
         }
       }
-      const response = await fetch(base + '/runs/' + state?.id + '/query', {
+      const response = await runtimeFetch(base + '/runs/' + state?.id + '/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stepId: pending?.stepId, query }),

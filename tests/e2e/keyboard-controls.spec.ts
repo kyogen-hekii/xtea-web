@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Request } from '@playwright/test';
+import { test, expect, type Page, type Request } from '../fixtures/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { readXlsx } from '../fixtures/read-xlsx';
 import { buttonsFixture } from '../fixtures/buttons';

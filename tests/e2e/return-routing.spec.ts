@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { returnRoutingFixture } from '../fixtures/return-routing';
 import { executionFixture } from '../fixtures/execution';
 

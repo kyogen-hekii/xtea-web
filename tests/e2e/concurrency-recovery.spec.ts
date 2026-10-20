@@ -1,0 +1,358 @@
+import { expect, test, type Page } from '@playwright/test';
+import { concurrencyRecoveryFixture } from '../fixtures/concurrency-recovery';
+import { executionFixture } from '../fixtures/execution';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+
+async function setup(page: Page, prefix: string) {
+  const f = concurrencyRecoveryFixture(prefix);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: prefix } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        data: { definitionRevision: 1, values: { ID: 'one', LABEL: 'initial' } },
+      })
+    ).ok(),
+  ).toBe(true);
+  const url = '/#/projects/' + project.id + '/run';
+  await page.goto(url);
+  await expect(page.getByRole('button', { name: 'Recovery owner' })).toBeVisible();
+  return { f, base, url, id: project.id };
+}
+async function tabRequest(page: Page, url: string, method = 'GET', body?: unknown) {
+  return page.evaluate(
+    async ({ url, method, body }) => {
+      const response = await fetch(url, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          'X-Xtea-Tab': sessionStorage.getItem('xtea-runtime-tab')!,
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: response.status, data: await response.json() };
+    },
+    { url, method, body },
+  );
+}
+
+test('same-cookie and copied tabs cannot adopt another live owner; reload recovers without replaying commits', async ({
+  page,
+  context,
+}) => {
+  const { base, url, f } = await setup(page, 'BrowserOwners');
+  await page.getByRole('button', { name: 'Recovery owner' }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const wait = page.getByRole('dialog', { name: 'Recovery wait', exact: true });
+  await expect(wait).toBeVisible();
+  const owner = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+  const live = (await tabRequest(page, base + '/execute')).data.execution;
+  await page.reload();
+  await expect(wait).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'))).toBe(owner);
+  expect((await tabRequest(page, base + '/execute')).data.execution.id).toBe(live.id);
+  // window.open copies sessionStorage, unlike context.newPage: Web Locks must reject its copy.
+  const popupEvent = page.waitForEvent('popup');
+  await page.evaluate((url) => {
+    window.open(url, '_blank');
+  }, url);
+  const copied = await popupEvent;
+  await expect(copied.getByText(/^このプロジェクトは処理の実行・入力待ちです。/)).toBeVisible();
+  expect(await copied.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'))).not.toBe(owner);
+  await expect(copied.getByRole('dialog', { name: 'Recovery wait', exact: true })).toHaveCount(0);
+  expect((await tabRequest(copied, base + '/execute/runs/' + live.id)).status).toBe(404);
+  expect((await tabRequest(copied, base + '/execute/runs/' + live.id, 'DELETE', {})).status).toBe(
+    404,
+  );
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect(other.getByText(/^このプロジェクトは処理の実行・入力待ちです。/)).toBeVisible();
+  expect(
+    (
+      await tabRequest(other, base + '/execute/runs/' + live.id + '/reply', 'POST', {
+        stepId: live.pending.stepId,
+        values: {},
+        cancel: false,
+      })
+    ).status,
+  ).toBe(404);
+  // Explicit expiry while this document is disconnected: no automatic new execution on reload.
+  const tab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+  expect(
+    (
+      await page.request.delete(base + '/execute/runs/' + live.id, {
+        headers: { 'X-Xtea-Tab': tab! },
+        data: {},
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.reload();
+  await expect(page.getByText(/前の処理は終了または期限切れです/)).toBeVisible();
+  await expect(wait).toHaveCount(0);
+  const rows = await tabRequest(page, base + '/execute/' + f.child.id + '/records');
+  expect(rows.data.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual([
+    'committed',
+  ]);
+  await copied.close();
+  await other.close();
+});
+
+test('RV-O05-01: an Editor reload reserves its original tab before a copied tab opens the live execution', async ({
+  page,
+}) => {
+  const { base, url } = await setup(page, 'EditorTabOwner');
+  await page.getByRole('button', { name: 'Recovery owner' }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Recovery wait', exact: true })).toBeVisible();
+  const live = (await tabRequest(page, base + '/execute')).data.execution;
+  const owner = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+  await page
+    .getByRole('dialog', { name: 'Recovery wait', exact: true })
+    .getByRole('button', { name: '入力を保持して編集へ', exact: true })
+    .click();
+  await page.reload();
+  await expect(page.getByRole('button', { name: '設計を保存', exact: true })).toBeVisible();
+  const popup = page.waitForEvent('popup');
+  await page.evaluate((url) => {
+    window.open(url, '_blank');
+  }, url);
+  const copied = await popup;
+  try {
+    await expect(copied.getByText(/^このプロジェクトは処理の実行・入力待ちです。/)).toBeVisible();
+    expect(await copied.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'))).not.toBe(owner);
+    expect((await tabRequest(copied, base + '/execute/runs/' + live.id)).status).toBe(404);
+    expect((await tabRequest(copied, base + '/execute/runs/' + live.id, 'DELETE', {})).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await tabRequest(copied, base + '/execute/runs/' + live.id + '/reply', 'POST', {
+          stepId: live.pending.stepId,
+          values: {},
+          cancel: false,
+        })
+      ).status,
+    ).toBe(404);
+    await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Recovery wait', exact: true })).toBeVisible();
+    expect((await tabRequest(page, base + '/execute')).data.execution.id).toBe(live.id);
+    await tabRequest(page, base + '/execute/runs/' + live.id, 'DELETE', {});
+  } finally {
+    await copied.close();
+  }
+});
+
+for (const loseResponse of [false, true])
+  test(`RV-O05-02: configured start survives restart and repeated reload without duplicate effects (lost response=${loseResponse})`, async ({
+    page,
+  }) => {
+    const listener = createServer();
+    await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+    const address = listener.address();
+    if (!address || typeof address === 'string') throw new Error('No test port');
+    const port = address.port;
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    const root = mkdtempSync(join(tmpdir(), 'xtea-start-recovery-'));
+    const origin = 'http://127.0.0.1:' + port;
+    const launch = () =>
+      spawn(process.execPath, [resolve('dist/server/index.mjs')], {
+        env: { ...process.env, XTEA_PORT: String(port), XTEA_DATA_DIR: root },
+        stdio: 'ignore',
+      });
+    let server = launch();
+    const stop = async () => {
+      if (server.exitCode !== null || server.signalCode !== null) return;
+      const stopped = new Promise<void>((resolve) => server.once('exit', () => resolve()));
+      server.kill('SIGKILL');
+      await stopped;
+    };
+    const ready = async () => {
+      await expect
+        .poll(async () => {
+          try {
+            return (await page.request.get(origin + '/api/health')).status();
+          } catch {
+            return 0;
+          }
+        })
+        .toBe(200);
+    };
+    try {
+      await ready();
+      const f = executionFixture('UncertainStartup');
+      f.document.attributes.WebStartFunction = f.root.id;
+      f.root.scripts[0]!.text = `
+        var read=instance.createTableOperator('Select','${f.table.id}'); read.addKeyValue('ID',1); read.next();
+        var update=instance.createTableOperator('Update','${f.table.id}'); update.addKeyValue('ID',1);
+        update.setValueOf('COUNT',Number(read.getValueOf('COUNT'))+1); update.execute(); instance.commit();
+        var input=session.getInputDialog(); input.request('Uncertain startup wait');
+      `;
+      const { project } = await (
+        await page.request.post(origin + '/api/projects', { data: { name: 'Startup recovery' } })
+      ).json();
+      const base = origin + '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+            data: { definitionRevision: 1, values: { ID: '1', COUNT: '0' } },
+          })
+        ).ok(),
+      ).toBe(true);
+      const count = () => {
+        const db = new DatabaseSync(join(root, project.id, 'data.sqlite3'), { readOnly: true });
+        try {
+          return db
+            .prepare(
+              'SELECT COUNT FROM ' + quoteIdentifier(physicalTable(db, f.document.id, f.table.id)),
+            )
+            .get()!.COUNT;
+        } finally {
+          db.close();
+        }
+      };
+      let starts = 0;
+      page.on('request', (request) => {
+        if (request.url().endsWith('/start')) starts++;
+      });
+      let lost!: () => void;
+      const responseLost = new Promise<void>((resolve) => {
+        lost = resolve;
+      });
+      if (loseResponse)
+        await page.route(
+          '**/execute/*/start',
+          async (route) => {
+            await route.fetch();
+            await route.abort('failed');
+            lost();
+          },
+          { times: 1 },
+        );
+      await page.goto(origin + '/#/projects/' + project.id + '/run');
+      if (loseResponse) await responseLost;
+      else
+        await expect(
+          page.getByRole('dialog', { name: 'Uncertain startup wait', exact: true }),
+        ).toBeVisible();
+      expect(count()).toBe(1);
+      await stop();
+      server = launch();
+      await ready();
+      for (let reload = 0; reload < 3; reload++) {
+        await page.reload();
+        await expect(
+          page
+            .getByText(/前の処理は終了または期限切れです/)
+            .or(page.getByRole('dialog', { name: 'Uncertain startup wait', exact: true })),
+        ).toBeVisible();
+        expect(count()).toBe(1);
+        expect(starts).toBe(1);
+        await expect(page.getByText(/前の処理は終了または期限切れです/)).toBeVisible();
+        await expect(page.getByRole('button', { name: '処理を開始', exact: true })).toBeEnabled();
+      }
+      // Only this explicit user decision may create a new request and effect.
+      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      await expect(
+        page.getByRole('dialog', { name: 'Uncertain startup wait', exact: true }),
+      ).toBeVisible();
+      expect(count()).toBe(2);
+      expect(starts).toBe(2);
+    } finally {
+      await stop();
+    }
+  });
+
+test('two browser editors see optimistic update/delete conflicts and reload the committed winner', async ({
+  page,
+  context,
+}) => {
+  const { base, url, f } = await setup(page, 'BrowserConflicts');
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect(other.getByRole('button', { name: 'Recovery owner' })).toBeVisible();
+  const path = base + '/execute/' + f.form.id;
+  const a = (await tabRequest(page, path + '/record', 'POST', { ID: 'one' })).data;
+  const b = (await tabRequest(other, path + '/record', 'POST', { ID: 'one' })).data;
+  const write = {
+    definitionRevision: 1,
+    key: { ID: 'one' },
+    revision: a.revision,
+    values: { LABEL: 'committed winner' },
+  };
+  expect((await tabRequest(page, path + '/records', 'PUT', write)).status).toBe(200);
+  const stale = await tabRequest(other, path + '/records', 'PUT', {
+    ...write,
+    revision: b.revision,
+    values: { LABEL: 'stale loser' },
+  });
+  expect(stale.status).toBe(409);
+  expect(stale.data.error).toMatch(/変更|更新/);
+  expect(
+    (await tabRequest(other, path + '/records', 'DELETE', { ...write, revision: b.revision }))
+      .status,
+  ).toBe(409);
+  await other.reload();
+  await expect(other.getByText('committed winner', { exact: true })).toBeVisible();
+  await expect(other.getByText('stale loser', { exact: true })).toHaveCount(0);
+  // A lost reply can be retried using the same step, never with altered content.
+  await page.getByRole('button', { name: 'Recovery owner' }).click();
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Recovery wait', exact: true })).toBeVisible();
+  const state = (await tabRequest(page, base + '/execute')).data.execution;
+  const reply = { stepId: state.pending.stepId, values: { '0': 'answer' }, cancel: false };
+  const first = await tabRequest(
+    page,
+    base + '/execute/runs/' + state.id + '/reply',
+    'POST',
+    reply,
+  );
+  expect(first.data.status, first.data.error).toBe('completed');
+  expect(
+    await tabRequest(page, base + '/execute/runs/' + state.id + '/reply', 'POST', reply),
+  ).toEqual(first);
+  expect(
+    (
+      await tabRequest(page, base + '/execute/runs/' + state.id + '/reply', 'POST', {
+        ...reply,
+        values: { '0': 'different' },
+      })
+    ).status,
+  ).toBe(409);
+  await other.close();
+});

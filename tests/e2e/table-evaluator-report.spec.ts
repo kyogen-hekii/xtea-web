@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { readFileSync } from 'node:fs';
 import { evaluatorReportFixture } from '../fixtures/evaluator-report';
 import {

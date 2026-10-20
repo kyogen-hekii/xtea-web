@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { initialListingFixture } from '../fixtures/initial-listing';
 
 test('held unresolved USER_ATTRIBUTE default remains visible and recovers from manual input', async ({

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
 import { optionOwnerFixture } from '../fixtures/option-owners';
 import {

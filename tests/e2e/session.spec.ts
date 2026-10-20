@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../fixtures/runtime-test';
 import { sessionFixture } from '../fixtures/session';
 
 test('session startup supplies the displayed date filter and ending a session restarts its attributes', async ({

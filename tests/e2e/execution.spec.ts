@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { executionFixture, selectionExecutionFixture } from '../fixtures/execution';
 
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({

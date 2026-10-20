@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { dataFixture, definitionInput, encodeData } from '../fixtures/legacy/data';
 
 test('imported definitions use generic forms, reference selection, copying, conflict protection and deletion', async ({

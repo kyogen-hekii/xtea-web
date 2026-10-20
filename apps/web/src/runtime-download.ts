@@ -1,3 +1,4 @@
+import { runtimeFetch } from './runtime-fetch';
 import { errorMessage } from './api';
 
 /** Shared authenticated POST delivery seam for runtime outputs (Excel/PDF). No path navigation. */
@@ -6,10 +7,10 @@ export async function downloadRuntimeFile(
   input: unknown,
   signal?: AbortSignal,
 ): Promise<string> {
-  const response = await fetch(url, {
-    method: 'POST',
+  const response = await runtimeFetch(url, {
+    method: input === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    ...(input === undefined ? {} : { body: JSON.stringify(input) }),
     signal,
   });
   if (!response.ok) {
@@ -19,7 +20,7 @@ export async function downloadRuntimeFile(
   const blob = await response.blob();
   if (signal?.aborted) throw new Error('出力を中止しました。');
   const disposition = response.headers.get('Content-Disposition') ?? '';
-  let filename = 'Output.xlsx';
+  let filename = /filename="([^"]+)"/i.exec(disposition)?.[1] ?? 'Output.xlsx';
   try {
     filename = decodeURIComponent(/filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1] ?? filename);
   } catch (cause) {

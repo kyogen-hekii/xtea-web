@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures/runtime-test';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { recordPhaseVetoFixture } from '../fixtures/record-phase-veto';
