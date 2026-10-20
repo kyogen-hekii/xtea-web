@@ -3872,16 +3872,28 @@
       "id": "O05",
       "area": "運用・移行・品質",
       "title": "複数タブ・同時更新・中断復帰",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P14",
       "acceptance": "他の利用者・定義版と混線せず競合を通知する",
-      "remaining": "長い処理と中断復帰・全画面",
+      "remaining": "原版GUI・全境界/失敗系、macOS、実電源断および外部DB互換性の比較は未検証。VMは再起動後に明示失効し自動再実行しない。docs/tasks/O05-evidence.md参照。",
       "sources": ["driver/help/Table.HTML", "driver/help/Server.HTML"],
-      "implementationEvidence": ["packages/storage/src/application-store.ts"],
+      "implementationEvidence": [
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/execution-requests.ts",
+        "apps/web/src/runtime-fetch.ts",
+        "docs/tasks/O05-evidence.md",
+        "docs/review/reports/O05-87b556c5.md"
+      ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": ["packages/storage/src/application.test.ts"],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "relatedTests": [
+          "packages/storage/src/concurrency-recovery.test.ts",
+          "apps/server/src/concurrency-recovery.test.ts",
+          "apps/server/src/shutdown-recovery.test.ts",
+          "apps/web/src/runtime-fetch.test.ts",
+          "tests/e2e/concurrency-recovery.spec.ts"
+        ],
+        "note": "全6条件を独立レビュー後に統合。full gate .scratch/gate/4d09486984ad.json PASS。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
