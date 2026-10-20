@@ -3825,16 +3825,29 @@
       "id": "O03",
       "area": "運用・移行・品質",
       "title": "バックアップ・復元・保存形式移行",
-      "status": "partial",
+      "status": "implemented",
       "workPackage": "P14",
       "acceptance": "定義・業務データ・添付を復元し全値を照合する",
-      "remaining": "復元UI・破損時の回復・添付込み検証",
+      "remaining": "原版GUIとの比較、macOS運用、実電源断・外部DB復旧の同等性は未検証。",
       "sources": ["driver/help/Index.html"],
-      "implementationEvidence": ["packages/storage/src/application-store.ts"],
+      "implementationEvidence": [
+        "packages/storage/src/project-backup.ts",
+        "packages/storage/src/project-backup-validation.ts",
+        "packages/storage/src/project-backup-legacy.ts",
+        "packages/model/src/project-backup.ts",
+        "apps/server/src/project-backup.ts",
+        "apps/web/src/ProjectBackup.tsx",
+        "docs/review/reports/O03-dd84b170.md"
+      ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": ["packages/storage/src/application.test.ts"],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "relatedTests": [
+          "packages/storage/src/project-backup.test.ts",
+          "packages/storage/src/project-backup-review.test.ts",
+          "apps/server/src/project-backup.test.ts",
+          "tests/e2e/project-backup.spec.ts"
+        ],
+        "note": "全6実装条件を独立レビュー後に統合。full gate .scratch/gate/3484edc2a4ff.json PASS。原版互換性は未検証。"
       },
       "compatibility": "unverified"
     },
