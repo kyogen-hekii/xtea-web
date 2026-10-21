@@ -334,6 +334,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         const nested = page.getByRole('dialog', { name: 'Nested retained input', exact: true });
         await expect(nested.getByLabel('Nested value')).toHaveValue('nested draft');
         await page.reload();
+        await expect(nested.getByLabel('Nested value')).toBeEnabled();
         await nested.getByLabel('Nested value').press('Escape');
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
           'nested draft',
@@ -864,6 +865,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
       await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
       await page.reload();
+      await expect(nested.getByLabel('Nested value')).toBeEnabled();
       await nested.getByLabel('Nested value').press('Escape');
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('nested draft');
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
@@ -908,12 +910,47 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
           expect(h.snapshot().tables[2]).toHaveLength(11);
           expect(h.snapshot().history.length - h.before.history.length).toBe(11);
           expect(h.snapshot().versions.length - h.before.versions.length).toBe(11);
-          await page.reload();
-          const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
-          await page
+          const caller = page
             .getByRole('dialog', { name: 'Caller after input report' })
-            .getByLabel('Caller value')
-            .press('Enter');
+            .getByLabel('Caller value');
+          let releaseRestore: (() => void) | undefined;
+          let restoreRequested: Promise<void> | undefined;
+          if (design === 'ImportedDate') {
+            // Reproduce the integration race deterministically: localStorage can show
+            // this field while the authoritative restore GET still disables it.
+            // locator.press does not wait for enabled actionability (unlike fill/click).
+            const held = new Promise<void>((resolve) => {
+              releaseRestore = resolve;
+            });
+            let markRequested!: () => void;
+            restoreRequested = new Promise<void>((resolve) => {
+              markRequested = resolve;
+            });
+            await page.route('**' + h.base + '/execute/runs/' + h.runId, async (route) => {
+              markRequested();
+              await held;
+              await route.continue();
+            });
+          }
+          try {
+            await page.reload();
+            if (restoreRequested) {
+              await restoreRequested;
+              await expect(caller).toBeDisabled();
+              // Observe the exact trace state without sending a key to a disabled
+              // control: press would hit the modal's focused Editor navigation button.
+              // No reply or repeated rule/checkpoint effect may escape before restore.
+              expect(
+                await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json(),
+              ).toEqual(state);
+              expect(h.snapshot().tables[2]).toHaveLength(11);
+            }
+          } finally {
+            releaseRestore?.();
+          }
+          await expect(caller).toBeEnabled();
+          const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
+          await caller.press('Enter');
           expect(await (await final).json()).toMatchObject({
             status: 'completed',
             commits: 2,
@@ -969,6 +1006,7 @@ for (const index of [0, 4])
       } else expect(checkpoint).toEqual(h.before);
       await page.reload();
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
+      await expect(dialog.getByLabel('Report code', { exact: true })).toBeEnabled();
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
       await dialog.getByLabel('Report code', { exact: true }).press('Escape');
       const done = await (await response).json();
@@ -1029,6 +1067,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
         await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
         await page.reload();
+        await expect(nested.getByLabel('Nested value')).toBeEnabled();
         await nested.getByLabel('Nested value').press('Escape');
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
           'nested draft',
@@ -1075,11 +1114,12 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         expect(h.snapshot().history.length - h.before.history.length).toBe(effects);
         expect(h.snapshot().versions.length - h.before.versions.length).toBe(effects);
         await page.reload();
-        const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
-        await page
+        const caller = page
           .getByRole('dialog', { name: 'Caller after Input390' })
-          .getByLabel('Caller value')
-          .press('Enter');
+          .getByLabel('Caller value');
+        await expect(caller).toBeEnabled();
+        const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
+        await caller.press('Enter');
         const done = await (await final).json();
         expect(done.status, done.error).toBe('completed');
         expect(done.commits).toBe(2);
@@ -1141,6 +1181,7 @@ for (const index of [0, 5, 15])
       } else expect(checkpoint).toEqual(h.before);
       await page.reload();
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
+      await expect(dialog.getByLabel('Report code', { exact: true })).toBeEnabled();
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
       await dialog.getByLabel('Report code', { exact: true }).press('Escape');
       const done = await (await response).json();
