@@ -65,11 +65,9 @@ for (const outcome of ['page', 'error'] as const)
     );
     const close = view.getByRole('button', {
       name: '閉じて戻る',
-      exact: true,
     }) as HTMLButtonElement;
     const headingClose = view.getByRole('button', {
       name: '閉じる',
-      exact: true,
     }) as HTMLButtonElement;
     expect(close.disabled).toBe(true);
     expect(headingClose.disabled).toBe(true);
