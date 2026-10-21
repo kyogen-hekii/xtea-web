@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '../fixtures/runtime-test';
+import { test, expect, type Page } from './support/runtime-test';
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {

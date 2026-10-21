@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { sessionOffsetFixture } from '../fixtures/session-offset';
 
 test('imported offset script runs in UI; edited definition persists after reload and applies', async ({

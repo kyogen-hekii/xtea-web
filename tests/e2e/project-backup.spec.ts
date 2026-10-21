@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';

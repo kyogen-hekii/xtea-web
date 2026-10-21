@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { computedQueryFixture } from '../fixtures/computed-query';
 
 test('computed conditions filter the imported-style list and reset to the definition default', async ({

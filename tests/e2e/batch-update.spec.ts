@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
 
 for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])

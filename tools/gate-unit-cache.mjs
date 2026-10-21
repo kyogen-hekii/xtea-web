@@ -14,8 +14,13 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { childEnvironment } from './gate-runner.mjs';
+import {
+  assertBrowserInputBoundary,
+  browserSpecInput,
+  browserSupportInput,
+} from './gate-browser-inputs.mjs';
 
-export const CACHE_SCHEMA = 2;
+export const CACHE_SCHEMA = 3;
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 const jsonHash = (data) => hash(JSON.stringify(data));
 const git = (root, ...args) =>
@@ -25,10 +30,12 @@ const files = (root, ...args) =>
     .split('\0')
     .filter(Boolean)
     .sort();
-// Only browser specs and human task/review Markdown records are proven not to be unit inputs.
-// In particular docs/inventory/*.json, all fixtures, tooling, other docs and config ARE inputs.
+// Browser-only helpers MUST live in tests/e2e/support/** (see gate-browser-inputs.mjs contract).
+// Shared tests/fixtures/**, inventory JSON, tooling, other docs and config remain fully hashed.
 export const excludedUnitInput = (path) =>
-  /^tests\/e2e\/[^/]+\.spec\.ts$/.test(path) || /^docs\/(tasks|review)\/.*\.md$/.test(path);
+  browserSpecInput(path) ||
+  browserSupportInput(path) ||
+  /^docs\/(tasks|review)\/.*\.md$/.test(path);
 const forbidden = (path) =>
   path
     .split(/[\\/]/)
@@ -114,7 +121,7 @@ export function unitFingerprint({ root, base, runtime = {}, env = process.env })
     if (git(root, 'status', '--porcelain', '--untracked-files=no').trim())
       return { eligible: false, reason: 'dirty tracked inputs' };
     const unknown = files(root, 'ls-files', '-z', '--others', '--exclude-standard').filter(
-      (path) => !excludedUnitInput(path),
+      (path) => !excludedUnitInput(path) || browserSupportInput(path),
     );
     // Ignored files inside actual input trees can still be imported/read. Do not inspect their contents.
     const ignored = files(
@@ -159,21 +166,32 @@ export function unitFingerprint({ root, base, runtime = {}, env = process.env })
     )
       return { eligible: false, reason: 'unknown root inputs' };
     const digest = createHash('sha256');
+    const validated = [];
+    const checkout = realpathSync.native(root);
+    // Validate ALL tracked metadata before opening anything, including omitted browser support.
+    // An excluded symlink/gitlink/secret-shaped path is not permission to traverse or read it.
     for (const entry of tracked) {
       const match = /^(\d+) [a-f\d]+ (\d)\t(.+)$/.exec(entry);
       if (!match || match[2] !== '0') throw new Error('unsupported Git input');
       const [, mode, , path] = match;
-      if (excludedUnitInput(path)) continue;
       if (forbidden(path)) throw new Error('unsupported secret-shaped tracked input');
       if (mode !== '100644' && mode !== '100755') throw new Error('unsupported source mode');
       const full = join(root, path);
       if (!lstatSync(full).isFile() || lstatSync(full).isSymbolicLink())
         throw new Error('unsupported source link');
       const target = realpathSync.native(full);
-      if (forbidden(target) || !within(realpathSync.native(root), target))
+      if (forbidden(target) || !within(checkout, target))
         throw new Error('unsupported source target');
-      digest.update(JSON.stringify([path, mode, hash(readFileSync(full))]));
+      validated.push({ path, mode, full });
     }
+    const contents = new Map();
+    for (const { path, mode, full } of validated) {
+      if (excludedUnitInput(path)) continue;
+      const bytes = readFileSync(full);
+      contents.set(path, bytes);
+      digest.update(JSON.stringify([path, mode, hash(bytes)]));
+    }
+    assertBrowserInputBoundary(contents);
     const dependencies = dependencyIdentity(root);
     // This environment is constructed solely from named non-secret execution settings. Never hash
     // arbitrary process.env, npm config, credentials, .env files, or external sample contents.

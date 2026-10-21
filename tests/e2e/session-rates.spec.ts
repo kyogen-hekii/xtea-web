@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { sessionRatesFixture } from '../fixtures/session-rates';
 
 test('Web-created control metadata survives apply/reload and drives guest rate, tax and code APIs', async ({

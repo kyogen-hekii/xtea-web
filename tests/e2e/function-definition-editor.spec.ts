@@ -4,7 +4,7 @@ import {
   importLegacyFiles,
   exportRuntimeFunctionsXml,
 } from '@xtea/legacy-import';
-import { expect, test, type Page } from '../fixtures/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
 import { functionTypes, functionAttributeMatrix, type ApplicationDefinition } from '@xtea/model';
 import {
   importedFunctionDefinitionFixture,

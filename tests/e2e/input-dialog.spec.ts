@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
 import { inputDialogFixture, inputDialogDecimalFallbackFixture } from '../fixtures/input-dialog';
 import { inputPromptFixture } from '../fixtures/prompt-exchange';
 import { inputDialogCallerFixture } from '../fixtures/input-dialog-callers';

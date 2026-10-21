@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

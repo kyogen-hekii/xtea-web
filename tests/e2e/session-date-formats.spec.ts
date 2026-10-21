@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { sessionOffsetFixture } from '../fixtures/session-offset';
 
 test('imported format rule and UI-edited saved rule reload and execute for arbitrary application IDs', async ({

@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { buttonsFixture } from '../fixtures/buttons';
 
 test('numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes', async ({

@@ -2,7 +2,25 @@
 
 `npm run gate -- [--base main] [--spec tests/e2e/example.spec.ts] [--full]` writes the canonical verdict to `.scratch/gate/<12-char-sha>.json`. Keep citing that JSON. Each invocation also keeps uniquely named aggregate/stage logs, including failed runs; `<sha>.log` remains a convenience copy of the latest aggregate log.
 
-## Early failure detection
+## Focused verification before independent review
+
+Workers use an explicit review scope:
+
+~~~sh
+npm run gate -- --focused --spec tests/e2e/workspace.spec.ts --reason "Workspace creation, persistence and reload"
+~~~
+
+Name every spec needed for the changed acceptance criteria and shared risks. One optional --grep expression can select representative cases; every named spec must still execute at least one passing case. Include an existing caller/compatibility scenario when changing shared runtime or browser setup. Missing reasons/specs, unknown paths, contradictory --full, absent selections, setup errors, skips, retries and unexpected results fail the gate. The reason and explicit coverage are preserved in JSON. This scope does not invoke the LLM selector or expand through the broad infrastructure rule.
+
+Focused order is runtime/tooling/check, fresh build, the fixed two-case preflight, the selected fresh browser cases, then affected units or eligible immutable reuse. A browser-contract failure therefore stops before expensive units. Ordinary quick/full ordering and selection remain conservative; changing browser support also triggers all E2E in ordinary quick.
+
+Evidence is .scratch/gate/<sha>.focused.json with tier=focused, purpose=review and scope.integrationEligible=false. Its logs have the same .focused prefix and do not replace a same-SHA canonical full verdict. A clean focused pass permits independent code review; it does not establish broad regression acceptance. Reviewers check changed criteria and selected shared risks, while omitted regressions remain pending. The coordinator still runs a fresh --full gate on the reviewed integration tip before main. Only a clean passing full verdict is integration-eligible.
+
+### Browser-only unit input boundary
+
+Committed browser helpers belong under tests/e2e/support. Browser support/specs may be omitted from unit hashes and changed-unit coverage only under the input contract enforced by tools/gate-browser-inputs.mjs. Shared tests/fixtures are still hashed: many actual unit tests import them. Production/unit/shared-fixture/config dependencies on omitted browser code disable reuse/evidence. The conservative guard checks literal module/filesystem paths and tracked dependencies after metadata/secret/link validation. Dynamic/custom source discovery outside that supported contract requires fresh execution and an updated input model; the guard is not a JavaScript sandbox or proof about arbitrary computed filesystem access. Untracked/ignored/linked or otherwise unsupported support inputs fail closed. Schema changes invalidate older cache sources.
+
+## Default quick and full execution order
 
 Non-document gates run in this order, sequentially:
 
@@ -14,7 +32,18 @@ Non-document gates run in this order, sequentially:
 6. affected unit tests (or eligible reuse), or fresh full units for `--full`;
 7. the existing related-spec selection, or all E2E for `--full`.
 
-The preflight tags the existing workspace create/design/apply/edit/save/reload scenario and header-detail native list/tab/child/edit/navigation scenario. Assertions are unchanged. Its JSON report must contain exactly two passing cases with no skipped tests, retries, unexpected results or report errors. Missing selections are failures, even if the command exits zero. Browser commands use `--max-failures=1 --retries=0 --forbid-only`; full E2E still includes the two scenarios again. No test selection policy, workers or slot concurrency was changed.
+The preflight tags the existing workspace create/design/apply/edit/save/reload scenario and header-detail native list/tab/child/edit/navigation scenario. Assertions are unchanged. Its JSON report must contain exactly two passing cases with no skipped tests, retries, unexpected results or report errors. Missing selections are failures, even if the command exits zero. Browser commands use `--max-failures=1 --retries=0 --forbid-only`; full E2E still includes the two scenarios again. The selection policy and machine-wide gate slot limit remain unchanged.
+
+### Parallel browser files and exclusive backup verification
+
+Ordinary quick/full gate E2E first lists the actual selected cases through Playwright. Selected ordinary files run with four workers, preserving the configured order within each file (`fullyParallel: false`). Only after this phase finishes successfully does `tests/e2e/project-backup.spec.ts` run with one worker. The backup cases compare the whole project catalog before/after cancellation or invalid restore, so they must not overlap other tests creating projects. Their existing assertions are preserved.
+
+Both phases use this checkout's data directory. Each command starts and stops its own test server on an allocated port; the phases never overlap. A backup-only selection runs only that phase; an ordinary-only selection omits backup. Bare Playwright invocations retain the configuration's one-worker default. The full unit stage still runs freshly once.
+
+The E2E step holds one existing machine-wide gate slot across inventory and both phases. It uses at most four browser workers internally; other gates continue to respect the slot limit. The slot limit counts gates, not browser workers. Focused verification keeps its explicit spec/grep scope in one strictly validated browser command, before units. The four-worker setting follows the user's 2026-10-21 override; the earlier full timing evidence used two workers and does not establish four-worker full performance or stability.
+
+Every actual phase report must match the selected inventory by case identity exactly once, with one passing attempt, zero skipped/retried/flaky/unexpected results and no report/setup errors. Inventory errors fail the step. A failed ordinary phase skips backup and fails the gate. Individual phase logs and JSON reports, the expected plan and the combined `e2e` step remain in the gate artifacts. The combined pass requires every selected case; it is not partial regression coverage. The list invocation's synthetic skipped statuses are selection metadata, never execution evidence. Browser output uses the list reporter for progress and a separate JSON report file for verification.
+
 
 Every failed stage, including command start errors, prevents every later stage. Verdicts explicitly list skipped stages. The former unit worker-start retry is removed: a failed unit command is a failed stage, not reusable evidence. Fix the cause and run the gate again.
 
@@ -24,13 +53,13 @@ A quick unit request can reuse an **executed**, complete, passing unit stage wit
 
 The fingerprint hashes:
 
-- all tracked checkout contents/modes, except `tests/e2e/*.spec.ts` and Markdown under `docs/tasks/` or `docs/review/`;
+- all tracked checkout contents/modes, except browser specs and committed browser support under the boundary contract above, and Markdown under `docs/tasks/` or `docs/review/`;
 - all other docs, notably `docs/inventory/details.json`, `number-provenance-reference.json` and historical verifier inputs;
 - unit/production sources, tooling, configs, lockfiles and binary/text fixtures;
 - installed dependency contents, including native/WASM bytes, transitive files and installed lock identity; worktree third-party junctions are traversed, while `@xtea` workspace links must point into this checkout and other links must stay inside the current/main installed dependency roots;
 - effective Node/SQLite/platform/architecture, executable path and binary contents, locale/timezone and the named execution environment.
 
-Installed tool caches `.vite`, `.vite-temp`, `.cache` and `.bin` at the node_modules top level are excluded. Units invoke the hashed `vite-plus/bin/vp` entry through the parent Node executable, not a `.bin` shim. Generated build, E2E and scratch outputs are not source inputs. Only the two narrowly listed source exclusions permit browser/task/review-only commits to share a key; other Markdown is deliberately included. New unit reads outside this input contract must update the fingerprint before reuse is supported.
+Installed tool caches `.vite`, `.vite-temp`, `.cache` and `.bin` at the node_modules top level are excluded. Units invoke the hashed `vite-plus/bin/vp` entry through the parent Node executable, not a `.bin` shim. Generated build, E2E and scratch outputs are not source inputs. Only the documented browser/task/review exclusions permit those commits to share a key; other Markdown is deliberately included. New unit reads outside this input contract must update the fingerprint before reuse is supported.
 
 Tracked dirtiness, untracked unknown/relevant files (including an untracked `mise.toml`), ignored files in source/tool/test/docs/example/instruction trees or unknown root inputs (including ignored `.env`/configuration files), unsupported source links/submodules, missing dependencies or unsupported inputs disable reuse and evidence creation. They do not get silently hashed as if committed. Dirty tracked gates also fail the overall verdict. Unknown untracked files are preserved. Externally supplied `XTEA_NATIVE_SAMPLE` runs execute freshly and cannot create reusable evidence; the cache does not read, hash or record that external path/content. Secret-shaped tracked/dependency paths are unsupported rather than opened.
 

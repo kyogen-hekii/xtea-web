@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { batchFixture } from '../fixtures/batch-list';
 

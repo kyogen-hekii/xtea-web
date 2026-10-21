@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
 
 test('common XF300 retains search and tab through child save, browser recovery and mobile layout', async ({

@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
 import { optionOwnerFixture } from '../fixtures/option-owners';
 import {

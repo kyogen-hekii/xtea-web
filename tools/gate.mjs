@@ -7,6 +7,12 @@
 // selector judges affected by the product diff (XTEA_GATE_SELECTOR_MODELS, first model that answers).
 // Infrastructure changes, an "all" answer, or no selector answer run every spec.
 // Writes .scratch/gate/<sha>.json (verdict) and .log; exit 0 only when every step passes on a clean tree.
+import {
+  createBrowserPlan,
+  exactSpecArguments,
+  executeBrowserPhases,
+  validateBrowserPhase,
+} from './gate-browser-phases.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -34,6 +40,15 @@ import {
   validatePreflight,
 } from './gate-runner.mjs';
 import { findUnitEvidence, saveUnitEvidence, unitFingerprint } from './gate-unit-cache.mjs';
+import {
+  broadE2EReason,
+  exactSpecFilter,
+  focusedPlan,
+  focusedSelection,
+  gateOutputName,
+  gateScope,
+  validateFocusedBrowser,
+} from './gate-focused.mjs';
 const runtime = {
   node: process.version,
   sqlite: process.versions.sqlite,
@@ -58,20 +73,19 @@ const baseRef = values('base')[0] ?? 'main';
 const base = git('merge-base', baseRef, 'HEAD');
 const changed = git('diff', '--name-only', base, 'HEAD').split('\n').filter(Boolean);
 const isDocs = (f) => f.startsWith('docs/') || f.endsWith('.md');
-const tier = flag('full') ? 'full' : changed.every(isDocs) ? 'docs' : 'quick';
 
 const SPEC_DIR = 'tests/e2e';
 const specs = readdirSync(resolve(root, SPEC_DIR))
   .filter((f) => f.endsWith('.spec.ts'))
   .map((f) => `${SPEC_DIR}/${f}`);
-// Every screen depends on these, so a change runs all specs without asking the selector.
-const INFRA = [
-  /^package(-lock)?\.json$/,
-  /^(vite|playwright)\.config\.ts$/,
-  /^tsconfig\.json$/,
-  /^apps\/web\/(index\.html|src\/main\.tsx)$/,
-  /^apps\/server\/src\/(index|start)\.ts$/,
-];
+const focus = focusedPlan(argv, specs);
+const tier = flag('full')
+  ? 'full'
+  : focus.enabled
+    ? 'focused'
+    : changed.every(isDocs)
+      ? 'docs'
+      : 'quick';
 const SELECTORS = (
   process.env.XTEA_GATE_SELECTOR_MODELS ?? 'openai-codex/gpt-6-luna,openrouter/typesafe/jev-router'
 )
@@ -81,7 +95,7 @@ const SELECTORS = (
 
 const outDir = resolve(root, '.scratch/gate');
 mkdirSync(outDir, { recursive: true });
-const out = resolve(outDir, sha.slice(0, 12));
+const out = resolve(outDir, gateOutputName(sha, focus.enabled));
 const runOut = `${out}.${randomUUID()}`;
 const vpCli = resolve(root, 'node_modules/vite-plus/bin/vp');
 const playwrightCli = resolve(root, 'node_modules/@playwright/test/cli.js');
@@ -202,9 +216,9 @@ async function askSelector() {
 }
 
 async function selectE2E() {
-  if (tier === 'full') return { all: true, reason: 'full tier' };
-  const infra = changed.filter((f) => INFRA.some((re) => re.test(f)));
-  if (infra.length) return { all: true, reason: 'infrastructure changed: ' + infra.join(', ') };
+  if (tier === 'focused') return focusedSelection(focus);
+  const broadReason = broadE2EReason(tier, changed);
+  if (broadReason) return { all: true, reason: broadReason };
   const picked = {};
   const add = (spec, why) => {
     if (specs.includes(spec)) picked[spec] ??= why;
@@ -244,16 +258,18 @@ const freePort = () =>
     });
   });
 
-async function run(name, args, extra = {}) {
-  const result = await runCommand({
-    name,
-    command: process.execPath,
-    args,
-    cwd: root,
-    env: childEnvironment(process.env, extra),
-    log,
-    logPath: `${runOut}.${name}.log`,
-  });
+async function run(name, args, extra = {}, validate = (result) => result) {
+  const result = validate(
+    await runCommand({
+      name,
+      command: process.execPath,
+      args,
+      cwd: root,
+      env: childEnvironment(process.env, extra),
+      log,
+      logPath: `${runOut}.${name}.log`,
+    }),
+  );
   result.log = relative(root, result.log).replaceAll('\\', '/');
   console.log(`${result.ok ? 'PASS' : 'FAIL'} ${name} (${result.seconds}s) ${result.summary}`);
   return result;
@@ -300,10 +316,114 @@ async function unitStep() {
   return result;
 }
 
+async function browserStep(chosen) {
+  const started = Date.now();
+  let plan;
+  const inventory = await run(
+    'e2e-inventory',
+    [
+      playwrightCli,
+      'test',
+      ...(chosen.length ? exactSpecArguments(chosen) : []),
+      '--list',
+      '--forbid-only',
+      '--reporter=json',
+    ],
+    {},
+    (result) => {
+      if (!result.ok) return result;
+      try {
+        plan = createBrowserPlan(JSON.parse(result.stdout), { root });
+        return { ...result, summary: String(plan.expected.length) + ' selected cases' };
+      } catch (error) {
+        return { ...result, ok: false, error: 'Invalid browser inventory: ' + error.message };
+      }
+    },
+  );
+  if (!inventory.ok)
+    return {
+      name: 'e2e',
+      ok: false,
+      complete: false,
+      inventory,
+      phases: [],
+      seconds: Math.round((Date.now() - started) / 1000),
+    };
+
+  const planPath = runOut + '.e2e-plan.json';
+  writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  const phases = await executeBrowserPhases(plan, async (phase) => {
+    const name = 'e2e-' + phase.name;
+    const reportPath = runOut + '.' + name + '.json';
+    const result = await run(
+      name,
+      [
+        playwrightCli,
+        'test',
+        ...exactSpecArguments(phase.specs),
+        '--workers=' + phase.workers,
+        '--max-failures=1',
+        '--retries=0',
+        '--forbid-only',
+        '--reporter=list,json',
+        '--output',
+        runOut + '.' + name + '-artifacts',
+      ],
+      { ...(await browserEnv()), PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath },
+      (commandResult) => {
+        let report;
+        try {
+          report = JSON.parse(readFileSync(reportPath, 'utf8'));
+        } catch (error) {
+          return {
+            ...commandResult,
+            ok: false,
+            complete: false,
+            error: 'Missing/invalid browser report: ' + error.message,
+          };
+        }
+        return validateBrowserPhase(commandResult, report, phase, { root });
+      },
+    );
+    return {
+      ...result,
+      phase: phase.name,
+      workers: phase.workers,
+      specs: phase.specs,
+      report: relative(root, reportPath).replaceAll('\\', '/'),
+    };
+  });
+  const passed = phases.reduce((count, phase) => count + (phase.counts?.passed ?? 0), 0);
+  const ok =
+    phases.length === plan.phases.length &&
+    phases.every((phase) => phase.ok && phase.complete) &&
+    passed === plan.expected.length;
+  const result = {
+    name: 'e2e',
+    ok,
+    complete: ok,
+    reused: false,
+    seconds: Math.round((Date.now() - started) / 1000),
+    summary: String(passed) + ' passed across sequential parallel/exclusive phases',
+    counts: { passed },
+    expected: plan.expected.length,
+    inventory,
+    plan: relative(root, planPath).replaceAll('\\', '/'),
+    phases,
+    log: relative(root, runOut + '.log').replaceAll('\\', '/'),
+  };
+  console.log((ok ? 'PASS' : 'FAIL') + ' e2e (' + result.seconds + 's) ' + result.summary);
+  return result;
+}
+
 console.log(`gate ${tier} ${sha.slice(0, 12)} vs ${baseRef} (${changed.length} changed files)`);
 console.log(`runtime ${runtime.node}, SQLite ${runtime.sqlite}, ${runtime.execPath}`);
 if (flag('dry-run')) {
   // Show the tier and E2E selection without running anything or writing a verdict.
+  if (focus.error) {
+    console.error(focus.error);
+    process.exit(1);
+  }
   console.log(JSON.stringify(tier === 'docs' ? null : await selectE2E(), null, 2));
   process.exit(0);
 }
@@ -316,6 +436,7 @@ const browserEnv = async () => ({
 const stages = gateStages(tier, {
   runtime: async () => {
     assertGateRuntime();
+    if (focus.error) throw new Error(focus.error);
     return { name: 'runtime', ok: true, ...runtime };
   },
   tooling: () =>
@@ -329,24 +450,23 @@ const stages = gateStages(tier, {
   build: () => run('build', [resolveNpmCli(), 'run', 'build']),
   preflight: () =>
     withSlot('preflight', async () =>
-      validatePreflight(
-        await run(
-          'preflight',
-          [
-            playwrightCli,
-            'test',
-            ...PREFLIGHT_SPECS,
-            '--grep',
-            '@gate-preflight',
-            '--max-failures=1',
-            '--retries=0',
-            '--forbid-only',
-            '--reporter=json',
-            '--output',
-            `${runOut}.preflight-artifacts`,
-          ],
-          await browserEnv(),
-        ),
+      run(
+        'preflight',
+        [
+          playwrightCli,
+          'test',
+          ...PREFLIGHT_SPECS,
+          '--grep',
+          '@gate-preflight',
+          '--max-failures=1',
+          '--retries=0',
+          '--forbid-only',
+          '--reporter=json',
+          '--output',
+          `${runOut}.preflight-artifacts`,
+        ],
+        await browserEnv(),
+        validatePreflight,
       ),
     ),
   unit: () => withSlot('unit', unitStep),
@@ -355,20 +475,26 @@ const stages = gateStages(tier, {
     const chosen = e2e.all ? [] : Object.keys(e2e.picked);
     if (!e2e.all && chosen.length === 0)
       return { name: 'e2e', ok: true, skipped: 'no related spec' };
+    if (tier !== 'focused') return withSlot('e2e', () => browserStep(chosen));
     return withSlot('e2e', async () =>
       run(
         'e2e',
         [
           playwrightCli,
           'test',
-          ...chosen,
+          ...(tier === 'focused' ? chosen.map(exactSpecFilter) : chosen),
+          ...(tier === 'focused' && focus.grep ? ['--grep', focus.grep] : []),
           '--max-failures=1',
           '--retries=0',
           '--forbid-only',
+          ...(tier === 'focused' ? ['--reporter=json'] : []),
           '--output',
           `${runOut}.e2e-artifacts`,
         ],
         await browserEnv(),
+        tier === 'focused'
+          ? (result) => validateFocusedBrowser(result, { root, specs: chosen })
+          : (result) => result,
       ),
     );
   },
@@ -385,6 +511,7 @@ const ok = !finalDirty && steps.every((s) => s.ok);
 const verdict = {
   ok,
   tier,
+  scope: gateScope(tier, ok),
   sha,
   branch,
   base: { ref: baseRef, sha: base },

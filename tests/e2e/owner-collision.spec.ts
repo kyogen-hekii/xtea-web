@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { newFunction, type ModelScript } from '@xtea/model';
 import { ownerCollisionFixture } from '../fixtures/owner-collision';
 

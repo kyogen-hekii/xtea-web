@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
 import { newDocument, newTable, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';

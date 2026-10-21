@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { reportTransactionFixture, transactionReportKinds } from '../fixtures/report-transactions';

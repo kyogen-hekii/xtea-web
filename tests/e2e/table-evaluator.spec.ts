@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 
 test('definition-driven Evaluator runs from browser with range, preview, conflict and commit', async ({

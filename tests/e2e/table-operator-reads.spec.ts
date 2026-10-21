@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { newField } from '@xtea/model';
 

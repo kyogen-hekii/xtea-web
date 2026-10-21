@@ -134,7 +134,9 @@ export function gateStages(tier, tasks) {
   const names =
     tier === 'docs'
       ? ['runtime', 'check']
-      : ['runtime', 'tooling', 'check', 'build', 'preflight', 'unit', 'e2e'];
+      : tier === 'focused'
+        ? ['runtime', 'tooling', 'check', 'build', 'preflight', 'e2e', 'unit']
+        : ['runtime', 'tooling', 'check', 'build', 'preflight', 'unit', 'e2e'];
   return names.map((name) => ({ name, run: tasks[name] }));
 }
 

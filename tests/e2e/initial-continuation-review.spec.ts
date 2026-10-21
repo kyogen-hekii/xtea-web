@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { newField, newFunction } from '@xtea/model';
 import { initialListingFixture } from '../fixtures/initial-listing';

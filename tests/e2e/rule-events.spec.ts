@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { newField, newFunction, type ModelScript } from '@xtea/model';
 import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
 import { join, resolve } from 'node:path';

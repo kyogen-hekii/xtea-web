@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 
 test('the editor saves fixed header/detail conditions; applying them scopes the runtime and clearing restores rows', async ({

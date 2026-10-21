@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
 
 test('a form rule waits for input and a child screen, survives reload and resumes the parent once', async ({

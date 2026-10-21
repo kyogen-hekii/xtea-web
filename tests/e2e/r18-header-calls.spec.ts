@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/runtime-test';
+import { expect, test } from './support/runtime-test';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { headerCallsFixture, importedHeaderCallsXml } from '../fixtures/r18-header-calls';
 

@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/runtime-test';
+import { test, expect } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { batchFixture } from '../fixtures/batch-list';
