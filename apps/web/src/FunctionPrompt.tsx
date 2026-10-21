@@ -333,10 +333,14 @@ export function FunctionPrompt({
   const columns = fn.columns.filter(
     (column) => screenItemLayout(document, table.id, column, true).visible,
   );
+  // A retained query advances the server step. Its debounce interval is already
+  // pending work: an enabled close can otherwise lose its click as the query
+  // starts and disables/replaces the control. Keep search typing available.
+  const actionsBusy = busy || (!!loadPage && searched && !page && !error);
   const actions = buttons ?? listButtons(document, fn);
   const buttonKeys = listButtonKeys(document, fn);
   const actionDisabled = (button: HeaderDialog['buttons'][number]) =>
-    busy ||
+    actionsBusy ||
     !button.enabled ||
     (button.action === 'OUTPUT' && searched && !page) ||
     (button.action === 'RETURN_ROWS' &&
@@ -361,6 +365,7 @@ export function FunctionPrompt({
     }
   };
   const close = () => {
+    if (actionsBusy) return;
     if (loadPage) onClose();
     else {
       try {
@@ -377,7 +382,7 @@ export function FunctionPrompt({
       height={screenDialogSize(fn).height}
       focusKey={'selection:' + fn.id}
       onClose={close}
-      busy={busy}
+      busy={actionsBusy}
       buttonKeys={Object.fromEntries(
         Object.entries(buttonKeys).map(([number, id]) => ['F' + number, id]),
       )}
@@ -479,7 +484,7 @@ export function FunctionPrompt({
               actions={actions
                 .filter((action) => action.action === 'OUTPUT')
                 .map((action) => ({ ...action, enabled: !actionDisabled(action) }))}
-              busy={busy}
+              busy={actionsBusy}
               onOutput={(source) => {
                 const action = actions.find((action) => action.id === source);
                 if (action) activate(action);
@@ -747,7 +752,7 @@ export function FunctionPrompt({
               {!button.enabled && button.action !== 'RETURN_ROWS' ? '（未対応）' : ''}
             </button>
           ))}
-          <button type="button" className="button secondary" disabled={busy} onClick={close}>
+          <button type="button" className="button secondary" disabled={actionsBusy} onClick={close}>
             閉じて戻る
           </button>
         </div>
