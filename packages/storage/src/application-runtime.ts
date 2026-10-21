@@ -1827,7 +1827,11 @@ export class RecordInvocation {
       if (value !== this.scope[name] && !resolved.reference) {
         const item = this.ctx.fn.fields.find((item) => item.source === name);
         if (
-          (this.mode === 'EDIT' && primaryKey(this.ctx.table).includes(resolved.field.id)) ||
+          (this.mode === 'EDIT' &&
+            [
+              ...primaryKey(this.ctx.table),
+              ...functionKeyFields(this.ctx.fn, this.ctx.table),
+            ].includes(resolved.field.id)) ||
           (item && recordFieldVisible(item) && !offered.controls[name]?.editable)
         )
           fail('変更できないリスト依存項目です: ' + name);

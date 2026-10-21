@@ -14,7 +14,7 @@ import {
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { boundValue, fail, wire } from './application-record-values';
 
-/** XF200_ReferTable.getSelectSQL(true): locked visible keys, primary PKs, upper
+/** XF200_ReferTable.getSelectSQL(true): locked visible keys, function keys, upper
  * compound-key components and keys of other aliases constrain a PROMPT_LIST. */
 export function recordListCandidates(
   db: DatabaseSync,
@@ -61,9 +61,7 @@ export function recordListCandidates(
     const constrained =
       ((visible || fn.type === 'XF110') && !controls[name]?.editable) ||
       (!field.reference &&
-        ((fn.type === 'XF110' ? functionKeyFields(fn, table) : primaryKey(table)).includes(
-          field.field.id,
-        ) ||
+        (functionKeyFields(fn, table).includes(field.field.id) ||
           (local.length > 1 && index < local.length - 1))) ||
       (field.reference && name.split('.')[0] !== source.split('.')[0]);
     if (constrained) {

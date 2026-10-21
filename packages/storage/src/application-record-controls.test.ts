@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,9 +21,15 @@ import {
   addImageReportPrompt,
 } from '../../../tests/fixtures/r14-record-images';
 import { assetImageFixture } from '../../../tests/fixtures/project-assets';
+import {
+  recordReportControlsFixture,
+  recordReportControlSeeds,
+} from '../../../tests/fixtures/r14-record-report';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { RecordInvocation } from './application-runtime';
+import { bindSession, newRuntimeSession } from './application-session';
 
 function record(state: ExecutionState) {
   expect(state.status, state.error).toBe('waiting');
@@ -715,6 +721,106 @@ test('Web-created tabs, record lists and control states survive tabs, check/inpu
   }
 });
 
+function hiddenFunctionKeyListSetup(prefix: string) {
+  return setup(
+    prefix,
+    (f) => {
+      f.table.scripts = [];
+      f.table.fields.push({ ...newField('ALT', 'Hidden function key'), nullable: false });
+      f.form.attributes.KeyFields = 'ALT';
+      f.form.fields.push({
+        source: f.table.id + '.ALT',
+        caption: '',
+        visible: false,
+        options: 'HIDDEN',
+      });
+      f.table.references[0]!.fields = ['ALT'];
+      f.table.references[0]!.targetFields = ['CODE'];
+      f.catalog.keys = [{ type: 'PK', fields: ['CODE'] }];
+    },
+    { ALT: '1' },
+  );
+}
+
+test('RV-R14-11 candidates constrain a hidden function key distinct from the physical primary key', async () => {
+  const f = hiddenFunctionKeyListSetup('HiddenFunctionKeyCandidates');
+  const state = await f.start({ ALT: '1' });
+  const dialog = record(state);
+  expect(dialog.controls[f.table.id + '.ALT']!.editable).toBe(false);
+  expect(dialog.recordLists!['Pick.LABEL']!.map((item) => item.key[f.table.id + '.ALT'])).toEqual([
+    '1',
+    '1',
+  ]);
+  expect(dialog.recordLists!['Pick.LABEL']!.map((item) => item.label)).toEqual(['', 'same']);
+  await f.store.cancelExecution(f.id, state.id, 'owner');
+});
+
+test('RV-R14-11 forged selection of another hidden function key rejects before changing any draft', async () => {
+  const f = hiddenFunctionKeyListSetup('HiddenFunctionKeyForged');
+  let state = await f.start({ ALT: '1' });
+  state = await f.reply(state, {
+    action: 'recordTab',
+    source: 'controls',
+    values: { [f.table.id + '.TITLE']: 'accepted draft' },
+  });
+  const before = record(state);
+  // Before the fix, index 2 exposed ALT=2 despite KeyFields=ALT and changed the hidden key.
+  expect(() =>
+    f.reply(state, {
+      action: 'recordList',
+      source: 'Pick.LABEL',
+      choice: 2,
+      values: { [f.table.id + '.TITLE']: 'must not apply' },
+    }),
+  ).toThrow('候補');
+  expect(record(f.store.executionState(f.id, state.id, 'owner'))).toEqual(before);
+  state = await f.reply(state, { action: 'recordList', source: 'Pick.LABEL', choice: 1 });
+  expect(record(state).values[f.table.id + '.ALT']).toBe('1');
+  state = await f.reply(state, { action: 'check' });
+  expect(record(state).messageKind).toBe('success');
+  state = await f.reply(state, { action: 'save' });
+  expect(state.status, state.error).toBe('completed');
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  try {
+    const row = db
+      .prepare('SELECT ID, ALT, TITLE FROM ' + quote(physicalTable(db, f.document.id, f.table.id)))
+      .get()!;
+    expect(
+      Object.fromEntries(Object.entries(row).map(([key, value]) => [key, String(value).trimEnd()])),
+    ).toEqual({ ID: 'A', ALT: '1', TITLE: 'accepted draft' });
+  } finally {
+    db.close();
+  }
+});
+
+test('RV-R14-11 chooseList independently rejects a forged offered function-key change without partial exchange', async () => {
+  const f = hiddenFunctionKeyListSetup('HiddenFunctionKeyGuard');
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  bindSession(db, newRuntimeSession(db, f.document, 1), f.document);
+  const frame = new RecordInvocation(db, f.form.id, { ALT: '1', INSTANCE_MODE: 'EDIT' });
+  try {
+    await frame.rules.enableAsync(async () => null);
+    await frame.open();
+    frame.accept({ [f.table.id + '.TITLE']: 'retained draft' });
+    const before = frame.dialog();
+    const candidate = { label: 'forged display', key: { [f.table.id + '.ALT']: '2' } };
+    // Fault-inject an offered candidate to exercise the acceptance guard independently
+    // of the SQL restriction. A candidate-generator regression must not bypass key protection.
+    const offered = { ...before, recordLists: { 'Pick.LABEL': [candidate] } };
+    const spy = vi.spyOn(frame, 'dialog').mockReturnValue(offered);
+    try {
+      frame.validateList('Pick.LABEL', 0);
+      expect(() => frame.chooseList('Pick.LABEL', 0)).toThrow('変更できないリスト依存項目');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(frame.dialog()).toEqual(before);
+  } finally {
+    frame.close();
+    db.close();
+  }
+});
+
 test('protected native negative values survive check and unrelated updates without relaxing forged-edit protections', async () => {
   const f = setup(
     'Negative',
@@ -1276,3 +1382,149 @@ test('imported main/tab fields retain lexical order, hidden membership and origi
   expect(saved.tabs![0]!.attributes).toMatchObject({ Unknown: 'also' });
   await store.cancelExecution(id, state.id, 'owner');
 });
+
+for (const legacy of [false, true])
+  for (const caller of [false, true])
+    test(`R14 XF390 ${legacy ? 'legacy import' : 'modern Web'} ${caller ? 'caller and child' : 'prompt child'}: ordered 00/cancel01/99 exchange, protected targets and retained controls/oldValue`, async () => {
+      const f = recordReportControlsFixture('ReportControls' + legacy + caller, legacy, caller);
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-r14-report-')));
+      const id = store.create({ name: 'R14 reports' }).id;
+      store.saveApplication(id, 0, f.definition);
+      expect(store.application(id).definition.documents).toEqual(f.definition.documents);
+      store.applyApplication(id, 1, f.document.id);
+      for (const [fn, values] of recordReportControlSeeds(f))
+        store.writeApplicationRecord(id, fn, 'create', { definitionRevision: 1, values });
+      const s = f.table.id + '.';
+      const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+        store.replyExecution(
+          id,
+          state.id,
+          { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+          'owner',
+        );
+      let state = await store.startExecution(
+        id,
+        f.startId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      );
+      state = await reply(state, {
+        action: 'recordTab',
+        source: f.extraTab,
+        values: {
+          [s + 'TITLE']: 'draft',
+          [s + 'YM']: '202612',
+          [s + 'NOTE']: 'draft survives null\nsecond line',
+        },
+      });
+      state = await reply(state, { action: 'check' });
+      const trace = record(state).values[s + 'TRACE'];
+      const retained = () => {
+        const d = record(store.executionState(id, state.id, 'owner'));
+        expect(d.tab).toBe(f.extraTab);
+        expect(d.values).toMatchObject({
+          [s + 'TITLE']: 'draft',
+          [s + 'YM']: '202612',
+          [s + 'NOTE']: 'draft survives null\nsecond line',
+          [s + 'TRACE']: trace,
+          [s + 'UNKNOWN']: 'hidden retained',
+        });
+        expect(d.controls[s + 'LOCKED']).toMatchObject({
+          editable: false,
+          warning: '保持された警告',
+        });
+        expect(d.controls[s + 'LINK']!.enabled).toBe(false);
+        expect(d.controls[s + 'UNKNOWN']!.visible).toBe(false);
+        expect(d.controls[s + 'STATE']!.color).toBe('blue');
+        expect(d.choices[s + 'STATE']!.items.map((item) => item.value)).toEqual(['new', 'done']);
+      };
+      for (const outcome of ['cancel01', '99', '10', 'key', 'locked', 'disabled', '00', 'nested']) {
+        state = await reply(state, {
+          action: 'prompt',
+          source: s + 'SEARCH',
+          values: { [s + 'SEARCH']: outcome },
+        });
+        expect(state.pending!.dialog.kind, state.error).toBe('input');
+        expect(store.executionState(id, state.id, 'owner')).toEqual(state);
+        state = await reply(state, { cancel: outcome === 'cancel01' });
+        if (outcome === 'nested') {
+          expect(record(state).functionId).toBe(f.child.id);
+          state = await reply(state, {
+            action: 'recordTab',
+            source: f.childTab,
+            values: { [f.childTable.id + '.TEXT']: 'child draft' },
+          });
+          state = store.executionState(id, state.id, 'owner');
+          expect(record(state).values[f.childTable.id + '.TEXT']).toBe('child draft');
+          state = await reply(state, { cancel: true });
+        }
+        retained();
+        const success = ['00', 'nested'].includes(outcome);
+        expect(record(state).values[s + 'SEARCH']).toBe(success ? 'returned XF390' : outcome);
+        expect(record(state).values[s + 'CODE']).toBe(success ? '2' : '1');
+        expect(record(state).values[s + 'PHONE']).toBe(success ? '' : '0312345678');
+        if (['key', 'locked', 'disabled'].includes(outcome))
+          expect(record(state).messageKind).toBe('error');
+        for (const field of ['ID', 'CODE', 'LOCKED', 'LINK', 'UNKNOWN']) {
+          expect(() =>
+            reply(state, {
+              action: 'check',
+              values: { [s + 'SEARCH']: 'must not apply', [s + field]: 'forged' },
+            }),
+          ).toThrow('変更できない');
+          expect(record(store.executionState(id, state.id, 'owner')).values[s + 'SEARCH']).toBe(
+            success ? 'returned XF390' : outcome,
+          );
+        }
+      }
+      state = await reply(state, { action: 'save', values: { [s + 'TITLE']: 'reject' } });
+      expect(record(state).message).toContain('登録できません');
+      state = store.executionState(id, state.id, 'owner');
+      expect(record(state).values[s + 'SEARCH']).toBe('returned XF390');
+      state = await reply(state, { action: 'check', values: { [s + 'TITLE']: 'accepted' } });
+      expect(record(state).messageKind).toBe('success');
+      state = store.executionState(id, state.id, 'owner');
+      state = await reply(state, { action: 'save' });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        SAVED_TITLE: 'accepted',
+        SAVED_SEARCH: 'returned XF390',
+        SAVED_PHONE: '',
+        SAVED_NOTE: 'draft survives null\nsecond line',
+        SAVED_YM: '202612',
+        SAVED_CODE: '2',
+      });
+      const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+      try {
+        expect(
+          db.prepare('SELECT * FROM ' + quote(physicalTable(db, f.document.id, f.table.id))).get(),
+        ).toMatchObject({
+          TITLE: 'accepted',
+          SEARCH: 'returned XF390'.padEnd(30),
+          CODE: '2'.padEnd(4),
+          PHONE: ''.padEnd(30),
+          NOTE: 'draft survives null\nsecond line',
+          YM: '202612',
+        });
+        expect(
+          db
+            .prepare(
+              'SELECT ID FROM ' +
+                quote(physicalTable(db, f.document.id, f.log.id)) +
+                " WHERE ID='READ'",
+            )
+            .all(),
+        ).toHaveLength(1);
+        expect(
+          String(
+            db
+              .prepare(
+                'SELECT TEXT FROM ' + quote(physicalTable(db, f.document.id, f.childTable.id)),
+              )
+              .get()!.TEXT,
+          ).trimEnd(),
+        ).toBe('child before');
+      } finally {
+        db.close();
+      }
+    });

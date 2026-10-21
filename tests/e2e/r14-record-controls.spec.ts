@@ -1,5 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { inspectPdf } from '../fixtures/pdf-inspection';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -20,6 +22,196 @@ import {
 } from '../fixtures/r14-record-images';
 import { DatabaseSync } from 'node:sqlite';
 import { assetImageFixture } from '../fixtures/project-assets';
+import {
+  recordReportControlsFixture,
+  recordReportControlSeeds,
+} from '../fixtures/r14-record-report';
+
+for (const legacy of [false, true])
+  for (const caller of [false, true])
+    test(`R14 XF390 ${legacy ? 'legacy imported' : 'modern Web'} ${caller ? 'caller and child' : 'prompt child'} preserves controls across 00/cancel01/99, nested child, retry and reload`, async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const f = recordReportControlsFixture('BrowserReport' + legacy + caller, legacy, caller);
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: 'R14 XF390 controls' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      const persisted = await (await page.request.get(base + '/application')).json();
+      expect(persisted.definition.documents).toEqual(f.definition.documents);
+      if (legacy)
+        expect(
+          persisted.definition.documents[0].functions.find(
+            (fn: { id: string }) => fn.id === f.report.id,
+          ).attributes.FutureLegacy,
+        ).toBe('R14 retained');
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      for (const [fn, values] of recordReportControlSeeds(f)) {
+        const seeded = await page.request.post(base + '/execute/' + fn + '/records', {
+          data: { definitionRevision: 1, values },
+        });
+        expect(seeded.ok(), await seeded.text()).toBe(true);
+      }
+      await page.goto('/#/projects/' + project.id + '/run');
+      const started = page.waitForResponse((r) => r.url().endsWith('/' + f.startId + '/start'));
+      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      const initial = await (await started).json();
+      const current = async () =>
+        await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
+      const parent = page.getByRole('dialog', { name: f.form.name, exact: true });
+      await parent.getByRole('tab', { name: '日付と数値', exact: true }).click();
+      await parent.getByLabel('年月', { exact: true }).fill('2026-12');
+      await parent.getByRole('tab', { name: '連絡先', exact: true }).click();
+      await parent.getByLabel('件名', { exact: true }).fill('draft');
+      await parent.getByLabel('複数行', { exact: true }).fill('draft survives null\nsecond line');
+      await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+      const trace = (await current()).pending.dialog.values[f.table.id + '.TRACE'];
+      const report = page.getByRole('dialog', { name: 'R14 report exchange', exact: true });
+      for (const outcome of ['cancel01', '99', '10', 'key', 'locked', 'disabled', '00', 'nested']) {
+        await parent.getByLabel('検索入力', { exact: true }).fill(outcome);
+        await parent.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
+        await expect(report.getByLabel('Report value', { exact: true })).toHaveValue(outcome);
+        await page.reload();
+        await expect(report.getByLabel('Report value', { exact: true })).toHaveValue(outcome);
+        await report
+          .getByRole('button', {
+            name: outcome === 'cancel01' ? 'キャンセル' : '確定',
+            exact: true,
+          })
+          .click();
+        if (outcome === 'nested') {
+          const child = page.getByRole('dialog', { name: f.child.name, exact: true });
+          await child.getByRole('tab', { name: 'Child tab', exact: true }).click();
+          await child.getByLabel('Child text', { exact: true }).fill('child draft');
+          await child.getByRole('button', { name: '入力を確認', exact: true }).click();
+          await page.reload();
+          await expect(child.getByLabel('Child text', { exact: true })).toHaveValue('child draft');
+          await child.getByRole('button', { name: '閉じる', exact: true }).click();
+        }
+        const success = ['00', 'nested'].includes(outcome);
+        await expect(parent.getByLabel('検索入力', { exact: true })).toHaveValue(
+          success ? 'returned XF390' : outcome,
+        );
+        await expect(parent.getByRole('tab', { name: '連絡先', exact: true })).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+        await expect(parent.getByLabel('複数行', { exact: true })).toHaveValue(
+          'draft survives null\nsecond line',
+        );
+        await expect(parent.getByLabel('電話', { exact: true })).toHaveValue(
+          success ? '' : '0312345678',
+        );
+        await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('draft');
+        await expect(parent.getByLabel('リンク', { exact: true })).toBeDisabled();
+        await expect(parent.getByLabel('未知の入力', { exact: true })).toHaveCount(0);
+        const state = await current();
+        expect(state.pending.dialog.values[f.table.id + '.TRACE']).toBe(trace);
+        expect(state.pending.dialog.values[f.table.id + '.CODE']).toBe(success ? '2' : '1');
+        if (['key', 'locked', 'disabled'].includes(outcome))
+          await expect(parent.getByRole('alert').first()).toBeVisible();
+        for (const field of ['CODE', 'LOCKED', 'LINK', 'UNKNOWN']) {
+          const rejected = await page.request.post(
+            base + '/execute/runs/' + initial.id + '/reply',
+            {
+              data: {
+                stepId: state.pending.stepId,
+                action: 'check',
+                values: {
+                  [f.table.id + '.SEARCH']: 'must not apply',
+                  [f.table.id + '.' + field]: 'forged',
+                },
+              },
+            },
+          );
+          expect(rejected.status()).toBe(422);
+        }
+        await parent.getByRole('tab', { name: '状態と候補', exact: true }).click();
+        await expect(parent.getByText('保持された警告', { exact: true })).toBeVisible();
+        await expect(parent.getByLabel('ルール管理値', { exact: true })).toBeDisabled();
+        await expect(parent.getByLabel('状態', { exact: true })).toHaveCSS(
+          'color',
+          'rgb(0, 0, 255)',
+        );
+        await expect(parent.getByLabel('状態', { exact: true }).locator('option')).toHaveText([
+          '選択してください',
+          'new',
+          'done',
+        ]);
+        await parent.getByRole('tab', { name: '連絡先', exact: true }).click();
+      }
+      await parent.getByLabel('件名', { exact: true }).fill('reject');
+      await parent.getByRole('button', { name: '保存する', exact: true }).click();
+      await expect(parent.getByRole('alert').first()).toContainText('登録できません');
+      await page.reload();
+      await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('reject');
+      await parent.getByLabel('件名', { exact: true }).fill('accepted');
+      await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+      await page.reload();
+      await expect(parent.getByLabel('検索入力', { exact: true })).toHaveValue('returned XF390');
+      await expect(parent.getByLabel('複数行', { exact: true })).toHaveValue(
+        'draft survives null\nsecond line',
+      );
+      await parent.getByRole('button', { name: '保存する', exact: true }).click();
+      await expect(parent).toHaveCount(0);
+      await expect.poll(async () => (await current()).status).toBe('completed');
+      expect((await current()).result).toMatchObject({
+        SAVED_TITLE: 'accepted',
+        SAVED_SEARCH: 'returned XF390',
+        SAVED_PHONE: '',
+        SAVED_NOTE: 'draft survives null\nsecond line',
+        SAVED_YM: '202612',
+        SAVED_CODE: '2',
+      });
+      const links = page.getByRole('link', { name: /PDFをダウンロード/ });
+      await expect(links.first()).toBeVisible();
+      const download = page.waitForEvent('download');
+      await links.first().click();
+      const pdf = await inspectPdf(readFileSync((await (await download).path())!));
+      expect(pdf.text).toContain('R14 report bytes');
+      expect(pdf.text).toContain('R14 detail bytes');
+      const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
+      try {
+        expect(
+          db
+            .prepare(
+              'SELECT SEARCH,NOTE,CODE FROM ' + quote(physicalTable(db, f.document.id, f.table.id)),
+            )
+            .get(),
+        ).toMatchObject({
+          SEARCH: 'returned XF390'.padEnd(30),
+          NOTE: 'draft survives null\nsecond line',
+          CODE: '2'.padEnd(4),
+        });
+        expect(
+          db
+            .prepare(
+              'SELECT ID FROM ' +
+                quote(physicalTable(db, f.document.id, f.log.id)) +
+                " WHERE ID='READ'",
+            )
+            .all(),
+        ).toHaveLength(1);
+      } finally {
+        db.close();
+      }
+      expect(errors).toEqual([]);
+    });
 
 test('Web layout editing and retained tab/control flow includes dependent choices, scalar options, input and prompt waits, retry and reload', async ({
   page,

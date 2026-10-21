@@ -85,6 +85,70 @@ export function batchGroupingFixture(prefix = 'Grouped') {
   return { ...f, numbers, header, headerForm, follow };
 }
 
+/** A detail function key must not become a key on the separate batch input table. */
+export function withIndependentBatchList(f: ReturnType<typeof batchGroupingFixture>) {
+  f.table.fields.push({ ...newField('ALT', '明細別キー'), size: 4, nullable: false });
+  f.batch.attributes.KeyFields = 'ALT';
+  f.batch.columns.push({
+    source: f.table.id + '.ALT',
+    caption: '明細別キー',
+    options: 'HIDDEN',
+    visible: false,
+  });
+  f.header.fields[0]!.id = 'BID';
+  f.header.keys[0]!.fields = ['BID'];
+  f.table.references.find((ref) => ref.target === f.header.id)!.targetFields = ['BID'];
+  for (const fields of [f.batch.batchFields!, f.headerForm.fields])
+    fields.find((field) => field.source === f.header.id + '.ID')!.source = f.header.id + '.BID';
+  const alt = { ...newField('ALT', 'バッチ別値'), size: 4, nullable: false };
+  f.header.fields.push(alt);
+  f.batch.batchFields!.push({
+    source: f.header.id + '.ALT',
+    caption: alt.name,
+    options: '',
+    visible: true,
+  });
+  const catalog = newTable(f.document.id + '_BatchChoices', 'バッチ候補');
+  catalog.fields = [
+    { ...newField('CODE', 'コード'), size: 4, nullable: false },
+    newField('NAME', '候補名'),
+  ];
+  catalog.keys = [{ type: 'PK', fields: ['CODE'] }];
+  f.document.tables.push(catalog);
+  f.header.references.push({
+    id: 'choice',
+    target: catalog.id,
+    alias: 'batchChoice',
+    fields: ['ALT'],
+    targetFields: ['CODE'],
+    displayFields: ['NAME'],
+    enforce: true,
+    attributes: {},
+  });
+  f.batch.batchFields!.push({
+    source: 'batchChoice.NAME',
+    caption: '独立候補',
+    options: 'PROMPT_LIST',
+    visible: true,
+  });
+  f.header.scripts = [
+    {
+      id: 'initialize-independent',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `if(!${f.header.id}_ALT.value) ${f.header.id}_ALT.value='A';if(!${f.header.id}_COMMENT.value) ${f.header.id}_COMMENT.value='initialized';`,
+    },
+  ];
+  f.seed.scripts[0]!.text = f.seed.scripts[0]!.text.replace(
+    "op.setValueOf('COUNT',i);",
+    "op.setValueOf('ALT','D'+i);op.setValueOf('COUNT',i);",
+  );
+  f.seed.scripts[0]!.text += `for(var i=0;i<2;i++){var c=instance.createTableOperator('Insert','${catalog.id}');c.setValueOf('CODE',i===0?'A':'B');c.setValueOf('NAME',i===0?'Option A':'Option B');c.execute();}instance.commit();`;
+  return f;
+}
+
 /** Main and sublist bindings may refer to the same source name, but not the same object. */
 export function withSharedBatchCategory(f: ReturnType<typeof batchGroupingFixture>) {
   f.header.references[0]!.alias = 'category';

@@ -228,7 +228,15 @@ export class BatchGrouping {
             this.db,
             this.document,
             config.table,
-            { ...this.fn, type: 'XF200', table: config.table.id, fields: config.fields },
+            {
+              ...this.fn,
+              type: 'XF200',
+              table: config.table.id,
+              fields: config.fields,
+              // XF110_SubList:6707–6719, 7067–7075 uses the batch table's PK,
+              // not the detail function's KeyFields or the grouping BatchKeyFields.
+              attributes: { ...this.fn.attributes, KeyFields: primaryKey(config.table).join(';') },
+            },
             field.source,
             this.values,
             controls,

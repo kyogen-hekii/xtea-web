@@ -2,6 +2,7 @@ import { test, expect } from './support/runtime-test';
 import {
   addBatchChoices,
   batchGroupingFixture,
+  withIndependentBatchList,
   withSimultaneousBatchBindings,
 } from '../fixtures/batch-grouping';
 import { newField } from '@xtea/model';
@@ -239,6 +240,87 @@ for (const followUp of [false, true])
       ),
     ).toBe(true);
   });
+
+test('RV-R14-12: detail KeyFields do not hide independent batch choices; selection/reload/cancel and UPDATE preserve the right keys', async ({
+  page,
+}) => {
+  const f = withIndependentBatchList(batchGroupingFixture('IndependentBatchBrowser'));
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Independent batch keys' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const seed = await (
+    await page.request.post(base + '/execute/' + f.seed.id + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+    })
+  ).json();
+  expect(seed.status, seed.error).toBe('completed');
+  const stored = async (fn: string) =>
+    (await (await page.request.get(base + '/execute/' + fn + '/records?offset=0')).json())
+      .records as { values: Record<string, string | null> }[];
+  const before = await stored(f.list.id);
+  expect(await stored(f.headerForm.id)).toEqual([]);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const dialog = page.getByRole('dialog', { name: f.batch.name });
+  const choices = dialog.getByLabel('バッチ 独立候補', { exact: true });
+  const open = async () => {
+    await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    await dialog.getByRole('checkbox', { name: '1行を選択', exact: true }).check();
+    await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
+    await expect(dialog.getByLabel('バッチ バッチ別値', { exact: true })).toHaveValue('A');
+    await expect(choices.locator('option')).toHaveText(['未選択', 'Option A', 'Option B']);
+    await choices.selectOption({ label: 'Option B' });
+    await expect(dialog.getByLabel('バッチ バッチ別値', { exact: true })).toHaveValue('B');
+    await dialog.getByRole('checkbox', { name: '作成したバッチを確認する' }).uncheck();
+    await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
+    await page.reload();
+    await expect(choices.locator('option:checked')).toHaveText('Option B');
+    await expect(dialog.getByLabel('バッチ バッチ別値', { exact: true })).toHaveValue('B');
+    await expect(dialog.getByLabel('バッチ バッチ番号', { exact: true })).toBeDisabled();
+    await expect(dialog.getByLabel('バッチ バッチ番号', { exact: true })).toHaveValue('');
+    await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await expect(dialog.getByRole('status')).toContainText('全行');
+  };
+  await open();
+  await dialog.getByRole('button', { name: '閉じて戻る' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await stored(f.list.id)).toEqual(before);
+  expect(await stored(f.headerForm.id)).toEqual([]);
+  await page.reload();
+  await open();
+  await dialog.getByRole('button', { name: '更新', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const batches = await stored(f.headerForm.id);
+  expect(batches).toHaveLength(1);
+  expect(batches[0]!.values).toMatchObject({
+    [f.header.id + '.BID']: '100',
+    [f.header.id + '.ALT']: 'B',
+  });
+  const after = await stored(f.list.id);
+  expect(after.map((row) => row.values[f.table.id + '.ALT'])).toEqual(
+    before.map((row) => row.values[f.table.id + '.ALT']),
+  );
+  expect(after.map((row) => row.values[f.table.id + '.BATCH_ID']).sort()).toEqual([
+    '100',
+    null,
+    null,
+  ]);
+});
 
 test('RV-09/RV-10: BC sees detail fields, shared aliases use main values after PREV/refresh, and re-NEXT retains batch objects', async ({
   page,

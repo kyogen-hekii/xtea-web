@@ -19,6 +19,7 @@ import {
 import {
   addBatchChoices,
   batchGroupingFixture,
+  withIndependentBatchList,
   withSharedBatchCategory,
   withSimultaneousBatchBindings,
 } from '../../../tests/fixtures/batch-grouping';
@@ -143,6 +144,100 @@ async function setup(
   };
   return { ...f, id, store, db, rules, grouping, rows, headers, details, update, close };
 }
+
+test('RV-R14-12 detail KeyFields do not constrain a separate batch non-key PROMPT_LIST or change detail keys', async () => {
+  const f = await setup('IndependentKeys', withIndependentBatchList);
+  const alt = f.header.id + '.ALT';
+  const source = 'batchChoice.NAME';
+  const snapshot = () => ({
+    batches: f.db
+      .prepare('SELECT * FROM ' + quote(physicalTable(f.db, f.document.id, f.header.id)))
+      .all(),
+    details: f.db
+      .prepare('SELECT * FROM ' + quote(physicalTable(f.db, f.document.id, f.table.id)))
+      .all(),
+    history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+    versions: f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    numbers: f.db
+      .prepare('SELECT * FROM ' + quote(physicalTable(f.db, f.document.id, f.numbers.id)))
+      .all(),
+  });
+  try {
+    f.db.exec('BEGIN IMMEDIATE');
+    const rows = f.rows.filter((row) => row.values[f.table.id + '.GROUP'] === '1');
+    await f.grouping.initialize(rows, f.rules);
+    expect(f.grouping.input(f.rules)!.editable[alt]).toBe(true);
+    expect(f.grouping.values[alt]).toBe('A');
+    const before = snapshot();
+    const detailDrafts = structuredClone(rows);
+    const choices = f.grouping.input(f.rules)!.lists![source]!;
+    expect(choices.map((choice) => [choice.label, choice.key[alt]])).toEqual([
+      ['', 'A'],
+      ['Option A', 'A'],
+      ['Option B', 'B'],
+    ]);
+    const draft = { ...f.grouping.values };
+    await expect(
+      f.grouping.applyList(source, {
+        label: 'Option B',
+        key: { [alt]: 'B', [f.header.id + '.BID']: '999' },
+      }),
+    ).rejects.toThrow('候補');
+    expect(f.grouping.values).toEqual(draft);
+    await f.grouping.applyList(
+      source,
+      choices.find((choice) => choice.label === 'Option B')!,
+    );
+    expect(f.grouping.values).toMatchObject({ [alt]: 'B', [source]: 'Option B' });
+    expect(f.grouping.values[f.header.id + '.BID']).toBe(draft[f.header.id + '.BID']);
+    expect(rows).toEqual(detailDrafts);
+    expect(snapshot()).toEqual(before);
+    expect(f.batch.attributes.KeyFields).toBe('ALT');
+    await f.grouping.check(f.rules, rows);
+    expect(snapshot()).toEqual(before); // Selection and CHECK allocate/write nothing.
+    f.grouping.followUp = false;
+    await f.grouping.update(f.rules, rows, f.update, async () => {
+      throw new Error('Unselected follow-up');
+    });
+    const after = snapshot();
+    expect(after.batches).toHaveLength(1);
+    expect(after.batches[0]).toMatchObject({ BID: 100, ALT: 'B' });
+    expect(after.details.map((row) => row.ALT)).toEqual(before.details.map((row) => row.ALT));
+    expect(f.details().map((row) => row.BATCH_ID)).toEqual([100, 100, null]);
+    expect(after.history).toHaveLength(before.history.length + 4); // Number allocation + batch + 2 details.
+    expect(f.batch.attributes.KeyFields).toBe('ALT');
+    endTransaction(f.db, true);
+    expect(snapshot()).toEqual(after);
+  } finally {
+    f.close();
+  }
+});
+
+test('RV-R14-12 batch PROMPT_LIST still constrains its own hidden physical primary key', async () => {
+  const f = await setup('HiddenBatchKey', (f) => {
+    withIndependentBatchList(f);
+    f.batch.attributes.KeyFields = 'ID';
+    f.header.keys[0]!.fields = ['ALT'];
+    const item = f.batch.batchFields!.find((field) => field.source === f.header.id + '.ALT')!;
+    item.visible = false;
+    item.options = 'HIDDEN';
+  });
+  try {
+    await f.grouping.initialize(f.rows.slice(0, 1), f.rules);
+    const choices = f.grouping.input(f.rules)!.lists!['batchChoice.NAME']!;
+    expect(choices.map((choice) => choice.label)).toEqual(['', 'Option A']);
+    const before = { ...f.grouping.values };
+    await expect(
+      f.grouping.applyList('batchChoice.NAME', {
+        label: 'Option B',
+        key: { [f.header.id + '.ALT']: 'B' },
+      }),
+    ).rejects.toThrow('候補');
+    expect(f.grouping.values).toEqual(before);
+  } finally {
+    f.close();
+  }
+});
 
 for (const prefix of ['Groups', 'Unrelated'])
   test(
