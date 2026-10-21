@@ -143,6 +143,7 @@ test('ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search
   await expect(tab).toBeFocused();
   await tab.press('ArrowRight');
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(tab).toBeEnabled();
   await page.keyboard.press('F3');
   await expect(header.getByRole('button', { name: '子の追加処理', exact: true })).toBeDisabled();
   // Child remounts the parent screen. Focus returns to its triggering Number control.
