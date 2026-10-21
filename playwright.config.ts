@@ -16,6 +16,8 @@ export default defineConfig({
     extraHTTPHeaders: { Connection: 'close' },
     baseURL: `http://127.0.0.1:${port}`,
     channel: process.env.XTEA_BROWSER_CHANNEL,
+    // Gate artifact paths include run IDs; keep Chromium's temporary download names short on Windows.
+    launchOptions: { downloadsPath: resolve('.scratch/e2e-downloads') },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
