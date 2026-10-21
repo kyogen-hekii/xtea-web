@@ -1,5 +1,8 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import type { TransactionReportKind } from '../fixtures/report-transactions';
+import type { ExecutionState } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -26,12 +29,16 @@ async function setupReportLifetime(
   page: Page,
   ending: ReportChildEnding,
   parentEnding: ReportParentEnding = 'success',
+  kind: TransactionReportKind = 'XF290',
 ) {
   const f = reportCallLifetimeFixture(
     'BrowserReport' + ending.replaceAll('-', '') + parentEnding,
     ending,
     parentEnding,
-    ending === '99',
+    ending === '99' || kind === 'XF390-modern',
+    '',
+    false,
+    kind,
   );
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: f.prefix } })
@@ -58,11 +65,22 @@ async function setupReportLifetime(
       })
     ).ok(),
   ).toBe(true);
+  if (f.detailTable)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + f.prefix + '_OutputEdit/records', {
+          data: {
+            definitionRevision: 1,
+            values: { ORG: '2026', OWNER: 'one', SEQ: '1', TEXT: 'before row' },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
   const raw = () => {
     const db = openDatabase(join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'));
     try {
       return {
-        tables: [f.table, f.lookup].map((t) =>
+        tables: [f.table, f.lookup, ...(f.detailTable ? [f.detailTable] : [])].map((t) =>
           db
             .prepare(
               'SELECT * FROM ' + quote(physicalTable(db, f.document.id, t.id)) + ' ORDER BY 1,2',
@@ -269,6 +287,146 @@ for (const ending of ['cancel', 'committed-error'] as const)
     await expect(parent).toBeHidden();
     expect(t.raw()).toEqual(checkpoint);
   });
+
+async function finishReportDetails(page: Page, blocks: number, state: ExecutionState) {
+  for (let block = 0; block < blocks; block++) {
+    const input = page.getByRole('dialog', { name: 'Detail lifetime input', exact: true });
+    await expect(input).toBeVisible();
+    await page.reload();
+    await expect(input.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    await input.getByRole('button', { name: '確定', exact: true }).click();
+    const child = page.getByRole('dialog', { name: 'Detail child wait', exact: true });
+    await expect(child).toBeVisible();
+    await page.reload();
+    await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
+    const response = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' && /\/runs\/[^/]+\/reply$/.test(new URL(r.url()).pathname),
+    );
+    await child.getByRole('button', { name: '確定', exact: true }).click();
+    state = await (await response).json();
+  }
+  return state;
+}
+
+for (const kind of ['XF390-modern', 'XF390-legacy'] as const) {
+  for (const ending of ['save', 'cancel', 'committed-error'] as const)
+    test(`R29 ordinary ${kind}/${ending}: reload preserves header and independent block scopes through nested waits and real checkpoints`, async ({
+      page,
+      browser,
+    }) => {
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const t = await setupReportLifetime(page, ending, 'success', kind);
+      const before = t.raw();
+      await t.open();
+      await answerReportLifetime(page);
+      await t.child();
+      await expect(
+        page.getByRole('dialog', { name: 'Report lifetime continuation', exact: true }),
+      ).toBeVisible();
+      const checkpoint = t.raw();
+      if (ending === 'cancel') expect(checkpoint).toEqual(before);
+      else
+        expect(checkpoint.tables[1]!.map((r) => r.CODE)).toEqual(
+          ending === 'save'
+            ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'SAVED']
+            : ['CHILD_BEFORE', 'REPORT_BEFORE'],
+        );
+      const done = await finishReportDetails(
+        page,
+        t.f.report.details.length,
+        await finishReportLifetime(page),
+      );
+      if (ending === 'committed-error') {
+        expect(done.status).toBe('failed');
+        expect(t.raw()).toEqual(checkpoint);
+        await expect(
+          page.getByRole('link', { name: 'PDFをダウンロード', exact: true }),
+        ).toHaveCount(0);
+      } else {
+        expect(done.status, done.error).toBe('completed');
+        expect(done.result).toMatchObject({
+          RETURN_CODE: '00',
+          TURNS: 1,
+          BLOCKS: t.f.report.details.length,
+          HELD: 'retained draft',
+          ANSWER: 'browser answer',
+        });
+        const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+        await expect(link).toBeVisible();
+        const event = page.waitForEvent('download');
+        await link.click();
+        const download = await event;
+        const pdf = await inspectPdf(readFileSync((await download.path())!));
+        expect(pdf.text).toContain('retained draft');
+        for (let block = 1; block <= t.f.report.details.length; block++)
+          expect(pdf.text).toContain('retained row ' + block);
+        const foreign = await browser.newContext();
+        try {
+          expect(
+            (
+              await foreign.request.get(
+                new URL((await link.getAttribute('href'))!, page.url()).href,
+              )
+            ).status(),
+          ).toBe(404);
+        } finally {
+          await foreign.close();
+        }
+        expect(t.raw().tables[0]).toEqual(before.tables[0]);
+        expect(t.raw().history.slice(0, checkpoint.history.length)).toEqual(checkpoint.history);
+      }
+      expect(errors).toEqual([]);
+    });
+
+  test(`R29 ordinary XF200 → ${kind}: retained parent draft restores before download and a new launch never reuses the consumed report`, async ({
+    page,
+  }) => {
+    const t = await setupReportLifetime(page, 'cancel', 'success', kind);
+    await t.open(t.f.record);
+    const parent = page.getByRole('dialog', {
+      name: new RegExp('^' + t.f.record.name + '(?:を編集)?$'),
+    });
+    await parent.getByLabel('Title', { exact: true }).fill('accepted parent draft');
+    await parent.getByRole('button', { name: 'Call lifetime report', exact: true }).click();
+    await answerReportLifetime(page);
+    await t.child();
+    const restored = await finishReportDetails(
+      page,
+      t.f.report.details.length,
+      await finishReportLifetime(page),
+    );
+    expect(restored.pending?.dialog.kind, restored.error).toBe('record');
+    await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('accepted parent draft');
+    await page.reload();
+    await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('accepted parent draft');
+    await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
+    const checkpoint = t.raw();
+    await parent.getByRole('button', { name: '閉じる', exact: true }).last().click();
+    await expect(parent).toBeHidden();
+    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+    await expect(link).toBeVisible();
+    const event = page.waitForEvent('download');
+    await link.click();
+    expect((await inspectPdf(readFileSync((await (await event).path())!))).text).toContain(
+      'retained row 1',
+    );
+    expect(t.raw()).toEqual(checkpoint);
+    // Recovery uses a direct retained launcher. Select the ordinary function
+    // again to consume that launch snapshot and return to its record picker.
+    await page.getByRole('button', { name: new RegExp(t.f.record.name) }).click();
+    const started = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        new URL(r.url()).pathname === t.base + '/execute/' + t.f.record.id + '/start',
+    );
+    await page.getByRole('button', { name: '編集', exact: true }).click();
+    expect((await (await started).json()).id).not.toBe(restored.id);
+    await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('before');
+    await parent.getByRole('button', { name: '閉じる', exact: true }).last().click();
+  });
+}
 
 async function setup(
   page: Page,

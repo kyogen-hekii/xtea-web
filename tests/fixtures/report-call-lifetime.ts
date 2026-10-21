@@ -1,11 +1,11 @@
 import { newFunction } from '@xtea/model';
-import { reportTransactionFixture } from './report-transactions';
+import { reportTransactionFixture, type TransactionReportKind } from './report-transactions';
 import { reportRule } from './report-pdf';
 
 export type ReportChildEnding = 'save' | 'cancel' | '99' | 'error' | 'committed-error' | 'rollback';
 export type ReportParentEnding = 'success' | 'cancel' | '99' | 'error';
 
-/** Definition-driven XF290 lifetime probe, shared by storage and ordinary browser entry. */
+/** Definition-driven report lifetime probe, shared by storage and ordinary browser entry. */
 export function reportCallLifetimeFixture(
   prefix = 'ReportLifetime',
   ending: ReportChildEnding = 'save',
@@ -13,8 +13,9 @@ export function reportCallLifetimeFixture(
   imported = false,
   target = '',
   checklist = false,
+  kind: TransactionReportKind = 'XF290',
 ) {
-  const f = reportTransactionFixture(prefix, imported);
+  const f = reportTransactionFixture(prefix, imported, kind);
   const child = newFunction(prefix + '_Child', f.lookup, 'XF000');
   child.table = '';
   const grandchild = f.document.functions.find((fn) => fn.id === prefix + '_PartyEdit')!;
@@ -142,6 +143,48 @@ export function reportCallLifetimeFixture(
   `,
     ),
   ];
+  if (f.detailTable) {
+    // Two modern blocks over the same table must retain independent bindings.
+    // The old root-Column format has exactly one normalized block.
+    if (kind === 'XF390-modern') {
+      const again = structuredClone(f.report.details[0]!);
+      again.id = 'again';
+      again.name = 'Again';
+      // This is a new canonical block, not a second owner of imported native nodes.
+      delete again.sourceNodeId;
+      for (const column of again.columns) delete column.sourceNodeId;
+      f.report.details.push(again);
+    }
+    const detailChild = newFunction(prefix + '_DetailChild', f.lookup, 'XF000');
+    detailChild.table = '';
+    detailChild.scripts = [reportRule('wait', 'execute', '', wait('Detail child wait'))];
+    f.document.functions.push(detailChild);
+    const cell = f.detailTable.id + '_TEXT';
+    const retained = `
+      if(localTurns!==1 || localToken!==instance.getVariant('blockToken') || localCell!==${cell} || localCell.marker!==81)throw Error('detail VM/field/variant replaced or replayed');
+      if(localCell.value!=='retained row' || localCell.oldValue!=='retained row')throw Error('detail value/oldValue replaced');
+      if(${field}!==instance.getVariant('field') || ${field}.value!=='retained draft')throw Error('inherited header field replaced');
+    `;
+    f.detailTable.scripts = [
+      reportRule(
+        'block-lifetime',
+        'AR',
+        'AR()',
+        `
+      if(typeof turns!=='undefined' || typeof held!=='undefined')throw Error('header script scope leaked');
+      var localTurns=typeof localTurns==='undefined'?1:localTurns+1;
+      var localCell=${cell};localCell.marker=81;localCell.value='retained row';
+      var localToken={block:1};instance.setVariant('blockToken',localToken);
+      ${wait('Detail lifetime input')}
+      ${retained}
+      session.executeFunction('${detailChild.id}',instance.parmMap);
+      ${retained}
+      var blocks=(instance.getVariant('blocks')||0)+1;instance.setVariant('blocks',blocks);
+      instance.returnMap.put('BLOCKS',blocks);localCell.value='retained row '+blocks;
+    `,
+      ),
+    ];
+  }
   f.document.functions.push(child);
   f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.report.id, f.root.id, record.id] }];
   return { ...f, child, grandchild, record, ending, parentEnding };
