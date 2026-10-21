@@ -131,8 +131,32 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
   });
   await page.clock.pauseAt(new Date('2026-10-06T00:00:00Z'));
   await root.getByLabel('検索条件 選択コード').fill('draft');
-  await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
+  // Keep the real prompt reply pending beyond the parent's debounce. A prompt
+  // claims that retained step; its unsent draft must not race a second query.
+  let markFetched!: (status: number) => void;
+  const fetched = new Promise<number>((resolve) => (markFetched = resolve));
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    '**' + base + '/execute/runs/*/reply',
+    async (route) => {
+      expect(route.request().postDataJSON().action).toBe('selectionPrompt');
+      const response = await route.fetch();
+      markFetched(response.status());
+      await held;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  try {
+    await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
+    expect(await fetched).toBe(200);
+    await page.clock.runFor(220);
+  } finally {
+    release();
+  }
   const prompt = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
+  await expect(prompt).toBeVisible();
   await page.clock.resume();
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await prompt.getByRole('checkbox', { name: /行を選択/ }).check();

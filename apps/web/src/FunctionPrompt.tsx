@@ -242,6 +242,7 @@ export function FunctionPrompt({
     initialQuery?.remember === true || initialQuery?.remember === 'true',
   );
   const restored = useRef(!!initialPage);
+  const queryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [search, setSearch] = useState(initialQuery?.search ?? '');
   const [filters, setFilters] = useState<RecordValues>(() => {
     if (initialFilters) return { ...initialMetadata?.filterDefaults, ...initialFilters };
@@ -322,6 +323,7 @@ export function FunctionPrompt({
           if (live) setError(errorMessage(error));
         });
     }, 180);
+    queryTimer.current = timer;
     return () => {
       live = false;
       clearTimeout(timer);
@@ -474,7 +476,16 @@ export function FunctionPrompt({
           choices={page?.fieldChoices ?? metadata?.fieldChoices}
           promptLists={page?.filterPromptLists ?? metadata?.filterPromptLists}
           promptReturnMode="non99"
-          onPrompt={onFilterPrompt}
+          onPrompt={
+            onFilterPrompt
+              ? (source, values) => {
+                  // This prompt claims the retained step immediately, but its
+                  // reply may leave this parent mounted beyond the debounce.
+                  clearTimeout(queryTimer.current);
+                  onFilterPrompt(source, values);
+                }
+              : undefined
+          }
           onChange={(values) => {
             setFilters(values);
             setRemember(true);

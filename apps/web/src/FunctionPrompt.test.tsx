@@ -102,6 +102,55 @@ for (const outcome of ['page', 'error'] as const)
     fireEvent.click(close);
     expect(onClose).toHaveBeenCalledOnce();
   });
+test('a retained filter prompt cancels the draft debounce; successful GET still relists once', async () => {
+  vi.useFakeTimers();
+  const f = retainedPromptFixture('Debounce');
+  const fn = f.doc.functions[0]!;
+  const page: AppPage = { records: [], total: 0, offset: 0, limit: 50 };
+  const loadPage = vi.fn<(query: ExecuteQuery) => Promise<AppPage>>().mockResolvedValue(page);
+  const onFilterPrompt = vi.fn();
+  const props = {
+    id: 'project',
+    document: f.doc,
+    fn,
+    table: f.header,
+    parameters: {},
+    loadPage,
+    onFilterPrompt,
+    onClose: vi.fn(),
+    onReturn: vi.fn(),
+  };
+  const view = render(
+    <FunctionPrompt {...props} initialPage={page} initialFilters={{ 0: '2026', 1: '' }} />,
+  );
+  fireEvent.change(view.getByLabelText('検索条件 選択コード'), { target: { value: 'draft' } });
+  act(() => vi.advanceTimersByTime(100));
+  fireEvent.click(view.getByRole('button', { name: '選択コードを検索して選択' }));
+  expect(onFilterPrompt).toHaveBeenCalledExactlyOnceWith('Debounce_PROJECT.CODE', {
+    0: '2026',
+    1: 'draft',
+  });
+  // The parent stays mounted until the real prompt response replaces its step.
+  view.rerender(
+    <FunctionPrompt {...props} initialPage={page} initialFilters={{ 0: '2026', 1: '' }} busy />,
+  );
+  await act(async () => vi.advanceTimersByTime(220));
+  expect(loadPage).not.toHaveBeenCalled();
+  // ScriptLauncher keys the returned parent by its new retained step ID.
+  view.rerender(
+    <FunctionPrompt
+      key="returned-step"
+      {...props}
+      initialQuery={{ filters: '{"0":"2026","1":"A"}', parameters: '{}' }}
+    />,
+  );
+  await act(async () => vi.advanceTimersByTime(220));
+  expect(loadPage).toHaveBeenCalledOnce();
+  expect(loadPage.mock.calls[0]![0].filters).toBe('{"0":"2026","1":"A"}');
+  await act(async () => vi.advanceTimersByTime(220));
+  expect(loadPage).toHaveBeenCalledOnce();
+});
+
 for (const value of ['', 'invented'])
   test(`empty required prompt metadata omits only its disabled blank, preserving ${value || 'other blanks'} for server validation`, async () => {
     vi.useFakeTimers();
