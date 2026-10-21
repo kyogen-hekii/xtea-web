@@ -9,6 +9,8 @@ import { rowAdditionFixture } from '../fixtures/detail-row-add';
 import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
 import { excelOutputFixture } from '../fixtures/excel-output';
 import { certificateReportFixture } from '../fixtures/certificate-report';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+import { reportKeyboardFixture } from './support/report-keyboard';
 import { newFunction } from '@xtea/model';
 import type { ApplicationDefinition } from '@xtea/model';
 import { join, resolve } from 'node:path';
@@ -1470,3 +1472,220 @@ test('XF290 rejects an unsupported button draft without inventing a screen; acti
   );
   await expect(pdf).toBeFocused();
 });
+
+for (const form of ['web', 'modern', 'legacy'] as const)
+  test(`XF390 ${form} ${form === 'modern' ? 'retained' : 'ordinary'} caller: report key/click parity, nested scope, cancel, recovery and focus`, async ({
+    page,
+  }) => {
+    const f = reportKeyboardFixture(form);
+    const { base, project } = await install(page, f.definition);
+    const seeded = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+    });
+    expect((await seeded.json()).status).toBe('completed');
+    const start = await page.request.post(
+      base + '/execute/' + (form === 'modern' ? f.retained.id : f.edit.id) + '/start',
+      {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: { KEY: 'one', INSTANCE_MODE: 'EDIT', DISABLED_BUTTON_LIST: '8' },
+        },
+      },
+    );
+    const run = await start.json();
+    expect(run.status, run.error).toBe('waiting');
+    await page.goto('/#/projects/' + project.id + '/run');
+    const caller = page.getByRole('dialog', { name: /^Report caller(?:を編集)?$/ });
+    const title = caller.getByLabel('Title', { exact: true });
+    const launch = caller.getByRole('button', { name: 'Launch report', exact: true });
+    const restricted = caller.getByRole('button', { name: 'Restricted report', exact: true });
+    const header = page.getByRole('dialog', { name: 'Report header gate', exact: true });
+    const child = page.getByRole('dialog', { name: 'Report child gate', exact: true });
+    const detail = page.getByRole('dialog', { name: 'Report detail gate', exact: true });
+    const snapshot = async () =>
+      await (await page.request.get(base + '/execute/runs/' + run.id)).json();
+    await expect(title).toBeEnabled();
+    await expect(restricted).toBeDisabled();
+    await title.fill('accepted caller draft');
+    const replies: { action?: string; source?: string }[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/reply')) replies.push(request.postDataJSON());
+    });
+    for (const key of ['F8', 'Shift+F6', 'Control+F6', 'Alt+F6', 'Meta+F6']) await title.press(key);
+    await title.evaluate((element) => {
+      for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
+        element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true, ...extra }));
+    });
+    expect(replies).toHaveLength(0);
+    const initial = await snapshot();
+    for (const source of ['definition-1', 'definition-3']) {
+      expect(
+        (
+          await page.request.post(base + '/execute/runs/' + run.id + '/reply', {
+            data: { stepId: initial.pending.stepId, action: 'call', source, values: {} },
+          })
+        ).status(),
+      ).toBe(422);
+      expect((await snapshot()).pending.stepId).toBe(initial.pending.stepId);
+    }
+    await launch.focus();
+    await page.keyboard.press('F3'); // Earlier Number aliases final Position's report CALL.
+    await expect(header).toBeVisible();
+    await expect(page.getByRole('dialog', { name: f.report.name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Old report', exact: true })).toHaveCount(0);
+    const headerState = await snapshot();
+    const count = replies.length;
+    for (const key of ['F2', 'F3', 'F6', 'F8', 'F10']) await page.keyboard.press(key);
+    expect(replies).toHaveLength(count);
+    await page.keyboard.press('Escape'); // Source headless report cancellation belongs to the active wait.
+    await expect(launch).toBeEnabled();
+    await expect(launch).toBeFocused();
+    await expect(title).toHaveValue('accepted caller draft');
+    expect((await snapshot()).outputs ?? []).toHaveLength(0);
+    expect(
+      (
+        await page.request.post(base + '/execute/runs/' + run.id + '/reply', {
+          data: { stepId: headerState.pending.stepId, values: {}, choice: 0 },
+        })
+      ).status(),
+    ).toBe(409);
+
+    // Click enters the identical report wait; nested cancel restores the caller too.
+    await launch.click();
+    await expect(
+      header.getByRole('button', { name: 'Continue header', exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(child.getByRole('button', { name: 'Continue child', exact: true })).toBeFocused();
+    const beforeCancel = replies.length;
+    for (const key of ['F3', 'F6', 'F10']) await page.keyboard.press(key);
+    expect(replies).toHaveLength(beforeCancel);
+    await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(launch).toBeEnabled();
+    await expect(launch).toBeFocused();
+    expect((await snapshot()).outputs ?? []).toHaveLength(0);
+
+    // Pending launch cannot send a second CALL or cancel the parent.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/execute/runs/' + run.id + '/reply', async (route) => {
+      if (route.request().postDataJSON().action === 'call') await held;
+      await route.continue();
+    });
+    const beforePending = replies.length;
+    await page.keyboard.press('F6');
+    await expect(launch).toBeDisabled();
+    await caller.evaluate((element) => {
+      for (const key of ['F3', 'F6', 'Escape'])
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    expect(replies).toHaveLength(beforePending + 1);
+    release();
+    await expect(header).toBeVisible();
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.keyboard.press('Enter');
+    await expect(child).toBeVisible();
+    await child.getByRole('button', { name: 'Other choice', exact: true }).focus();
+
+    let recover!: () => void;
+    const recovering = new Promise<void>((resolve) => {
+      recover = resolve;
+    });
+    await page.route('**/execute/runs/*', async (route) => {
+      if (route.request().method() === 'GET') await recovering;
+      await route.continue();
+    });
+    const beforeRecovery = replies.length;
+    await page.reload();
+    await expect(child.getByRole('button', { name: 'Continue child', exact: true })).toBeDisabled();
+    await child.evaluate((element) => {
+      for (const key of ['F6', 'Enter', 'Escape'])
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    expect(replies).toHaveLength(beforeRecovery);
+    recover();
+    const choice = child.getByRole('button', { name: 'Continue child', exact: true });
+    await expect(choice).toBeEnabled();
+    await expect(choice).toBeFocused(); // Reload starts at a sensible active-child choice.
+    await choice.press('ArrowDown');
+    const other = child.getByRole('button', { name: 'Other choice', exact: true });
+    await expect(other).toBeFocused();
+    let resumeChild!: () => void;
+    const childHeld = new Promise<void>((resolve) => {
+      resumeChild = resolve;
+    });
+    await page.route('**/execute/runs/' + run.id + '/reply', async (route) => {
+      if (route.request().postDataJSON().choice === 1) await childHeld;
+      await route.continue();
+    });
+    const beforeChildReply = replies.length;
+    await page.keyboard.press('Enter');
+    await expect(other).toBeDisabled();
+    await child.evaluate((element) => {
+      for (const key of ['Enter', 'Escape', 'F6'])
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    expect(replies).toHaveLength(beforeChildReply + 1);
+    resumeChild();
+    await expect(detail.getByRole('button', { name: 'Finish report', exact: true })).toBeFocused();
+    await page.unrouteAll({ behavior: 'wait' });
+    const beforeFinish = replies.length;
+    for (const key of ['F3', 'F6', 'F10']) await page.keyboard.press(key);
+    expect(replies).toHaveLength(beforeFinish);
+    await page.keyboard.press('Enter');
+    await expect(launch).toBeEnabled();
+    // The in-memory opener cannot survive page reload: choose a sensible caller field.
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue('accepted caller draft');
+    // Output bytes remain private until the enclosing caller finishes.
+    expect((await snapshot()).outputs ?? []).toHaveLength(0);
+
+    // Complete a pointer launch and compare its output to the keyboard launch.
+    await launch.click();
+    await header.getByRole('button', { name: 'Continue header', exact: true }).click();
+    await child.getByRole('button', { name: 'Continue child', exact: true }).click();
+    await detail.getByRole('button', { name: 'Finish report', exact: true }).click();
+    await expect(launch).toBeEnabled();
+    await expect(launch).toBeFocused();
+    expect(replies.filter((reply) => reply.action === 'call').map((reply) => reply.source)).toEqual(
+      Array(4).fill('definition-2'),
+    );
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.reload();
+    await expect(title).toBeEnabled();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue('accepted caller draft');
+    await expect(restricted).toBeDisabled();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await caller.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
+    await title.press('Escape');
+    await expect(caller).toHaveCount(0);
+    const completed = await snapshot();
+    expect(completed.status, completed.error).toBe('completed');
+    expect(completed.outputs).toHaveLength(2); // Exactly the two accepted, non-cancelled launches.
+    const pdfBytes = async (output: { id: string }) =>
+      Buffer.from(
+        await (
+          await page.request.get(base + '/execute/runs/' + run.id + '/outputs/' + output.id)
+        ).body(),
+      );
+    const bytes = await pdfBytes(completed.outputs[0]);
+    expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    const firstPdf = await inspectPdf(bytes);
+    const secondPdf = await inspectPdf(await pdfBytes(completed.outputs[1]));
+    expect(secondPdf.text).toBe(firstPdf.text); // Ignore PDF creation timestamps, not content/layout.
+    expect(secondPdf.operators).toEqual(firstPdf.operators);
+    expect(firstPdf.text).toContain('Item 1');
+    const pdf = page.getByRole('link', { name: 'PDFをダウンロード (1)', exact: true });
+    await expect(pdf).toBeVisible();
+    await pdf.focus();
+    const downloaded = page.waitForEvent('download');
+    await page.keyboard.press('Enter');
+    expect((await readFile((await (await downloaded).path())!)).equals(bytes)).toBe(true);
+    await expect(pdf).toBeFocused();
+  });

@@ -1,6 +1,37 @@
-# R31 implementation disposition — batch 1018b3
+# R31 implementation disposition — batch 1022b1
 
-## Current resumption
+## Current resumption: XF390 applicability and control evidence
+
+Base `b740a06`. Read AGENTS.md, docs/gate.md, the task, prior R31 result/review, button/header references and ADR0005. Pinned read-only Driver source is `../.orchestration/sources/XeadDriver`, HEAD **1.3.34 `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`**. This resumption changes only keyboard/control acceptance evidence, not frame lifetime, record controls, typed dialogs, original source or the ledger. No delegation, deployment, push or independent-review claim.
+
+### Source applicability
+
+- **XF390 is headless in both definition forms.** The complete 3,541-line `XF390.java` contains no JButton, JTabbedPane, key listener, InputMap/ActionMap, KeyStroke, function-key setup or DISABLED_BUTTON_LIST/DISABLED_TAB_LIST reader. It extends `Component` (`:58`), prepares parameters/VMs, fetches the header and browses the generated PDF (`:120–199`). `:493–541` closes/commits, supports script cancellation and calls children; none creates an interactive report screen. Internal `evaluatingScriptTabIndex` selects a script/output block, not a user tab.
+- `:345–359` reads ordered modern Detail definitions or clones the legacy root into one output block. This changes report content, not keyboard applicability. The legacy browser case imports actual single-detail XML, then authors independently scoped wait probes in the common canonical model: legacy root Script children otherwise belong to both readers. It does **not** claim native legacy per-owner script encoding.
+- Caller Number/Position keys remain source-backed by `XF100:923–983`, `XF200:1085–1166`, `XF300:1460–1533`, `XF310:1408–1472` and the prior XF110 trace. XF200 `:1071–1083,1229–1245` and ADR0005 govern sensible focus and invocation-local restrictions; a BU edit of the parameter Map is not invented as a new XF200 dynamic-button API. Existing XF310 dynamic restrictions remain covered.
+- No XF390-native Escape/F1/button/tab/navigation bindings are added. Escape and choices belong to the **active script dialog or child**; the headless report decides how that answer affects cancellation. Shared PDF links retain native Enter activation after the caller completes; bytes remain private while it waits.
+
+### Whole-item criterion mapping
+
+| # | Disposition and evidence |
+|---|---|
+| 1 | Complete on available owners. New Web ordinary, modern-imported retained and legacy-imported ordinary XF200 → XF390 browser cases prove F3/F6 final-Position aliases and pointer CALL parity; no report panel is invented. Prior XF100/110/200/300/310 keys and OUTPUT cases remain selected. |
+| 2 | Complete on available owners. New storage test rejects disabled, overwritten and unknown report CALL slots without consuming state; restrictions survive CHECK/child return/reload. It also rejects parent CALL sources in an active report wait and stale changed requests. Browser assertions prove disabled F8, final source IDs and no duplicate output. Existing type-valid tab restrictions, aggregate dynamic restrictions and forged-operation regressions remain. |
+| 3 | Complete on available owners. New browser cases prove header Escape, child cancel click, nested header/detail choice navigation/Enter, restored launch-button focus, sensible caller-field focus after child reload, accepted draft preservation, caller reload and final Escape. Keyboard/pointer report content and page operators match; completed PDFs support native link Enter without losing focus. Prior search/tab/prompt/validation/XF290 tests remain. |
+| 4 | Complete. New cases cover modifier/repeat/composition/keyCode-229 guards, no caller F2/F3/F6/F8/F10 leakage through waits, deterministic held launch **and nested-choice** requests, duplicate/Escape suppression while pending, held recovery and active-child-only keys. Exactly two successful outputs emerge from four accepted launches (two cancelled), not from ignored keys. |
+| 5 | Complete on available paths. `application-keyboard-controls.test.ts` adds report-specific retained state/server enforcement. `keyboard-controls.spec.ts` adds three source-form/caller combinations with scope, focus, stale, held pending/recovery, output parity and narrow layout assertions. Browser-only fixture lives at `tests/e2e/support/report-keyboard.ts`; no production/unit code imports it. The exact clean focused gate runs the **entire** keyboard spec, including existing caller/XF290/OUTPUT compatibility, then affected units. The final handoff supplies its SHA and `.scratch/gate/<sha>.focused.json`. |
+| 6 | Available resumption complete. R23/R24 are integrated and no longer dependencies. Prior XF110, retained XF310, available R21 CALL_TO_ADD, R22 operations, XF290 and R32 OUTPUT evidence is preserved. The existing shared control engine already enforces the new report paths; no report-specific production shortcut or native control is necessary. |
+
+### Remaining external blockers and evidence limits
+
+1. **R21 native ADD_SELECTED source/compatibility evidence** for the native selection-definition/dialog path. The available generic AddRowList and CALL_TO_ADD paths remain enforced and tested; this does not defer them.
+2. **S26 active-help browsing policy**: approved sandboxed HTML/PDF viewer, relative-link navigation and explicit host-filesystem authorization for absolute/file: HelpURL. Authorized relative downloads via I07 already work and are not blocked.
+
+No R23/R24, R22, XF290 or OUTPUT owner remains blocked for R31. Distribution 1.3.36 interactive-keyboard comparison and Mac operation remain unverified evidence, not new implementation blockers. Focused verification is not full regression/integration authorization; fresh full gate and independent review remain the coordinator's responsibility. Earlier sections below are historical, including their superseded XF390 dependency.
+
+## Historical batch 1018b3
+
+### Historical resumption
 
 Base `747a265`. Read task checklist, prior R31 evidence/reviews, button/header-execution references and ADR0005. Original sources are read-only at `../.orchestration/sources/`; `XeadDriver` HEAD is pinned **1.3.34 `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`**. No ledger, frame-lifetime, Map-conversion, dialog-owner, source or deployment edits; no delegation or independent-review claim.
 

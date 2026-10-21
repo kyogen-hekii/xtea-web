@@ -14,8 +14,143 @@ import {
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { aggregateNumberingDeleteFixture } from '../../../tests/fixtures/aggregate-numbering-delete';
+import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
+import { reportRule } from '../../../tests/fixtures/report-pdf';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+
+test('XF390 CALL slots enforce disabled/overwritten controls without consuming the caller or producing output', async () => {
+  const f = headerDetailReportFixture('KeyboardReportGuard', false, 1);
+  f.edit.buttons = [
+    { caption: 'Old report', action: `CALL(${f.report.id})`, number: '3', position: 4 },
+    { caption: 'Report', action: `CALL(${f.report.id})`, number: '6', position: 4 },
+    { caption: 'Restricted report', action: `CALL(${f.report.id})`, number: '8', position: 1 },
+  ];
+  f.report.scripts = [
+    reportRule(
+      'wait',
+      'AR',
+      'AR()',
+      `var d=session.getOptionDialog();d.addOption('Continue');if(d.request('Report wait')===-1)instance.cancelWithMessage('');`,
+    ),
+  ];
+  f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+    `instance.callFunction('${f.report.id}')`,
+    'instance.commit()',
+  );
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-report-keys-')));
+  const id = store.create({ name: 'Report keyboard guards' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  await store.startExecution(
+    id,
+    f.root.id,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    },
+    'owner',
+  );
+  let state = await store.startExecution(
+    id,
+    f.edit.id,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: { KEY: 'one', INSTANCE_MODE: 'EDIT', DISABLED_BUTTON_LIST: '8' },
+    },
+    'owner',
+  );
+  expect(state.pending?.dialog.kind, state.error).toBe('record');
+  const denied = (sources: string[]) => {
+    const before = store.executionState(id, state.id, 'owner');
+    for (const source of sources) {
+      expect(() =>
+        store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            cancel: false,
+            action: 'call',
+            source,
+            values: {},
+          },
+          'owner',
+        ),
+      ).toThrow();
+      expect(store.executionState(id, state.id, 'owner')).toEqual(before);
+    }
+    expect(before.outputs ?? []).toHaveLength(0);
+  };
+  denied(['definition-0', 'definition-2', 'definition-99']);
+  state = await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: state.pending!.stepId,
+      cancel: false,
+      action: 'check',
+      values: { [f.table.id + '.TITLE']: 'allowed' },
+    },
+    'owner',
+  );
+  const callerStep = state.pending!.stepId;
+  state = await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: callerStep,
+      cancel: false,
+      action: 'call',
+      source: 'definition-1',
+      values: {},
+    },
+    'owner',
+  );
+  expect(state.pending?.dialog.title, state.error).toBe('Report wait');
+  // Parent button sources cannot be forged through the active report dialog.
+  denied(['definition-1']);
+  const waitStep = state.pending!.stepId;
+  state = await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: waitStep,
+      cancel: true,
+      values: {},
+    },
+    'owner',
+  );
+  expect(state.pending?.dialog.kind, state.error).toBe('record');
+  expect(state.outputs ?? []).toHaveLength(0);
+  for (const stepId of [callerStep, waitStep])
+    expect(() =>
+      store.replyExecution(
+        id,
+        state.id,
+        {
+          stepId,
+          cancel: false,
+          action: 'call',
+          source: 'definition-2',
+          values: {},
+        },
+        'owner',
+      ),
+    ).toThrow();
+  await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: state.pending!.stepId,
+      cancel: true,
+      values: {},
+    },
+    'owner',
+  );
+});
 
 test('forged disabled buttons/tabs are rejected before changes; fresh invocation resets controls', async () => {
   const f = headerExecutionFixture('KeyboardStorage');
