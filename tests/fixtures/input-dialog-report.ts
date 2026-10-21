@@ -11,7 +11,11 @@ export const inputReportPhases = ['BR', 'BR()', 'BR(party)', 'AR(party)', 'AR()'
 export type InputReportPhase = (typeof inputReportPhases)[number];
 
 /** Content-only probes in the real report read owner and common prompt/checkpoint stack. */
-export function inputDialogReportFixture(alternate = false, preview = false) {
+export function inputDialogReportFixture(
+  alternate = false,
+  preview = false,
+  nativeImport = alternate,
+) {
   const f = reportFixture(alternate ? 'CalendarInputReport' : 'DocumentInputReport');
   if (alternate) {
     f.table.fields.unshift({ ...newField('DAY', 'Day'), type: 'DATE', nullable: false });
@@ -162,7 +166,7 @@ export function inputDialogReportFixture(alternate = false, preview = false) {
   f.document.tables.push(effects);
   f.document.functions.push(prompt, nested);
   let definition: ApplicationDefinition = f.definition;
-  if (alternate) {
+  if (nativeImport) {
     const imported = importLegacyFiles({
       name: 'Native date report inputs',
       files: [
