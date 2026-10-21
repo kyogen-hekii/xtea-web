@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { newDocument, newField, newFunction, newTable, type AppPage } from '@xtea/model';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  type AppPage,
+  type ExecuteQuery,
+} from '@xtea/model';
 import { retainedPromptFixture } from '../../../tests/fixtures/prompt-exchange';
 import { FunctionPrompt, PromptButton } from './FunctionPrompt';
 
@@ -95,6 +102,65 @@ for (const outcome of ['page', 'error'] as const)
     fireEvent.click(close);
     expect(onClose).toHaveBeenCalledOnce();
   });
+for (const value of ['', 'invented'])
+  test(`empty required prompt metadata omits only its disabled blank, preserving ${value || 'other blanks'} for server validation`, async () => {
+    vi.useFakeTimers();
+    const document = newDocument('runtime', 'Empty', 'Empty candidates');
+    const table = newTable('Rows', 'Rows');
+    table.fields = [newField('ID', 'ID')];
+    table.keys = [{ type: 'PK', fields: ['ID'] }];
+    const fn = newFunction('List', table, 'XF100');
+    fn.attributes.InitialListing = 'F';
+    fn.filters = ['Required empty', 'Optional empty', 'Required choice'].map((caption, index) => ({
+      source: 'Rows.ID',
+      caption,
+      visible: true,
+      options: index === 1 ? 'PROMPT_LIST1' : 'PROMPT_LIST2',
+    }));
+    document.tables = [table];
+    document.functions = [fn];
+    const loadPage = vi
+      .fn<(query: ExecuteQuery) => Promise<AppPage>>()
+      .mockResolvedValue({ records: [], total: 0, offset: 0, limit: 50 });
+    const onClose = vi.fn();
+    const view = render(
+      <FunctionPrompt
+        id="project"
+        document={document}
+        fn={fn}
+        table={table}
+        parameters={{}}
+        initialFilters={{ 0: value, 1: '', 2: 'known' }}
+        initialMetadata={{
+          filterPromptLists: {
+            0: { mode: 'required', source: 'kubun', items: [] },
+            1: { mode: 'optional', source: 'kubun', items: [] },
+            2: { mode: 'required', source: 'values', items: [{ value: 'known', label: 'Known' }] },
+          },
+        }}
+        loadPage={loadPage}
+        onClose={onClose}
+        onReturn={() => {}}
+      />,
+    );
+    expect((view.getByLabelText('検索条件 Required empty') as HTMLSelectElement).disabled).toBe(
+      true,
+    );
+    expect((view.getByLabelText('検索条件 Optional empty') as HTMLSelectElement).disabled).toBe(
+      false,
+    );
+    fireEvent.click(view.getByRole('button', { name: '検索' }));
+    await act(async () => vi.advanceTimersByTime(180));
+    expect(loadPage).toHaveBeenCalledOnce();
+    const query = loadPage.mock.calls[0]![0] as { filters: string };
+    expect(JSON.parse(query.filters)).toEqual(
+      value ? { 0: value, 1: '', 2: 'known' } : { 1: '', 2: 'known' },
+    );
+    expect(view.queryByRole('alert')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: '閉じて戻る' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
 for (const type of ['XF000', 'XF110', 'XF290', 'XF310', 'XF390'])
   test(`owning-frame prompt button accepts ${type} without list-only client validation/exchange`, () => {
     const f = retainedPromptFixture('Button');

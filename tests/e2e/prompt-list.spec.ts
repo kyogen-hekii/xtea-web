@@ -226,7 +226,17 @@ test('empty required KUBUN is safe and disabled; optional blank remains availabl
   await expect(dialog.getByLabel('検索条件 必須の空候補').locator('option')).toHaveText([
     '候補がありません',
   ]);
+  const queried = page.waitForResponse(
+    (response) =>
+      response.url().includes(base + '/execute/runs/') &&
+      response.url().endsWith('/reply') &&
+      response.request().postDataJSON()?.action === 'selectionQuery',
+  );
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  const state = await (await queried).json();
+  expect(state.status, state.error).toBe('waiting');
+  expect(state.pending.dialog.kind).toBe('selection');
+  expect(state.pending.dialog.page.total).toBe(0);
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   const rejected = await page.request.get(base + '/execute/' + f.list.id + '/records', {

@@ -260,6 +260,16 @@ export function FunctionPrompt({
   const [error, setError] = useState('');
   const [selectedRows, setSelectedRows] = useState(selected);
   const [declinedMore, setDeclinedMore] = useState(false);
+  // An empty required candidate control is disabled, not an explicit blank
+  // selection. Omit only that UI placeholder; forged values still reach the
+  // server's candidate validation, and its unavailable-list predicate stays 0=1.
+  const submittedFilters = Object.fromEntries(
+    Object.entries(filters).filter(([key, value]) => {
+      const list = metadata?.filterPromptLists?.[key];
+      return !(value === '' && list?.mode === 'required' && list.items.length === 0);
+    }),
+  );
+  const filterKey = JSON.stringify(submittedFilters);
   const rowKey = (key: RecordValues) =>
     JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
   useEffect(() => {
@@ -280,7 +290,7 @@ export function FunctionPrompt({
         offset: String(offset),
         ...(sort ? { sort } : {}),
         direction,
-        filters: JSON.stringify(filters),
+        filters: filterKey,
         parameters: parameterKey,
       };
       void (
@@ -320,7 +330,7 @@ export function FunctionPrompt({
     id,
     fn.id,
     search,
-    filters,
+    filterKey,
     offset,
     sort,
     direction,
@@ -354,7 +364,7 @@ export function FunctionPrompt({
       if (onReturnNull) onReturnNull();
       else
         onReturn({ ...parameters, RETURN_CODE: '00', ...nullSelectionReturn(document, fn, table) });
-    } else if (onButton) onButton(button.id, multiple ? selectedRows : [], filters);
+    } else if (onButton) onButton(button.id, multiple ? selectedRows : [], submittedFilters);
     else if (button.action === 'EXIT') close();
   };
   const linked = (options: string) => {
@@ -556,7 +566,7 @@ export function FunctionPrompt({
                                   onLink?.(
                                     column.source,
                                     record,
-                                    filters,
+                                    submittedFilters,
                                     multiple ? selectedRows : [],
                                   )
                                 }
@@ -653,7 +663,7 @@ export function FunctionPrompt({
                       direction,
                       refresh: searchRequest,
                       remember,
-                      filters: JSON.stringify(filters),
+                      filters: filterKey,
                       parameters: parameterKey,
                       offset: page.readCount ?? 0,
                       more,
