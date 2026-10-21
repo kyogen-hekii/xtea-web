@@ -1,6 +1,7 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
+import { delayNextReportBootstrap, reloadReportWait } from './support/report-lifetime';
 import type { TransactionReportKind } from '../fixtures/report-transactions';
 import type { ExecutionState } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -104,7 +105,7 @@ async function setupReportLifetime(
     if (ending === 'save' || ending === 'cancel') {
       const dialog = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
       await expect(dialog).toBeVisible();
-      await page.reload();
+      await reloadReportWait(page, f.grandchild.name);
       await expect(dialog.getByLabel('Code', { exact: true })).toBeEnabled();
       if (ending === 'save') {
         await dialog.getByLabel('Code', { exact: true }).fill('SAVED');
@@ -114,7 +115,7 @@ async function setupReportLifetime(
     } else {
       const dialog = page.getByRole('dialog', { name: 'Lifetime child wait', exact: true });
       await expect(dialog).toBeVisible();
-      await page.reload();
+      await reloadReportWait(page, 'Lifetime child wait');
       await expect(dialog.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
       await dialog.getByRole('button', { name: '確定', exact: true }).click();
     }
@@ -125,7 +126,7 @@ async function setupReportLifetime(
 async function answerReportLifetime(page: Page) {
   const input = page.getByRole('dialog', { name: 'Report lifetime input', exact: true });
   await expect(input).toBeVisible();
-  await page.reload();
+  await reloadReportWait(page, 'Report lifetime input');
   await expect(input.getByLabel('Lifetime answer', { exact: true })).toBeEnabled();
   await input.getByLabel('Lifetime answer', { exact: true }).fill('browser answer');
   await input.getByRole('button', { name: '確定', exact: true }).click();
@@ -134,7 +135,7 @@ async function answerReportLifetime(page: Page) {
 async function finishReportLifetime(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'Report lifetime continuation', exact: true });
   await expect(dialog).toBeVisible();
-  await page.reload();
+  await reloadReportWait(page, 'Report lifetime continuation');
   await expect(dialog.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
   const response = page.waitForResponse(
     (r) =>
@@ -292,12 +293,12 @@ async function finishReportDetails(page: Page, blocks: number, state: ExecutionS
   for (let block = 0; block < blocks; block++) {
     const input = page.getByRole('dialog', { name: 'Detail lifetime input', exact: true });
     await expect(input).toBeVisible();
-    await page.reload();
+    await reloadReportWait(page, 'Detail lifetime input');
     await expect(input.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await input.getByRole('button', { name: '確定', exact: true }).click();
     const child = page.getByRole('dialog', { name: 'Detail child wait', exact: true });
     await expect(child).toBeVisible();
-    await page.reload();
+    await reloadReportWait(page, 'Detail child wait');
     await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     const response = page.waitForResponse(
       (r) =>
@@ -333,11 +334,16 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const) {
             ? ['CHILD_BEFORE', 'REPORT_BEFORE', 'SAVED']
             : ['CHILD_BEFORE', 'REPORT_BEFORE'],
         );
+      const delayedBootstrap =
+        kind === 'XF390-modern' && ending === 'save'
+          ? await delayNextReportBootstrap(page, t.base)
+          : undefined;
       const done = await finishReportDetails(
         page,
         t.f.report.details.length,
         await finishReportLifetime(page),
       );
+      if (delayedBootstrap) expect(delayedBootstrap()).toBe(1);
       if (ending === 'committed-error') {
         expect(done.status).toBe('failed');
         expect(t.raw()).toEqual(checkpoint);
