@@ -11,6 +11,9 @@ export default defineConfig({
   reporter: 'list',
   use: {
     ...devices['Desktop Chrome'],
+    // APIRequestContext otherwise pools sockets with no transport retries;
+    // close test connections consistently across runtime and design-only specs.
+    extraHTTPHeaders: { Connection: 'close' },
     baseURL: `http://127.0.0.1:${port}`,
     channel: process.env.XTEA_BROWSER_CHANNEL,
     trace: 'retain-on-failure',

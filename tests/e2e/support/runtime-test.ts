@@ -11,9 +11,7 @@ export const test = base.extend<{ runtimeTab: string }>({
     await use(randomUUID());
   },
   extraHTTPHeaders: async ({ extraHTTPHeaders, runtimeTab }, use) => {
-    // APIRequestContext pools keep-alive sockets without transport retries. Test
-    // traffic closes each connection so a server-idle close cannot race reuse.
-    await use({ ...extraHTTPHeaders, Connection: 'close', 'X-Xtea-Tab': runtimeTab });
+    await use({ ...extraHTTPHeaders, 'X-Xtea-Tab': runtimeTab });
   },
   page: async ({ page, runtimeTab }, use) => {
     await page.addInitScript((tab) => {
