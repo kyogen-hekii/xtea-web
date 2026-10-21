@@ -71,6 +71,9 @@ test('unsearched XF300 filter drafts survive prompt cancel and child error witho
   await input.fill('unsent before cancel');
   await header.getByRole('button', { name: '作業名を検索して選択' }).click();
   const prompt = page.getByRole('dialog', { name: lookup.name, exact: true });
+  await expect(prompt).toBeVisible();
+  // Settle the child's initial query while the parent's unsent debounce stays guarded.
+  await page.clock.runFor(220);
   await prompt.getByRole('button', { name: '閉じて戻る' }).click();
   await expect(prompt).toHaveCount(0);
   await expect(input).toHaveValue('unsent before cancel');
