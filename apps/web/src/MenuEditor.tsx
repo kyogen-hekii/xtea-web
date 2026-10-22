@@ -63,6 +63,28 @@ export function MenuEditor({
   return (
     <section className="menu-editor" aria-label="メニューの編集">
       <h3>メニューの編集</h3>
+      <label>
+        <input
+          type="checkbox"
+          aria-label="SKIP_PRELOAD（Web定義の事前準備を省略）"
+          checked={document.attributes.WebSkipPreload === 'T'}
+          disabled={busy}
+          onChange={(event) => {
+            if (!busy)
+              onChange({
+                ...document,
+                attributes: {
+                  ...document.attributes,
+                  WebSkipPreload: event.target.checked ? 'T' : 'F',
+                },
+              });
+          }}
+        />
+        SKIP_PRELOAD（Web定義の事前準備を省略）
+      </label>
+      <p className="muted">
+        適用した文書の全メニューから機能定義を準備します。業務スクリプト・データ更新は実行しません。認証・メニュー権限は未対応です。
+      </p>
       <button
         className="button secondary small"
         disabled={busy}

@@ -83,6 +83,7 @@ import {
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { runtimeApplication, runtimeSession } from './application-session';
+import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
 import { RuleExecution, withRules } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
@@ -110,7 +111,7 @@ const MAX_DETAIL_TABS = 20;
 
 function context(db: DatabaseSync, functionId: string) {
   const active = runtimeApplication(db);
-  const fn = active.document.functions.find((item) => item.id === functionId);
+  const fn = runtimeFunction(active.document, functionId);
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
   if (!table) fail('使用するテーブルが見つかりません。');

@@ -88,6 +88,7 @@ import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import { readReportRecord, readHeaderDetailReportBlock } from './application-runtime';
 import { headerDetailReportDefinition } from '@xtea/model';
+import { runtimePreparation } from './application-preparation';
 import { headerDetailReportTable } from './application-header-detail-report';
 import { readAssets } from './project-assets';
 import { renderReportPdf } from './application-report-pdf';
@@ -678,8 +679,11 @@ export class ScriptExecution {
     /** Borrowed XF310 owner keeps its connection/retained VM after a child closes. */
     private keepDatabaseOpen = false,
     private reportAdapters: ReportAdapters = {},
+    preparation?: ReturnType<typeof runtimePreparation>,
   ) {
-    this.document = structuredClone(document);
+    // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
+    // keep the historical defensive clone, so their later edits cannot alter a run.
+    this.document = preparation?.document ?? structuredClone(document);
     this.parameters = structuredClone(parameters);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
@@ -3388,7 +3392,14 @@ export class ScriptExecution {
   }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
-    const fn = this.document.functions.find((item) => item.id === functionId);
+    // Shared preparation/launch/child-call boundary. S12 menu grants are not yet
+    // available here; preparation must never be treated as permission to execute.
+    const preparation = runtimePreparation(this.document);
+    const prepared = preparation.prepare(functionId);
+    const fn =
+      'status' in prepared
+        ? this.document.functions.find((item) => item.id === functionId)
+        : prepared.fn;
     if (!fn) throw new Error('機能がありません: ' + functionId);
     if (['XF290', 'XF390'].includes(fn.type)) {
       const rules = new RuleExecution(this.db, this.document, functionId, parameters, transfer);
@@ -3398,8 +3409,15 @@ export class ScriptExecution {
       let closing = false;
       try {
         const headerDetail =
-          fn.type === 'XF390' ? headerDetailReportDefinition(this.document, fn) : undefined;
-        const def = headerDetail?.definition ?? reportDefinition(this.document, fn);
+          'status' in prepared
+            ? fn.type === 'XF390'
+              ? headerDetailReportDefinition(this.document, fn)
+              : undefined
+            : prepared.headerReport;
+        const def =
+          ('status' in prepared ? undefined : prepared.report) ??
+          headerDetail?.definition ??
+          reportDefinition(this.document, fn);
         let cancelled = false;
         await rules.enableAsync(
           (input) => {
@@ -3964,9 +3982,9 @@ export class ScriptExecution {
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
     if (fn.attributes.TimerOption) throw new Error('タイマー・コンソールの自動実行は未対応です。');
-    const scripts = fn.scripts.filter(
-      (script) => script.event === 'execute' && script.attributes.Hold !== 'T',
-    );
+    const scripts =
+      ('status' in prepared ? undefined : prepared.scripts) ??
+      fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T');
     if (!scripts.length) throw new Error('起動時に実行するスクリプトがありません。');
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);

@@ -43,6 +43,7 @@ import {
   type ModelDocument,
   type ApplicationState,
   type AppPage,
+  type MenuPreparation,
 } from '@xtea/model';
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import {
@@ -82,6 +83,7 @@ import {
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { ScriptExecution } from './application-execution';
+import { runtimePreparation } from './application-preparation';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
 export { defaultReportAdapters, formatReportData } from './application-report-adapters';
@@ -160,6 +162,22 @@ export class ProjectStore {
     }
   }
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly preparedApplications = new Map<
+    string,
+    { fingerprint: string; document: ModelDocument }
+  >();
+  private preparedApplication(id: string, active: ReturnType<typeof activeApplication>) {
+    // Revisions are immutable in normal editing/imports. Also compare content so a
+    // restored backup with reused revision numbers cannot reuse a different plan.
+    const fingerprint = JSON.stringify(active);
+    let cached = this.preparedApplications.get(id);
+    if (cached?.fingerprint !== fingerprint) {
+      cached = { fingerprint, document: active.document };
+      this.preparedApplications.set(id, cached);
+    }
+    runtimePreparation(cached.document);
+    return { ...active, document: cached.document };
+  }
   /** Only explicit direct XF100 reads (refresh nonce) retain the all-row snapshot for paging. */
   private readonly listingCache = new Map<
     string,
@@ -637,7 +655,7 @@ export class ProjectStore {
     return this.withApplication(
       id,
       (db) => {
-        const active = activeApplication(db);
+        const active = this.preparedApplication(id, activeApplication(db));
         const key = (client ?? this.localClient) + ':' + id;
         const previous = this.sessions.get(key);
         const user = this.authenticatedUser(id, client ?? this.localClient);
@@ -666,13 +684,18 @@ export class ProjectStore {
       ),
     );
   }
-  activeApplication(
+  /** Return a caller-owned snapshot. Mutating it must not poison prepared runtime plans. */
+  activeApplication(id: string, client?: string) {
+    return structuredClone(this.runtimeState(id, client));
+  }
+  private runtimeState(
     id: string,
     client?: string,
   ): {
     document: ModelDocument;
     revision: number;
     session: { id: string; startedAt: string; attributes: RecordValues };
+    preload: MenuPreparation;
     execution?: ExecutionState;
   } {
     if (this.runningProjects.has(id)) {
@@ -690,6 +713,7 @@ export class ProjectStore {
         const session = this.sessions.get((client ?? this.localClient) + ':' + id)!;
         return {
           ...running.active,
+          preload: structuredClone(runtimePreparation(running.active.document).summary),
           session: {
             id: session.id,
             startedAt: session.startedAt,
@@ -701,6 +725,7 @@ export class ProjectStore {
     }
     return this.withRuntime(id, client, (db, session) => ({
       ...runtimeApplication(db),
+      preload: structuredClone(runtimePreparation(runtimeApplication(db).document).summary),
       session: {
         id: session.id,
         startedAt: session.startedAt,
@@ -760,7 +785,7 @@ export class ProjectStore {
     )
       throw new StorageError('処理履歴の上限です。しばらく待ってから実行してください。', 409);
     const design = this.application(id);
-    const active = this.activeApplication(id, client);
+    const active = this.runtimeState(id, client);
     if (active.revision !== input.definitionRevision)
       throw new StorageError('実行定義が変更されています。再読み込みしてください。', 409);
     if (
@@ -820,6 +845,7 @@ export class ProjectStore {
       },
       false,
       this.reportAdapters,
+      runtimePreparation(active.document),
     );
     const first = execution.start();
     this.executions.set(execution.state.id, {
@@ -929,7 +955,7 @@ export class ProjectStore {
     client?: string,
   ) {
     if (query.refresh && !this.runningProjects.has(id)) {
-      const active = this.activeApplication(id, client);
+      const active = this.runtimeState(id, client);
       const fn = active.document.functions.find((item) => item.id === functionId);
       if (
         fn?.type === 'XF100' &&
@@ -1024,7 +1050,7 @@ export class ProjectStore {
     }
     if (this.aggregateFrames.size >= 100)
       throw new StorageError('一括編集の入力待ちは100件までです。', 409);
-    const active = this.activeApplication(id, owner);
+    const active = this.runtimeState(id, owner);
     const sessionBaseline = structuredClone(this.sessions.get(owner + ':' + id)!);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     try {
@@ -1095,7 +1121,7 @@ export class ProjectStore {
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
     if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
-    const active = this.activeApplication(id, owner);
+    const active = this.runtimeState(id, owner);
     if (active.revision !== entry.frame.snapshot.definitionRevision)
       throw new StorageError('実行中の定義が変更されています。', 409);
     const addition = aggregateRowAddition(entry.frame);
@@ -1145,6 +1171,7 @@ export class ProjectStore {
       undefined,
       true,
       this.reportAdapters,
+      runtimePreparation(active.document),
     );
     execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
     addition.attach(call.action, execution);

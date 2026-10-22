@@ -11,6 +11,7 @@ import {
   type ModelFunction,
   type RecordValues,
   type ExecutionState,
+  type MenuPreparation,
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
@@ -49,6 +50,7 @@ export function ApplicationRunner({
     revision: number;
     session: { id: string; startedAt: string };
     execution?: ExecutionState;
+    preload: MenuPreparation;
   }>();
   const navigation = useContext(RuntimeNavigationContext);
   const [identityCheck, setIdentityCheck] = useState<
@@ -301,6 +303,26 @@ export function ApplicationRunner({
             </button>
           </div>
         </div>
+        <details aria-label="定義の事前準備" data-testid="runtime-preload">
+          <summary>
+            定義の事前準備:{' '}
+            {active.preload.skipped ? 'SKIP_PRELOAD' : `${active.preload.prepared.length}件`}
+          </summary>
+          <p>
+            事前準備では業務処理を実行しません。準備失敗は通常の起動を妨げません。メニュー権限は未対応です。
+          </p>
+          <p>参照: {active.preload.requested.join(';') || 'なし'}</p>
+          {active.preload.prepared.map((item) => (
+            <p key={item.functionId}>
+              {item.functionId}: {item.type} 準備済み
+            </p>
+          ))}
+          {active.preload.diagnostics.map((item) => (
+            <p role="alert" key={item.functionId}>
+              {item.functionId}: {item.status} — {item.message}
+            </p>
+          ))}
+        </details>
         {!!outputRun?.outputs?.length && (
           <nav aria-label="出力ファイル" className="toolbar">
             {outputRun.outputs.map((output, index) => (

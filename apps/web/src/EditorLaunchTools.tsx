@@ -58,7 +58,7 @@ export function EditorPreferencesPanel() {
       </p>
       <p>
         旧Java
-        VM・外部プロセス起動・認証引数・プリロードはWeb未対応。システム属性の値はEditorで保持・編集できますが、保存しても実行されません。
+        VM・外部プロセス起動・認証引数はWeb未対応。メニューのプリロードはWeb定義の事前準備に対応し、業務処理は実行しません。システム属性の値はEditorで保持・編集できますが、保存だけでは実行されません。
       </p>
       {!!Object.keys(settings).filter((key) => !Object.hasOwn(preferenceDefaults, key)).length && (
         <p>
