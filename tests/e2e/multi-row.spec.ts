@@ -54,10 +54,18 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
   await record.getByLabel('作業名', { exact: true }).fill('draft');
   await record.getByRole('button', { name: '所属コードを検索して選択', exact: true }).click();
   let prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
+  let lookupQueries = 0;
+  page.on('request', (request) => {
+    if (isRetainedQuery(request)) lookupQueries++;
+  });
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  // Search is debounced. Reload a known offered page rather than assuming
+  // navigation cancelled the first search before the server accepted it.
+  await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(2);
+  expect(lookupQueries).toBe(1);
   await page.reload();
   prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
-  await prompt.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(2);
   await prompt
     .getByRole('checkbox', { name: /行を選択/ })
     .first()
@@ -66,6 +74,7 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
     .getByRole('checkbox', { name: /行を選択/ })
     .nth(1)
     .check();
+  expect(lookupQueries).toBe(1); // Recovery keeps the offered page without rereading.
   await prompt.getByRole('button', { name: '選択行を返す' }).click();
   record = page.getByRole('dialog', { name: '作業編集', exact: true });
   await expect(record.getByLabel('作業名', { exact: true })).toHaveValue('draft');
