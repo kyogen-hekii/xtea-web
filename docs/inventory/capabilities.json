@@ -3982,9 +3982,20 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "狭幅とデスクトップで主要操作を完了し入力状態を守る",
-      "remaining": "全画面型・支援技術・長文大量行",
+      "remaining": "C4 real screen-reader execution is blocked: no speech/braille capture or listening operator in this harness. Resume with recorded AT/browser versions and actual dialog/error/status output. Available screen-family, narrow/stress and input-preservation criteria integrated; original compatibility remains unverified. See docs/review/reports/O08-1d5116a9.md.",
       "sources": ["driver/help/Index.html", "driver/help/Function100.HTML"],
-      "implementationEvidence": ["packages/storage/src/application-store.ts"],
+      "implementationEvidence": [
+        "apps/web/src/components.tsx",
+        "apps/web/src/runtime-controls.tsx",
+        "apps/web/src/ScriptLauncher.tsx",
+        "apps/web/src/ExecutionInputDialog.tsx",
+        "apps/web/src/PromptListFilter.tsx",
+        "apps/web/src/studio.css",
+        "tests/e2e/o08-accessibility.spec.ts",
+        "apps/web/src/input-dialog-draft.test.ts",
+        "docs/tasks/O08-evidence.md",
+        "docs/review/reports/O08-1d5116a9.md"
+      ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": ["packages/storage/src/application.test.ts"],
