@@ -1,5 +1,22 @@
-import { expect, test } from './support/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
+import type { ApplicationState } from '@xtea/model';
 import { runtimePreloadFixture } from '../fixtures/runtime-preload';
+
+async function saveDefinition(page: Page, base: string, revision: number) {
+  // A click only starts the PUT. Under parallel runtime work its response may
+  // still be pending after a toast assertion's normal UI-render deadline.
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(base + '/application') && response.request().method() === 'PUT',
+  );
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  const state = (await response.json()) as ApplicationState;
+  expect(state.revision).toBe(revision);
+  await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+  return state;
+}
 
 test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launch/child, draft/reload/apply and SKIP_PRELOAD stay compatible', async ({
   page,
@@ -66,8 +83,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(next.definition)),
   });
-  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+  await saveDefinition(page, base, 2);
   await page.reload();
   await expect(page.getByLabel('MAIN FunctionsToBeLoaded')).toHaveValue(
     'ROOT;CHILD;;ROOT;MISSING;BAD;FUTURE',
@@ -97,13 +113,47 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   ).toHaveLength(2);
 
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
-  await page.getByRole('checkbox', { name: 'SKIP_PRELOAD（Web定義の事前準備を省略）' }).check();
-  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+  const skipPreload = page.getByRole('checkbox', {
+    name: 'SKIP_PRELOAD（Web定義の事前準備を省略）',
+  });
+  await skipPreload.check();
+  await expect(skipPreload).toBeChecked();
+  // Deterministically exercise an in-flight save: the server acknowledges the
+  // write, but the browser cannot mark it saved until this response is released.
+  let acknowledgeWrite!: () => void;
+  let releaseResponse!: () => void;
+  const written = new Promise<void>((resolve) => {
+    acknowledgeWrite = resolve;
+  });
+  const heldResponse = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  await page.route('**' + base + '/application', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    acknowledgeWrite();
+    await heldResponse;
+    await route.fulfill({ response });
+  });
+  const saving = saveDefinition(page, base, 3);
+  try {
+    await written;
+    await expect(skipPreload).toBeDisabled();
+    await expect(page.getByRole('button', { name: '設計を保存', exact: true })).toBeDisabled();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toHaveCount(0);
+  } finally {
+    releaseResponse();
+  }
+  const skipped = await saving;
+  expect(skipped.activeRevision).toBe(2);
+  expect(skipped.definition.documents[0]!.attributes.WebSkipPreload).toBe('T');
+  await page.unroute('**' + base + '/application');
   await page.reload();
-  await expect(
-    page.getByRole('checkbox', { name: 'SKIP_PRELOAD（Web定義の事前準備を省略）' }),
-  ).toBeChecked();
+  await expect(skipPreload).toBeChecked();
+  const reloaded = await (await page.request.get(base + '/application')).json();
+  expect(reloaded.revision).toBe(3);
+  expect(reloaded.activeRevision).toBe(2);
+  expect(reloaded.definition.documents[0].attributes.WebSkipPreload).toBe('T');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await expect(preload.locator('summary')).toHaveText('定義の事前準備: SKIP_PRELOAD');
