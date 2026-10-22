@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './support/runtime-test';
 import type { ApplicationState } from '@xtea/model';
 import { runtimePreloadFixture } from '../fixtures/runtime-preload';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 async function saveDefinition(page: Page, base: string, revision: number) {
   // A click only starts the PUT. Under parallel runtime work its response may
@@ -15,6 +16,7 @@ async function saveDefinition(page: Page, base: string, revision: number) {
   const state = (await response.json()) as ApplicationState;
   expect(state.revision).toBe(revision);
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+  await settled(page);
   return state;
 }
 
@@ -41,6 +43,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
     ).ok(),
   ).toBe(true);
   await page.goto(`/#/projects/${project.id}/run`);
+  await settled(page);
   const preload = page.getByTestId('runtime-preload');
   await expect(preload.locator('summary')).toHaveText('定義の事前準備: 3件');
   await preload.locator('summary').click();
@@ -63,13 +66,14 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await expect(
     page.getByRole('status').filter({ hasText: '処理は正常に完了しました。' }),
   ).toBeVisible();
+  await settled(page);
   active = await (await page.request.get(base + '/execute')).json();
   expect(active.session.attributes.PreloadEffect).toBe('first');
   const rows = await (await page.request.get(base + '/execute/LIST/records')).json();
   expect(
     rows.records.map((record: { values: Record<string, string> }) => record.values['ROWS.ID']),
   ).toEqual(['first']);
-  await page.reload();
+  await reloadSettled(page);
   await expect(preload.locator('summary')).toHaveText('定義の事前準備: 3件');
   expect(
     (await (await page.request.get(base + '/execute/LIST/records')).json()).records,
@@ -78,13 +82,13 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   // Edit the prepared script via the canonical JSON Editor import, save and reload.
   const next = runtimePreloadFixture('second');
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'edited.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(next.definition)),
   });
   await saveDefinition(page, base, 2);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('MAIN FunctionsToBeLoaded')).toHaveValue(
     'ROOT;CHILD;;ROOT;MISSING;BAD;FUTURE',
   );
@@ -105,6 +109,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await expect(
     page.getByRole('status').filter({ hasText: '処理は正常に完了しました。' }),
   ).toBeVisible();
+  await settled(page);
   expect(
     (await (await page.request.get(base + '/execute')).json()).session.attributes.PreloadEffect,
   ).toBe('second');
@@ -148,7 +153,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   expect(skipped.activeRevision).toBe(2);
   expect(skipped.definition.documents[0]!.attributes.WebSkipPreload).toBe('T');
   await page.unroute('**' + base + '/application');
-  await page.reload();
+  await reloadSettled(page);
   await expect(skipPreload).toBeChecked();
   const reloaded = await (await page.request.get(base + '/application')).json();
   expect(reloaded.revision).toBe(3);
@@ -158,6 +163,7 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await expect(preload.locator('summary')).toHaveText('定義の事前準備: SKIP_PRELOAD');
   // Skipping does not discard references, nor prevent ordinary launches.
+  await settled(page);
   active = await (await page.request.get(base + '/execute')).json();
   expect(active.preload).toMatchObject({ skipped: true, prepared: [], diagnostics: [] });
   expect(active.preload.requested).toEqual(['ROOT', 'CHILD', 'MISSING', 'BAD', 'FUTURE', 'LIST']);
@@ -170,4 +176,5 @@ test('E05 C7–C12 menu preload is read-only, diagnostic and deduplicated; launc
   await expect(
     page.getByRole('status').filter({ hasText: '処理は正常に完了しました。' }),
   ).toBeVisible();
+  await settled(page);
 });
