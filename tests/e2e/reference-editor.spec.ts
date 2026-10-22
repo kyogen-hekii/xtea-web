@@ -7,6 +7,10 @@ import {
 import type { ApplicationDefinition } from '@xtea/model';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { calibrationReferencesFixture } from '../fixtures/calibration-references';
+import {
+  headerDetailReferenceEditorFixture,
+  referenceReportTrace,
+} from '../fixtures/header-detail-reference-editor';
 
 async function typeComposite(control: Locator, text: string) {
   const separator = text.indexOf(';');
@@ -382,6 +386,181 @@ test('RV-02: mixed DATE/INTEGER/DECIMAL three-part mapping and branching hidden 
   const after = await (await page.request.get(base + '/application')).json();
   expect(after.definition.documents[0].tables[0].references).toEqual(references);
 });
+
+for (const form of ['web', 'modern', 'legacy'] as const)
+  test(`E08 XF390 ${form}: edit composite header/detail references, hidden dependency, save/reload/apply/PDF and condition isolation`, async ({
+    page,
+  }) => {
+    const f = headerDetailReferenceEditorFixture(form, true);
+    const definition = f.definition;
+    const document = definition.documents[0]!;
+    const report = document.functions.find((fn) => fn.type === 'XF390')!;
+    const owners = [report.table, ...report.details.map((detail) => detail.table)];
+    if (form === 'web')
+      for (const table of document.tables.filter((table) => owners.includes(table.id))) {
+        table.references = [];
+        table.scripts = table.scripts.filter((script) => script.id !== 'inactive');
+      }
+    const source = document.sourceTree;
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'E08 XF390 ' + form } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/editor');
+    let editor = await openReferenceEditor(page);
+    for (const tableId of owners) {
+      await page.getByLabel('キー・参照のテーブル').selectOption(tableId);
+      for (const [index, target, alias, from, to, fetched] of [
+        [1, f.lookup.id, 'zed', tableId + '.LOOKUP;' + tableId + '.SCOPE', 'CODE;AREA', ''],
+        [2, f.destination.id, 'alpha', 'zed.NEXT;zed.ZONE', '', 'LABEL'],
+      ] as const) {
+        if (form === 'web') {
+          await editor.getByLabel('追加する参照先').selectOption(target);
+          await editor.getByRole('button', { name: '参照を追加', exact: true }).click();
+        }
+        const region = editor.getByRole('region', { name: '参照 ' + index, exact: true });
+        await region.getByLabel('参照先テーブル', { exact: true }).selectOption(target);
+        await region.getByLabel('参照別名').fill(alias);
+        await typeComposite(region.getByLabel('対応元キー'), from);
+        if (to) await typeComposite(region.getByLabel('対応先キー'), to);
+        else await region.getByLabel('対応先キー').fill(''); // independent target PK fallback
+        await region.getByLabel('取得項目').fill(fetched);
+        await region.getByLabel('存在任意 Optional').check();
+        if (index === 2) await region.getByLabel('参照の固定条件').fill("STATE = 'active'");
+      }
+      // A dependency cannot be executed before its prerequisite; move/revert via UI.
+      await editor
+        .getByRole('region', { name: '参照 2', exact: true })
+        .getByRole('button', { name: '参照を前へ', exact: true })
+        .click();
+      await expect(
+        editor.getByText('参照元の別名は先行する参照にしてください: zed', { exact: true }).first(),
+      ).toBeVisible();
+      await editor
+        .getByRole('region', { name: '参照 1', exact: true })
+        .getByRole('button', { name: '参照を後へ', exact: true })
+        .click();
+    }
+    // Malformed composite drafts retain inputs through save/reload, before correction.
+    await editor
+      .getByRole('region', { name: '参照 1', exact: true })
+      .getByLabel('対応先キー')
+      .fill('CODE');
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    await page.reload();
+    editor = await openReferenceEditor(page);
+    await page.getByLabel('キー・参照のテーブル').selectOption(owners.at(-1)!);
+    await expect(
+      editor.getByRole('region', { name: '参照 1', exact: true }).getByLabel('対応先キー'),
+    ).toHaveValue('CODE');
+    await editor
+      .getByRole('region', { name: '参照 1', exact: true })
+      .getByLabel('対応先キー')
+      .fill('CODE;AREA');
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    const saved = await (await page.request.get(base + '/application')).json();
+    const mappings = saved.definition.documents[0].tables.filter((table: { id: string }) =>
+      owners.includes(table.id),
+    );
+    expect(saved.definition.documents[0].sourceTree).toBe(source);
+    if (form !== 'web') expect(mappings[0].references[0].attributes.Future).toBe('keep-0');
+    await page.reload();
+    editor = await openReferenceEditor(page);
+    for (const tableId of owners) {
+      await page.getByLabel('キー・参照のテーブル').selectOption(tableId);
+      await expect(
+        editor.getByRole('region', { name: '参照 1', exact: true }).getByLabel('取得項目'),
+      ).toHaveValue('');
+      await expect(
+        editor.getByRole('region', { name: '参照 2', exact: true }).getByLabel('対応元キー'),
+      ).toHaveValue('zed.NEXT;zed.ZONE');
+    }
+    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+    await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+    await waitForAppliedRunner(page, base);
+    const seed = await (
+      await page.request.post(base + '/execute/' + f.seed.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: saved.revision,
+          parameters: {},
+        },
+      })
+    ).json();
+    expect(seed.status, seed.error).toBe('completed');
+    await page.getByRole('button', { name: new RegExp(f.root.id + '.*XF000') }).click();
+    const started = page.waitForResponse((response) =>
+      response.url().endsWith('/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const state = await (await started).json();
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result.EVENTS).toBe(referenceReportTrace(true, form === 'legacy'));
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'PDFをダウンロード', exact: true }).click();
+    const text = (await inspectPdf(readFileSync((await (await downloaded).path())!))).text.replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(text).toContain('Header:arrived');
+    expect(text.indexOf('one-line-2')).toBeLessThan(text.indexOf('one-line-1'));
+    if (form !== 'legacy') expect(text).toContain('one-note');
+    // Edit the actual report header graph, save/reload/apply and produce a filtered PDF.
+    await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
+    await page.reload();
+    editor = await openReferenceEditor(page);
+    await page.getByLabel('キー・参照のテーブル').selectOption(report.table);
+    await editor
+      .getByRole('region', { name: '参照 2', exact: true })
+      .getByLabel('参照の固定条件')
+      .fill("STATE = 'inactive'");
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    await page.reload();
+    editor = await openReferenceEditor(page);
+    await expect(
+      editor.getByRole('region', { name: '参照 2', exact: true }).getByLabel('参照の固定条件'),
+    ).toHaveValue("STATE = 'inactive'");
+    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+    await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+    await waitForAppliedRunner(page, base);
+    await page.getByRole('button', { name: new RegExp(f.root.id + '.*XF000') }).click();
+    const filteredStart = page.waitForResponse((response) =>
+      response.url().endsWith('/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const filtered = await (await filteredStart).json();
+    expect(filtered.status, filtered.error).toBe('completed');
+    expect(filtered.result.EVENTS).toBe(
+      referenceReportTrace(true, form === 'legacy')
+        .split('|')
+        .filter((phase) => phase !== 'H:AR(alpha)')
+        .join('|'),
+    );
+    const filteredDownload = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'PDFをダウンロード', exact: true }).click();
+    expect(
+      (await inspectPdf(readFileSync((await (await filteredDownload).path())!))).text.replace(
+        /\s+/g,
+        ' ',
+      ),
+    ).toContain('Header:Prepared');
+    const after = await (await page.request.get(base + '/application')).json();
+    expect(after.definition.documents[0].sourceTree).toBe(source);
+    for (const table of mappings) {
+      const current = after.definition.documents[0].tables.find(
+        (t: { id: string }) => t.id === table.id,
+      );
+      expect(current.references.map((ref: { id: string }) => ref.id)).toEqual(
+        table.references.map((ref: { id: string }) => ref.id),
+      );
+    }
+  });
 
 test('design-only reference editing saves without database apply', async ({ page }) => {
   const definition = referenceEditorFixture('DesignOnly');
