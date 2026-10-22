@@ -19,7 +19,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadHeld, reloadSettled } from './support/settle';
+import { reloadHeld, reloadSettled, settled } from './support/settle';
 
 async function install(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -92,6 +92,7 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
   });
   expect(replies).toBe(beforeReloadReplies);
   releaseRecovery();
+  await settled(page);
   await expect(number).toHaveValue('2');
   await expect(number).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -243,6 +244,7 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
   const rows = prompt.getByRole('button', { name: 'この行を選択' });
   await expect(rows).toHaveCount(2);
+  await settled(page);
   await rows.first().focus();
   await page.keyboard.press('ArrowDown');
   await expect(rows.nth(1)).toBeFocused();
@@ -252,21 +254,25 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
   await expect(prompt).toHaveCount(0);
   await expect(owner).toHaveValue('A');
   await expect(owner).toBeFocused();
+  await settled(page);
   await owner.press('Shift+Enter');
   await expect(prompt).toBeVisible();
   // R32 makes definition-owned OUTPUT executable without closing the prompt.
   await expect(prompt.getByRole('button', { name: '出力', exact: true })).toBeEnabled();
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await expect(rows).toHaveCount(2);
+  await settled(page);
   const exported = page.waitForEvent('download');
   await page.keyboard.press('F8');
   const workbook = readXlsx(await readFile((await (await exported).path())!));
   expect(workbook['xl/worksheets/sheet1.xml']).toContain('A計画');
   await expect(prompt).toBeVisible();
+  await settled(page);
   await page.keyboard.press('F2'); // alias of overwritten Position 4, not a stale action
   await expect(prompt).toHaveCount(0);
   await expect(owner).toHaveValue('A');
   await expect(owner).toBeFocused();
+  await settled(page);
   await owner.press('Escape');
   await expect(record).toHaveCount(0);
 });

@@ -26,7 +26,7 @@ import {
   recordReportControlsFixture,
   recordReportControlSeeds,
 } from '../fixtures/r14-record-report';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 for (const legacy of [false, true])
   for (const caller of [false, true])
@@ -368,12 +368,43 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await reloadSettled(page);
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
   await dialog.getByLabel('件名', { exact: true }).fill('accepted');
-  await dialog.getByRole('tab', { name: '状態と候補', exact: true }).click();
+  const controlsTab = dialog.getByRole('tab', { name: '状態と候補', exact: true });
+  // Retained tabs acknowledge changes through /reply. Existing field values do
+  // not prove readiness; hold that turn to reproduce the integration timing.
+  let releaseTab!: () => void;
+  const heldTab = new Promise<void>((resolve) => {
+    releaseTab = resolve;
+  });
+  const tabRequests: string[] = [];
+  await page.route('**/reply', async (route) => {
+    const reply = route.request().postDataJSON();
+    if (reply?.action === 'recordTab') {
+      tabRequests.push(reply.source);
+      if (reply.source === 'controls') await heldTab;
+    }
+    await route.continue();
+  });
+  await controlsTab.click();
   await expect(dialog.getByLabel('正確な金額', { exact: true })).toHaveValue(
     '999999999999999999.99',
   );
   await expect(dialog.getByLabel('参照候補', { exact: true })).toHaveValue('2');
-  await dialog.getByRole('tab', { name: '状態と候補', exact: true }).press('ArrowRight');
+  try {
+    await expect(controlsTab).toBeDisabled();
+    // Deliberately early input must stay ignored, not become a queued tab action.
+    await controlsTab.press('ArrowRight');
+  } finally {
+    releaseTab();
+  }
+  await settled(page);
+  expect(tabRequests).toEqual(['controls']);
+  await expect(controlsTab).toHaveAttribute('aria-selected', 'true');
+  // Unlike click(), press() does not wait for enabled controls. Send the actual
+  // navigation key only after the acknowledged tab/parent restoration settles.
+  await controlsTab.press('ArrowRight');
+  await settled(page);
+  expect(tabRequests).toEqual(['controls', 'calendar']);
+  await page.unroute('**/reply');
   await expect(dialog.getByRole('tab', { name: '日付と数値', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
