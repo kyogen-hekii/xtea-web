@@ -9,7 +9,7 @@ import { openDatabase } from '../../packages/storage/src/sqlite';
 import { businessSnapshot } from './support/business-snapshot';
 import { test, expect } from './support/runtime-test';
 import { authoredCalendar, importedLoans, journeyApplication } from './support/o01-applications';
-import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled, settled } from './support/settle';
 
 for (const imported of [false, true]) {
   test(`O01 ${imported ? 'imported composite loans' : 'authored single-key calendar'}: shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts`, async ({
@@ -423,7 +423,7 @@ for (const imported of [false, true]) {
         readXlsx(readFileSync((await (await pending).path())!))['xl/worksheets/sheet1.xml'],
       ).toContain('Journey saved header');
       await settled(page);
-      await dialog.press('Escape');
+      await pressKey(dialog, 'Escape');
       await expect(dialog).toHaveCount(0);
       // The caller publishes PDF outputs outside the child modal, after return.
       const pdf = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
