@@ -1060,7 +1060,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
-      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05、XF390参照実行はR23/R24依存。XF290の複合・非表示依存キー、起動条件、異なる型/キー構造の編集→PDFを統合済み。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。",
+      "remaining": "条件4のRangeKeyはU04、外部/subDBはI04/I05依存。XF290とXF390旧新形式の複合・非表示依存キー、別名・順序・条件、編集→保存→再読込→適用→PDFおよび失敗時保持を統合済み。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。証拠: docs/review/reports/E08-0997435e.md。",
       "sources": ["driver/help/Table.HTML"],
       "implementationEvidence": [
         "apps/web/src/DefinitionEditor.tsx",
@@ -2452,7 +2452,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
-      "remaining": "Remaining implementation dependencies: XF390 R23/R24 output owner; R02 timer/console; R21 native ADD_SELECTED source evidence. XF290 Map/continuation contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-20f76174.md.",
+      "remaining": "Remaining implementation dependencies: R02 timer/console; R21 native ADD_SELECTED source evidence. XF290 and XF390 legacy/modern Map, reserved-key, continuation and output contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-2fd46883.md.",
       "sources": ["driver/help/Instance.HTML"],
       "implementationEvidence": [
         "docs/review/reports/R30-20f76174.md",
