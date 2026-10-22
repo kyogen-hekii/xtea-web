@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function importProject(page: Page, xml: string) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'protocol.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -55,7 +56,7 @@ test('imported ordered hierarchy edit, move, copy subtree, cancel, save and relo
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '職種別担当業務' }).click();
   await page.getByRole('list', { name: '職種一覧' }).getByRole('button', { name: /Role/ }).click();
   await page
@@ -102,7 +103,7 @@ test('single copy excludes descendants, retains IO and leaves source independent
   await expect(list.getByRole('button', { name: /child/ })).toHaveCount(1);
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '職種別担当業務' }).click();
   await page.getByRole('list', { name: '職種一覧' }).getByRole('button', { name: /Role/ }).click();
   await page
@@ -170,7 +171,7 @@ for (const { label, roles, reference, roleCount } of [
     await expect(page.getByRole('list', { name: 'プロトコル一覧' }).locator('li')).toHaveCount(2);
     await page.getByRole('button', { name: '閉じる', exact: true }).click();
     await page.getByRole('button', { name: '設計を保存' }).click();
-    await page.reload();
+    await reloadSettled(page);
     await page.getByRole('button', { name: '職種別担当業務' }).click();
     await page
       .getByRole('list', { name: '職種参照が不明・曖昧な担当業務一覧' })

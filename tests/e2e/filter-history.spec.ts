@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { filterHistoryFixture } from '../fixtures/filter-history';
+import { reloadSettled } from './support/settle';
 
 test('normal filter defaults stay typed and tab-local; held invocation overrides, search and reload retain the current values', async ({
   page,
@@ -75,7 +76,7 @@ test('normal filter defaults stay typed and tab-local; held invocation overrides
   await expect(dialog.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: 'b', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.list.name });
   await expect(dialog.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('B');
   await expect(dialog.getByRole('cell', { name: 'b', exact: true })).toBeVisible();

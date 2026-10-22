@@ -10,6 +10,7 @@ import {
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { reloadSettled } from './support/settle';
 
 test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail bindings through CHECK, reload and save', async ({
   page,
@@ -120,7 +121,7 @@ test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail
   await expect(
     page.locator('.notice[role="alert"]').filter({ hasText: 'phase veto' }),
   ).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('reject');
   await page.getByLabel('プロジェクト名', { exact: true }).fill('corrected');
   await page.getByRole('button', { name: '入力を確認', exact: true }).click();
@@ -250,7 +251,7 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
     await page.request.get(base + '/execute/EventOrderBrowser_TASK_EDIT/records')
   ).json();
   expect(checkedRows.records).toHaveLength(2); // CHECK never deletes.
-  await page.reload();
+  await reloadSettled(page);
   await expect(first).toContainText('削除予定');
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
@@ -379,7 +380,7 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   // Current-row CHECK offers normalized scale; the staged new preview keeps its setter text.
   await expect(added.getByLabel('費用', { exact: true })).toHaveValue('7');
   expect(await storedRows()).toEqual(baseline);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue('changed');
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'まとめて保存しました' })).toBeVisible();
@@ -456,7 +457,7 @@ test('XF110 batch BC stage veto blocks CHECK/UPDATE after terminal clearing; cor
   await expect(dialog).toContainText('phase veto');
   await dialog.getByRole('button', { name: '更新', exact: true }).click();
   await expect(dialog).toContainText('phase veto');
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByLabel('バッチ バッチ説明', { exact: true })).toHaveValue('reject');
   await dialog.getByLabel('バッチ バッチ説明', { exact: true }).fill('corrected');
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
@@ -738,7 +739,7 @@ for (const missing of [false, true])
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     await expect(editor.getByRole('alert')).toContainText('delete phase veto');
     expect(raw()).toEqual(before);
-    await page.reload();
+    await reloadSettled(page);
     await first.getByRole('button', { name: '削除を取り消す', exact: true }).click();
     await first.getByLabel('明細名', { exact: true }).fill('corrected');
     await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
@@ -761,7 +762,7 @@ for (const missing of [false, true])
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     const bd = await (await bdReply).json();
     await expect(page.getByRole('dialog', { name: 'BD event wait', exact: true })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     const adReply = response(0);
     await page
       .getByRole('dialog', { name: 'BD event wait', exact: true })
@@ -778,7 +779,7 @@ for (const missing of [false, true])
     await expect(
       page.getByRole('dialog', { name: 'AD child event wait', exact: true }),
     ).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     const doneReply = response(0);
     await page
       .getByRole('dialog', { name: 'AD child event wait', exact: true })

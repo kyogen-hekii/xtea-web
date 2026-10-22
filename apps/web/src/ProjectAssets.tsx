@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { hc } from 'hono/client';
 import type { projectAssetRoutes } from '../../server/src/project-assets';
 import { ASSET_MAX_BYTES, type ProjectAsset } from '@xtea/model';
+import { trackedFetch } from './activity';
 import { errorMessage, readResponse } from './api';
 import { Notice } from './components';
 import './project-assets.css';
 
 type Inventory = Awaited<ReturnType<typeof load>>;
-const route = hc<ReturnType<typeof projectAssetRoutes>>('/').api.projects[':id'].assets;
+const route = hc<ReturnType<typeof projectAssetRoutes>>('/', { fetch: trackedFetch }).api.projects[
+  ':id'
+].assets;
 async function load(id: string) {
   return readResponse(await route.$get({ param: { id } }));
 }

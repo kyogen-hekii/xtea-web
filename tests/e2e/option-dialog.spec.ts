@@ -28,6 +28,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 for (const [prefix, distinct] of [
   ['BrowserOptions', false],
@@ -71,7 +72,7 @@ for (const [prefix, distinct] of [
       await expect(options.nth(0)).toBeFocused();
       await options.nth(0).press('ArrowDown');
       // Reload restores the authoritative pending request, without replaying the script/write.
-      await page.reload();
+      await reloadSettled(page);
       await expect(options.nth(0)).toBeFocused();
       const active = await (await page.request.get(base + '/execute')).json();
       const run = active.execution;
@@ -125,7 +126,7 @@ for (const [prefix, distinct] of [
       expect(await dialog.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThanOrEqual(
         358,
       );
-      await page.reload();
+      await reloadSettled(page);
       await expect(options.nth(0)).toBeFocused();
       // Window-close returns -1 to the waiting script, not execution cancellation.
       await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
@@ -319,7 +320,7 @@ for (const type of ['XF110', 'XF310'] as const)
           expect(
             (await page.request.get(base + '/execute/' + f.effectsList.id + '/records')).status(),
           ).toBe(409);
-          await page.reload();
+          await reloadSettled(page);
           const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
           await expect(options.nth(0)).toBeFocused();
           expect((await active()).pending.stepId).toBe(pending.pending.stepId);
@@ -331,7 +332,7 @@ for (const type of ['XF110', 'XF310'] as const)
             expect(
               (await page.request.delete(base + '/execute/runs/' + started.id, { data: {} })).ok(),
             ).toBe(true);
-            await page.reload();
+            await reloadSettled(page);
             break;
           }
           const responsePromise = page.waitForResponse(
@@ -513,7 +514,7 @@ for (const alternate of [false, true])
         }
         expect(snapshot()).toEqual(baseline);
         const pending = (await (await page.request.get(base + '/execute')).json()).execution;
-        await page.reload();
+        await reloadSettled(page);
         const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
         await expect(options).toHaveText(['Continue', 'Continue']);
         await expect(options.nth(0)).toBeFocused();
@@ -546,7 +547,7 @@ for (const alternate of [false, true])
               })
             ).ok(),
           ).toBe(false);
-          await page.reload();
+          await reloadSettled(page);
           break;
         }
         const responsePromise = page.waitForResponse(
@@ -731,7 +732,7 @@ for (const alternate of [false, true])
         }
         expect(observe()).toEqual(committed);
         const pending = await state();
-        await page.reload();
+        await reloadSettled(page);
         const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
         await expect(options).toHaveCount([3, 4, 2, 4][i]!);
         await expect(options.nth(0)).toHaveText('Same');
@@ -780,7 +781,7 @@ for (const alternate of [false, true])
               })
             ).ok(),
           ).toBe(false);
-          await page.reload();
+          await reloadSettled(page);
           break;
         }
         const responded = page.waitForResponse(
@@ -836,7 +837,7 @@ for (const alternate of [false, true])
           if (!direct) {
             const caller = page.getByRole('dialog', { name: 'Caller after report', exact: true });
             await expect(caller).toBeVisible();
-            await page.reload();
+            await reloadSettled(page);
             expect(observe()).toEqual(checkpoint);
             expect((await attributes()).optionCallerAfter).toBeUndefined();
             await caller.getByRole('button', { name: 'Finish', exact: true }).click();
@@ -993,7 +994,7 @@ for (const alternate of [false, true])
         expect(observe()).toEqual(committed);
         const pending = await state();
         expect(pending.outputs ?? []).toEqual([]);
-        await page.reload();
+        await reloadSettled(page);
         const options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
         await expect(options).toHaveCount(optionHeaderReportCounts[i]!);
         await expect(options.nth(0)).toHaveText('Same');
@@ -1045,7 +1046,7 @@ for (const alternate of [false, true])
               })
             ).ok(),
           ).toBe(false);
-          await page.reload();
+          await reloadSettled(page);
           break;
         }
         const responded = page.waitForResponse(
@@ -1110,7 +1111,7 @@ for (const alternate of [false, true])
               exact: true,
             });
             await expect(caller).toBeVisible();
-            await page.reload();
+            await reloadSettled(page);
             expect(observe()).toEqual(checkpoint);
             expect((await attributes()).optionCallerAfter).toBeUndefined();
             await caller.getByRole('button', { name: 'Finish', exact: true }).click();

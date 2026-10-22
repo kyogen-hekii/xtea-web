@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { batchFixture } from '../fixtures/batch-list';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function save(page: Page) {
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
@@ -98,7 +99,7 @@ test('new UI definition: add, edit and reorder unsaved same-event scripts; previ
     .first();
   await expect(phase.locator('ol > li')).toHaveText([/edited two|two/, /one/]);
   // Invalid JSON import does not replace unsaved code or order.
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'invalid.json',
     mimeType: 'application/json',
     buffer: Buffer.from('{}'),
@@ -115,14 +116,14 @@ test('new UI definition: add, edit and reorder unsaved same-event scripts; previ
     json.documents[0].functions[0].scripts.map((script: { name: string }) => script.name),
   ).toEqual(['two', 'one', 'terminal', 'empty']);
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /FUNCTION_1.*XF200/ }).click();
   const reloaded = page.locator('[data-script-id="' + id + '"]');
   await reloaded.locator('summary').click();
   await expect(reloaded.getByRole('textbox', { name: 'スクリプト', exact: true })).toHaveValue(
     "TABLE_1_FIELD_2.value+='|edited two'; // 日本語 😀",
   );
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'exported.json',
     mimeType: 'application/json',
     buffer: Buffer.from(exported),
@@ -177,7 +178,7 @@ test('native table: string order, Hold retains exact attributes, release diagnos
   });
   expect(scripts[0].attributes.Mystery).toBe('two');
   expect(saved.definition.documents[0].sourceTree).toBe(state.definition.documents[0].sourceTree);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.model-table-name').getByText('Rows', { exact: true }).click();
   const first = page.locator('.script-definition').first();
   await first.locator('summary').click();
@@ -274,7 +275,7 @@ test('native function/detail: alias targets, summary phases, XF390 report owner 
     .fill('// editable XF390 report');
   await report.getByRole('checkbox', { name: 'ルールを保留', exact: true }).check();
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /REPORT.*XF390/ }).click();
   await page.locator('.detail-editor-panel .script-definition summary').click();
   await expect(
@@ -371,7 +372,7 @@ test('RV-01: XF110 without BatchTable exposes selected-row presets and runs auth
   await expect(after.getByRole('status')).toHaveCount(0);
   await expect(preview.locator('ol ol > li')).toHaveText([/entry/, /entry/, /after/]);
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
   await page.locator('.script-event-plan summary').click();
   await expect(

@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { buttonsFixture } from '../fixtures/buttons';
+import { reloadSettled } from './support/settle';
 
 test('numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes', async ({
   page,
@@ -31,7 +32,7 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   await expect(dialog.getByRole('button', { name: '変更する', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: '削除', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: '複写する', exact: true })).toBeEnabled();
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByRole('button', { name: '変更する', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: '複写する', exact: true }).click();
   await dialog.getByLabel('番号', { exact: true }).fill('2');
@@ -60,7 +61,7 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(model.form.id) }).click();
   await expect(edit.getByLabel('ボタン番号', { exact: true })).toHaveValue('12');
   await expect(edit.getByRole('combobox', { name: '配置位置', exact: true })).toHaveValue('0');

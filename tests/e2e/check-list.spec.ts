@@ -26,6 +26,7 @@ import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 test('checklist restores initial choices after reload, keeps filtered choices and saves once', async ({
   page,
@@ -55,13 +56,13 @@ test('checklist restores initial choices after reload, keeps filtered choices an
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: '対象をまとめて選択' });
   await expect(dialog.getByRole('checkbox', { name: '営業', exact: true })).toBeChecked();
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '対象をまとめて選択' });
   await expect(dialog.getByRole('checkbox', { name: '製造', exact: true })).toBeChecked();
   await dialog.getByRole('checkbox', { name: '営業', exact: true }).uncheck();
   await dialog.getByRole('checkbox', { name: '設計', exact: true }).focus();
   await page.keyboard.press('Space');
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '対象をまとめて選択' });
   await expect(dialog.getByRole('checkbox', { name: '営業', exact: true })).not.toBeChecked();
   await expect(dialog.getByRole('checkbox', { name: '設計', exact: true })).toBeChecked();
@@ -145,7 +146,7 @@ for (const type of ['XF100', 'XF200'] as const) {
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     let dialog = page.getByRole('dialog', { name: 'Retained choices' });
     await dialog.getByRole('checkbox', { name: 'Alpha' }).check();
-    await page.reload();
+    await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: 'Retained choices' });
     await expect(dialog.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
@@ -230,7 +231,7 @@ test('XF300 header and detail checklist callers resume in the same browser frame
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   let checklist = page.getByRole('dialog', { name: 'Header checks' });
   await checklist.getByRole('checkbox', { name: 'Alpha' }).check();
-  await page.reload();
+  await reloadSettled(page);
   checklist = page.getByRole('dialog', { name: 'Header checks' });
   await expect(checklist.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
   await checklist.getByRole('button', { name: '選択を確定', exact: true }).click();
@@ -303,7 +304,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
       .toBe(960);
     // Browser storage is a draft, not an authority: duplicate/unknown keys cannot create choices.
     await dialog.getByRole('checkbox', { name: 'Row 259' }).uncheck();
-    await page.reload();
+    await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: 'Large descending' });
     await expect(dialog.getByRole('checkbox', { name: 'Row 259' })).not.toBeChecked();
     await expect(dialog.getByRole('status')).toContainText('259件を選択');
@@ -317,7 +318,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
       const keys = JSON.parse(sessionStorage.getItem(key)!);
       sessionStorage.setItem(key, JSON.stringify([...keys, keys[0], 'forged']));
     });
-    await page.reload();
+    await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: 'Large descending' });
     await expect(dialog.getByRole('status')).toContainText('260件を選択');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -330,7 +331,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await expect(dialog.getByRole('status')).toContainText('2件を選択');
     await dialog.getByRole('checkbox', { name: 'Zulu' }).uncheck();
     await dialog.getByRole('checkbox', { name: 'Alpha' }).uncheck();
-    await page.reload();
+    await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: 'Repeated descending' });
     await expect(dialog.getByRole('status')).toContainText('0件を選択');
     const cancelling = page.waitForResponse((response) => response.url().endsWith('/reply'));
@@ -446,7 +447,7 @@ for (const schedule of [false, true])
         let checklist = page.getByRole('dialog', { name: title, exact: true });
         await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
         await checklist.getByRole('checkbox', { name: 'Alpha' }).check();
-        await page.reload();
+        await reloadSettled(page);
         checklist = page.getByRole('dialog', { name: title, exact: true });
         await expect(checklist.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
         await expect(checklist.getByRole('status')).toContainText('2件を選択');
@@ -472,7 +473,7 @@ for (const schedule of [false, true])
       for (const title of deleteCheckListTitles.slice(0, 6)) await answer(title, baseline);
       if (outcome === 'rollback') {
         await expect(editor.getByRole('alert')).toContainText('delete boundary rollback');
-        await page.reload();
+        await reloadSettled(page);
         expect(observe()).toEqual(baseline);
         await expect(
           editor.getByRole('button', { name: '削除を取り消す', exact: true }),
@@ -509,13 +510,13 @@ for (const schedule of [false, true])
             (row) => !baseline.versions.some((prior) => prior.token === row.token),
           ),
         ).toHaveLength(4);
-        await page.reload();
+        await reloadSettled(page);
         expect(observe()).toEqual(after);
       } else {
         await expect(editor.getByRole('alert')).toContainText(
           outcome === 'decline' ? 'delete checklist declined' : 'delete checklist exception',
         );
-        await page.reload();
+        await reloadSettled(page);
         expect(observe()).toEqual(checkpoint);
         await expect(
           editor.getByRole('button', { name: '削除を取り消す', exact: true }),
@@ -645,7 +646,7 @@ for (const type of ['XF110', 'XF310'] as const) {
       await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
       await checklist.getByRole('checkbox', { name: 'Alpha' }).focus();
       await page.keyboard.press('Space');
-      await page.reload();
+      await reloadSettled(page);
       checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('status')).toContainText('2件を選択');
       expect(observe()).toEqual(baseline);
@@ -667,7 +668,7 @@ for (const type of ['XF110', 'XF310'] as const) {
       await expect(owner.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('12');
     } else await expect(owner.getByLabel('プロジェクト名', { exact: true })).toHaveValue('after');
     expect(observe()).toEqual(baseline);
-    await page.reload();
+    await reloadSettled(page);
     await page
       .getByRole('dialog', { name: f.owner.name, exact: true })
       .getByRole('button', { name: type === 'XF110' ? '更新' : 'まとめて保存', exact: true })
@@ -687,7 +688,7 @@ for (const type of ['XF110', 'XF310'] as const) {
     const committed = observe();
     expect(committed.history.length - baseline.history.length).toBe(type === 'XF110' ? 3 : 4);
     expect(committed.versions.length - baseline.versions.length).toBe(2);
-    await page.reload();
+    await reloadSettled(page);
     expect(observe()).toEqual(committed);
     expect(errors).toEqual([]);
   });
@@ -804,7 +805,7 @@ for (const alternate of [false, true])
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
         await dialog.getByRole('checkbox', { name: 'Alpha', exact: true }).focus();
         await page.keyboard.press('Space');
-        await page.reload();
+        await reloadSettled(page);
         await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
         await expect(dialog.getByRole('status')).toContainText('2件を選択');
@@ -837,7 +838,7 @@ for (const alternate of [false, true])
               })
             ).ok(),
           ).toBe(false);
-          await page.reload();
+          await reloadSettled(page);
           return;
         }
         const responded = page.waitForResponse(
@@ -951,7 +952,7 @@ for (const alternate of [false, true])
         expect(observe()).toEqual(committed);
       }
       const final = observe();
-      await page.reload();
+      await reloadSettled(page);
       expect(observe()).toEqual(final);
       const probe = await invoke(f.probe.id);
       expect(probe.result).toMatchObject({
@@ -1085,7 +1086,7 @@ for (const alternate of [false, true])
         ).not.toBeChecked();
         await dialog.getByRole('checkbox', { name: 'Alpha', exact: true }).focus();
         await page.keyboard.press('Space');
-        await page.reload();
+        await reloadSettled(page);
         await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
         await expect(dialog.getByRole('status')).toContainText('2件を選択');
@@ -1122,7 +1123,7 @@ for (const alternate of [false, true])
               })
             ).ok(),
           ).toBe(false);
-          await page.reload();
+          await reloadSettled(page);
           break;
         }
         const responded = page.waitForResponse(
@@ -1185,7 +1186,7 @@ for (const alternate of [false, true])
               caller.getByRole('checkbox', { name: 'Alpha', exact: true }),
             ).not.toBeChecked();
             await caller.getByRole('checkbox', { name: 'Alpha', exact: true }).check();
-            await page.reload();
+            await reloadSettled(page);
             await expect(
               caller.getByRole('checkbox', { name: 'Alpha', exact: true }),
             ).toBeChecked();
@@ -1216,7 +1217,7 @@ for (const alternate of [false, true])
         expect(observe()).toEqual(committed);
       }
       const final = observe();
-      await page.reload();
+      await reloadSettled(page);
       expect(observe()).toEqual(final);
       expect(errors).toEqual([]);
     });

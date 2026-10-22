@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -64,7 +65,7 @@ test('created definition: preview/cancel, stale draft, literal replacement, save
     saved.active?.documents?.find((item: { kind: string }) => item.kind === 'runtime')
       ?.functions?.[0]?.name,
   ).not.toBe('$&$&');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('$&$&');
 });
 
@@ -79,7 +80,7 @@ test('imported definition uses same model, no sourceTree change, empty query dis
   doc.functions[0].name = 'İ東京';
   doc.menus.push({ id: 'import-menu', name: 'İ東京', functions: [] });
   doc.sourceTree = '<Function Name="東京 source"/>';
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'names.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(data.definition)),
@@ -120,7 +121,7 @@ test('imported definition uses same model, no sourceTree change, empty query dis
   await panel(page).getByRole('button', { name: 'プレビューした名前を下書きに反映' }).click();
   await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('Z東京');
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('Z東京');
   const result = await (await page.request.get(`/api/projects/${id}/application`)).json();
   const persisted = result.definition.documents.find(

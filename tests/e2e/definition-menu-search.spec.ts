@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles } from './support/settle';
 
 async function setup(page: Page) {
   const created = await page.request.post('/api/projects', { data: { name: 'Menu scan' } });
@@ -108,7 +109,7 @@ test('imported projected menus: duplicated IDs omitted, sourceTree/options exclu
   const copy = structuredClone(doc);
   copy.id = 'other-runtime';
   definition.documents.push(copy);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'menus.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),

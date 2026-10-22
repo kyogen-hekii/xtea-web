@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function newDesign(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -38,7 +39,7 @@ test('author, classify, copy independently, validate IDs and persist at a narrow
       .find((doc: { kind: string }) => doc.kind === 'design')
       .tables.map((table: { name: string }) => table.name),
   ).toEqual(['Inventory', 'Independent copy']);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await expect(page.getByRole('button', { name: 'Independent copy' })).toBeVisible();
 });
@@ -49,7 +50,7 @@ test('copied fields keep independent required constraints and safe field replace
   const xml = `<System Name="Constraints"><Table ID="T" Name="Base"><TableField ID="A" Name="Optional" NotNull="false"/><TableField ID="B" Name="Identifier" NotNull="true"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="B"/></TableKey></Table></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'constraints.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -88,7 +89,7 @@ test('duplicate and ID-less native owners are selectable by provenance and edit 
   const xml = `<System Name="Duplicates"><Table ID="X" Name="First"><TableField ID="1" Name="First field"/></Table><Table ID="X" Name="Second"><TableField ID="2" Name="Second field"/></Table><Table Name="No identifier"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'duplicates.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -124,9 +125,11 @@ test('import: unknown type remains selectable; dependent deletion is rejected an
   const xml = `<System Name="Native"><TableType ID="M" Name="Master"/><Subsystem ID="S"><SubsystemTable TableID="T"/></Subsystem><Table ID="T" Name="Tracked" TableTypeID="UNKNOWN" SubsystemID="S" SynchFile="ref.xead" Extra="keep"><TableField ID="1" Name="Code"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table><Function ID="F" Name="Reader"><IOTable ID="1" TableID="T"/></Function></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'tables.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'tables.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('Imported tables');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: 'Tracked' }).click();

@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { compositeConditionRepairXml } from '../fixtures/modeler-condition-repair';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const xml = `<System Name="Conditions"><DataType ID="D" Name="Shared" BasicType="String" Length="10"/><DataType ID="E" Name="Sequence" BasicType="Integer" Length="5"/><Table ID="A" Name="Origin"><TableField ID="X" Name="X" DataTypeID="D" NotNull="true"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="Destination"><TableField ID="Y" Name="Y" DataTypeID="D" NotNull="false"/><TableField ID="Z" Name="Z" DataTypeID="E" NotNull="true"/><TableKey ID="1" Type="SK"><TableKeyField FieldID="Y"/></TableKey><TableKey ID="2" Type="FK"><TableKeyField FieldID="Y"/></TableKey><TableKey ID="3" Type="PK"><TableKeyField FieldID="Y"/><TableKeyField FieldID="Z"/></TableKey></Table><Relationship ID="S" Type="SUBTYPE" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1" ExistWhen1="original-1" ExistWhen2="original-2" Extra="keep"/><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="2" ExistWhen1="" ExistWhen2="" Extra="keep"/><Relationship ID="F" Type="FAMILY" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="3" ExistWhen1="" ExistWhen2="" Extra="keep"/></System>`;
 async function importModel(page: Page, content = xml) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'conditions.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(content),
@@ -63,7 +64,7 @@ test('imported types: both endpoints, nullability, opaque text, cancel/save/relo
       () => (window as unknown as { conditionExecuted?: boolean }).conditionExecuted,
     ),
   ).toBeUndefined();
-  await page.reload();
+  await reloadSettled(page);
   const after = await state(page);
   const doc = after.definition.documents[0];
   expect(
@@ -88,7 +89,7 @@ test('imported types: both endpoints, nullability, opaque text, cancel/save/relo
   );
   await dialog.getByRole('button', { name: '条件を適用' }).click();
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   expect((await state(page)).definition.documents[0].relationships[0].attributes).toMatchObject({
     ExistWhen1: '',
     ExistWhen2: '',
@@ -157,7 +158,7 @@ test('RV-M11-01: field selector repairs composite import in stages and refuses d
   await page.getByLabel('Y の共有データタイプ').selectOption('D1');
   await expect(page.getByLabel('Y の共有データタイプ')).toHaveValue('D1');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   const partial = await state(page);
   expect(
     partial.definition.documents[0].tables[1].fields.map(
@@ -190,7 +191,7 @@ test('RV-M11-01: field selector repairs composite import in stages and refuses d
   await page.getByLabel('W の共有データタイプ').selectOption('D2');
   await expect(page.getByLabel('W の共有データタイプ')).toHaveValue('D2');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   const repaired = await state(page);
   expect(
     repaired.issues.filter((issue: { severity: string }) => issue.severity === 'error'),
@@ -275,7 +276,7 @@ test('new design relationships use the same two native condition fields at creat
   await dialog.getByLabel('ExistWhen2', { exact: true }).fill('new-reverse');
   await dialog.getByRole('button', { name: '関連を追加' }).click();
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   const document = (await state(page)).definition.documents.find(
     (doc: { kind: string }) => doc.kind === 'design',
   );

@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
+import { reloadSettled } from './support/settle';
 
 for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
   test(`${prefix}: all-row errors, CHECK/retry/restore, UPDATE and exact selected set`, async ({
@@ -68,7 +69,7 @@ for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
       'aria-invalid',
       'false',
     );
-    await page.reload();
+    await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: f.batch.name });
     await expect(dialog.getByRole('textbox', { name: '2行 数量', exact: true })).toHaveValue('11');
     await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();

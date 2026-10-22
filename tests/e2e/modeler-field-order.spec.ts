@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 /**
  * M08 項目の並替。上下ボタンは項目ID（FIELD_2等）をaria-labelに持つため、
@@ -66,7 +67,7 @@ test('new model: moves fields up/down with boundary states and persists the orde
   await expect(page.getByLabel('FIELD_2 の項目名', { exact: true })).toHaveValue('品名');
 
   await saveDesign(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '備品' }).click();
   await expect(summaryNames(page)).toHaveText(['購入日', '品名', '識別子']);
   // 先頭（購入日=FIELD_3）の上は無効、末尾（識別子=ID）は上が有効で下が無効。
@@ -102,7 +103,7 @@ test('imported design model: shows SortKey order without applying a database and
   const name = '設計並替 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'field-order.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),
@@ -123,7 +124,7 @@ test('imported design model: shows SortKey order without applying a database and
   await expect(summaryNames(page)).toHaveText(['先頭', '中間', '最後', '挿入']);
   await expect(orderButton(page, '4', 'up')).toBeEnabled();
   await saveDesign(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '部門' }).click();
   await expect(summaryNames(page)).toHaveText(['先頭', '中間', '最後', '挿入']);
   // 保存済み定義を既存の取得APIで読み、UIからは見えない永続化の中身まで確かめる。
@@ -183,7 +184,7 @@ test('imported runtime definition: Order follows the array while unknown SortKey
   const name = '実行並替 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'field-order-runtime.xeaf',
     mimeType: 'application/xml',
     buffer: Buffer.from(runtime),
@@ -215,7 +216,7 @@ test('imported runtime definition: Order follows the array while unknown SortKey
   await expect(orderButton(page, '1', 'down')).toBeEnabled();
   await expect(orderButton(page, '2', 'down')).toBeDisabled();
   await saveDesign(page);
-  await page.reload();
+  await reloadSettled(page);
   // 再読込後も絞り込みは既定（基本管理）に戻るため、再度すべてへ切り替える。
   await page
     .getByLabel('アプリケーションで絞り込む')
@@ -298,7 +299,7 @@ test('runnable definition: reordering fields after apply keeps stored values and
   await page.getByLabel('品名', { exact: true }).fill('改訂パソコン');
   await page.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: '改訂パソコン', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page
     .locator('.runner-layout .function-browser')
     .getByRole('button', { name: /FUNCTION_2.*XF200/ })
@@ -388,7 +389,7 @@ test('saving holds new moves until the response arrives; later moves survive a s
     state.definition.documents[0].tables[0].fields.map((field: { id: string }) => field.id),
   ).toEqual(['ID', 'FIELD_2']);
   expect(state.definition.documents[0].tables[0].fields[0].attributes).toEqual({});
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '備品' }).click();
   await expect(summaryNames(page)).toHaveText(['識別子', '品名']);
   expect(errors).toEqual([]);

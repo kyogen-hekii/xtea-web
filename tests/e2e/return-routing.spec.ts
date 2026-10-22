@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { returnRoutingFixture } from '../fixtures/return-routing';
 import { executionFixture } from '../fixtures/execution';
+import { reloadSettled } from './support/settle';
 
 for (const target of ['menu', 'root'] as const) {
   test(
@@ -31,7 +32,7 @@ for (const target of ['menu', 'root'] as const) {
       await page.getByRole('button', { name: '処理を開始', exact: true }).click();
       let dialog = page.getByRole('dialog', { name: '複数の行を選択' });
       await expect(dialog).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       dialog = page.getByRole('dialog', { name: '複数の行を選択' });
       await dialog.getByRole('checkbox', { name: '行を選択 2', exact: true }).check();
       await page.setViewportSize({ width: 390, height: 844 });

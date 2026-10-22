@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('imports both formats, browses related definitions, preserves source and reopens the project', async ({
   page,
@@ -9,12 +10,10 @@ test('imports both formats, browses related definitions, preserves source and re
   const name = '取り込み確認 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles([
-      resolve('tests/fixtures/legacy/mini.xead'),
-      resolve('tests/fixtures/legacy/mini.xeaf'),
-    ]);
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), [
+    resolve('tests/fixtures/legacy/mini.xead'),
+    resolve('tests/fixtures/legacy/mini.xeaf'),
+  ]);
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
@@ -47,7 +46,7 @@ test('imports both formats, browses related definitions, preserves source and re
   await page.getByRole('button', { name: /基本設計 mini.xead/ }).click();
   await page.getByRole('button', { name: /^テーブル/ }).click();
   await expect(detail.getByRole('cell', { name: 'String', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: /実行仕様 mini.xeaf/ })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -67,7 +66,7 @@ test('malformed input shows a useful error and leaves the import form available'
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'broken.xeaf',
     mimeType: 'application/xml',
     buffer: Buffer.from('<System><Table></System>'),

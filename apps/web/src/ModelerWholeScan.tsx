@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { activityTimeout } from './activity';
 import {
   applyScanReplacement,
   editScanText,
@@ -177,7 +178,7 @@ export function ModelerWholeScan({
   }, [document, target]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!target) return;
-    const timer = window.setTimeout(() => {
+    const cancel = activityTimeout(() => {
       const input = window.document.querySelector<HTMLTextAreaElement>('[data-whole-scan-editor]');
       if (
         input &&
@@ -191,7 +192,7 @@ export function ModelerWholeScan({
         input.scrollIntoView({ block: 'nearest' });
       }
     }, 30);
-    return () => clearTimeout(timer);
+    return cancel;
   }, [target, busy]);
   // Shortcut handler is screen-local. Never steal keystrokes from editing or other dialogs.
   useEffect(() => {

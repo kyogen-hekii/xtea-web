@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const xml = `<System Name="Design"><Subsystem ID="A" Name="Alpha"/><Subsystem ID="B" Name="Beta"/><Table ID="T" Name="Table" SubsystemID="A"><TableField ID="1" Name="First"/><TableField ID="2" Name="Second"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table><Function ID="F" Name="Owner" SubsystemID="A"><IOTable ID="1" TableID="T" Position="PRIMARY" OpR="+" SortKey="0010" Descriptions="前段#EOL#後段"><IOTableField FieldID="1" Descriptions="read"/></IOTable></Function><Function ID="G" Name="External" SubsystemID="B"><IOTable ID="1" TableID="T" OpU="+"/></Function></System>`;
 test('native table IO: fields, CRUD, copy/delete, derived cross-subsystem use, persistence and narrow viewport', async ({
@@ -7,9 +8,11 @@ test('native table IO: fields, CRUD, copy/delete, derived cross-subsystem use, p
   await page.setViewportSize({ width: 390, height: 820 });
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'io.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'io.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('IO');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
@@ -39,7 +42,7 @@ test('native table IO: fields, CRUD, copy/delete, derived cross-subsystem use, p
   await page.getByRole('button', { name: '入出力を保存' }).click();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: 'Design / 設計モデル' });
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   await page.getByLabel('設計機能を選択').selectOption('0');
@@ -77,9 +80,11 @@ test('external write warning is shown for newly enabled writes, not internal wri
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'io.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'io.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('external writes');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '設計機能', exact: true }).click();

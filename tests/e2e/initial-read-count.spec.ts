@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
+import { reloadSettled } from './support/settle';
 
 test('held and direct XF100 read blocks preserve rows on reload; confirmation and decline do not reread', async ({
   page,
@@ -36,7 +37,7 @@ test('held and direct XF100 read blocks preserve rows on reload; confirmation an
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: 'row1' })).toBeVisible();
   expect(reads).toBe(1);
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByRole('cell', { name: 'row1' })).toBeVisible();
   expect(reads).toBe(1);
@@ -83,7 +84,7 @@ test('editor stages and persists all three XF100 listing options', async ({ page
   await page.getByLabel('１行だけなら明細処理実行').check();
   expect((await (await page.request.get(base + '/application')).json()).revision).toBe(1);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.selection.id) }).click();
   await expect(page.getByLabel('起動時に一覧表示する', { exact: true })).toBeChecked();
   await expect(page.getByLabel('初期検索件数')).toHaveValue('2');

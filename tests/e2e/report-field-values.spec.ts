@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { reportFieldValuesFixture } from '../fixtures/report-field-values';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { reportComponentBoundariesFixture } from '../fixtures/report-component-boundaries';
+import { reloadSettled } from './support/settle';
 
 test('RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survive reload into PDF while DB text stays raw', async ({
   page,
@@ -36,7 +37,7 @@ test('RV-S03-05–08: internal SQL keys and numeric/string exponent inputs survi
   await expect(
     page.getByRole('dialog', { name: 'Component string wait', exact: true }),
   ).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page
     .getByRole('dialog', { name: 'Component string wait', exact: true })
     .getByRole('button', { name: 'Continue', exact: true })
@@ -136,7 +137,7 @@ for (const missing of [false, true])
     await expect(
       page.getByRole('dialog', { name: 'Report value wait', exact: true }),
     ).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await page
       .getByRole('dialog', { name: 'Report value wait', exact: true })
       .getByRole('button', { name: 'Continue report', exact: true })
@@ -144,7 +145,7 @@ for (const missing of [false, true])
     await expect(
       page.getByRole('dialog', { name: 'Report child wait', exact: true }),
     ).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await page
       .getByRole('dialog', { name: 'Report child wait', exact: true })
       .getByRole('button', { name: 'Return to report', exact: true })

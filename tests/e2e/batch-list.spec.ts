@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
+import { reloadSettled } from './support/settle';
 
 for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
   test(
@@ -45,7 +46,7 @@ for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
       await expect(dialog.getByRole('checkbox', { name: /\d行を選択/ })).toHaveCount(2);
       await dialog.getByRole('checkbox', { name: '2行を選択', exact: true }).check();
       await expect(dialog.getByRole('button', { name: '選択した対象を編集' })).toBeEnabled();
-      await page.reload();
+      await reloadSettled(page);
       dialog = page.getByRole('dialog', { name: f.batch.name });
       await expect(dialog.getByRole('checkbox', { name: '2行を選択', exact: true })).toBeChecked();
       await dialog.getByRole('checkbox', { name: '2行を選択', exact: true }).focus();
@@ -65,7 +66,7 @@ for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
       await expect(
         dialog.getByRole('status').filter({ hasText: '業務データは未保存' }),
       ).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       dialog = page.getByRole('dialog', { name: f.batch.name });
       await expect(dialog.getByRole('textbox', { name: '1行 説明', exact: true })).toHaveValue(
         'retained draft',
@@ -122,7 +123,7 @@ test('XF110 editor save/reload and apply agree with runtime initial listing/read
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
   await expect(page.getByLabel('起動時に一覧表示する', { exact: true })).toBeChecked();
   await expect(page.getByLabel('初期検索件数', { exact: true })).toHaveValue('1');
@@ -187,7 +188,7 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
       dialog.getByText(`${Math.min(offset + 50, 251)}件を選択 / 対象 251件`, { exact: true }),
     ).toBeVisible();
   }
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.batch.name });
   await expect(dialog.getByText('251件を選択 / 対象 251件', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('checkbox', { name: '1行を選択', exact: true })).toBeChecked();
@@ -200,7 +201,7 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   await dialog.getByRole('textbox', { name: '251行 説明', exact: true }).fill('last draft');
   await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
   await expect(dialog.getByRole('status').filter({ hasText: '業務データは未保存' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.batch.name });
   await expect(dialog.getByRole('textbox', { name: '251行 説明', exact: true })).toHaveValue(
     'last draft',

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -105,7 +106,7 @@ test('imported Web definition uses the same path and excludes stale sourceTree a
     attributes: {},
   });
   doc.sourceTree = '<Function Name="秘密の原本"/>';
-  await editor.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(editor.getByLabel('Web定義をインポート'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -176,7 +177,7 @@ test('pending search requests cannot cross runtime document or project boundarie
   const copy = structuredClone(original);
   copy.id = 'other-runtime-document';
   definition.documents.push(copy);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'two-documents.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -213,7 +214,7 @@ test('pending search requests cannot cross runtime document or project boundarie
     window.location.hash = `#/projects/${id}/editor`;
   }, project.id);
   await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/editor`));
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'same-ids.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { applicationSchema, newDocument, newField, newTable } from '@xtea/model';
 import { exportNativeDefinitionsXml, exportNativeDefinitionTree } from '@xtea/legacy-import';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function link(page: Page, from: string, to: string, title = 'テーブルの関連を追加') {
   const start = page.locator(`.react-flow__node[data-id="${from}"] .react-flow__handle-right`);
@@ -35,7 +36,7 @@ test('runtime model: PK drag creates reference fields, cancel does not mutate an
   await expect(child).toContainText('新しいテーブル・識別子');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.react-flow__edge')).toContainText('参照・削除制約');
   const doc = await state(page, 'runtime');
   expect(doc.tables[1].fields).toMatchObject([{ id: 'ID' }, { id: 'TABLE_1_ID', nullable: true }]);
@@ -78,7 +79,7 @@ test('new design: graph drag, explicit keys, cancel and save/reload on narrow vi
   await expect(page.locator('.react-flow__edge')).toContainText('派生');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.setViewportSize({ width: 820, height: 720 });
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await expect(page.locator('.react-flow__edge')).toContainText('派生');
@@ -97,7 +98,7 @@ test('imported design: existing conditional relationship and unknown source attr
   const xml = `<System Name="関係図"><DataType ID="D" Name="型" BasicType="String" Length="010"/><Table ID="A" Name="原本"><TableField ID="X" Name="X" DataTypeID="D"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="先"><TableField ID="Y" Name="Y" DataTypeID="D"/><TableKey ID="1" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table><Table ID="C" Name="第三"><TableField ID="Z" Name="Z" DataTypeID="D"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="Z"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1" ExistWhen1="conditional" Extra="retained"/><Subsystem ID="G" Name="Diagram"><SubsystemTable TableID="A" BoxPosition="0,0"/><SubsystemTable TableID="B" BoxPosition="660,0"/><SubsystemTable TableID="C" BoxPosition="0,200"/><SubsystemRelationship RelationshipID="R" TerminalIndex1="20" TerminalIndex2="23"/></Subsystem></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'relations.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -129,7 +130,7 @@ test('imported design: existing conditional relationship and unknown source attr
   await page.getByLabel('テーブル名').fill('変更済');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const after = (await state(page)).relationships;
   expect(after[0]).toEqual(before[0]);
   expect(after[1]).toMatchObject({
@@ -155,7 +156,7 @@ test('composite design: reverse drags draw all semantic terminals; invalid/dupli
     </System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'composite.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -217,7 +218,7 @@ test('composite design: reverse drags draw all semantic terminals; invalid/dupli
     'SUBTYPE',
   ]);
   expect(saved.tables).toEqual(originalTables);
-  await page.reload();
+  await reloadSettled(page);
   await page.setViewportSize({ width: 480, height: 720 });
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await page.getByLabel('関連定義を選ぶ').selectOption({ index: 1 });
@@ -235,7 +236,7 @@ test('composite design: reverse drags draw all semantic terminals; invalid/dupli
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   expect(
     (await state(page)).relationships.map((relation: { type: string }) => relation.type),
   ).toEqual(['REFFER', 'SUBTYPE']);
@@ -248,7 +249,7 @@ test('inconsistent and incomplete native relationships stay visible and unchange
   const xml = `<System Name="Incomplete"><DataType ID="D" Name="D" BasicType="String" Length="10"/><Table ID="A" Name="A"><TableField ID="X" Name="X" DataTypeID="D"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="B"><TableField ID="Y" Name="Y" DataTypeID="D"/><TableKey ID="1" Type="SK"><TableKeyField FieldID="Y"/></TableKey></Table><Relationship ID="bad-type" Type="FAMILY" Table1ID="A" Table2ID="B" TableKey1ID="1" TableKey2ID="1" Extra="keep"/><Relationship ID="incomplete" Type="REFFER" Extra="unknown"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'incomplete.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -275,14 +276,14 @@ test('inconsistent and incomplete native relationships stay visible and unchange
   await page.getByLabel('テーブル名').fill('unrelated metadata');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   expect((await state(page)).relationships).toEqual(before);
   await page.getByLabel('関連定義を選ぶ').selectOption({ index: 2 });
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '関連を削除', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   expect((await state(page)).relationships).toEqual([before[0]]);
 });
 
@@ -297,7 +298,7 @@ test('M10-RV-03: native XML to Web JSON to a fresh project saves, reloads and ex
     <Relationship ID="R" Type="REFFER" Table1ID="P" Table2ID="C" TableKey1ID="p" TableKey2ID="r"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'transfer.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -336,7 +337,7 @@ test('M10-RV-03: native XML to Web JSON to a fresh project saves, reloads and ex
     expect(rejected.status()).toBe(422);
     expect(await (await page.request.get(api)).json()).toEqual(before);
   }
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'xtea-definition.json',
     mimeType: 'application/json',
     buffer,
@@ -345,7 +346,7 @@ test('M10-RV-03: native XML to Web JSON to a fresh project saves, reloads and ex
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   const reloaded = await state(page);
   expect(reloaded.relationships).toEqual(original.relationships);

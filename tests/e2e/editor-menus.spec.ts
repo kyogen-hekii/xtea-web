@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { newFunction, newTable } from '@xtea/model';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('E05 canonical menu options retain duplicate and blank links, arbitrary slots, preload and safe help across draft/save/reload', async ({
   page,
@@ -34,7 +35,7 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
     ],
   });
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -59,7 +60,7 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
   await card.getByLabel('MENU オプション 4 機能 ID').fill('NEW');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(card.getByLabel('MENU オプション 3 記述')).toHaveValue('Alias');
   await expect(card.getByLabel('MENU オプション 3 Index')).toHaveValue('42');
   await expect(card.getByLabel('MENU オプション 1 機能 ID')).toHaveValue('');
@@ -74,7 +75,7 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
   expect(new Set(menu.options.map((o: { identity: string }) => o.identity)).size).toBe(4);
   await card.getByRole('button', { name: 'このメニューを削除' }).click();
   await expect(page.locator('.menu-editor-card')).toHaveCount(0);
-  await page.reload(); // unsaved deletion must not affect persisted data
+  await reloadSettled(page); // unsaved deletion must not affect persisted data
   await expect(page.locator('.menu-editor-card')).toHaveCount(1);
 });
 
@@ -88,7 +89,7 @@ test('E05 old functions-only menu materializes distinct native slots on first ed
   const doc = state.definition.documents.find((item: { kind: string }) => item.kind === 'runtime');
   doc.menus = [{ id: 'OLD', name: 'Old', functions: ['A', 'B'] }];
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'old.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -99,7 +100,7 @@ test('E05 old functions-only menu materializes distinct native slots on first ed
   await card.getByRole('button', { name: 'オプションを追加' }).click();
   await card.getByLabel('OLD オプション 3 機能 ID').fill('C');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   const saved = await (await page.request.get(route)).json();
   const options = saved.definition.documents.find(
     (item: { kind: string }) => item.kind === 'runtime',
@@ -136,7 +137,7 @@ test('E05 hierarchy preview navigates call edges without executing; create/edit/
     options: [{ identity: crypto.randomUUID(), index: '0', functionId: 'START' }],
   });
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -155,7 +156,7 @@ test('E05 hierarchy preview navigates call edges without executing; create/edit/
   await card.getByRole('button', { name: /1 削除/ }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.menu-editor-card')).toHaveCount(2);
   await expect(
     page.locator('.menu-editor-card').first().locator('.menu-entry-list > li'),
@@ -169,6 +170,6 @@ test('E05 hierarchy preview navigates call edges without executing; create/edit/
     .getByRole('button', { name: 'このメニューを削除' })
     .click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.menu-editor-card')).toHaveCount(1);
 });

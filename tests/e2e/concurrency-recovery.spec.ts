@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page, prefix: string) {
   const f = concurrencyRecoveryFixture(prefix);
@@ -69,7 +70,7 @@ test('same-cookie and copied tabs cannot adopt another live owner; reload recove
   await expect(wait).toBeVisible();
   const owner = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
   const live = (await tabRequest(page, base + '/execute')).data.execution;
-  await page.reload();
+  await reloadSettled(page);
   await expect(wait).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'))).toBe(owner);
   expect((await tabRequest(page, base + '/execute')).data.execution.id).toBe(live.id);
@@ -108,7 +109,7 @@ test('same-cookie and copied tabs cannot adopt another live owner; reload recove
       })
     ).ok(),
   ).toBe(true);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByText(/前の処理は終了または期限切れです/)).toBeVisible();
   await expect(wait).toHaveCount(0);
   const rows = await tabRequest(page, base + '/execute/' + f.child.id + '/records');
@@ -132,7 +133,7 @@ test('RV-O05-01: an Editor reload reserves its original tab before a copied tab 
     .getByRole('dialog', { name: 'Recovery wait', exact: true })
     .getByRole('button', { name: '入力を保持して編集へ', exact: true })
     .click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('button', { name: '設計を保存', exact: true })).toBeVisible();
   const popup = page.waitForEvent('popup');
   await page.evaluate((url) => {
@@ -275,7 +276,7 @@ for (const loseResponse of [false, true])
       server = launch();
       await ready();
       for (let reload = 0; reload < 3; reload++) {
-        await page.reload();
+        await reloadSettled(page);
         await expect(
           page
             .getByText(/前の処理は終了または期限切れです/)
@@ -327,7 +328,7 @@ test('two browser editors see optimistic update/delete conflicts and reload the 
     (await tabRequest(other, path + '/records', 'DELETE', { ...write, revision: b.revision }))
       .status,
   ).toBe(409);
-  await other.reload();
+  await reloadSettled(other);
   await expect(other.getByText('committed winner', { exact: true })).toBeVisible();
   await expect(other.getByText('stale loser', { exact: true })).toHaveCount(0);
   // A lost reply can be retried using the same step, never with altered content.

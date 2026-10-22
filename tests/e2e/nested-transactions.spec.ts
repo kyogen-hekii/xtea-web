@@ -6,6 +6,7 @@ import { newFunction } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { resolve, join } from 'node:path';
+import { reloadSettled } from './support/settle';
 
 test('nested child commit survives parent browser cancel and reload; uncommitted work does not', async ({
   page,
@@ -65,7 +66,7 @@ test('nested child commit survives parent browser cancel and reload; uncommitted
     }
   };
   expect(rows()).toEqual([1, 2]);
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '後続処理' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
@@ -180,7 +181,7 @@ test('XF310 nested DELETE child checkpoint survives late error, browser reload, 
   const form = page.getByRole('dialog').filter({ has: page.getByLabel('日付', { exact: true }) });
   await expect(form).toBeVisible();
   expect(observe()).toEqual(before);
-  await page.reload();
+  await reloadSettled(page);
   await form.getByLabel('日付', { exact: true }).fill('2026-10-02');
   await form.getByLabel('対象コード', { exact: true }).fill('A');
   await form.getByLabel('メモ', { exact: true }).fill('saved child');
@@ -197,7 +198,7 @@ test('XF310 nested DELETE child checkpoint survives late error, browser reload, 
   expect(checkpoint.versions.length).toBe(before.versions.length + 2);
   expect(await attributes()).toMatchObject({ parent: 'kept', child: 'kept' });
   expect((await attributes()).pending).toBeUndefined();
-  await page.reload();
+  await reloadSettled(page);
   await expect(editor.getByRole('alert')).toContainText('after delete child checkpoint');
   await remove();
   await expect(editor.getByRole('alert')).toContainText('別の画面');
@@ -213,7 +214,7 @@ test('XF310 nested DELETE child checkpoint survives late error, browser reload, 
   expect(deleted.tables[2]).toEqual(checkpoint.tables[2]);
   expect(deleted.history.length).toBe(checkpoint.history.length + 1);
   expect((await attributes()).pending).toBeUndefined();
-  await page.reload();
+  await reloadSettled(page);
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent).toHaveCount(0);
   expect(observe()).toEqual(deleted);
@@ -328,7 +329,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await expect(editor.getByRole('alert')).toContainText('まだ保存していません');
     }
     expect(observe()).toEqual(before);
-    await page.reload();
+    await reloadSettled(page);
     editor = page.getByRole('dialog', { name: child.name, exact: true });
     if (type === 'XF110')
       await expect(editor.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue(
@@ -345,7 +346,7 @@ for (const type of ['XF110', 'XF310'] as const)
     if (type === 'XF110') expect(checkpoint.rows.at(-1)!.COUNT).toBe(12);
     else expect(checkpoint.rows[0]!.TITLE).toBe('checkpoint');
     expect(checkpoint.history.length).toBeGreaterThan(before.history.length);
-    await page.reload();
+    await reloadSettled(page);
     parent = page.getByRole('dialog', { name: '保存後の親', exact: true });
     await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(parent).toHaveCount(0);

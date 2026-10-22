@@ -28,6 +28,7 @@ import {
   type ExecutionReply,
   type ScriptParameters,
 } from '@xtea/model';
+import { activityTimeout } from './activity';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
@@ -242,7 +243,7 @@ export function FunctionPrompt({
     initialQuery?.remember === true || initialQuery?.remember === 'true',
   );
   const restored = useRef(!!initialPage);
-  const queryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelQuery = useRef<(() => void) | undefined>(undefined);
   const [search, setSearch] = useState(initialQuery?.search ?? '');
   const [filters, setFilters] = useState<RecordValues>(() => {
     if (initialFilters) return { ...initialMetadata?.filterDefaults, ...initialFilters };
@@ -283,7 +284,7 @@ export function FunctionPrompt({
     setPage(undefined);
     setDeclinedMore(false);
     setError('');
-    const timer = setTimeout(() => {
+    const cancel = activityTimeout(() => {
       const query = {
         search,
         refresh: searchRequest,
@@ -323,10 +324,10 @@ export function FunctionPrompt({
           if (live) setError(errorMessage(error));
         });
     }, 180);
-    queryTimer.current = timer;
+    cancelQuery.current = cancel;
     return () => {
       live = false;
-      clearTimeout(timer);
+      cancel();
     };
   }, [
     id,
@@ -481,7 +482,7 @@ export function FunctionPrompt({
               ? (source, values) => {
                   // This prompt claims the retained step immediately, but its
                   // reply may leave this parent mounted beyond the debounce.
-                  clearTimeout(queryTimer.current);
+                  cancelQuery.current?.();
                   onFilterPrompt(source, values);
                 }
               : undefined

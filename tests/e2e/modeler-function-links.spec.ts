@@ -1,12 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { newFunction, newTable } from '@xtea/model';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function importDesign(page: import('@playwright/test').Page, xml: string, name: string) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'links.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'links.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
@@ -84,7 +87,7 @@ test('imported links, nested hierarchy, callers/tasks, safe navigation, editing 
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: 'Call design / 設計モデル' });
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   await page.getByLabel('設計機能を選択').selectOption('0');
@@ -133,7 +136,7 @@ test('duplicate target ID is not navigated; Web-created calls share save, reload
   await expect(page.getByRole('alert')).toContainText('参照');
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   await page.getByLabel('設計機能を選択').selectOption('0');

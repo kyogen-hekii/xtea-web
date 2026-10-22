@@ -1,3 +1,4 @@
+import { activityTimeout } from './activity';
 import { ButtonEditor } from './ButtonEditor';
 import {
   FunctionAttributeEditor,
@@ -163,7 +164,7 @@ export function DefinitionEditor({
       consume();
       return;
     }
-    const timer = window.setTimeout(() => {
+    const cancel = activityTimeout(() => {
       if (
         !busy &&
         target.revision === externalRevision &&
@@ -189,7 +190,7 @@ export function DefinitionEditor({
       }
       consume();
     }, 30);
-    return () => window.clearTimeout(timer);
+    return cancel;
   }, [document, target, busy, externalRevision]);
   function searchNavigate(searchQuery: string, match: DefinitionSearchMatch) {
     if (busy || !resolveDefinitionSearchMatch(document, searchQuery, match)) return;
@@ -287,7 +288,7 @@ export function DefinitionEditor({
     )
       return;
     if (location.kind === 'function')
-      window.setTimeout(() => {
+      activityTimeout(() => {
         const panel = window.document.getElementById('definition-function-editor');
         const phrase = /^phrases\[\d+\]/.exec(path)?.[0];
         const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
@@ -325,7 +326,7 @@ export function DefinitionEditor({
         destination?.scrollIntoView({ block: 'nearest' });
       }, 60);
     if (location.kind === 'function' && (path === 'name' || path.startsWith('tabs['))) {
-      window.setTimeout(() => {
+      activityTimeout(() => {
         const tabIndex = Number(/^tabs\[(\d+)\]/.exec(path)?.[1]);
         const label = path === 'name' ? '機能名' : `タブ ${tabIndex} の名前`;
         const control = [
@@ -339,7 +340,7 @@ export function DefinitionEditor({
       location.kind === 'function' &&
       /(?:buttons|columns|fields|filters|batchFields)\[\d+\]/.test(path)
     ) {
-      window.setTimeout(() => {
+      activityTimeout(() => {
         const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
         const candidate = path.startsWith('addRowList.');
         const list = /(buttons|columns|fields|filters|batchFields)\[(\d+)\]/.exec(path);
@@ -384,7 +385,7 @@ export function DefinitionEditor({
       !/(?:scripts|buttons|columns|fields|filters)\[/.test(path)
     ) {
       const detailId = /details\[([^\]]+)\]/.exec(path)?.[1];
-      window.setTimeout(() => {
+      activityTimeout(() => {
         const panel = [
           ...window.document.querySelectorAll<HTMLElement>('.detail-editor-panel'),
         ].find((node) => node.dataset.detailId === detailId);
@@ -413,7 +414,7 @@ export function DefinitionEditor({
               id: scriptId,
             } as const)
           : ({ kind: 'script', parent: 'function', parentId: location.id, id: scriptId } as const);
-        window.setTimeout(() => {
+        activityTimeout(() => {
           const key = definitionSearchKey(owner, 'text');
           const textarea = [
             ...window.document.querySelectorAll<HTMLTextAreaElement>(
@@ -438,7 +439,7 @@ export function DefinitionEditor({
           'DetailTable',
         ].some((key) => path === key || path.startsWith(`${key}[`)))
     ) {
-      window.setTimeout(() => {
+      activityTimeout(() => {
         const details = window.document.querySelector<HTMLDetailsElement>(
           '#definition-function-editor details[data-definition-retained]',
         );
@@ -896,7 +897,7 @@ export function DefinitionEditor({
                       path,
                     )
                   ) {
-                    window.setTimeout(() => {
+                    activityTimeout(() => {
                       const retained = window.document.querySelector<HTMLDetailsElement>(
                         '#definition-function-editor details[data-definition-retained]',
                       );

@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { numberingFixture } from '../fixtures/numbering';
+import { reloadSettled } from './support/settle';
 
 test('numbering settings persist and a form assigns numbers only when saved, including copy and failure', async ({
   page,
@@ -100,7 +101,7 @@ test('numbering settings persist and a form assigns numbers only when saved, inc
   await page.getByRole('dialog').getByLabel('名称', { exact: true }).fill('複写した記録');
   await page.getByRole('dialog').getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'P1', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /BrowserNumbers_Edit/ }).click();
   await expect(page.getByRole('cell', { name: 'P1', exact: true })).toBeVisible();
 });

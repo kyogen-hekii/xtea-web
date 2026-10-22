@@ -1,4 +1,5 @@
 import { runtimeFetch } from './runtime-fetch';
+import { activityTimeout } from './activity';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   AppPage,
@@ -172,7 +173,7 @@ export function ScriptLauncher({
       outputRequest.current?.abort();
       const run = current.current;
       // React StrictMode immediately mounts again; only a real departure cancels the run.
-      setTimeout(() => {
+      activityTimeout(() => {
         if (!mounted.current && run && ['waiting', 'running'].includes(run.status))
           void runtimeFetch(base + '/runs/' + run.id, {
             method: 'DELETE',

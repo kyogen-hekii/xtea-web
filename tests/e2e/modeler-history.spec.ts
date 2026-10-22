@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ApplicationDefinition } from '@xtea/model';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const undo = (page: Page) => page.getByRole('button', { name: '定義を元に戻す', exact: true });
 const redo = (page: Page) => page.getByRole('button', { name: '定義をやり直す', exact: true });
@@ -35,9 +36,11 @@ const xml = `<System Name="History" Future="system"><DataType ID="D" Name="Share
 async function imported(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'history.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'history.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('Imported history');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(undo(page)).toBeDisabled();
@@ -205,7 +208,7 @@ test('imported domain propagation, cancelled preview and diagram multi-edit are 
   await redo(page).click();
   expect(await snapshot(page)).toEqual(moved);
   await saved(page);
-  await page.reload();
+  await reloadSettled(page);
   expect((await snapshot(page)).documents).toEqual(moved.documents);
   await expect(undo(page)).toBeDisabled();
 });
@@ -307,21 +310,21 @@ test('save lock/reset, document-local switch/revert/cancel, conflict and import/
   await expect(page.getByLabel('テーブル名', { exact: true })).toHaveValue('Conflict');
   // Cancelling replacement keeps history; accepting it creates a fresh document interval.
   page.once('dialog', (dialog) => dialog.dismiss());
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'cancel.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(baseline)),
   });
   await expect(undo(page)).toBeEnabled();
   page.once('dialog', (dialog) => dialog.accept());
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'replace.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(baseline)),
   });
   await expect(undo(page)).toBeDisabled();
   expect(await snapshot(page)).toEqual(baseline);
-  await page.reload();
+  await reloadSettled(page);
   await expect(undo(page)).toBeDisabled();
   await expect(page.getByLabel('編集中の定義')).toContainText('External writer');
   const persisted = await (await page.request.get(url)).json();

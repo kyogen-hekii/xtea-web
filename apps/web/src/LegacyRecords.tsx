@@ -5,6 +5,7 @@ import {
   type LegacyDataReport,
   type LegacyDataPage,
 } from '@xtea/model';
+import { activityTimeout } from './activity';
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Modal, Notice } from './components';
 import { encodeFile } from './ImportProject';
@@ -51,7 +52,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
     let active = true;
     setPage(undefined);
     setPageError('');
-    const timer = setTimeout(() => {
+    const cancel = activityTimeout(() => {
       void endpoint.tables[':table']
         .$get({ param: { id, table }, query: { search, offset: String(offset) } })
         .then(readResponse)
@@ -64,7 +65,7 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
     }, 150);
     return () => {
       active = false;
-      clearTimeout(timer);
+      cancel();
     };
   }, [id, endpoint, report, table, search, offset]);
   const definition = document.tables.find((item) => item.id === table);

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('duplicate native owner IDs: source-identity assignment, rename, exact navigation and unknown attributes survive reload', async ({
   page,
@@ -7,7 +8,7 @@ test('duplicate native owner IDs: source-identity assignment, rename, exact navi
     '<System Name="Identity"><TableType ID="1" Name="Old"/><TableType ID="2" Name="Other"/><Table ID="DUP" Name="Left" TableTypeID="1" Extra="left"/><Table ID="DUP" Name="Right" TableTypeID="2" Extra="right"/></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'identity.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -46,7 +47,7 @@ test('duplicate native owner IDs: source-identity assignment, rename, exact navi
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${id}/application`)).json();
   const doc = state.definition.documents.find((item: { kind: string }) => item.kind === 'design');
   expect(doc.tables).toHaveLength(2);

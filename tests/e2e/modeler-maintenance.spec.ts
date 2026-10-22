@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const open = async (page: Page) => {
   await page.getByRole('button', { name: 'システム定義', exact: true }).click();
@@ -30,7 +31,7 @@ test('manual new design history saves/reloads multiline Japanese, native order, 
   await page.getByLabel('保守履歴の一覧順').fill('0010');
   await expect(list(page).locator('td:nth-child(2)')).toHaveText(['前', '後']);
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await open(page);
   await expect(list(page).locator('td:nth-child(2)')).toHaveText(['前', '後']);
@@ -40,7 +41,7 @@ test('manual new design history saves/reloads multiline Japanese, native order, 
   await list(page).first().click();
   await page.getByRole('button', { name: '履歴を削除' }).click();
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await open(page);
   await expect(list(page)).toHaveCount(1);
@@ -108,7 +109,7 @@ test('generated interval covers system, table and field, survives failed/conflic
   }
   await open(page);
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await open(page);
   await expect(list(page)).toHaveCount(4);
@@ -162,7 +163,7 @@ test('Web field reorder and ordinary reversals remain in the operation summary t
   expect(overview).toContain('用語「新規用語定義」：削除');
   expect(overview).toContain(`システム「${original}」：変更`);
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await open(page);
   await list(page).first().click();
@@ -177,7 +178,7 @@ test('imported duplicate native identities preserve unknown attrs and source aft
   const design = `<System Name="履歴取込" Version="1.0"><Terms ID="5" Header="保持"/><MaintenanceLog ID="7" SortKey="0020" Headder="甲" Descriptions="一#EOL#二" Keep="甲"/><MaintenanceLog ID="7" SortKey="0010" Headder="乙" Keep="乙"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'maintenance.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),
@@ -194,7 +195,7 @@ test('imported duplicate native identities preserve unknown attrs and source aft
   await expect(page.getByLabel('保守履歴の説明')).toHaveValue('一\n二');
   await page.getByLabel('保守履歴の説明').fill('修正\n保持');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await open(page);
   await expect(list(page).locator('td:nth-child(2)')).toHaveText(['乙', '甲']);
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
@@ -224,7 +225,7 @@ test('imported duplicate native identities preserve unknown attrs and source aft
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('button', { name: 'システム定義', exact: true })).toBeDisabled();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await open(page);
   await list(page).nth(1).click();
   await expect(page.getByLabel('保守履歴の説明')).toHaveValue('再編集\n保留中');

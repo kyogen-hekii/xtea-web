@@ -2,13 +2,14 @@ import { expect, test, type Page } from './support/runtime-test';
 import { newDocument, newTable, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function create(page: Page, name = 'Launch settings') {
   const { project } = await (await page.request.post('/api/projects', { data: { name } })).json();
   return { id: project.id as string, base: `/api/projects/${project.id}` };
 }
 async function importWeb(page: Page, definition: ApplicationDefinition) {
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -32,7 +33,7 @@ test('new definitions persist display/launch settings, launch only the active ve
   await page.getByText('Editor表示設定', { exact: true }).click();
   await page.getByLabel('ScriptFontSize', { exact: true }).fill('22');
   await page.getByLabel('MainFontSize', { exact: true }).fill('18');
-  await page.getByLabel('表示設定をインポート（JSON / properties）').setInputFiles({
+  await chooseFiles(page.getByLabel('表示設定をインポート（JSON / properties）'), {
     name: 'xteaedt.properties',
     mimeType: 'text/plain',
     buffer: Buffer.from(
@@ -53,7 +54,7 @@ test('new definitions persist display/launch settings, launch only the active ve
   await page.getByRole('button', { name: '一覧を作る', exact: true }).click();
   await page.getByLabel('Driver起動機能', { exact: true }).selectOption('FUNCTION_1');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('Driver起動機能', { exact: true })).toHaveValue('FUNCTION_1');
   await page.getByText('Editor表示設定', { exact: true }).click();
   await expect(page.getByLabel('ScriptFontSize', { exact: true })).toHaveValue('22');
@@ -84,7 +85,7 @@ test('new definitions persist display/launch settings, launch only the active ve
   await inspector.getByRole('button', { name: '設定を下書きに反映' }).click();
   await save(page);
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByTestId('launch-identity')).toContainText('有効版 1');
   await expect(page.getByText('下書き（保存版 2', { exact: false })).toBeVisible();
   await expect(page.getByTestId('launch-identity')).not.toContainText('Unapplied name');
@@ -97,9 +98,11 @@ test('native imports preserve unsupported and unknown launch settings through UI
     '<System Name="Native launch" DriverVMOptions="-Xmx1g" SkipPreload="T" EditorUser="old" EditorUserPassword="not-forwarded" FutureLaunch="keep"><Table ID="Records" Name="Rows"><Field ID="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="Find" Name="Find records" Type="XF100" PrimaryTable="Records"/></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'launch.xeaf', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'launch.xeaf',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page
     .getByRole('textbox', { name: 'プロジェクト名 必須', exact: true })
     .fill('Native launch');
@@ -109,7 +112,7 @@ test('native imports preserve unsupported and unknown launch settings through UI
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByLabel('Driver起動機能', { exact: true }).selectOption('Find');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('Driver起動機能', { exact: true })).toHaveValue('Find');
   await page.getByText('Editor表示設定', { exact: true }).click();
   await expect(page.getByText('旧Java VM・外部プロセス起動', { exact: false })).toBeVisible();
@@ -122,7 +125,7 @@ test('native imports preserve unsupported and unknown launch settings through UI
   });
   await apply(page);
   await expect(page.getByTestId('launch-identity')).toContainText('Native launch');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByTestId('launch-identity')).toContainText(`有効版 ${state.revision}`);
 });
 
@@ -186,7 +189,7 @@ test('related design uses explicit confirmed IDs, offers multiple choices and re
   await expect(inspector.getByLabel('システム名', { exact: true })).toHaveValue(
     'pending inspector',
   );
-  await page.reload();
+  await reloadSettled(page);
   await page.getByText('関連Modeler設計', { exact: true }).click();
   await expect(
     related.getByRole('button', { name: 'この設計を開く', exact: true }).nth(2),
@@ -277,7 +280,7 @@ test('returning to a stale runtime blocks old controls; explicit reload shows th
   await page.route('**/api/projects/*/execute', (route) =>
     route.fulfill({ status: 422, json: { error: 'Launch unavailable' } }),
   );
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('alert')).toContainText('Launch unavailable');
   await page.getByRole('button', { name: '編集へ戻る', exact: true }).click();
   await expect(page.getByLabel('Driver起動機能', { exact: true })).toBeVisible();

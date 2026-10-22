@@ -1,3 +1,5 @@
+import { trackResponse } from './activity';
+
 /** A reload keeps its tab owner; a copied/opener sessionStorage must acquire a new one.
  * Web Locks prevent two live documents from claiming the same stored identity. */
 let owner: Promise<string> | undefined;
@@ -37,7 +39,9 @@ export function initializeRuntimeTab(): Promise<string> {
 }
 
 /** All runtime requests, including downloads and unload cancellation, use this seam. */
-export const runtimeFetch: typeof fetch = async (input, init) => {
+export const runtimeFetch: typeof fetch = (input, init) => trackResponse(deliver(input, init));
+
+async function deliver(...[input, init]: Parameters<typeof fetch>): Promise<Response> {
   if (typeof input === 'string' && !input.includes('/execute')) return fetch(input, init);
   const url = new URL(input instanceof Request ? input.url : String(input), location.href);
   if (
@@ -69,7 +73,7 @@ export const runtimeFetch: typeof fetch = async (input, init) => {
     }
   }
   return response;
-};
+}
 
 export async function lostRuntime(project: string, live: boolean): Promise<boolean> {
   const key = 'xtea-live-run:' + project;

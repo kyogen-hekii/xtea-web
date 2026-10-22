@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -66,11 +67,11 @@ test('created definitions: text transactions, save/undo/redo, native text shortc
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   const state = await (await page.request.get(`/api/projects/${id}/application`)).json();
   expect(state.activeRevision).toBeNull();
-  await page.reload();
+  await reloadSettled(page);
   await expect(name(page)).toHaveValue('別の枝');
   await expect(undo(page)).toBeDisabled();
   const identical = await (await page.request.get(`/api/projects/${id}/application`)).json();
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'same.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(identical.definition)),
@@ -178,7 +179,7 @@ test('import boundary, dependent references, unknown native subtree, save confli
       },
     ],
   });
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'history.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(stored.definition)),
@@ -220,7 +221,7 @@ test('import boundary, dependent references, unknown native subtree, save confli
   await expect(name(page)).not.toHaveValue('競合する編集');
   await redo(page).click();
   await expect(name(page)).toHaveValue('競合する編集');
-  await page.reload();
+  await reloadSettled(page);
   await expect(name(page)).not.toHaveValue('競合する編集');
   await expect(undo(page)).toBeDisabled();
 });
@@ -358,7 +359,7 @@ async function importReviewFixture(page: Page) {
       },
     ],
   });
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'review.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(stored.definition)),
@@ -435,7 +436,7 @@ test('RV-02 node panel uses menu slots and reference Order on move/save/reload',
     ['two', '0010'],
     ['one', '0020'],
   ]);
-  await page.reload();
+  await reloadSettled(page);
   await select(page, [path('menus', 0, 'options', 0)]);
   expect(JSON.parse(await page.getByLabel('選択ノードのJSON').inputValue())[0].functionId).toBe(
     'SECOND',
@@ -484,7 +485,7 @@ test('RV-05 sequential owner/font deletion survives save/reload without reviving
   await deleteSelection(page);
   const removedOwner = await savedReviewDocument(page, id, documentId);
   expect(removedOwner.sourceTree).toBe(original.sourceTree);
-  await page.reload();
+  await reloadSettled(page);
   await expect(undo(page)).toBeDisabled();
   await select(page, [path('editorSystem', 'printFonts', 0)]);
   await expect(
@@ -514,7 +515,7 @@ for (const fontPath of ['node panel', 'system inspector'] as const) {
     await page.getByRole('checkbox', { name: 'Menu', exact: true }).uncheck();
     const original = await savedReviewDocument(page, id, documentId);
     expect(original.menus[0].functions).toEqual(['SECOND']);
-    await page.reload();
+    await reloadSettled(page);
     await expect(name(page)).toHaveValue('FIRST');
     await expect(undo(page)).toBeDisabled();
     page.once('dialog', (dialog) => dialog.accept());
@@ -533,7 +534,7 @@ for (const fontPath of ['node panel', 'system inspector'] as const) {
     const redoneOwner = await savedReviewDocument(page, id, documentId);
     expect(redoneOwner.functions).toEqual(removed.functions);
     expect(redoneOwner.deletedDefinitionSources).toEqual(removed.deletedDefinitionSources);
-    await page.reload();
+    await reloadSettled(page);
     await expect(undo(page)).toBeDisabled();
     await openNodes(page);
     await expect(page.getByLabel('操作するノード').locator('option[value^="native:"]')).toHaveCount(
@@ -610,7 +611,7 @@ test('RV-06 interleaved phrase move changes effective Order and retains native m
   expect((await savedReviewDocument(page, id, documentId)).sourceTree).toBe(original.sourceTree);
   await redo(page).click();
   expect((await savedReviewDocument(page, id, documentId)).sourceTree).toBe(saved.sourceTree);
-  await page.reload();
+  await reloadSettled(page);
   await select(page, ['native:phrase-b']);
   const nativeIds = await page
     .getByLabel('操作するノード')

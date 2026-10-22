@@ -13,6 +13,7 @@ import {
   type ExecutionState,
   type MenuPreparation,
 } from '@xtea/model';
+import { activityTimeout } from './activity';
 import { api, errorMessage, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
 import { OrdinaryAggregateLauncher } from './OrdinaryAggregateLauncher';
@@ -565,7 +566,7 @@ function FunctionRunner({
     setError('');
     setPage(undefined);
     setDeclinedMore(false);
-    const timer = window.setTimeout(() => {
+    const cancel = activityTimeout(() => {
       const endpoint = api.api.projects[':id'].execute[':functionId'];
       void (fn.type === 'XF200' ? endpoint.picker : endpoint.records)
         .$get({
@@ -590,7 +591,7 @@ function FunctionRunner({
     }, 180);
     return () => {
       live = false;
-      clearTimeout(timer);
+      cancel();
     };
   }, [
     id,

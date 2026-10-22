@@ -2,6 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
 import { initialListingMetadataFixture } from '../fixtures/initial-listing-metadata';
+import { reloadSettled } from './support/settle';
 
 test('editable XF100 waits for explicit search, keeps the loaded page on reload and editor opt-in restores automatic listing', async ({
   page,
@@ -34,7 +35,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   let dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
   expect(queries).toBe(0);
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByText('検索を押すまで一覧は読み込みません。')).toBeVisible();
   expect(queries).toBe(0);
@@ -42,7 +43,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   // BR() mutates the physical row after the row was fetched: this first page shows its prior value.
   await expect(dialog.getByRole('cell', { name: 'row1' })).toBeVisible();
   expect(queries).toBe(1);
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByRole('cell', { name: 'row1' })).toBeVisible();
   expect(queries).toBe(1);
@@ -60,7 +61,7 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.selection.id) }).click();
   await expect(page.getByLabel('起動時に一覧表示する', { exact: true })).toBeChecked();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();

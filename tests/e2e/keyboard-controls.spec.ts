@@ -19,6 +19,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadHeld, reloadSettled } from './support/settle';
 
 async function install(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -83,7 +84,7 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
     await route.continue();
   });
   const beforeReloadReplies = replies;
-  await page.reload();
+  await reloadHeld(page);
   await expect(number).toBeDisabled();
   await dialog.evaluate((element) => {
     for (const key of ['F10', 'Escape'])
@@ -190,7 +191,7 @@ test('ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search
   await expect(child).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(edit).toBeFocused();
-  await page.reload();
+  await reloadSettled(page);
   await expect(search).toHaveValue('missing');
   await expect(header.getByRole('tab').nth(1)).toBeDisabled();
   const stale = await page.request.post(base + '/execute/runs/' + run.id + '/reply', {
@@ -341,7 +342,7 @@ test('XF110 Number/Position aliases, checkbox Enter/arrows, search, edit CHECK a
   await dialog.getByLabel('1行 数量', { exact: true }).press('Enter');
   expect((await checked).request().postDataJSON().action).toBe('batchCheck');
   await expect(dialog.getByLabel('1行 数量', { exact: true })).toBeFocused();
-  await page.reload();
+  await reloadSettled(page);
   await expect(note).toHaveValue('edit-ready'); // The fixture's BU rule calculates NOTE on CHECK.
   await expect(dialog.getByLabel('1行 数量', { exact: true })).toHaveValue('9');
   await expect(dialog.getByLabel('1行 分類', { exact: true })).toBeFocused();
@@ -458,7 +459,7 @@ for (const nested of [false, true])
       await route.continue();
     });
     const beforeReload = requests;
-    await page.reload();
+    await reloadHeld(page);
     await expect(title).toBeDisabled();
     await editor.evaluate((element) => {
       for (const key of ['F5', 'Escape'])
@@ -638,7 +639,7 @@ for (const nested of [false, true])
     await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
     await expect(remove).toBeFocused();
     await page.keyboard.press('F9');
-    await page.reload(); // Recover the confirmation, not an actionable background editor.
+    await reloadSettled(page); // Recover the confirmation, not an actionable background editor.
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     const deleteWait = page.getByRole('dialog', { name: '削除ルールの待機', exact: true });
@@ -1133,7 +1134,7 @@ test('RV-R31-03: read-only ordinary XF310 focuses an available operation on open
     editor.locator('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)'),
   ).toHaveCount(0);
   await expect(close).toBeFocused();
-  await page.reload();
+  await reloadSettled(page);
   await expect(close).toBeEnabled();
   await expect(close).toBeFocused();
   await page.keyboard.press('Escape');
@@ -1416,7 +1417,7 @@ test('selected-menu F1 and click download only authorized relative help; unsafe/
       })
     ).ok(),
   ).toBe(true);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('実行メニュー', { exact: true }).selectOption('MAIN');
   await expect(
     page.getByText('ヘルプ: プロジェクトにファイルがありません', { exact: true }),
@@ -1599,7 +1600,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       await route.continue();
     });
     const beforeRecovery = replies.length;
-    await page.reload();
+    await reloadHeld(page);
     await expect(child.getByRole('button', { name: 'Continue child', exact: true })).toBeDisabled();
     await child.evaluate((element) => {
       for (const key of ['F6', 'Enter', 'Escape'])
@@ -1654,7 +1655,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       Array(4).fill('definition-2'),
     );
     await page.unrouteAll({ behavior: 'wait' });
-    await page.reload();
+    await reloadSettled(page);
     await expect(title).toBeEnabled();
     await expect(title).toBeFocused();
     await expect(title).toHaveValue('accepted caller draft');

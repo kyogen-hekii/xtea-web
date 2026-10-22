@@ -10,6 +10,7 @@ import { numberingFixture } from '../fixtures/numbering';
 import { mutateBackupSqlite } from '../fixtures/project-backup-tamper';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
 import { dataFixture, definitionInput, encodeData } from '../fixtures/legacy/data';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function download(page: Page, id: string) {
   await page.goto('/#/projects/' + id);
@@ -20,15 +21,17 @@ async function download(page: Page, id: string) {
 async function preview(page: Page, bytes: Buffer) {
   await page.goto('/#/');
   await page.getByRole('button', { name: 'バックアップから復元', exact: true }).click();
-  await page
-    .getByLabel('プロジェクトバックアップ', { exact: true })
-    .setInputFiles({ name: 'whole.json', mimeType: 'application/json', buffer: bytes });
+  await chooseFiles(page.getByLabel('プロジェクトバックアップ', { exact: true }), {
+    name: 'whole.json',
+    mimeType: 'application/json',
+    buffer: bytes,
+  });
   await expect(page.getByRole('region', { name: '復元の検証結果' })).toBeVisible();
 }
 async function rejectPreview(page: Page, invalid: Buffer, message: string) {
   await page.goto('/#/');
   await page.getByRole('button', { name: 'バックアップから復元', exact: true }).click();
-  await page.getByLabel('プロジェクトバックアップ', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('プロジェクトバックアップ', { exact: true }), {
     name: 'bad.json',
     mimeType: 'application/json',
     buffer: invalid,
@@ -103,7 +106,7 @@ test('whole authored project UI download → validation/cancel → new-project r
   await preview(page, bytes);
   const restored = await confirm(page);
   expect(restored).not.toBe(id);
-  await page.reload();
+  await reloadSettled(page);
   const target = '/api/projects/' + restored;
   expect(await (await page.request.get(target + '/application')).json()).toEqual(before);
   const restoredBundle = JSON.parse((await download(page, restored)).toString()) as ProjectBackup;
@@ -126,7 +129,7 @@ test('whole authored project UI download → validation/cancel → new-project r
   await page.getByLabel('機能名', { exact: true }).fill('Restored UI editing');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   expect(
     (
       await (await page.request.get(target + '/application')).json()
@@ -184,7 +187,7 @@ for (const form of ['imported', 'design-only'])
     const bytes = await download(page, id);
     await preview(page, bytes);
     const restored = await confirm(page);
-    await page.reload();
+    await reloadSettled(page);
     expect(
       await (await page.request.get('/api/projects/' + restored + '/application')).json(),
     ).toEqual(state);
@@ -225,7 +228,7 @@ test('RV-O03-02 actual imported business data restores through UI with original/
   await preview(page, bytes);
   const restored = await confirm(page),
     target = '/api/projects/' + restored;
-  await page.reload();
+  await reloadSettled(page);
   expect(await (await page.request.get(target + '/legacy-data')).json()).toEqual(before);
   expect(await (await page.request.get(target + '/application')).json()).toEqual(state);
   const after = JSON.parse((await download(page, restored)).toString()) as ProjectBackup;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 /**
  * M02 システム説明・版・用語とルール・外部資料。モーダル内の入力はaria-labelで、
@@ -58,7 +59,7 @@ test('new design model: edits description, version and ordered terms, saves and 
 
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await saveDesign(page);
-  await page.reload();
+  await reloadSettled(page);
   // 再読込後は先頭の文書（実行定義）が開くため、設計モデルへ切り替える。
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await openSystemEditor(page);
@@ -123,7 +124,7 @@ test('imported design file: projects system attributes and SortKey-ordered terms
   const name = 'システム節取込 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'system-content.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),
@@ -259,7 +260,7 @@ test('imported design file: projects system attributes and SortKey-ordered terms
   expect(after.definition.documents[0].system.terms[0]).toMatchObject({ header: '用語C' });
 
   // 再読込後も編集内容が同じ値で表示される。
-  await page.reload();
+  await reloadSettled(page);
   await openSystemEditor(page);
   await expect(termTitles(page)).toHaveText([
     '用語C',
@@ -317,7 +318,7 @@ test('a save in flight blocks system edits until the PUT response lands and keep
   // 応答を解放し、保存完了を待つ。承認済みの内容だけが保存される。
   releasePut();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await openSystemEditor(page);
   await expect(page.getByLabel('バージョン', { exact: true })).toHaveValue('承認済み1.0');

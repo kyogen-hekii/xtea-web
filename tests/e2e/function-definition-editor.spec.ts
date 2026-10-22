@@ -10,6 +10,7 @@ import {
   importedFunctionDefinitionFixture,
   newFunctionDefinitionFixture,
 } from '../fixtures/function-definition-editor';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -70,7 +71,7 @@ for (const mode of ['new', 'imported', 'duplicate-owner-identities'] as const)
     expect(new Set(colliding.map((fn: { editorIdentity: string }) => fn.editorIdentity)).size).toBe(
       colliding.length,
     );
-    await page.reload();
+    await reloadSettled(page);
     await page
       .locator('.function-browser')
       .getByRole('button', { name: /Collision target/ })
@@ -84,7 +85,7 @@ for (const mode of ['new', 'imported', 'duplicate-owner-identities'] as const)
     expect(corrected.find((fn: { id: string }) => fn.id === 'CORRECTED').editorIdentity).toBe(
       owner,
     );
-    await page.reload();
+    await reloadSettled(page);
     panel = await open(page, 'CORRECTED');
     await expect(panel.getByLabel('機能名', { exact: true })).toHaveValue('Collision target');
     // Reintroduce the collision and delete only the selected XF100, not both owners.
@@ -119,13 +120,13 @@ test('RV-02: UI deletes canonical native script and aggregate detail without res
   await panel.getByRole('button', { name: '明細を削除', exact: true }).click();
   await expect(panel.getByLabel('機能属性 DetailTable', { exact: true })).toHaveValue('');
   await save(page, base, 2);
-  await page.reload();
+  await reloadSettled(page);
   const saved = await (await page.request.get(base + '/application')).json();
   expect(saved.definition.documents[0].sourceTree).toBe(definition.documents[0]!.sourceTree);
   const again = nativeRoundtrip(saved.definition);
   expect(again.documents[0]!.functions.find((fn) => fn.type === 'XF000')!.scripts).toEqual([]);
   expect(again.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.details).toEqual([]);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'deleted.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(again)),
@@ -161,7 +162,7 @@ test('RV-01: metadata-free external reimport keeps unique owners mounted and ref
   const replacement = structuredClone(original);
   replacement.documents[0]!.functions[1]!.name = 'Unique replacement';
   const importJson = async () =>
-    page.locator('input[type=file][accept=".json"]').setInputFiles({
+    chooseFiles(page.locator('input[type=file][accept=".json"]'), {
       name: 'older.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(replacement)),
@@ -232,7 +233,7 @@ test('RV-04: non-XF200 FieldOptions synchronize caption/visibility across save/n
   await batch.getByLabel('H.VALUE のオプション', { exact: true }).fill('CAPTION(New batch),HIDDEN');
   await expect(batch.getByLabel('H.VALUE を表示', { exact: true })).not.toBeChecked();
   await save(page, base, 2);
-  await page.reload();
+  await reloadSettled(page);
   panel = await open(page, 'F110');
   await expect(
     panel
@@ -249,7 +250,7 @@ test('RV-04: non-XF200 FieldOptions synchronize caption/visibility across save/n
   });
   expect(aggregate.batchFields![0]).toMatchObject({ caption: 'New batch', visible: false });
   // Feed native reimport back through Web import controls, then apply that exact definition.
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'native.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(again)),
@@ -267,7 +268,7 @@ test('RV-04: non-XF200 FieldOptions synchronize caption/visibility across save/n
   });
   expect(seed.ok(), await seed.text()).toBe(true);
   await page.goto(`/#/projects/${id}/run`);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /F100/ }).click();
   const dialog = page.getByRole('dialog', { name: 'List', exact: true });
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
@@ -398,7 +399,7 @@ for (const mode of ['new', 'imported'] as const) {
       }
     }
     await save(page, base, 2);
-    await page.reload();
+    await reloadSettled(page);
     for (const type of functionTypes) {
       const panel = await open(page, 'F' + type.slice(2));
       await expect(panel.getByLabel('機能名', { exact: true })).toHaveValue('Edited ' + type);
@@ -428,9 +429,11 @@ for (const mode of ['new', 'imported'] as const) {
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
     const bytes = readFileSync((await (await download).path())!);
-    await page
-      .locator('input[type=file][accept=".json"]')
-      .setInputFiles({ name: 'edited.json', mimeType: 'application/json', buffer: bytes });
+    await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
+      name: 'edited.json',
+      mimeType: 'application/json',
+      buffer: bytes,
+    });
     await save(page, base, 3);
     state = await (await page.request.get(base + '/application')).json();
     expect(state.definition.documents[0].functions).toEqual(doc.functions);
@@ -525,7 +528,7 @@ test('invalid combinations have navigable diagnostics; validation and conflicts 
   expect(state.revision).toBe(3);
   expect(state.definition.documents[0].functions[0].attributes.TimerMessage).toBeUndefined();
   // Schema rejection must not advance the saved revision or discard local edits.
-  await page.reload();
+  await reloadSettled(page);
   panel = await open(page, 'F000');
   await panel.getByLabel('機能属性 ID', { exact: true }).fill('');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();

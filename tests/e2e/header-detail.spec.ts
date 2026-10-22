@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { newFunction } from '@xtea/model';
+import { reloadSettled } from './support/settle';
 
 test('batch editor saves header/detail changes atomically and retains every input on a concurrent child edit', async ({
   page,
@@ -238,7 +239,7 @@ test('native definitions open header tabs from a list, edit a child and retain p
     .getByLabel('明細名', { exact: true })
     .fill('記録');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /プロジェクトの詳細.*PLAN_INQUIRY/ }).click();
   await expect(
     page
@@ -327,7 +328,7 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
   await third.getByLabel('作業名', { exact: true }).fill('new');
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(editor.getByRole('alert')).toContainText('Later row rejected');
-  await page.reload();
+  await reloadSettled(page);
   await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue('retained header');
   await expect(editor.getByRole('region', { name: '明細行 1', exact: true })).toContainText(
     '削除予定',

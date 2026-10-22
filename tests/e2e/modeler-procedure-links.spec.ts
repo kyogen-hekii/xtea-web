@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function open(page: Page, xml: string) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'procedure.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -72,7 +73,7 @@ test('associate, replace, reorder, detach, instructions, narrow display, inverse
   await expect(page.getByLabel('アクションの機能・入出力')).toBeVisible();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '職種別担当業務' }).click();
   await page.getByRole('list', { name: '職種一覧' }).getByRole('button', { name: /Role/ }).click();
   await page

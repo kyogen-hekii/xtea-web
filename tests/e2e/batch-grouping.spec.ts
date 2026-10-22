@@ -6,6 +6,7 @@ import {
   withSimultaneousBatchBindings,
 } from '../fixtures/batch-grouping';
 import { newField } from '@xtea/model';
+import { reloadSettled } from './support/settle';
 
 for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
   test(
@@ -44,7 +45,7 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
       await expect
         .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
         .toBe(2);
-      await page.reload();
+      await reloadSettled(page);
       await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
       await expect(page.getByLabel('BatchRecordFunctionMsg', { exact: true })).toHaveValue(
         '生成したバッチを処理する',
@@ -74,7 +75,7 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
       expect(seed.status, seed.error).toBe('completed');
       await page.setViewportSize({ width: 440, height: 800 });
       await page.goto('/#/projects/' + project.id + '/run');
-      await page.reload(); // API apply occurred outside the retained Studio state.
+      await reloadSettled(page); // API apply occurred outside the retained Studio state.
       await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
       let dialog = page.getByRole('dialog', { name: f.batch.name });
       await dialog.getByRole('button', { name: '検索', exact: true }).click();
@@ -92,7 +93,7 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
       await dialog.getByRole('checkbox', { name: '生成したバッチを処理する' }).uncheck();
       await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
       await expect(input).toHaveValue('draft');
-      await page.reload();
+      await reloadSettled(page);
       dialog = page.getByRole('dialog', { name: f.batch.name });
       await expect(dialog.getByLabel('バッチ バッチ説明', { exact: true })).toHaveValue('draft');
       await expect(
@@ -107,7 +108,7 @@ for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
         .click();
       const child = page.getByRole('dialog', { name: 'バッチ項目の候補' });
       await expect(child).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       await expect(child).toBeVisible();
       await child.getByRole('button', { name: '選択', exact: true }).click();
       await expect(dialog.getByLabel('バッチ バッチ説明', { exact: true })).toHaveValue(
@@ -198,7 +199,7 @@ for (const followUp of [false, true])
           r.values[f.table.id + '.BATCH_ID'] === null,
       ),
     ).toBe(true);
-    await page.reload();
+    await reloadSettled(page);
     await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
     await dialog.getByRole('button', { name: '検索', exact: true }).click();
     await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
@@ -207,7 +208,7 @@ for (const followUp of [false, true])
     if (!followUp)
       await dialog.getByRole('checkbox', { name: '作成したバッチを確認する' }).uncheck();
     await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     await expect(dialog.getByLabel('バッチ バッチ説明', { exact: true })).toHaveValue(
       'browser group',
     );
@@ -218,7 +219,7 @@ for (const followUp of [false, true])
       for (const key of ['100', '101']) {
         const child = page.getByRole('dialog', { name: '生成したバッチ ' + key, exact: true });
         await expect(child).toBeVisible();
-        await page.reload();
+        await reloadSettled(page);
         await expect(child).toBeVisible();
         await child.getByRole('button', { name: '続行', exact: true }).click();
       }
@@ -288,7 +289,7 @@ test('RV-R14-12: detail KeyFields do not hide independent batch choices; selecti
     await expect(dialog.getByLabel('バッチ バッチ別値', { exact: true })).toHaveValue('B');
     await dialog.getByRole('checkbox', { name: '作成したバッチを確認する' }).uncheck();
     await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     await expect(choices.locator('option:checked')).toHaveText('Option B');
     await expect(dialog.getByLabel('バッチ バッチ別値', { exact: true })).toHaveValue('B');
     await expect(dialog.getByLabel('バッチ バッチ番号', { exact: true })).toBeDisabled();
@@ -301,7 +302,7 @@ test('RV-R14-12: detail KeyFields do not hide independent batch choices; selecti
   await expect(dialog).toHaveCount(0);
   expect(await stored(f.list.id)).toEqual(before);
   expect(await stored(f.headerForm.id)).toEqual([]);
-  await page.reload();
+  await reloadSettled(page);
   await open();
   await dialog.getByRole('button', { name: '更新', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -384,7 +385,7 @@ test('RV-09/RV-10: BC sees detail fields, shared aliases use main values after P
       'Alpha',
     ]);
     await select(name);
-    await page.reload();
+    await reloadSettled(page);
     await expect(dialog.getByLabel('バッチ 共有分類名', { exact: true })).toHaveValue(name);
     await expect(dialog.getByLabel('バッチ バッチ説明', { exact: true })).toHaveValue('held');
     await expect(
@@ -456,7 +457,7 @@ test('RV-01/RV-02/RV-04: scalar batch choices render and restore; candidate acti
   await dialog.getByLabel('バッチ 参照区分', { exact: true }).selectOption({ label: '完了' });
   await dialog.getByLabel('バッチ バッチ説明', { exact: true }).fill('held');
   await dialog.getByRole('button', { name: '編集値を保持', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   for (const [caption, value] of [
     ['一次選択', 'B'],
     ['一次区分', '受付'],

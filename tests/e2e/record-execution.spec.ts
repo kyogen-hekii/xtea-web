@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { recordExecutionFixture } from '../fixtures/record-execution';
+import { reloadSettled } from './support/settle';
 
 test('a suspended record shows dynamic controls, keeps rejected input through reload and resumes its parent after save', async ({
   page,
@@ -60,7 +61,7 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
   await dialog.getByLabel('件名', { exact: true }).fill('reject');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog.getByRole('alert').first()).toContainText('登録できません');
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
   await expect(dialog.getByLabel('実行状態', { exact: true })).toHaveValue('read=1; checks=2');

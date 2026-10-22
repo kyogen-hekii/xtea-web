@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function create(page: Page) {
   await page.goto('/');
@@ -70,7 +71,7 @@ test('new design: all four dictionaries, draft/cancel, order, invalid ID, delete
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const entries = state.definition.documents.find((doc: { kind: string }) => doc.kind === 'design')
     .nativeDefinitions.entries;
@@ -101,7 +102,7 @@ test('four imported descriptions display newlines and save native #EOL# across r
   const xml = `<System Name="Multiline"><Department ID="1" Name="Dept" Descriptions="前半#EOL#後半" Future="keep"/><TaskType ID="1" Name="Task" Descriptions="前半#EOL#後半"/><TableType ID="1" Name="Table" Descriptions="前半#EOL#後半"/><FunctionType ID="1" Name="Function" Descriptions="前半#EOL#後半"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'multiline.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -122,7 +123,7 @@ test('four imported descriptions display newlines and save native #EOL# across r
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const doc = state.definition.documents.find((entry: { kind: string }) => entry.kind === 'design');
   for (const [kind, label] of kinds) {
@@ -149,7 +150,7 @@ test('where-used opens exact role, task and design function inspector; direct ed
   const xml = `<System Name="Navigation"><Department ID="1" Name="Dept A"/><Department ID="2" Name="Dept B"/><TaskType ID="1" Name="Task A"/><TaskType ID="2" Name="Task B"/><FunctionType ID="1" Name="Fn A"/><FunctionType ID="2" Name="Fn B"/><Role ID="R" Name="Role Left" DepartmentID="1"/><Role ID="R" Name="Role Right" DepartmentID="1"/><Role ID="P" Name="Parent" DepartmentID="2"/><Task ID="T" Name="Task Left" RoleID="P" TaskTypeID="1"/><Task ID="T" Name="Task Right" RoleID="P" TaskTypeID="1"/><Function ID="F" Name="Fn Left" FunctionTypeID="1"/><Function ID="F" Name="Fn Right" FunctionTypeID="1"/><Function ID="U" Name="Fn Unique" FunctionTypeID="1"/><Container><Role ID="S" Name="Source only" DepartmentID="1"/></Container></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'navigation.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -226,7 +227,7 @@ test('where-used opens exact role, task and design function inspector; direct ed
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   const id = project(page);
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${id}/application`)).json();
   const doc = state.definition.documents.find((entry: { kind: string }) => entry.kind === 'design');
   const owners = doc.nativeDefinitions.entries;
@@ -282,9 +283,11 @@ test('import: each used entry and source metadata, rename propagation, usage nav
   const xml = `<System Name="Classifications"><Department ID="1" Name="Dept" Other="keep"/><TaskType ID="1" Name="Task"/><TableType ID="1" Name="Table"/><FunctionType ID="1" Name="Function"/><Role ID="R" Name="role" DepartmentID="1"/><Task ID="K" Name="task" TaskTypeID="1"/><Table ID="T" Name="table" TableTypeID="1"/><Function ID="F" Name="function" FunctionTypeID="1"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'class.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'class.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('分類取込');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '分類辞書' }).click();
@@ -349,7 +352,7 @@ test('import: each used entry and source metadata, rename propagation, usage nav
   expect((await (await page.request.get(`/api/projects/${id}/application`)).json()).revision).toBe(
     state.revision,
   );
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '分類辞書' }).click();
   await page.getByLabel('分類を選択').selectOption('Department');
   await expect(page.getByRole('list', { name: '部門一覧' })).toContainText('Department_NEW');

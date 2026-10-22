@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const widthInput = (page: Page) =>
   page.getByRole('spinbutton', { name: 'この図のボックス幅 (px)' });
@@ -18,9 +19,11 @@ test('imported per-diagram width renders, validates, persists separately and rem
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'width.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'width.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   const name = '図の幅 ' + Date.now();
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
@@ -36,7 +39,7 @@ test('imported per-diagram width renders, validates, persists separately and rem
   await page.getByRole('button', { name: '幅を適用' }).click();
   await expect(box(page)).toHaveCSS('width', '720px');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await expect(box(page)).toHaveCSS('width', '720px');
   await page.getByRole('combobox', { name: 'アプリケーションで絞り込む' }).selectOption('B');
   await expect(box(page)).toHaveCSS('width', '850px');
@@ -48,7 +51,7 @@ test('imported per-diagram width renders, validates, persists separately and rem
   await page.getByRole('button', { name: '幅を適用' }).click();
   await expect(box(page)).toHaveCSS('width', '350px');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('combobox', { name: 'アプリケーションで絞り込む' }).selectOption('B');
   await expect(box(page)).toHaveCSS('width', '350px');
   const state = (await (await page.request.get('/api/projects/' + id + '/application')).json())
@@ -97,7 +100,7 @@ test('web-created diagram definitions persist widths and busy save blocks width 
     data: { revision: state.revision, definition: state.definition },
   });
   expect(response.ok()).toBe(true);
-  await page.reload();
+  await reloadSettled(page);
   await expect(box(page)).toHaveCSS('width', '420px');
   await box(page).click();
   await widthInput(page).fill('500');
@@ -127,7 +130,7 @@ test('web-created diagram definitions persist widths and busy save blocks width 
     release();
   }
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(box(page)).toHaveCSS('width', '500px');
   await page.getByRole('combobox', { name: 'アプリケーションで絞り込む' }).selectOption('second');
   await expect(box(page)).toHaveCSS('width', '420px');

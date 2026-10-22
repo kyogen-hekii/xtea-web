@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 /**
  * M09 キーID・一覧順・構成順・昇降。操作は役割とaria-labelに対して行い、待機は
@@ -77,7 +78,7 @@ test('new model: creates an index key with order and direction, saves and reload
   await xk.getByLabel('インデックス(XK) の一覧順').fill('800');
 
   await saveDesign(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '備品' }).click();
   const xkAfter = keyBlock(page, 'インデックス(XK)');
   await expect(xkAfter.locator('summary strong')).toHaveText('品名 > 購入日');
@@ -135,7 +136,7 @@ test('imported design: native key order, direction and unknown attributes surviv
   const name = 'キー設計 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'key-metadata.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),
@@ -159,7 +160,7 @@ test('imported design: native key order, direction and unknown attributes surviv
   await expect(page.locator('.definition-issues')).toContainText('キー項目がありません: 99');
   // 欠落項目のキーはUI上も*none表示にならず、そのまま診断とともに保持される。
   await saveDesign(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '部門' }).click();
   const state = await (
     await page.request.get('/api/projects/' + projectId + '/application')
@@ -249,7 +250,7 @@ test('referenced key: composition controls are disabled with the native reason w
     data: { revision: state.revision, definition },
   });
   expect(put.status()).toBe(200);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '子' }).click();
   // 関係（TableKey2ID=1）で使われている子のPKは、追加・除去ができず理由が表示される。
   const childPk = keyBlock(page, '一次識別子(PK)');
@@ -303,7 +304,7 @@ test('referenced key: composition controls are disabled with the native reason w
   expect(afterReorder.definition.documents[0].tables[1].keys[0]).toEqual(
     reordered.documents[0].tables[1].keys[0],
   );
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '子' }).click();
   const reorderedPk = keyBlock(page, '一次識別子(PK)');
   await expect(
@@ -425,7 +426,7 @@ test('saving holds new key edits until the response arrives, and edits survive a
   expect(state.definition.documents[0].tables[0].keys[1].components).toEqual([
     { field: 'FIELD_2', sortKey: '0010', ascDesc: 'D' },
   ]);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: '備品' }).click();
   await expect(
     keyBlock(page, 'インデックス(XK)')

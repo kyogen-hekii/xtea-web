@@ -7,6 +7,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page, disabled = false, rowAwareDelete = false) {
   const definition = headerDetailFixture('UX');
@@ -202,7 +203,7 @@ for (const child of [false, true]) {
       await expect(first.getByLabel('作業名', { exact: true })).toHaveValue('computed row');
       await expect(first.getByLabel('作業名', { exact: true })).toBeDisabled();
       await expect(label).toHaveValue('continuously typed text');
-      await page.reload();
+      await reloadSettled(page);
       await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
         'computed header',
       );
@@ -266,7 +267,7 @@ for (const child of [false, true]) {
       await expect(first).toContainText('削除予定');
     }
     expect(raw(projectId)).toEqual(before);
-    await page.reload();
+    await reloadSettled(page);
     await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
       'corrected header',
     );
@@ -304,7 +305,7 @@ test('R20 review: disabled numbered UPDATE cannot be submitted from the common-c
   await expect(editor.getByRole('alert').filter({ hasText: 'まだ保存していません' })).toBeVisible();
   await expect(editor.getByText('repair loaded header', { exact: true })).toHaveCount(0);
   await expect(editor.getByRole('button', { name: 'まとめて保存', exact: true })).toBeDisabled();
-  await page.reload();
+  await reloadSettled(page);
   await expect(editor.getByRole('button', { name: 'まとめて保存', exact: true })).toBeDisabled();
   page.once('dialog', (dialog) => dialog.accept());
   await editor.getByRole('button', { name: '閉じる', exact: true }).click();

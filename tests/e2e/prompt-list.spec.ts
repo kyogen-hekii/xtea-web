@@ -1,5 +1,6 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
+import { reloadSettled } from './support/settle';
 
 async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {
   const { project } = await (
@@ -84,7 +85,7 @@ test('Editor persists all three modes; keyboard assistance and code/label select
         .filters.map((filter: { options: string }) => filter.options);
     })
     .toEqual(expected);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /候補の一覧.*BrowserPrompt_List/ }).click();
   await expect(
     page
@@ -139,7 +140,7 @@ test('Editor persists all three modes; keyboard assistance and code/label select
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: '2', exact: true })).toBeVisible();
   await expect(dialog.getByRole('cell', { name: '1', exact: true })).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
   await expect(dialog.getByLabel('検索条件 区分選択').locator('option:checked')).toHaveText('最後');
   await expect(dialog.getByLabel('検索条件 必須選択').locator('option:checked')).toHaveText(
@@ -198,7 +199,7 @@ test('XF300 tab filters keep independent prompt selections across tab switches a
   ).toHaveText('beta');
   await page.getByRole('tab', { name: f.detail.name, exact: true }).click();
   await expect(panel.getByLabel('検索条件 必須選択').locator('option:checked')).toHaveText('alpha');
-  await page.reload();
+  await reloadSettled(page);
   panel = page.getByRole('tabpanel', { name: f.detail.name, exact: true });
   await expect(panel.getByLabel('検索条件 区分選択').locator('option:checked')).toHaveText('最後');
   await expect(panel.getByRole('cell', { name: '2', exact: true })).toBeVisible();

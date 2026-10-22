@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
+import { reloadSettled } from './support/settle';
 
 test('XF100 only-one row automatically returns once on held and direct launch, including browser reload', async ({
   page,
@@ -37,7 +38,7 @@ test('XF100 only-one row automatically returns once on held and direct launch, i
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(reads).toBe(1);
-  await page.reload();
+  await reloadSettled(page);
   expect(reads).toBe(1);
   await page.getByRole('button', { name: new RegExp(f.selection.id) }).click();
   dialog = page.getByRole('dialog', { name: f.selection.name });

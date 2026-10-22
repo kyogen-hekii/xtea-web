@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -64,7 +65,7 @@ test('Editor imported functions use same transient slots; delete, document isola
   const copy = structuredClone(doc);
   copy.id = 'second-document';
   definition.documents.push(copy);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'bookmarks.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -137,7 +138,7 @@ test('ordinary save retains a bookmark; leaving the screen and same-ID reimport 
   ).json();
   const documentId = await page.getByLabel('編集中の定義').inputValue();
   const ownerId = await page.locator('.function-browser button.selected code').textContent();
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'same-ids.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -161,7 +162,7 @@ test('an imported Modeler table uses the same temporary slots and jumps to its e
   const currentId = await page.getByLabel('編集中の定義').inputValue();
   const doc = definition.documents.find((item: { id: string }) => item.id === currentId);
   doc.tables[0].name = '取込された表';
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'imported-table.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -199,7 +200,7 @@ test('project switch cannot leak a bookmark to imported identical document and o
   expect(created.ok()).toBe(true);
   const { project } = await created.json();
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'same-document-owner-ids.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),

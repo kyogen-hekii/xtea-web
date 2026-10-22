@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { BACKUP_CHUNK_BYTES, type BackupPreview, type Project } from '@xtea/model';
 import { Modal, Notice } from './components';
+import { trackedFetch } from './activity';
 import { errorMessage } from './api';
 
 async function request<T>(path: string, method: string, input: unknown = {}): Promise<T> {
-  const response = await fetch(path, {
+  const response = await trackedFetch(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -20,7 +21,7 @@ export function ProjectBackup({ id }: { id: string }) {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/projects/' + id + '/backup');
+      const response = await trackedFetch('/api/projects/' + id + '/backup');
       if (!response.ok) throw new Error((await response.json()).error);
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');

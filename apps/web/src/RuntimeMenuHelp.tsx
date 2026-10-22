@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { safeMenuHelpUrl, type AssetResolution } from '@xtea/model';
+import { trackedFetch } from './activity';
 import { errorMessage, readResponse } from './api';
 
 export type RuntimeHelpMenu = { name: string; url: string; projectId?: string };
@@ -22,7 +23,7 @@ export function RuntimeMenuHelp({
   useEffect(() => {
     if (!reference || remote || !projectId) return;
     const controller = new AbortController();
-    void fetch(
+    void trackedFetch(
       `/api/projects/${encodeURIComponent(projectId)}/assets/resolve?reference=${encodeURIComponent(reference)}`,
       { signal: controller.signal },
     )

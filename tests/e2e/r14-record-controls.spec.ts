@@ -26,6 +26,7 @@ import {
   recordReportControlsFixture,
   recordReportControlSeeds,
 } from '../fixtures/r14-record-report';
+import { reloadSettled } from './support/settle';
 
 for (const legacy of [false, true])
   for (const caller of [false, true])
@@ -86,7 +87,7 @@ for (const legacy of [false, true])
         await parent.getByLabel('検索入力', { exact: true }).fill(outcome);
         await parent.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
         await expect(report.getByLabel('Report value', { exact: true })).toHaveValue(outcome);
-        await page.reload();
+        await reloadSettled(page);
         await expect(report.getByLabel('Report value', { exact: true })).toHaveValue(outcome);
         await report
           .getByRole('button', {
@@ -99,7 +100,7 @@ for (const legacy of [false, true])
           await child.getByRole('tab', { name: 'Child tab', exact: true }).click();
           await child.getByLabel('Child text', { exact: true }).fill('child draft');
           await child.getByRole('button', { name: '入力を確認', exact: true }).click();
-          await page.reload();
+          await reloadSettled(page);
           await expect(child.getByLabel('Child text', { exact: true })).toHaveValue('child draft');
           await child.getByRole('button', { name: '閉じる', exact: true }).click();
         }
@@ -158,11 +159,11 @@ for (const legacy of [false, true])
       await parent.getByLabel('件名', { exact: true }).fill('reject');
       await parent.getByRole('button', { name: '保存する', exact: true }).click();
       await expect(parent.getByRole('alert').first()).toContainText('登録できません');
-      await page.reload();
+      await reloadSettled(page);
       await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('reject');
       await parent.getByLabel('件名', { exact: true }).fill('accepted');
       await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
-      await page.reload();
+      await reloadSettled(page);
       await expect(parent.getByLabel('検索入力', { exact: true })).toHaveValue('returned XF390');
       await expect(parent.getByLabel('複数行', { exact: true })).toHaveValue(
         'draft survives null\nsecond line',
@@ -247,7 +248,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
   await expect(page.getByLabel('タブ 3 の名前', { exact: true })).toHaveValue('補足');
   await expect(
@@ -311,7 +312,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
   const input = page.getByRole('dialog', { name: '入力を確認', exact: true });
   await expect(input.getByLabel('確認入力', { exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await input.getByRole('button', { name: '確定', exact: true }).click();
   await expect(dialog.getByRole('tab', { name: '補足', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -319,7 +320,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   );
   await expect(dialog.getByLabel('複数行', { exact: true })).toHaveValue('1行目\n2行目');
   await expect(dialog.getByLabel('未知の入力', { exact: true })).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByRole('tab', { name: '補足', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -331,7 +332,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await dialog.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
   const prompt = page.getByRole('dialog', { name: '候補を検索', exact: true });
   await expect(prompt.getByRole('button', { name: 'この行を選択' })).toHaveCount(3);
-  await page.reload();
+  await reloadSettled(page);
   await prompt
     .getByRole('row')
     .filter({ hasText: '第一候補' })
@@ -364,7 +365,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await dialog.getByLabel('件名', { exact: true }).fill('reject');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog.getByRole('alert').first()).toContainText('登録できません');
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
   await dialog.getByLabel('件名', { exact: true }).fill('accepted');
   await dialog.getByRole('tab', { name: '状態と候補', exact: true }).click();
@@ -479,7 +480,7 @@ test('hidden-tab required validation reaches the server, reveals the error tab a
   await expect(dialog.getByLabel('正確な金額', { exact: true })).toHaveValue(
     '-999999999999999999.99',
   );
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByRole('tab', { name: '状態と候補', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -567,7 +568,7 @@ test('FOR BIT DATA Base64 inputs remain editable and use shared validation befor
     await dialog.getByLabel(field.id, { exact: true }).fill(field.value);
   }
   await dialog.getByRole('tab', { name: '日付と数値', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   for (const field of fields)
     await expect(dialog.getByLabel(field.id, { exact: true })).toHaveValue(field.value);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
@@ -649,7 +650,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await parent.getByLabel('検索入力', { exact: true }).fill(outcome);
       await parent.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
       await expect(child).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       await expect(child).toBeVisible();
       await child.getByRole('button', { name: '閉じる', exact: true }).click();
       await expect(parent.getByRole('tab', { name: '連絡先', exact: true })).toHaveAttribute(
@@ -677,7 +678,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await parent.getByRole('tab', { name: '連絡先', exact: true }).click();
     }
     await expect(parent.getByLabel('電話', { exact: true })).toHaveValue('');
-    await page.reload();
+    await reloadSettled(page);
     const state = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
     expect(state.pending.dialog.values[f.table.id + '.CODE']).toBe('1');
     expect(
@@ -694,7 +695,7 @@ for (const type of ['XF110', 'XF310'] as const)
     await parent.getByLabel('件名', { exact: true }).fill('reject');
     await parent.getByRole('button', { name: '保存する', exact: true }).click();
     await expect(parent.getByRole('alert').first()).toContainText('登録できません');
-    await page.reload();
+    await reloadSettled(page);
     await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('reject');
     await parent.getByLabel('件名', { exact: true }).fill('accepted');
     await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
@@ -792,7 +793,7 @@ test('R13 shared numbering: XF200 COPY and repeated ADD retain tab scalar drafts
   await parent.getByLabel('名称', { exact: true }).fill('copied');
   await parent.getByRole('tab', { name: '採番と日付', exact: true }).click();
   await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('行番号', { exact: true })).toHaveValue('');
   await expect(parent.getByLabel('年月', { exact: true })).toHaveValue('2027-02');
   const state = await (await page.request.get(base + '/execute/runs/' + initial.id)).json();
@@ -934,11 +935,11 @@ test('RV-04 browser/API: NoUpdate prompt and list remain available but normal/ke
     .click();
   const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await child.getByLabel('返却値', { exact: true }).fill('trusted');
   await child.getByRole('button', { name: '確定', exact: true }).click();
   await expect(f.parent.getByLabel('更新不可プロンプト', { exact: true })).toHaveValue('trusted');
-  await page.reload();
+  await reloadSettled(page);
   await expect(
     f.parent.getByLabel('更新不可リスト', { exact: true }).locator('option:checked'),
   ).toHaveText('two');
@@ -966,7 +967,7 @@ test('RV-05 browser/API: editable virtual helper survives tabs/prompt/check/retr
     .click();
   const child = page.getByRole('dialog', { name: '共有プロンプト', exact: true });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await f.parent.getByRole('tab', { name: '計算補助', exact: true }).click();
   await expect(f.parent.getByLabel('入力補助', { exact: true })).toHaveValue('draft helper');
@@ -975,7 +976,7 @@ test('RV-05 browser/API: editable virtual helper survives tabs/prompt/check/retr
   await f.parent.getByLabel('入力補助', { exact: true }).fill('reject');
   await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(f.parent.getByRole('alert').first()).toContainText('入力補助を修正');
-  await page.reload();
+  await reloadSettled(page);
   await expect(f.parent.getByLabel('入力補助', { exact: true })).toHaveValue('reject');
   await f.parent.getByLabel('入力補助', { exact: true }).fill('accepted helper');
   await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
@@ -1032,7 +1033,7 @@ test('RV-07 browser/API: virtual required and CHAR-size failures retain drafts/e
     expect(rejected.pending.dialog.message).toContain('入力補助');
     expect(rejected.pending.dialog.tab).toBe('controls');
     expect(snapshot()).toEqual(before);
-    await page.reload();
+    await reloadSettled(page);
     await expect(helper).toHaveValue(invalid);
     await expect(f.parent.getByLabel('計算結果', { exact: true })).toHaveValue('physical draft');
     const saved = replyResponse('save');
@@ -1043,7 +1044,7 @@ test('RV-07 browser/API: virtual required and CHAR-size failures retain drafts/e
     await expect(f.parent.getByRole('alert').first()).toContainText('入力補助');
     await expect(helper).toBeVisible();
     expect(snapshot()).toEqual(before);
-    await page.reload();
+    await reloadSettled(page);
     await expect(helper).toHaveValue(invalid);
   }
   // Direct HTTP null must be rejected as a correctable validation error, not accepted by noValidate.
@@ -1057,14 +1058,14 @@ test('RV-07 browser/API: virtual required and CHAR-size failures retain drafts/e
   expect(rejected.pending.dialog.messageKind).toBe('error');
   expect(rejected.pending.dialog.values[f.s + 'VINPUT']).toBeNull();
   expect(snapshot()).toEqual(before);
-  await page.reload();
+  await reloadSettled(page);
   await expect(helper).toHaveValue('');
   await helper.fill('AB');
   const checked = replyResponse('check');
   await f.parent.getByRole('button', { name: '入力を確認', exact: true }).click();
   expect((await (await checked).json()).pending.dialog.messageKind).toBe('success');
   expect(snapshot()).toEqual(before);
-  await page.reload();
+  await reloadSettled(page);
   await expect(helper).toHaveValue('AB');
   await f.parent.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(f.parent).toHaveCount(0);
@@ -1111,11 +1112,11 @@ test('RV-06 browser/API: KUBUN prompt displays readonly descriptions and exchang
   await expect(f.parent.getByLabel('区分プロンプト', { exact: true })).toHaveValue('受付');
   for (const caption of ['区分プロンプト', '別の区分プロンプト']) {
     await f.parent.getByRole('button', { name: caption + 'を検索して選択', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     await child.getByRole('button', { name: '確定', exact: true }).click();
     await expect(f.parent.getByLabel(caption, { exact: true })).toHaveValue('完了');
   }
-  await page.reload();
+  await reloadSettled(page);
   expect((await f.current()).pending.dialog.values[f.s + 'KCODE']).toBe('B');
   expect((await f.forged({ [f.s + 'KCODE']: '受付' })).status()).toBe(422);
   await f.parent.getByRole('button', { name: '入力を確認', exact: true }).click();
@@ -1245,7 +1246,7 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   await expect(photo).toHaveValue('missing.png');
   await dialog.getByRole('button', { name: 'PHOTOの画像を再読込', exact: true }).click();
   await dialog.getByRole('tab', { name: '状態と候補', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
   await expect(photo).toHaveValue('missing.png');
   await dialog.getByRole('button', { name: 'PHOTOの画像を選択', exact: true }).click();
@@ -1258,7 +1259,7 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   await dialog.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
   const wait = page.getByRole('dialog', { name: 'Report image confirmation', exact: true });
   await expect(wait).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await wait.getByRole('button', { name: 'Return image', exact: true }).click();
   await expect(photo).toHaveValue('second.png');
   await expect(dialog.getByRole('tab', { name: '連絡先', exact: true })).toHaveAttribute(
@@ -1270,12 +1271,12 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   await dialog.getByLabel('件名', { exact: true }).fill('reject');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog.getByRole('alert').first()).toContainText('登録できません');
-  await page.reload();
+  await reloadSettled(page);
   await dialog.getByRole('tab', { name: '連絡先', exact: true }).click();
   await expect(photo).toHaveValue('second.png');
   await dialog.getByLabel('件名', { exact: true }).fill('accepted');
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(photo).toHaveValue('second.png');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -1417,7 +1418,7 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
     await dialog.getByRole('button', { name: '画像選択を確定', exact: true }).click();
     await expect(photo).toHaveValue('other.png');
     await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     await expect(photo).toHaveValue('other.png');
     await expect(preview).toBeVisible();
     await dialog.getByRole('button', { name: 'PHOTOの画像を再読込', exact: true }).click();
@@ -1461,7 +1462,7 @@ test('native imported tab fields and unknown attributes survive editor changes, 
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('タブ 2 の名前', { exact: true })).toHaveValue('案内');
   const persisted = await (await page.request.get(base + '/application')).json();
   expect(persisted.definition.documents[0].attributes.ImageFileFolder).toBe('<CURRENT>/images');
@@ -1515,7 +1516,7 @@ test('native imported tab fields and unknown attributes survive editor changes, 
   await dialog.getByLabel('メモ', { exact: true }).fill('保存するメモ');
   await expect(dialog.getByText('元の案内', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByRole('tab', { name: '案内', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',

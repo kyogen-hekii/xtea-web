@@ -51,6 +51,9 @@ export function startServer(options: { development?: boolean; webRoot?: string }
     console.log('データ保存先: ' + root);
     resolveReady();
   });
+  // Outlast browsers' 5-minute idle sockets so clients close idle connections first. A server close races
+  // reuse by pools that ignore the Keep-Alive hint, and its TIME_WAIT can refuse a new connection on Windows.
+  if ('keepAliveTimeout' in server) server.keepAliveTimeout = 10 * 60_000;
   server.on('error', (error: NodeJS.ErrnoException) => {
     rejectReady(
       new Error(

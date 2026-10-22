@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { newDocument, newTable, newField } from '@xtea/model';
+import { reloadSettled } from './support/settle';
 
 async function runtimeEditor(page: Page, idless: boolean) {
   const doc = newDocument('runtime', 'R', 'Runtime keys');
@@ -56,7 +57,7 @@ test('RV-02: runtime Editor can delete an independent PK and recreate it with a 
   expect(primary.id).toBeTruthy();
   expect(primary.id).not.toBe('primary');
   expect(saved.activeRevision).toBeNull();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByText('キー・参照を編集', { exact: true }).click();
   await expect(editor.getByLabel('キー 3の項目', { exact: true })).toHaveValue('a');
 });
@@ -76,7 +77,7 @@ test('RV-03: runtime Editor reorders ID-less legacy keys and then deletes/adds w
     { type: 'XK', fields: ['c'] },
     { type: 'SK', fields: ['b'] },
   ]);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByText('キー・参照を編集', { exact: true }).click();
   await editor
     .getByRole('region', { name: 'キー 2', exact: true })

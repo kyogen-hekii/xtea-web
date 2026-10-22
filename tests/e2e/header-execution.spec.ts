@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
+import { reloadHeld, reloadSettled } from './support/settle';
 
 test('common XF300 retains search and tab through child save, browser recovery and mobile layout', async ({
   page,
@@ -78,7 +79,7 @@ test('common XF300 retains search and tab through child save, browser recovery a
       await route.continue();
     } else await route.continue();
   });
-  await page.reload();
+  await reloadHeld(page);
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toBeDisabled();
   release();
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toBeEnabled();
@@ -102,7 +103,7 @@ test('common XF300 retains search and tab through child save, browser recovery a
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(m.header.id) }).click();
   await expect(add.getByLabel('ボタン番号', { exact: true })).toHaveValue('13');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
@@ -160,7 +161,7 @@ test('detail read input resumes the pending search instead of using a separate q
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toHaveValue(
     'kept',
   );
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toHaveValue(
     'kept',
   );

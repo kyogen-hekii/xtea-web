@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { ExecutionState } from '@xtea/model';
 import { setTimeout as delay } from 'node:timers/promises';
+import { reloadSettled } from './settle';
 
 /** Reload completion is the document load event, not application/VM recovery.
  * Keep network readiness separate from the unchanged enabled-control assertions. */
@@ -22,7 +23,7 @@ export async function reloadReportWait(page: Page, title: string) {
       response.request().method() === 'GET' &&
       new URL(response.url()).pathname === base + '/execute/runs/' + previous.id,
   );
-  await page.reload();
+  await reloadSettled(page);
   expect((await bootstrap).ok()).toBe(true);
   const response = await recovery;
   expect(response.ok()).toBe(true);

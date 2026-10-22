@@ -1,4 +1,5 @@
 import { createServer } from 'node:net';
+import { Agent, get } from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +47,34 @@ test('serves files and API locally, rejects a used port, releases the port on cl
   } finally {
     await second?.close();
     await original.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+test('keeps idle connections longer than pooling clients so the client closes first', async () => {
+  const listener = createServer();
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const address = listener.address();
+  if (typeof address !== 'object' || !address) throw new Error('No test port');
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+  const root = mkdtempSync(join(tmpdir(), 'xtea-start-test-'));
+  writeFileSync(join(root, 'index.html'), '<!doctype html><title>Keep-alive test</title>');
+  vi.stubEnv('XTEA_PORT', String(address.port));
+  vi.stubEnv('XTEA_DATA_DIR', join(root, 'projects'));
+  const started = startServer({ webRoot: root });
+  const agent = new Agent({ keepAlive: true });
+  try {
+    await started.ready;
+    const hint = await new Promise<string | string[] | undefined>((resolve, reject) =>
+      get({ host: '127.0.0.1', port: address.port, path: '/api/health', agent }, (response) => {
+        response.resume();
+        response.on('end', () => resolve(response.headers['keep-alive']));
+      }).on('error', reject),
+    );
+    expect(hint).toBe('timeout=600');
+  } finally {
+    agent.destroy();
+    await started.close();
     vi.unstubAllEnvs();
   }
 });

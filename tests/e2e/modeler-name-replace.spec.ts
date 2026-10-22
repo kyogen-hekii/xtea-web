@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const panel = (page: Page) => page.getByRole('region', { name: 'モデルのテーブル・項目名を置換' });
 async function preview(page: Page, query: string, replacement: string) {
@@ -77,7 +78,7 @@ test('new design: preview, cancel, edit/stale rejection, confirm and save/reload
   await expect(
     panel(page).getByRole('button', { name: 'プレビューしたモデル名を下書きに反映' }),
   ).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await page
     .getByRole('combobox', { name: '編集中の定義' })
     .selectOption({ label: '新しい設計モデル / 設計モデル' });
@@ -102,7 +103,7 @@ test('small imported design: same projected names, Unicode/literal, no sourceTre
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'names.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(
@@ -117,7 +118,7 @@ test('small imported design: same projected names, Unicode/literal, no sourceTre
   await page.locator('.table-selector button').first().click();
   await expect(page.getByLabel('テーブル名')).toHaveValue('$&東京');
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').first().click();
   await expect(page.getByLabel('テーブル名')).toHaveValue('$&東京');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -174,7 +175,7 @@ test('same-content re-import invalidates an old preview without editing the matc
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(designFirst)),
   };
-  await page.getByLabel('Web定義をインポート').setInputFiles(file);
+  await chooseFiles(page.getByLabel('Web定義をインポート'), file);
   await expect(page.getByLabel('編集中の定義')).toHaveValue(design.id);
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
@@ -183,7 +184,7 @@ test('same-content re-import invalidates an old preview without editing the matc
   await preview(page, '東京', 'stale-replacement');
   await expect(panel(page).getByRole('listitem')).toHaveCount(1);
   // Re-import exact bytes: document ID, table ID, contents and search conditions all remain equal.
-  await page.getByLabel('Web定義をインポート').setInputFiles(file);
+  await chooseFiles(page.getByLabel('Web定義をインポート'), file);
   await expect(page.getByLabel('編集中の定義')).toHaveValue(design.id);
   await expect(
     panel(page).getByText('下書きまたは検索条件が変わりました。プレビューをやり直してください。'),
@@ -211,7 +212,7 @@ test('project switch with identical document/content and delayed load cannot app
   expect(created.ok()).toBe(true);
   const { project: second } = await created.json();
   await page.goto(`/#/projects/${second.id}/modeler`);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'same-ids-and-content.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),

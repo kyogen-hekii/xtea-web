@@ -10,6 +10,7 @@ import {
   evaluatorNullReferenceReportFixture,
 } from '../fixtures/evaluator-report-boundaries';
 import { inspectPdf } from '../fixtures/pdf-inspection';
+import { reloadSettled } from './support/settle';
 
 test('RV-S08-1016-03: XF290 reads actual NULL references and post-BR(alias) filled keys from browser', async ({
   page,
@@ -177,7 +178,7 @@ for (const variant of ['XF290', 'header', 'detail', 'legacy-header', 'legacy-det
       await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(
         0,
       );
-      await page.reload();
+      await reloadSettled(page);
       const replied = page.waitForResponse((r) => /\/runs\/[^/]+\/reply$/.test(r.url()));
       await page
         .getByRole('dialog', { name: 'Report evaluator wait', exact: true })

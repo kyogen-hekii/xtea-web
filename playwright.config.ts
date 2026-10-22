@@ -11,9 +11,7 @@ export default defineConfig({
   reporter: 'list',
   use: {
     ...devices['Desktop Chrome'],
-    // APIRequestContext otherwise pools sockets with no transport retries;
-    // close test connections consistently across runtime and design-only specs.
-    extraHTTPHeaders: { Connection: 'close' },
+    // Keep connections alive; never add Connection: close (see "Test HTTP connections" in docs/gate.md).
     baseURL: `http://127.0.0.1:${port}`,
     channel: process.env.XTEA_BROWSER_CHANNEL,
     // Gate artifact paths include run IDs; keep Chromium's temporary download names short on Windows.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const block = (page: Page, type: string) =>
   page
@@ -34,7 +35,7 @@ const source = `<System Name="Whole keys">
 async function imported(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'whole-keys.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(source),
@@ -114,7 +115,7 @@ test('imported four key types: membership/deletion guards, order-only moves, A/D
       { field: 'c', sortKey: '0020', ascDesc: 'D' },
     ],
   });
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: 'Alpha' }).click();
   await expect(sk.locator('.key-components > li').first()).toContainText('Second');
   await expect(xk.locator('.key-components > li').last()).toContainText('降順(D)');

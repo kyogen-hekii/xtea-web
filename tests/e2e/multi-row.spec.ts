@@ -3,6 +3,7 @@ import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { promptFixture } from '../fixtures/prompt';
+import { reloadSettled } from './support/settle';
 
 test('a Web-created record prompt closes RETURN_ROWS to its caller without exchanging code-10 columns', async ({
   page,
@@ -63,7 +64,7 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
   // navigation cancelled the first search before the server accepted it.
   await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(2);
   expect(lookupQueries).toBe(1);
-  await page.reload();
+  await reloadSettled(page);
   prompt = page.getByRole('dialog', { name: 'プロジェクトの選択' });
   await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(2);
   await prompt
@@ -285,7 +286,7 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
   await page.clock.runFor(220);
   await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
   expect(parentQueries).toBe(0);
-  await page.reload();
+  await reloadSettled(page);
   await expect(input).toBeEnabled();
   await expect(input).toHaveValue('unsent before cancel');
   await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
@@ -342,7 +343,7 @@ test('an imported list returns selected rows across pages and resumes its caller
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: '複数の行を選択' });
   await expect(dialog.getByRole('checkbox', { name: '行を選択 1', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '複数の行を選択' });
   await dialog.getByRole('checkbox', { name: '行を選択 1', exact: true }).check();
   await dialog.getByRole('button', { name: '次へ', exact: true }).click();
@@ -387,7 +388,7 @@ test('without a return target the confirmed row set survives a reload until the 
   await dialog.getByRole('checkbox', { name: '行を選択 3', exact: true }).check();
   await dialog.getByRole('button', { name: '選択した行を返信', exact: true }).click();
   await expect(dialog.getByRole('status').filter({ hasText: '選択内容を確定' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '複数の行を選択' });
   await expect(dialog.getByRole('checkbox', { name: '行を選択 1', exact: true })).toBeChecked();
   await expect(dialog.getByRole('checkbox', { name: '行を選択 3', exact: true })).toBeChecked();

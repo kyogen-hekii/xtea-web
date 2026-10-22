@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles } from './support/settle';
 
 async function query(page: import('@playwright/test').Page, value: string) {
   await page.getByLabel('設計本文を検索（読取のみ）').fill(value);
@@ -110,7 +111,7 @@ test('imported design searches projected text but not unprojected source attribu
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'search.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(

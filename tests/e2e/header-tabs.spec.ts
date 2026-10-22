@@ -5,6 +5,7 @@ import {
   headerTabsFixture,
   headerTabsManyFixture,
 } from '../fixtures/header-tabs';
+import { reloadSettled } from './support/settle';
 
 test('the common frame reaches the 20th tab, keeps rows and query state, and survives a child and reload', async ({
   page,
@@ -67,7 +68,7 @@ test('the common frame reaches the 20th tab, keeps rows and query state, and sur
   await expect(header.getByText('row 19', { exact: true })).toBeVisible();
 
   // A browser reload restores the server-held frame with the same tab and query.
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toHaveValue(
     'row 19',
   );

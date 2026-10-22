@@ -5,6 +5,7 @@ import {
   instanceBatchFixture,
 } from '../fixtures/instance-state';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
+import { reloadSettled } from './support/settle';
 
 test('dynamic script bindings and field identity survive input, child, reload and parent cancel', async ({
   page,
@@ -61,7 +62,7 @@ test('dynamic script bindings and field identity survive input, child, reload an
   await input.getByRole('button', { name: '確定' }).click();
   const child = page.getByRole('dialog', { name: '子の処理記録' });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(child.getByLabel('番号')).toBeEnabled();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   const parent = page.getByRole('dialog', { name: '親のメモ' });
@@ -119,7 +120,7 @@ test('XF110 SubList dynamic input and child cancellation survive browser recover
   await input.getByRole('button', { name: '確定', exact: true }).click();
   const child = page.getByRole('dialog', { name: 'Instance child', exact: true });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(child).toBeVisible();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(note).toHaveValue('browser / 11');
@@ -129,7 +130,7 @@ test('XF110 SubList dynamic input and child cancellation survive browser recover
   await note.fill('fixed');
   await batch.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
   await expect(batch.getByRole('status')).toContainText('全行');
-  await page.reload();
+  await reloadSettled(page);
   await expect(note).toHaveValue('fixed');
   await batch.getByRole('button', { name: '検索条件に戻る', exact: true }).click();
   await expect(batch.getByRole('checkbox', { name: '1行を選択', exact: true })).toBeChecked();
@@ -201,7 +202,7 @@ test('XF310 shared header/row objects survive dynamic input, child return, retry
   await input.getByRole('button', { name: '確定', exact: true }).click();
   const child = page.getByRole('dialog', { name: 'Instance child', exact: true });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(title).toHaveValue('browser / 11');
   await title.fill('reject');

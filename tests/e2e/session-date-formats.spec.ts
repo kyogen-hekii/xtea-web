@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { sessionOffsetFixture } from '../fixtures/session-offset';
+import { reloadSettled } from './support/settle';
 
 test('imported format rule and UI-edited saved rule reload and execute for arbitrary application IDs', async ({
   page,
@@ -38,7 +39,7 @@ test('imported format rule and UI-edited saved rule reload and execute for arbit
   const changed = `session.setAttribute('FormatResult', session.formatDate('2019-05-01', 'jp51') + '|' + session.getOffsetTime(0,-1) + '|' + session.getMinutesBetweenTimes(2330,30));`;
   await panel.getByRole('textbox', { name: 'スクリプト' }).fill(changed);
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /CALENDAR_CUSTOM_RUN/ }).click();
   await page.locator('.script-definition').first().locator('summary').click();
   await expect(

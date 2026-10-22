@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { newFunction, newTable, systemFields } from '@xtea/model';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('system settings and subsystem structure survive save/reload; rejected changes remain drafts', async ({
   page,
@@ -21,7 +22,7 @@ test('system settings and subsystem structure survive save/reload; rejected chan
     printFonts: [{ id: 'P', attributes: { ID: 'P', FontName: 'print', Future: 'keep' } }],
   };
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -61,7 +62,7 @@ test('system settings and subsystem structure survive save/reload; rejected chan
   await editor.getByRole('button', { name: '設定を下書きに反映' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(editor.getByLabel('システム名', { exact: true })).toHaveValue('東京 System');
   await expect(editor.getByLabel('システムの説明', { exact: true })).toHaveValue('第一行\n第二行');
   await expect(editor.getByLabel('CORE サブシステムの説明')).toHaveValue('説明\n続き');
@@ -203,7 +204,7 @@ test('all original System settings, both scripts and child list CRUD roundtrip; 
   await expect(history.getByLabel('保守履歴の説明')).not.toContainText('db-secret');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   for (const key of fields) {
     const control = inspector.locator(`[data-system-attribute="${key}"]`);
     if (booleans.has(key)) await expect(control).toBeChecked();
@@ -246,7 +247,7 @@ test('all original System settings, both scripts and child list CRUD roundtrip; 
   await inspector.getByRole('button', { name: '設定を下書きに反映' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   const after = (await (await page.request.get(route)).json()).definition.documents.find(
     (doc: { kind: string }) => doc.kind === 'runtime',
   );
@@ -263,9 +264,11 @@ test('imported xeaf edits through the same inspector without changing unknown na
   const xml = `<System Name="Imported" Version="1" Future="root"><Subsystem ID="BASE" Name="Base" Remarks="old" Extra="keep"/><SubDB ID="READ" Name="jdbc:h2:tcp://localhost/old" User="old" Future="db"/><PrintFont ID="PDF" FontName="serif" PDFFontName="Times" PDFEncoding="Identity-H" Future="font"/><Table ID="T" Name="Records" SubsystemID="BASE"><Field ID="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="F" Name="Find" Type="XF100" PrimaryTable="T" SubsystemID="BASE"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'native.xeaf', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'native.xeaf',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill('Native E04');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Native E04', level: 1 })).toBeVisible();
@@ -284,7 +287,7 @@ test('imported xeaf edits through the same inspector without changing unknown na
   await inspector.getByRole('button', { name: '設定を下書きに反映' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(inspector.getByLabel('BASE サブシステム名')).toHaveValue('Reorganized');
   await expect(inspector.getByLabel('subDBs READ Name')).toHaveValue('jdbc:h2:tcp://localhost/new');
   const saved = (
@@ -323,7 +326,7 @@ test('legacy control-table IDs remain distinct while duplicated Editor entry poi
   runtime.tables.push(newTable('FIRST', 'First'), newTable('SECOND', 'Second'));
   runtime.attributes.VariantsTable = 'independent-legacy-control';
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -355,7 +358,7 @@ test('legacy control-table IDs remain distinct while duplicated Editor entry poi
   await expect(variants).toHaveValue('SECOND');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(numbering).toHaveValue('SECOND');
   await expect(variants).toHaveValue('SECOND');
   const saved = (await (await page.request.get(route)).json()).definition.documents.find(

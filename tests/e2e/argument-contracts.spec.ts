@@ -22,6 +22,7 @@ import {
   configureReportDetailArguments,
 } from '../fixtures/report-arguments';
 import { transactionReportKinds } from '../fixtures/report-transactions';
+import { reloadSettled } from './support/settle';
 
 for (const kind of transactionReportKinds) {
   for (const placement of kind === 'XF290' ? ['header'] : ['header', 'detail'])
@@ -112,7 +113,7 @@ for (const kind of transactionReportKinds) {
             'Report AR Map wait',
           ]) {
             expect(state.pending?.dialog.title, state.error).toBe(title);
-            await page.reload();
+            await reloadSettled(page);
             const dialog = page.getByRole('dialog', { name: title, exact: true });
             await expect(dialog).toBeVisible();
             const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
@@ -142,7 +143,7 @@ for (const kind of transactionReportKinds) {
           ].includes(outcome);
           if (success) {
             expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
-            await page.reload();
+            await reloadSettled(page);
             const dialog = page.getByRole('dialog', {
               name: 'Parent after report Maps',
               exact: true,
@@ -239,7 +240,7 @@ for (const kind of transactionReportKinds) {
           expect(
             (await (await page.request.get(base + '/execute')).json()).session.attributes,
           ).toEqual(committed ? { ...sessionBefore, reportMap: 'pending' } : sessionBefore);
-          await page.reload();
+          await reloadSettled(page);
           expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(before);
         });
 
@@ -291,7 +292,7 @@ for (const kind of transactionReportKinds) {
       await page.goto('/#/projects/' + project.id + '/run');
       for (const title of ['Nested failed report', 'Continued report']) {
         expect(state.pending?.dialog.title, state.error).toBe(title);
-        await page.reload();
+        await reloadSettled(page);
         const dialog = page.getByRole('dialog', { name: title, exact: true });
         await expect(dialog).toBeVisible();
         const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
@@ -409,7 +410,7 @@ async function replyRecoveredReportCall(
   title: string,
 ) {
   expect(state.pending?.dialog.title, state.error).toBe(title);
-  await page.reload();
+  await reloadSettled(page);
   const dialog = page.getByRole('dialog', { name: title, exact: true });
   await expect(dialog).toBeVisible();
   const received = page.waitForResponse((r) => r.url().endsWith('/reply'));
@@ -502,7 +503,7 @@ for (const invocation of ['instance', 'session'] as const)
           expect(pdf.ok()).toBe(true);
           expect((await inspectPdf(await pdf.body())).text).toContain('RV01 report bytes');
         }
-        await page.reload();
+        await reloadSettled(page);
         expect(f.observe()).toEqual(after);
       });
 
@@ -539,7 +540,7 @@ for (const invocation of ['instance', 'session'] as const)
       expect(
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
       ).toEqual(sessionKept);
-      await page.reload();
+      await reloadSettled(page);
       expect(f.observe()).toEqual(kept);
     });
 
@@ -649,7 +650,7 @@ for (const invocation of ['instance', 'session'] as const)
       await page.goto('/#/projects/' + f.project.id + '/run');
       for (const title of ['BD Map wait', 'Child Map wait', 'AD Map wait']) {
         expect(state.pending.dialog.title, state.error).toBe(title);
-        await page.reload();
+        await reloadSettled(page);
         const dialog = page.getByRole('dialog', { name: title, exact: true });
         await expect(dialog).toBeVisible();
         // The execution owns this connection while a guest rule/child is waiting.
@@ -735,7 +736,7 @@ for (const invocation of ['instance', 'session'] as const)
       expect(
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
       ).toEqual(terminalSuccess ? { ...sessionBefore, DELETE_PENDING: 'pending' } : sessionBefore);
-      await page.reload();
+      await reloadSettled(page);
       expect((await (await page.request.get(rowsUrl)).json()).records).toEqual(after.records);
     });
 
@@ -781,7 +782,7 @@ for (const invocation of ['instance', 'session'] as const)
       ).json();
       expect(started.status, started.error).toBe('waiting');
       await page.goto('/#/projects/' + project.id + '/run');
-      await page.reload();
+      await reloadSettled(page);
       await expect(page.getByRole('dialog', { name: f.target.name, exact: true })).toBeVisible();
       const replyUrl = base + '/execute/runs/' + started.id + '/reply';
       const reply = { stepId: started.pending.stepId, cancel: true, values: {} };
@@ -800,7 +801,7 @@ for (const invocation of ['instance', 'session'] as const)
       expect(state.result.PARENT_OK).toBe(true);
       if (invocation === 'session') expect(state.result.RETURN_CODE).toBe('00');
       expect(JSON.stringify(state.result)).not.toMatch(/\$ref|MapId|nodes/);
-      await page.reload();
+      await reloadSettled(page);
       expect(await (await page.request.get(base + '/execute/runs/' + state.id)).json()).toEqual(
         state,
       );
@@ -840,7 +841,7 @@ for (const invocation of ['instance', 'session'] as const)
         for (let round = 0; round < 2; round++) {
           expect(state.status, state.error).toBe('waiting');
           expect(state.pending.dialog.title).toBe('Iterator epoch wait');
-          await page.reload();
+          await reloadSettled(page);
           const dialog = page.getByRole('dialog', { name: 'Iterator epoch wait', exact: true });
           await expect(dialog).toBeVisible();
           expect(await (await page.request.get(base + '/execute/runs/' + state.id)).json()).toEqual(
@@ -871,7 +872,7 @@ for (const invocation of ['instance', 'session'] as const)
         expect(state.result.PARENT_OK).toBe(true);
         expect(state.commits).toBe(0);
         expect(JSON.stringify(state.result)).not.toMatch(/\$ref|MapId|mapEpoch|nodes/);
-        await page.reload();
+        await reloadSettled(page);
         expect(await (await page.request.get(base + '/execute/runs/' + state.id)).json()).toEqual(
           state,
         );
@@ -959,14 +960,14 @@ test('live Map state survives header ADD, reload and reply replay without changi
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const header = page.getByRole('dialog', { name: f.header.name, exact: true });
   await expect(header.getByText('Argument contract message', { exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByText('Argument contract message', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '子の追加処理', exact: true }).click();
   await expect(header.getByText('child message', { exact: true })).toBeVisible();
   const active = await (await page.request.get(f.base + '/execute')).json();
   const run = active.execution;
   expect(run.status).toBe('waiting');
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByText('child message', { exact: true })).toBeVisible();
   const response = page.waitForResponse(
     (r) => r.url().endsWith('/reply') && r.request().postDataJSON().cancel,
@@ -1024,7 +1025,7 @@ test('XF100 consumes a nonempty-list message from both maps; XF200 retains its r
     }
     expect(state.pending.dialog.message).toBe('typed argument message');
     await page.goto('/#/projects/' + f.project.id + '/run');
-    await page.reload();
+    await reloadSettled(page);
     const dialog = page.getByRole('dialog', { name: fn.name, exact: true });
     await expect(dialog).toBeVisible();
     const finished = await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
@@ -1090,7 +1091,7 @@ test('XF200 CALL copies arguments, preserves explicit empty message, rereads chi
   await expect(record.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
     'child pending update',
   );
-  await page.reload();
+  await reloadSettled(page);
   await expect(record.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
     'child pending update',
   );
@@ -1154,7 +1155,7 @@ for (const type of ['XF100', 'XF300'] as const)
         data: { stepId: active.execution.pending.stepId, query: {} },
       });
     }
-    await page.reload();
+    await reloadSettled(page);
     await expect(screen).toBeVisible();
     const closing = page.waitForResponse(
       (r) => r.url().endsWith('/reply') && r.request().postDataJSON().cancel,
@@ -1231,7 +1232,7 @@ for (const type of ['XF110', 'XF310'] as const)
     await expect(screen).toBeVisible();
     if (type === 'XF310')
       await expect(screen.getByText('read supplied message', { exact: true })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(screen).toBeVisible();
     const closing = page.waitForResponse(
       (r) => r.url().endsWith('/reply') && r.request().postDataJSON().cancel,
@@ -1326,7 +1327,7 @@ for (const code of ['00', '10'])
       ).json(),
     ).toEqual(called);
     await page.goto('/#/projects/' + f.project.id + '/run');
-    await page.reload();
+    await reloadSettled(page);
     // A directly invoked XF310 is inline; nested XF310 frames use the modal above.
     await expect(page.locator('.aggregate-editor')).toBeVisible();
     const done = await (
@@ -1408,7 +1409,7 @@ for (const code of ['zero', '99', 'missing', 'null'] as const)
       })
     ).json();
     await page.goto('/#/projects/' + f.project.id + '/run');
-    await page.reload();
+    await reloadSettled(page);
     await expect(page.getByRole('dialog', { name: f.batch.name, exact: true })).toBeVisible();
     const d = state.pending.dialog,
       row = d.page.records[0];
@@ -1518,7 +1519,7 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
       }
       expect(state.pending.dialog.title, state.error).toBe('Cancellation pause');
       await page.goto('/#/projects/' + f.project.id + '/run');
-      await page.reload();
+      await reloadSettled(page);
       const pause = page.getByRole('dialog', { name: 'Cancellation pause', exact: true });
       await expect(pause).toBeVisible();
       let responsePromise = page.waitForResponse((r) => r.url().endsWith('/reply'));
@@ -1535,7 +1536,7 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
       if (tail.startsWith('child-')) {
         expect(done.status, done.error).toBe('waiting');
         expect(done.pending.dialog.title).toBe('After cancellation child');
-        await page.reload();
+        await reloadSettled(page);
         const child = page.getByRole('dialog', { name: 'After cancellation child', exact: true });
         await expect(child).toBeVisible();
         responsePromise = page.waitForResponse((r) => r.url().endsWith('/reply'));
@@ -1613,7 +1614,7 @@ for (const existing of ['absent', 'text'] as const)
     expect(state.status, state.error).toBe('waiting');
     expect(state.pending.dialog.kind).toBe('option');
     await page.goto('/#/projects/' + f.project.id + '/run');
-    await page.reload();
+    await reloadSettled(page);
     await expect(
       page.getByRole('dialog', { name: 'Cancellation pause', exact: true }),
     ).toBeVisible();

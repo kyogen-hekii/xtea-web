@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { portableReportAssetsFixture } from '../fixtures/portable-report-assets';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('I07 portable XF390 fonts/images/attachment references survive UI package import/reload and feed the real PDF consumer', async ({
   page,
@@ -39,11 +40,13 @@ test('I07 portable XF390 fonts/images/attachment references survive UI package i
   await page.goto('/#/projects/' + target);
   await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
-  await page
-    .getByLabel('可搬パッケージを取り込む')
-    .setInputFiles({ name: 'report-assets.json', mimeType: 'application/json', buffer: bytes });
+  await chooseFiles(page.getByLabel('可搬パッケージを取り込む'), {
+    name: 'report-assets.json',
+    mimeType: 'application/json',
+    buffer: bytes,
+  });
   await expect(page.getByLabel('可搬パッケージを取り込む')).toBeHidden();
-  await page.reload();
+  await reloadSettled(page);
   const restored = '/api/projects/' + target;
   expect(await (await page.request.get(restored + '/assets/portable')).json()).toEqual(bundle);
   const inventory = await (await page.request.get(restored + '/assets')).json();
@@ -68,7 +71,7 @@ test('I07 portable XF390 fonts/images/attachment references survive UI package i
   expect(applied.ok(), await applied.text()).toBe(true);
   await page.goto('/#/projects/' + target + '/run');
   // Apply was issued by another client; reload the mounted Studio's applied-state snapshot.
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
   await expect(link).toBeVisible();

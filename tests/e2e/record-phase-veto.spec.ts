@@ -7,6 +7,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 for (const operation of ['create', 'update', 'delete'] as const)
   for (const samePhase of [false, true])
@@ -122,7 +123,7 @@ for (const operation of ['create', 'update', 'delete'] as const)
         expect(state.pending?.dialog.title).toBe('Veto continuation');
         expect(raw()).toEqual(baseline);
         const previous = state;
-        await page.reload();
+        await reloadSettled(page);
         await expect(
           page.getByRole('dialog', { name: 'Veto continuation', exact: true }),
         ).toBeVisible();
@@ -145,7 +146,7 @@ for (const operation of ['create', 'update', 'delete'] as const)
         );
         expect(state.pending.dialog.values[f.table.id + '.TRACE']).toBe(f.expectedTrace(true));
         expect(raw()).toEqual(baseline);
-        await page.reload();
+        await reloadSettled(page);
         if (!samePhase)
           await expect(
             page.locator('.notice[role="alert"]').filter({ hasText: 'phase veto' }),

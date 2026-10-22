@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture, selectionExecutionFixture } from '../fixtures/execution';
+import { reloadSettled } from './support/settle';
 
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({
   page,
@@ -49,7 +50,7 @@ test('launcher resumes nested dialogs after reload, keeps invalid input and comm
   await dialog.getByRole('button', { name: '確定', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('数量');
   await expect(dialog.getByLabel('数量', { exact: true })).toHaveValue('不正');
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '更新内容' });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('数量', { exact: true }).fill('7');
@@ -102,7 +103,7 @@ test('a script opens a searchable function, resumes from the selected row and up
   const committed = await committedResponse.json();
   expect(committed.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1', '2']);
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '対象の選択' });
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('row').filter({ hasText: '対象2' })).toHaveCount(1);

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('menu editing saves/reloads, keeps a saved draft inactive until apply and renders safe help/order', async ({
   page,
@@ -60,7 +61,7 @@ test('menu editing saves/reloads, keeps a saved draft inactive until apply and r
   await expect(menu.getByLabel(/ メニュー名/)).toHaveValue('Operations updated');
   await expect(menu.getByLabel(/ ヘルプURL/)).toHaveValue('https://example.org/manual');
   await expect(menu.locator('li').first()).toContainText('FUNCTION_2');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel(menuId!)).toHaveValue('Operations updated');
   await expect(menu.locator('li').first()).toContainText('FUNCTION_2');
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
@@ -100,7 +101,7 @@ test('imported unsafe/broken menu references remain visible but never launch', a
     options: [{ functionId: 'missing', index: '07', attributes: { Future: 'keep' } }],
   });
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -112,7 +113,7 @@ test('imported unsafe/broken menu references remain visible but never launch', a
     '機能定義なし',
   );
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.menu-editor-card .menu-entry-list > li')).toContainText(
     '機能定義なし',
   );
