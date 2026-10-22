@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function create(page: Page) {
   await page.goto('/');
@@ -64,9 +64,11 @@ test('imported functions retain unknown type, IO and call/task data; referenced 
   const xml = `<System Name="Design"><FunctionType ID="1" Name="Design"/><Function ID="F" Name="Imported" FunctionTypeID="unknown" DocFile="https://example.org/a;&lt;CURRENT&gt;/doc.pdf;javascript:alert(1);https://example.org/b" Descriptions="old#EOL#second" Custom="keep"><IOPanel ID="P" Name="Panel"/><FunctionUsedByThis FunctionID="G" LaunchEvent="open"/></Function><Function ID="G" Name="Target"/><Task ID="T"><TaskAction Label="launch"><TaskFunctionIO FunctionID="F" IOID="P"/></TaskAction></Task></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'design.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'design.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('取込機能');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '設計機能', exact: true }).click();

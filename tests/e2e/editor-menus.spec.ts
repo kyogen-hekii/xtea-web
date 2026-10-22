@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { newFunction, newTable } from '@xtea/model';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('E05 canonical menu options retain duplicate and blank links, arbitrary slots, preload and safe help across draft/save/reload', async ({
   page,
@@ -35,7 +35,7 @@ test('E05 canonical menu options retain duplicate and blank links, arbitrary slo
     ],
   });
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -89,7 +89,7 @@ test('E05 old functions-only menu materializes distinct native slots on first ed
   const doc = state.definition.documents.find((item: { kind: string }) => item.kind === 'runtime');
   doc.menus = [{ id: 'OLD', name: 'Old', functions: ['A', 'B'] }];
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'old.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -137,7 +137,7 @@ test('E05 hierarchy preview navigates call edges without executing; create/edit/
     options: [{ identity: crypto.randomUUID(), index: '0', functionId: 'START' }],
   });
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),

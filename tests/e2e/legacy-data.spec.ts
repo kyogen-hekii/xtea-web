@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { dataFixture, definitionInput } from '../fixtures/legacy/data';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('imports business data, searches it, inspects nulls, downloads the source and reopens on mobile', async ({
   page,
@@ -14,15 +14,19 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   await page.getByRole('button', { name: '業務データ', exact: true }).click();
   await expect(page.getByRole('heading', { name: '定義に、実際のデータをつなげる' })).toBeVisible();
   await page.getByRole('button', { name: '移行用JSONを選ぶ' }).click();
-  await page
-    .getByLabel('移行用JSON', { exact: true })
-    .setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{') });
+  await chooseFiles(page.getByLabel('移行用JSON', { exact: true }), {
+    name: 'bad.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{'),
+  });
   await page.getByRole('button', { name: '取り込んで照合する' }).click();
   await expect(page.getByRole('alert')).toContainText('JSONファイル');
   const bytes = Buffer.from(JSON.stringify(dataFixture()));
-  await page
-    .getByLabel('移行用JSON', { exact: true })
-    .setInputFiles({ name: 'department.json', mimeType: 'application/json', buffer: bytes });
+  await chooseFiles(page.getByLabel('移行用JSON', { exact: true }), {
+    name: 'department.json',
+    mimeType: 'application/json',
+    buffer: bytes,
+  });
   await page.getByRole('button', { name: '取り込んで照合する' }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
   await expect(page.getByText('移行時の件数・主キー・全項目の値を照合済み')).toBeVisible();

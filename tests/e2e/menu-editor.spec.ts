@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('menu editing saves/reloads, keeps a saved draft inactive until apply and renders safe help/order', async ({
   page,
@@ -101,7 +101,7 @@ test('imported unsafe/broken menu references remain visible but never launch', a
     options: [{ functionId: 'missing', index: '07', attributes: { Future: 'keep' } }],
   });
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),

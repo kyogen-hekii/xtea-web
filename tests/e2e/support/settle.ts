@@ -1,4 +1,4 @@
-import { test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function poll(page: Page, requireApp: boolean) {
   await page.waitForFunction(
@@ -36,6 +36,20 @@ export async function reloadSettled(page: Page) {
       await poll(page, false);
       await page.reload();
       await poll(page, true);
+    },
+    { box: true },
+  );
+}
+
+/** locator.setInputFiles() fires change on a disabled input, e.g. inside a
+ * <fieldset disabled> while its panel is still loading. Users can only choose
+ * files on an enabled input, so wait for that first. */
+export async function chooseFiles(target: Locator, files: Parameters<Locator['setInputFiles']>[0]) {
+  await test.step(
+    'choose files once the input is enabled',
+    async () => {
+      await expect(target).toBeEnabled();
+      await target.setInputFiles(files);
     },
     { box: true },
   );

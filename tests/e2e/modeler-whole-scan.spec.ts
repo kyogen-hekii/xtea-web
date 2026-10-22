@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { modelerScanScopes, newDetail, newFunction, newTable } from '@xtea/model';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function create(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -111,7 +111,7 @@ test('design-only: select literal repeated matches, preview, cancel, apply, save
 test('imported design retains provenance and searches projected term', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'scan.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(
@@ -159,7 +159,7 @@ test('imported projected table/field metadata replaces safely and reloads withou
     '<?xml version="1.0" encoding="UTF-8"?><System Name="定義" Hidden="秘密"><DataType ID="D" Name="型" BasicType="String" Length="010"/><Table ID="A" Name="表" Alias="東京" SynchFile="東京" Descriptions="東京" Extra="秘密"><TableField ID="X" Name="項" Alias="東京" Default="東京" Descriptions="東京" DataTypeID="D" Extra="秘密"/></Table></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'metadata.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -287,7 +287,7 @@ test('imported relationship without searchable text remains a stable navigable b
     '<System Name="設計"><Table ID="A" Name="起点"><TableField ID="X" Name="識別"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="関連先"><TableField ID="Y" Name="識別"/><TableKey ID="1" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1"/></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'relation.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -360,7 +360,7 @@ test('all displayed scopes can be excluded, then WebGroup and WebDetail individu
   doc.tables.push(table);
   doc.functions.push(fn);
   doc.groups.push({ id: 'GROUP', name: '対象グループ' });
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'scoped.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),

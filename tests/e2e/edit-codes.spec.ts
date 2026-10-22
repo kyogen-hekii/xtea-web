@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { dateEditCodes, newDocument, newTable, newField, newFunction } from '@xtea/model';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('shared EditCodes display, editor selection/diagnostic, raw API values and reload', async ({
   page,
@@ -78,7 +78,7 @@ test('shared EditCodes display, editor selection/diagnostic, raw API values and 
   // An unsupported imported code is retained/visible, but inspector changes cannot apply it.
   const imported = structuredClone(definition);
   imported.documents[0]!.attributes.DateFormat = 'jp99';
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'format.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(imported)),

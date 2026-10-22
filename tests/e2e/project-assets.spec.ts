@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { assetFontFixture } from '../fixtures/project-assets';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('project assets manage image/font/attachment bytes, inspect references, survive reload and portable import at narrow width', async ({
   page,
@@ -32,9 +32,11 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
   ) => {
     await page.getByLabel('ファイル相対パス', { exact: true }).fill(path);
     await page.getByLabel('ファイル種別', { exact: true }).selectOption(kind);
-    await page
-      .getByLabel('プロジェクトファイル', { exact: true })
-      .setInputFiles({ name, mimeType, buffer });
+    await chooseFiles(page.getByLabel('プロジェクトファイル', { exact: true }), {
+      name,
+      mimeType,
+      buffer,
+    });
     await page.getByRole('button', { name: 'ファイルを保存', exact: true }).click();
     await expect(
       page.getByLabel('プロジェクトファイル一覧').getByText(path, { exact: true }),
@@ -75,7 +77,7 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
   // Invalid image is rejected and leaves the three existing assets untouched.
   await page.getByLabel('ファイル相対パス', { exact: true }).fill('images/invalid.png');
   await page.getByLabel('ファイル種別', { exact: true }).selectOption('image');
-  await page.getByLabel('プロジェクトファイル', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('プロジェクトファイル', { exact: true }), {
     name: 'invalid.png',
     mimeType: 'image/png',
     buffer: Buffer.from('not a png'),
@@ -109,9 +111,11 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
   // The import handler reloads after finish; API persistence can be observed
   // before that navigation. Await it before requesting another explicit reload.
   const importedReload = page.waitForEvent('load');
-  await page
-    .getByLabel('可搬パッケージを取り込む')
-    .setInputFiles({ name: 'project-assets.json', mimeType: 'application/json', buffer: exported });
+  await chooseFiles(page.getByLabel('可搬パッケージを取り込む'), {
+    name: 'project-assets.json',
+    mimeType: 'application/json',
+    buffer: exported,
+  });
   expect((await transferStarted).status()).toBe(201);
   await expect
     .poll(
@@ -167,9 +171,11 @@ test('migrated legacy identity supports browser metadata, download, portable res
   expect(await readFile((await (await downloaded).path())!)).toEqual(bytes);
   await page.getByLabel('ファイル相対パス', { exact: true }).fill('other.txt');
   await page.getByLabel('ファイル種別', { exact: true }).selectOption('attachment');
-  await page
-    .getByLabel('プロジェクトファイル', { exact: true })
-    .setInputFiles({ name: 'other.txt', mimeType: 'text/plain', buffer: Buffer.from('other') });
+  await chooseFiles(page.getByLabel('プロジェクトファイル', { exact: true }), {
+    name: 'other.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('other'),
+  });
   await page.getByRole('button', { name: 'ファイルを保存', exact: true }).click();
   await expect(inventory.getByRole('listitem')).toHaveCount(2);
   const exporting = page.waitForEvent('download');
@@ -187,9 +193,11 @@ test('migrated legacy identity supports browser metadata, download, portable res
   await page.goto(`/#/projects/${target}`);
   await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
   page.once('dialog', (dialog) => dialog.accept());
-  await page
-    .getByLabel('可搬パッケージを取り込む')
-    .setInputFiles({ name: 'legacy.json', mimeType: 'application/json', buffer: exported });
+  await chooseFiles(page.getByLabel('可搬パッケージを取り込む'), {
+    name: 'legacy.json',
+    mimeType: 'application/json',
+    buffer: exported,
+  });
   await expect
     .poll(async () => (await page.request.get(`/api/projects/${target}/assets/portable`)).json())
     .toEqual(bundle);

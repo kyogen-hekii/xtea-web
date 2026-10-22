@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function create(page: Page) {
   await page.goto('/');
@@ -129,9 +129,11 @@ test('imported roles/tasks share editor; reference changes and protocol survive 
     '<System Name="s"><Department ID="D"/><TaskType ID="T"/><Role ID="R" Name="original" DepartmentID="D" Descriptions="r1#EOL#r2" Custom="retained"/><Task ID="X" Name="imported" RoleID="R" TaskTypeID="T" Descriptions="t1#EOL#t2" Event="a&lt;EOL&gt;b"><TaskAction Label="act" IndentLevel="0" SortKey="0100"><TaskFunctionIO FunctionID="F" IOID="I" IOIDSeq="1" Operations="go"/></TaskAction></Task></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'roles.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'roles.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('職種取り込み');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '職種別担当業務' }).click();
@@ -215,7 +217,7 @@ test('unknown imported association remains visible and cannot be silently saved 
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'missing.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page, name: string) {
   const m = scriptSyntaxFixture();
@@ -244,7 +244,7 @@ test('discards a held late response for edited or reimported scripts', async ({
   armHeld();
   await broken.getByRole('button', { name: '構文を検査' }).click();
   await waitHeld();
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(m.definition)),
@@ -291,7 +291,7 @@ test('maps a CRLF import onto the LF-normalized textarea value when navigating',
   // 取込本文にCRLFを含める。サーバの選択位置は取込テキスト(CRLF)基準で出る。
   const imported = scriptSyntaxFixture('CRLF');
   imported.broken.text = '//日本語😀\r\n\tvar x = ;'; // サーバ位置: 行2 列10 / [18,19]
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(imported.definition)),

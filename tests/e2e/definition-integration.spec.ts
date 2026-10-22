@@ -9,7 +9,7 @@ import {
   importedFunctionDefinitionFixture,
   newFunctionDefinitionFixture,
 } from '../fixtures/function-definition-editor';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const path = (...parts: (string | number)[]) => JSON.stringify(parts);
 async function setup(page: Page, definition: ApplicationDefinition) {
@@ -127,7 +127,7 @@ test('RV-INT-01: bulk FieldOptions agree with the form across history, persisten
     ),
   ).toMatchObject({ options: 'CAPTION(New)', caption: 'New', visible: true });
   expect(xml).toContain('token="id"');
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'bulk.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(roundtrip)),
@@ -169,7 +169,7 @@ for (const colliding of [false, true]) {
     await setup(page, definition);
     if (colliding) {
       fn.id = definition.documents[0]!.functions[0]!.id;
-      await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+      await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
         name: 'colliding.json',
         mimeType: 'application/json',
         buffer: Buffer.from(JSON.stringify(definition)),

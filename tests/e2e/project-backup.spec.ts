@@ -10,7 +10,7 @@ import { numberingFixture } from '../fixtures/numbering';
 import { mutateBackupSqlite } from '../fixtures/project-backup-tamper';
 import { inspectReportGraphics } from '../fixtures/report-graphics-inspection';
 import { dataFixture, definitionInput, encodeData } from '../fixtures/legacy/data';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function download(page: Page, id: string) {
   await page.goto('/#/projects/' + id);
@@ -21,15 +21,17 @@ async function download(page: Page, id: string) {
 async function preview(page: Page, bytes: Buffer) {
   await page.goto('/#/');
   await page.getByRole('button', { name: 'バックアップから復元', exact: true }).click();
-  await page
-    .getByLabel('プロジェクトバックアップ', { exact: true })
-    .setInputFiles({ name: 'whole.json', mimeType: 'application/json', buffer: bytes });
+  await chooseFiles(page.getByLabel('プロジェクトバックアップ', { exact: true }), {
+    name: 'whole.json',
+    mimeType: 'application/json',
+    buffer: bytes,
+  });
   await expect(page.getByRole('region', { name: '復元の検証結果' })).toBeVisible();
 }
 async function rejectPreview(page: Page, invalid: Buffer, message: string) {
   await page.goto('/#/');
   await page.getByRole('button', { name: 'バックアップから復元', exact: true }).click();
-  await page.getByLabel('プロジェクトバックアップ', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('プロジェクトバックアップ', { exact: true }), {
     name: 'bad.json',
     mimeType: 'application/json',
     buffer: invalid,

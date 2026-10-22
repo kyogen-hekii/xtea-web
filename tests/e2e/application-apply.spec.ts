@@ -5,7 +5,7 @@ import { newField, type ApplicationDefinition } from '@xtea/model';
 import { authoredApplyDefinition, importedApplyXml } from '../fixtures/application-apply';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier as q } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 function database(id: string) {
   return openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
@@ -27,7 +27,7 @@ function snapshot(id: string) {
   }
 }
 async function importWeb(page: Page, definition: ApplicationDefinition) {
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),

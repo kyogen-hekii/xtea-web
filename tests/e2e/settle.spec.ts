@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test, expect, type Page } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
-import { reloadSettled, settled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 async function startedSelection(page: Page, name: string) {
   const f = initialListingFixture(name, 3);
@@ -88,4 +88,44 @@ test('reloadSettled lets a pending debounced query finish instead of racing navi
   await expect(dialog.getByRole('cell', { name: 'row2' })).toBeVisible();
   await expect(dialog.getByRole('cell', { name: 'row1' })).toHaveCount(0);
   expect(reads.count).toBe(2);
+});
+
+test('chooseFiles waits for a file input that its loading panel keeps disabled', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '取込待機' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const bundle = Buffer.from(await (await page.request.get(base + '/assets/portable')).body());
+  const delivered = { assets: 0 };
+  await page.route(
+    (url) => url.pathname === base + '/assets',
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const response = await route.fetch();
+      await delay(1_000);
+      if (page.isClosed()) return;
+      await route.fulfill({ response });
+      delivered.assets++;
+    },
+  );
+  await page.goto('/#/projects/' + project.id);
+  await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
+  const input = page.getByLabel('可搬パッケージを取り込む');
+  // Immediate probe: the inventory is still loading, so the fieldset is disabled.
+  expect(await input.isEnabled()).toBe(false);
+  page.once('dialog', (dialog) => dialog.accept());
+  const transfer = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === base + '/assets/portable/transfers',
+  );
+  const reloaded = page.waitForEvent('load');
+  await chooseFiles(input, { name: 'same.json', mimeType: 'application/json', buffer: bundle });
+  expect(delivered.assets).toBe(1);
+  expect((await transfer).status()).toBe(201);
+  await reloaded;
+  await page.unrouteAll({ behavior: 'wait' });
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

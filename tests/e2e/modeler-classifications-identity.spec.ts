@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('duplicate native owner IDs: source-identity assignment, rename, exact navigation and unknown attributes survive reload', async ({
   page,
@@ -8,7 +8,7 @@ test('duplicate native owner IDs: source-identity assignment, rename, exact navi
     '<System Name="Identity"><TableType ID="1" Name="Old"/><TableType ID="2" Name="Other"/><Table ID="DUP" Name="Left" TableTypeID="1" Extra="left"/><Table ID="DUP" Name="Right" TableTypeID="2" Extra="right"/></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'identity.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),

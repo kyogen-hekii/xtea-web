@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 /**
  * M08 項目の並替。上下ボタンは項目ID（FIELD_2等）をaria-labelに持つため、
@@ -103,7 +103,7 @@ test('imported design model: shows SortKey order without applying a database and
   const name = '設計並替 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'field-order.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),
@@ -184,7 +184,7 @@ test('imported runtime definition: Order follows the array while unknown SortKey
   const name = '実行並替 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'field-order-runtime.xeaf',
     mimeType: 'application/xml',
     buffer: Buffer.from(runtime),

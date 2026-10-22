@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const block = (page: Page, type: string) =>
   page
@@ -35,7 +35,7 @@ const source = `<System Name="Whole keys">
 async function imported(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'whole-keys.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(source),

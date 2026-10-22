@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -18,7 +18,7 @@ const bookmarks = (page: Page) =>
   page.getByRole('region', { name: 'エディタの全ノードの一時しおり' });
 
 async function importDraft(page: Page, definition: object) {
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'native-canonical.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -152,9 +152,11 @@ test('native XF310 Column and Menu aliases survive selective replacement, direct
   const xml = `<System Name="Native"><Table ID="P" Name="Parent"><Field ID="ID" Name="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="S" Name="Sheet" Type="XF310" HeaderTable="P" DetailTable="P"><Column DataSource="P.ID" FieldOptions="CAPTION(東京),HIDDEN"/></Function><Menu ID="M" Name="東京 menu" HelpURL="https://example.org/東京" Future="kept"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'sheet.xeaf', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'sheet.xeaf',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page
     .getByRole('textbox', { name: 'プロジェクト名 必須', exact: true })
     .fill('Column aliases');

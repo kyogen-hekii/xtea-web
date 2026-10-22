@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const open = async (page: Page) => {
   await page.getByRole('button', { name: 'システム定義', exact: true }).click();
@@ -178,7 +178,7 @@ test('imported duplicate native identities preserve unknown attrs and source aft
   const design = `<System Name="履歴取込" Version="1.0"><Terms ID="5" Header="保持"/><MaintenanceLog ID="7" SortKey="0020" Headder="甲" Descriptions="一#EOL#二" Keep="甲"/><MaintenanceLog ID="7" SortKey="0010" Headder="乙" Keep="乙"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'maintenance.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 /**
  * M02 システム説明・版・用語とルール・外部資料。モーダル内の入力はaria-labelで、
@@ -124,7 +124,7 @@ test('imported design file: projects system attributes and SortKey-ordered terms
   const name = 'システム節取込 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'system-content.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),

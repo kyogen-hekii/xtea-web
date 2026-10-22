@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { definitionScanEntries } from '@xtea/model';
 import { newScanNodes, scanNodesXml } from '../fixtures/definition-scan-nodes';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const scanner = (page: Page) => page.getByRole('region', { name: '編集定義を走査・置換' });
 const bookmarks = (page: Page) =>
@@ -14,7 +14,7 @@ for (const kind of ['native', 'new'] as const) {
     await page.goto('/');
     if (kind === 'native') {
       await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-      await page.getByLabel('取り込む定義ファイル').setInputFiles({
+      await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
         name: 'nodes.xeaf',
         mimeType: 'application/xml',
         buffer: Buffer.from(scanNodesXml),
@@ -30,7 +30,7 @@ for (const kind of ['native', 'new'] as const) {
     }
     await page.getByRole('link', { name: '画面・ルールを設計' }).click();
     if (kind === 'new') {
-      await page.getByLabel('Web定義をインポート').setInputFiles({
+      await chooseFiles(page.getByLabel('Web定義をインポート'), {
         name: 'new-nodes.json',
         mimeType: 'application/json',
         buffer: Buffer.from(JSON.stringify(newScanNodes())),

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -71,7 +71,7 @@ test('created definitions: text transactions, save/undo/redo, native text shortc
   await expect(name(page)).toHaveValue('別の枝');
   await expect(undo(page)).toBeDisabled();
   const identical = await (await page.request.get(`/api/projects/${id}/application`)).json();
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'same.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(identical.definition)),
@@ -179,7 +179,7 @@ test('import boundary, dependent references, unknown native subtree, save confli
       },
     ],
   });
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'history.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(stored.definition)),
@@ -359,7 +359,7 @@ async function importReviewFixture(page: Page) {
       },
     ],
   });
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'review.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(stored.definition)),

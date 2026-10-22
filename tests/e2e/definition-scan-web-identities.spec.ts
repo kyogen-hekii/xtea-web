@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { newScanNodes, webDuplicateScanNodes } from '../fixtures/definition-scan-nodes';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const scanner = (page: Page) => page.getByRole('region', { name: '編集定義を走査・置換' });
 const bookmarks = (page: Page) =>
@@ -53,7 +53,7 @@ for (const kind of ['unique', 'duplicate'] as const) {
     const untouched = await (await page.request.get(route)).json();
     expect(untouched).toEqual(stored);
 
-    await page.getByLabel('Web定義をインポート').setInputFiles({
+    await chooseFiles(page.getByLabel('Web定義をインポート'), {
       name: 'metadata-free.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(definition)),
@@ -130,7 +130,7 @@ for (const kind of ['filter', 'tabfield'] as const) {
       .fill('Web duplicate screen fields');
     await page.getByRole('button', { name: '作成する' }).click();
     await page.getByRole('link', { name: '画面・ルールを設計' }).click();
-    await page.getByLabel('Web定義をインポート').setInputFiles({
+    await chooseFiles(page.getByLabel('Web定義をインポート'), {
       name: 'duplicates.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(definition)),

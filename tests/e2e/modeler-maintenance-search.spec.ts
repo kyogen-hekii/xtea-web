@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const query = (page: Page, value: string) =>
   page.getByLabel('設計本文を検索（読取のみ）').fill(value);
@@ -78,9 +78,11 @@ test('import duplicate native IDs: navigate the correct internal entry; pending 
     '<System Name="履歴取込"><MaintenanceLog ID="7" SortKey="20" Headder="同名" Descriptions="甲の説明"/><MaintenanceLog ID="7" SortKey="10" Headder="同名" Descriptions="乙の説明"/></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'history.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'history.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('履歴検索取込');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(page).toHaveURL(/#\/projects\/[^/]+$/);

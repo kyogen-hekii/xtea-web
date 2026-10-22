@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 /**
  * M09 キーID・一覧順・構成順・昇降。操作は役割とaria-labelに対して行い、待機は
@@ -136,7 +136,7 @@ test('imported design: native key order, direction and unknown attributes surviv
   const name = 'キー設計 ' + Date.now();
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'key-metadata.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(design),

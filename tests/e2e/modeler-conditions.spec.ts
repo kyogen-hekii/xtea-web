@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { compositeConditionRepairXml } from '../fixtures/modeler-condition-repair';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const xml = `<System Name="Conditions"><DataType ID="D" Name="Shared" BasicType="String" Length="10"/><DataType ID="E" Name="Sequence" BasicType="Integer" Length="5"/><Table ID="A" Name="Origin"><TableField ID="X" Name="X" DataTypeID="D" NotNull="true"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="Destination"><TableField ID="Y" Name="Y" DataTypeID="D" NotNull="false"/><TableField ID="Z" Name="Z" DataTypeID="E" NotNull="true"/><TableKey ID="1" Type="SK"><TableKeyField FieldID="Y"/></TableKey><TableKey ID="2" Type="FK"><TableKeyField FieldID="Y"/></TableKey><TableKey ID="3" Type="PK"><TableKeyField FieldID="Y"/><TableKeyField FieldID="Z"/></TableKey></Table><Relationship ID="S" Type="SUBTYPE" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1" ExistWhen1="original-1" ExistWhen2="original-2" Extra="keep"/><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="2" ExistWhen1="" ExistWhen2="" Extra="keep"/><Relationship ID="F" Type="FAMILY" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="3" ExistWhen1="" ExistWhen2="" Extra="keep"/></System>`;
 async function importModel(page: Page, content = xml) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'conditions.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(content),

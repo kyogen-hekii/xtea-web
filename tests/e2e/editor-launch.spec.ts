@@ -2,14 +2,14 @@ import { expect, test, type Page } from './support/runtime-test';
 import { newDocument, newTable, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function create(page: Page, name = 'Launch settings') {
   const { project } = await (await page.request.post('/api/projects', { data: { name } })).json();
   return { id: project.id as string, base: `/api/projects/${project.id}` };
 }
 async function importWeb(page: Page, definition: ApplicationDefinition) {
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -33,7 +33,7 @@ test('new definitions persist display/launch settings, launch only the active ve
   await page.getByText('Editor表示設定', { exact: true }).click();
   await page.getByLabel('ScriptFontSize', { exact: true }).fill('22');
   await page.getByLabel('MainFontSize', { exact: true }).fill('18');
-  await page.getByLabel('表示設定をインポート（JSON / properties）').setInputFiles({
+  await chooseFiles(page.getByLabel('表示設定をインポート（JSON / properties）'), {
     name: 'xteaedt.properties',
     mimeType: 'text/plain',
     buffer: Buffer.from(
@@ -98,9 +98,11 @@ test('native imports preserve unsupported and unknown launch settings through UI
     '<System Name="Native launch" DriverVMOptions="-Xmx1g" SkipPreload="T" EditorUser="old" EditorUserPassword="not-forwarded" FutureLaunch="keep"><Table ID="Records" Name="Rows"><Field ID="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="Find" Name="Find records" Type="XF100" PrimaryTable="Records"/></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'launch.xeaf', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'launch.xeaf',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page
     .getByRole('textbox', { name: 'プロジェクト名 必須', exact: true })
     .fill('Native launch');

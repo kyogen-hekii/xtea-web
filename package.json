@@ -9,7 +9,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch tools/dev.ts",
-    "check": "tsc --noEmit && vp check && node tools/check-e2e-reload.mjs",
+    "check": "tsc --noEmit && vp check && node tools/check-e2e-sync.mjs",
     "fmt": "vp fmt",
     "test": "vp test run",
     "build": "vp build && vp pack",

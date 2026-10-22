@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -80,7 +80,7 @@ test('imported definition uses same model, no sourceTree change, empty query dis
   doc.functions[0].name = 'İ東京';
   doc.menus.push({ id: 'import-menu', name: 'İ東京', functions: [] });
   doc.sourceTree = '<Function Name="東京 source"/>';
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'names.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(data.definition)),

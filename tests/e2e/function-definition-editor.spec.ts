@@ -10,7 +10,7 @@ import {
   importedFunctionDefinitionFixture,
   newFunctionDefinitionFixture,
 } from '../fixtures/function-definition-editor';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -126,7 +126,7 @@ test('RV-02: UI deletes canonical native script and aggregate detail without res
   const again = nativeRoundtrip(saved.definition);
   expect(again.documents[0]!.functions.find((fn) => fn.type === 'XF000')!.scripts).toEqual([]);
   expect(again.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.details).toEqual([]);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'deleted.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(again)),
@@ -162,7 +162,7 @@ test('RV-01: metadata-free external reimport keeps unique owners mounted and ref
   const replacement = structuredClone(original);
   replacement.documents[0]!.functions[1]!.name = 'Unique replacement';
   const importJson = async () =>
-    page.locator('input[type=file][accept=".json"]').setInputFiles({
+    chooseFiles(page.locator('input[type=file][accept=".json"]'), {
       name: 'older.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(replacement)),
@@ -250,7 +250,7 @@ test('RV-04: non-XF200 FieldOptions synchronize caption/visibility across save/n
   });
   expect(aggregate.batchFields![0]).toMatchObject({ caption: 'New batch', visible: false });
   // Feed native reimport back through Web import controls, then apply that exact definition.
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'native.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(again)),
@@ -429,9 +429,11 @@ for (const mode of ['new', 'imported'] as const) {
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
     const bytes = readFileSync((await (await download).path())!);
-    await page
-      .locator('input[type=file][accept=".json"]')
-      .setInputFiles({ name: 'edited.json', mimeType: 'application/json', buffer: bytes });
+    await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
+      name: 'edited.json',
+      mimeType: 'application/json',
+      buffer: bytes,
+    });
     await save(page, base, 3);
     state = await (await page.request.get(base + '/application')).json();
     expect(state.definition.documents[0].functions).toEqual(doc.functions);

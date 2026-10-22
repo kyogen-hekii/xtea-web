@@ -9,7 +9,7 @@ import { newFunction } from '@xtea/model';
 import { nativePreviewFixture } from '../fixtures/definition-preview-native';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const preview = (page: Page) => page.getByRole('dialog', { name: /^起動前プレビュー:/ });
 async function openPreview(page: Page) {
@@ -135,7 +135,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   // Web import is a draft, not a save or apply. Active revision 1 must survive unchanged.
   f.form.name = '未適用の配置';
   f.form.attributes.Size = '780;720';
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'draft.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(f.definition)),
@@ -260,7 +260,7 @@ test('native imported Order, TabField and unknown attributes use canonical previ
     await page.request.post('/api/projects', { data: { name: '原本プレビュー' } })
   ).json();
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'native.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(definition)),
@@ -345,7 +345,7 @@ test('RV01/02/04: native owner links, actual 400px columns, legacy batch recover
   );
   expect(savedBatch.batchFields).toBeUndefined();
   savedBatch.batchFields = []; // authored empty is authoritative even while native XML retains BatchField
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'empty.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(saved.definition)),
@@ -501,7 +501,7 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   ).json();
   const base = `/api/projects/${project.id}`;
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'candidate.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(f.definition)),

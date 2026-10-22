@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const widthInput = (page: Page) =>
   page.getByRole('spinbutton', { name: 'この図のボックス幅 (px)' });
@@ -19,9 +19,11 @@ test('imported per-diagram width renders, validates, persists separately and rem
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'width.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'width.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   const name = '図の幅 ' + Date.now();
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill(name);
   await page.getByRole('button', { name: '取り込む', exact: true }).click();

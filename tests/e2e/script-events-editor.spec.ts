@@ -1,7 +1,7 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { batchFixture } from '../fixtures/batch-list';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function save(page: Page) {
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
@@ -99,7 +99,7 @@ test('new UI definition: add, edit and reorder unsaved same-event scripts; previ
     .first();
   await expect(phase.locator('ol > li')).toHaveText([/edited two|two/, /one/]);
   // Invalid JSON import does not replace unsaved code or order.
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'invalid.json',
     mimeType: 'application/json',
     buffer: Buffer.from('{}'),
@@ -123,7 +123,7 @@ test('new UI definition: add, edit and reorder unsaved same-event scripts; previ
   await expect(reloaded.getByRole('textbox', { name: 'スクリプト', exact: true })).toHaveValue(
     "TABLE_1_FIELD_2.value+='|edited two'; // 日本語 😀",
   );
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'exported.json',
     mimeType: 'application/json',
     buffer: Buffer.from(exported),

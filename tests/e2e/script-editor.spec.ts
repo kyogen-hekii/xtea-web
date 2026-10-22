@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   const fixture = scriptSyntaxFixture('Aid');
@@ -411,7 +411,7 @@ test('discards completion across same-ID reimport and accepts only fresh choices
       .getByRole('option', { name: 'session.getToday()' }),
   ).toBeVisible();
   fixture.valid.text = 'var imported = 7;';
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(fixture.definition)),
@@ -482,7 +482,7 @@ test('imported scripts use the same name display and LF-normalized editing coord
   const imported = scriptSyntaxFixture('Imported');
   imported.valid.text =
     "// Imported_LOG_ID.value\r\nvar x = Imported_LOG_ID.value;\r\nvar text = 'Imported_LOG_ID.value';";
-  await page.getByLabel('Web定義をインポート', { exact: true }).setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(imported.definition)),

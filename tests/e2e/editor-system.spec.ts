@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { newFunction, newTable, systemFields } from '@xtea/model';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 test('system settings and subsystem structure survive save/reload; rejected changes remain drafts', async ({
   page,
@@ -22,7 +22,7 @@ test('system settings and subsystem structure survive save/reload; rejected chan
     printFonts: [{ id: 'P', attributes: { ID: 'P', FontName: 'print', Future: 'keep' } }],
   };
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
@@ -264,9 +264,11 @@ test('imported xeaf edits through the same inspector without changing unknown na
   const xml = `<System Name="Imported" Version="1" Future="root"><Subsystem ID="BASE" Name="Base" Remarks="old" Extra="keep"/><SubDB ID="READ" Name="jdbc:h2:tcp://localhost/old" User="old" Future="db"/><PrintFont ID="PDF" FontName="serif" PDFFontName="Times" PDFEncoding="Identity-H" Future="font"/><Table ID="T" Name="Records" SubsystemID="BASE"><Field ID="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="F" Name="Find" Type="XF100" PrimaryTable="T" SubsystemID="BASE"/></System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'native.xeaf', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'native.xeaf',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須', exact: true }).fill('Native E04');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Native E04', level: 1 })).toBeVisible();
@@ -324,7 +326,7 @@ test('legacy control-table IDs remain distinct while duplicated Editor entry poi
   runtime.tables.push(newTable('FIRST', 'First'), newTable('SECOND', 'Second'));
   runtime.attributes.VariantsTable = 'independent-legacy-control';
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),

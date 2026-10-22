@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { diagnosticFixture } from '../../packages/model/src/definition-diagnostics.fixture';
+import { chooseFiles } from './support/settle';
 
 test('new runtime definition with no declared references shows empty result and coverage limit', async ({
   page,
@@ -91,7 +92,7 @@ test('draft inspection navigates owners without save/apply, on narrow viewport',
   fixture.tables.push(secondTable);
   saved.definition.documents = [fixture];
   await page.goto(`/#/projects/${project.id}/editor`);
-  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
     name: 'definition.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(saved.definition)),
@@ -280,7 +281,7 @@ test('draft inspection navigates owners without save/apply, on narrow viewport',
   await expect(inspector).toContainText('参照先がありません: ROOT');
   const renamed = structuredClone(saved.definition);
   renamed.documents[0].functions[0].id = 'RENAMED';
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'renamed.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(renamed)),

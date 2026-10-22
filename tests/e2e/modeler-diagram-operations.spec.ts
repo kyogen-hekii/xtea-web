@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 const xml = `<?xml version="1.0"?><System Name="Operations">
 <Table ID="T" Name="First"><TableField ID="1" Name="ID"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table>
@@ -15,7 +15,7 @@ test('diagram-local multi-move, undo, endpoints, hidden-edge restore and automat
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'operations.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
@@ -257,7 +257,7 @@ test('new M10 relationship appears only in the active imported diagram; editing 
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む', exact: true }).click();
-  await page.getByLabel('取り込む定義ファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
     name: 'new-edges.xead',
     mimeType: 'application/xml',
     buffer: Buffer.from(newRelationXml),

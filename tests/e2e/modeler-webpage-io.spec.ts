@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -26,7 +26,7 @@ test('WebPage and fields CRUD/copy, nested relative content, reload, security an
   await page.getByLabel('Webページを選択').selectOption({ label: 'P — Preview' });
   await expect(page.getByText(/関連付けられたHTMLが見つかりません/)).toBeVisible();
   await page.getByLabel('コンテンツ相対パス').fill('nested/page.html');
-  await page.getByLabel('コンテンツファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('コンテンツファイル'), {
     name: 'page.html',
     mimeType: 'text/html',
     buffer: Buffer.from(
@@ -35,7 +35,7 @@ test('WebPage and fields CRUD/copy, nested relative content, reload, security an
   });
   await page.getByRole('button', { name: 'コンテンツを関連付け' }).click();
   await page.getByLabel('コンテンツ相対パス').fill('nested/images/pixel.png');
-  await page.getByLabel('コンテンツファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('コンテンツファイル'), {
     name: 'pixel.png',
     mimeType: 'image/png',
     buffer: Buffer.from(
@@ -45,7 +45,7 @@ test('WebPage and fields CRUD/copy, nested relative content, reload, security an
   });
   await page.getByRole('button', { name: 'コンテンツを関連付け' }).click();
   await page.getByLabel('コンテンツ相対パス').fill('nested/styles/main.css');
-  await page.getByLabel('コンテンツファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('コンテンツファイル'), {
     name: 'main.css',
     mimeType: 'text/css',
     buffer: Buffer.from('h1 { color: green; }'),
@@ -127,7 +127,7 @@ test('edit and reorder normal fields; replace same-path HTML and reload external
   await page.getByLabel('Webページの説明').fill('edited description');
   await page.getByRole('button', { name: 'Webページを保存' }).click();
   await page.getByLabel('コンテンツ相対パス').fill('pages/form.html');
-  await page.getByLabel('コンテンツファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('コンテンツファイル'), {
     name: 'form.html',
     mimeType: 'text/html',
     buffer: Buffer.from('<h1>Old content</h1>'),
@@ -135,7 +135,7 @@ test('edit and reorder normal fields; replace same-path HTML and reload external
   await page.getByRole('button', { name: 'コンテンツを関連付け' }).click();
   const local = page.frameLocator('iframe[title="Webページ読取専用プレビュー"]');
   await expect(local.getByText('Old content')).toBeVisible();
-  await page.getByLabel('コンテンツファイル').setInputFiles({
+  await chooseFiles(page.getByLabel('コンテンツファイル'), {
     name: 'form.html',
     mimeType: 'text/html',
     buffer: Buffer.from('<h1>New content</h1>'),
@@ -222,9 +222,11 @@ test('failed saves keep drafts and dependency rejection remains visible', async 
     '<System Name="Design"><Function ID="F" Name="Function"><IOWebPage ID="P" Name="Protected"/></Function><Task ID="T"><TaskAction Label="launch"><TaskFunctionIO FunctionID="F" IOID="P"/></TaskAction></Task></System>';
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
-  await page
-    .getByLabel('取り込む定義ファイル')
-    .setInputFiles({ name: 'design.xead', mimeType: 'application/xml', buffer: Buffer.from(xml) });
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'design.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(xml),
+  });
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('Dependencies');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByRole('button', { name: '設計機能', exact: true }).click();

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -55,7 +55,7 @@ test('imported canonical nested targets: draft edit, selective preview, save/rel
     ],
   });
   doc.sourceTree = '<System Name="東京 kept"/>';
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'canonical.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(before.definition)),
@@ -131,7 +131,7 @@ test('bookmark option follows native slot moves; key and join open the current r
       { functionId: 'other', index: '02', optionName: 'Second' },
     ],
   });
-  await page.getByLabel('Web定義をインポート').setInputFiles({
+  await chooseFiles(page.getByLabel('Web定義をインポート'), {
     name: 'bookmarks.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(state.definition)),
