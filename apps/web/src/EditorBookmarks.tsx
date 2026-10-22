@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ModelDocument } from '@xtea/model';
+import { activityFrame } from './activity';
 import {
   clearBookmark,
   reconcileBookmarks,
@@ -57,7 +58,7 @@ export function EditorBookmarks({
     setSelected(owner);
     setFeedback('');
     onNavigate(owner);
-    requestAnimationFrame(() => {
+    activityFrame(() => {
       inspector.current?.focus();
       inspector.current?.scrollIntoView({ block: 'nearest' });
     });

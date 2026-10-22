@@ -41,6 +41,23 @@ export function activityTimeout(callback: () => void, ms?: number): () => void {
   };
 }
 
+/** requestAnimationFrame whose callback still counts as pending work, e.g. focus
+ * moved after the next render. Returns its cancel. */
+export function activityFrame(callback: FrameRequestCallback): () => void {
+  const release = holdActivity();
+  const frame = requestAnimationFrame((time) => {
+    try {
+      callback(time);
+    } finally {
+      release();
+    }
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    release();
+  };
+}
+
 /** Keeps a request pending until its body has arrived (read from a clone, so the
  * caller's body is untouched), letting the consumer render before release. */
 export async function trackResponse(request: Promise<Response>): Promise<Response> {

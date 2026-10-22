@@ -1,4 +1,4 @@
-import { activityTimeout } from './activity';
+import { activityFrame, activityTimeout } from './activity';
 import { ButtonEditor } from './ButtonEditor';
 import {
   FunctionAttributeEditor,
@@ -198,7 +198,7 @@ export function DefinitionEditor({
     const owner = match.owner;
     setQuery('');
     if (owner.kind === 'system' || owner.kind === 'subsystem') {
-      requestAnimationFrame(() =>
+      activityFrame(() =>
         window.document
           .getElementById('editor-system-inspector')
           ?.scrollIntoView({ block: 'nearest' }),
@@ -454,13 +454,13 @@ export function DefinitionEditor({
     }
     if (location.kind === 'document') {
       setInspectDocument(true);
-      requestAnimationFrame(() =>
+      activityFrame(() =>
         globalThis.document.getElementById('definition-document-inspector')?.focus(),
       );
     } else if (location.kind === 'function') {
       setQuery('');
       selectFunctionId(location.id);
-      requestAnimationFrame(() =>
+      activityFrame(() =>
         globalThis.document
           .getElementById('definition-function-editor')
           ?.scrollIntoView({ block: 'nearest' }),
@@ -468,7 +468,7 @@ export function DefinitionEditor({
     } else if (location.kind === 'table') {
       if (!document.tables.some((table) => table.id === location.id)) return;
       setInspectedTableId(location.id);
-      requestAnimationFrame(() =>
+      activityFrame(() =>
         globalThis.document.getElementById('definition-table-inspector')?.focus(),
       );
     } else {

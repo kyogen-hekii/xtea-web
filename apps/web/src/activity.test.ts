@@ -49,6 +49,30 @@ test('a scheduled debounce stays pending through its callback, and cancellation 
   expect(pending()).toBe('0');
 });
 
+test('a deferred frame stays pending through its callback, and cancellation releases it', async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    frames[id - 1] = () => undefined;
+  });
+  const { releaseBoot, activityFrame } = await import('./activity');
+  releaseBoot();
+  const callback = vi.fn(() => expect(pending()).toBe('1'));
+  activityFrame(callback);
+  expect(pending()).toBe('1');
+  frames[0]!(16);
+  expect(callback).toHaveBeenCalledWith(16);
+  expect(pending()).toBe('0');
+  const cancelled = vi.fn();
+  const cancel = activityFrame(cancelled);
+  expect(pending()).toBe('1');
+  cancel();
+  cancel();
+  expect(pending()).toBe('0');
+  frames[1]!(32);
+  expect(cancelled).not.toHaveBeenCalled();
+});
+
 test('a tracked request stays pending until its body arrives, without consuming the caller body', async () => {
   let finish!: () => void;
   const body = new ReadableStream<Uint8Array>({
