@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -91,7 +92,7 @@ test('imported canonical nested targets: draft edit, selective preview, save/rel
   ).toMatchObject({ OptionName: '大阪メニュー', Keep: 'native' });
   expect(savedDoc.sourceTree).toBe('<System Name="東京 kept"/>');
   expect(saved.activeRevision).not.toBe(saved.revision);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('大阪機能');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();

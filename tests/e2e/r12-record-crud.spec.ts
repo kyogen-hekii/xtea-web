@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { r12CrudFixture } from '../fixtures/r12-record-crud';
+import { reloadSettled } from './support/settle';
 
 test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, query/edit, check, delete no/reload/yes', async ({
   page,
@@ -58,7 +59,7 @@ test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, quer
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toContainText('名称を修正してください');
   await held();
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByLabel('名称', { exact: true })).toHaveValue('reject');
   await dialog.getByLabel('名称', { exact: true }).fill('created');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
@@ -72,7 +73,7 @@ test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, quer
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   // Reload restores the retained execution, not the former list component; once finished the list can reopen.
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('cell', { name: 'created', exact: true })).toBeVisible();
   expect((await rows())[0].values[f.table.id + '.EXACT']).toBe('999999999999999999.99');
 
@@ -110,7 +111,7 @@ test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, quer
   const confirmation = page.getByRole('dialog', { name: '削除の確認', exact: true });
   await expect(confirmation).toBeVisible();
   await held();
-  await page.reload();
+  await reloadSettled(page);
   await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
   await expect(dialog).toContainText('削除を取り消しました');
   await held();

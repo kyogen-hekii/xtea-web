@@ -14,6 +14,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as const)
   test(`S02 XF390 browser ${reference}: ordered table/header/two-block references, retained waits/reload/replay and actual PDF or rollback`, async ({
@@ -65,7 +66,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
     await expect
       .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
       .toBe(2);
-    await page.reload();
+    await reloadSettled(page);
     const saved = await (await page.request.get(base + '/application')).json();
     const document = saved.definition.documents[0];
     for (const table of document.tables.filter((t: { id: string }) =>
@@ -108,7 +109,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
     };
     const before = raw();
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.reload();
+    await reloadSettled(page);
     const started = page.waitForResponse((r) => r.url().endsWith('/' + f.root.id + '/start'));
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     let state = await (await started).json();
@@ -124,7 +125,7 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
       expect(raw()).toEqual(before);
       const dialog = page.getByRole('dialog', { name: title, exact: true });
       await expect(dialog).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog).toBeVisible();
       const previous = state;
       const replied = page.waitForResponse(

@@ -17,6 +17,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled, settled } from './support/settle';
 
 async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixture>) {
   const { project } = await (
@@ -47,7 +48,7 @@ test('RV-S03-09: Decimal 6/7/8/9 caller fallback and setter zero survive InputDi
     await expect(dialog.getByLabel('Scale ' + scale, { exact: true })).toHaveValue(
       '0.' + '0'.repeat(scale),
     );
-  await page.reload();
+  await reloadSettled(page);
   for (const scale of [6, 7, 8, 9])
     await expect(dialog.getByLabel('Scale ' + scale, { exact: true })).toHaveValue(
       '0.' + '0'.repeat(scale),
@@ -108,7 +109,7 @@ for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
       'aria-invalid',
       'true',
     );
-    await page.reload();
+    await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: 'Typed input', exact: true });
     await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('1.38');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -129,7 +130,7 @@ for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
     await expect(repeat.getByLabel('Amount', { exact: true })).toHaveValue('0.00');
     await expect(repeat.getByLabel('Code', { exact: true })).toHaveValue('edit');
     await expect(repeat.getByLabel('Code', { exact: true })).toBeFocused();
-    await page.reload();
+    await reloadSettled(page);
     await expect(repeat.getByLabel('Candidate', { exact: true })).toHaveValue('2');
     await repeat.getByLabel('Candidate', { exact: true }).selectOption('3');
     await repeat.getByLabel('Code', { exact: true }).fill('exit');
@@ -204,12 +205,12 @@ test('nested prompt cancellation/restoration uses retained parent fields and tru
   await child.getByLabel('Child value', { exact: true }).fill('nested draft');
   await child.getByRole('button', { name: 'Child valueを検索して選択' }).click();
   const choices = page.getByRole('dialog', { name: 'Nested choices', exact: true });
-  await page.reload();
+  await reloadSettled(page);
   await choices.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(child.getByLabel('Child value', { exact: true })).toHaveValue('nested draft');
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Code', { exact: true })).toHaveValue('parent draft');
-  await page.reload();
+  await reloadSettled(page);
   await parent.getByRole('button', { name: 'Codeを検索して選択' }).click();
   await child.getByRole('button', { name: 'Child valueを検索して選択' }).click();
   await choices.getByRole('button', { name: 'この行を選択' }).click();
@@ -325,7 +326,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
           'parent draft',
         );
-        await page.reload();
+        await reloadSettled(page);
         await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
         await expect(dialog.getByLabel('Rule code', { exact: true })).toHaveValue('parent draft');
         await dialog.getByRole('button', { name: 'Rule codeを検索して選択' }).click();
@@ -333,7 +334,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
         const nested = page.getByRole('dialog', { name: 'Nested retained input', exact: true });
         await expect(nested.getByLabel('Nested value')).toHaveValue('nested draft');
-        await page.reload();
+        await reloadSettled(page);
         await expect(nested.getByLabel('Nested value')).toBeEnabled();
         await nested.getByLabel('Nested value').press('Escape');
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
@@ -347,7 +348,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         await expect(dialog.getByLabel('Rule amount', { exact: true })).toHaveValue('0.00');
         await expect(dialog.getByLabel('Rule empty', { exact: true })).toHaveValue('');
         await expect(dialog.getByLabel('Rule flag', { exact: true })).not.toBeChecked();
-        await page.reload();
+        await reloadSettled(page);
         dialog = page.getByRole('dialog', { name: phase + ' mutation input', exact: true });
         await expect(dialog.getByLabel('Rule date')).toHaveValue('2024-02-29');
         await expect(dialog.getByLabel('Rule choice')).toHaveValue('0');
@@ -377,7 +378,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
       await waits(true);
       await expect(editor).toBeVisible();
       expect(snapshot()).toEqual(before);
-      await page.reload();
+      await reloadSettled(page);
       await editor
         .getByRole('button', { name: kind === 'XF110' ? '更新' : 'まとめて保存', exact: true })
         .click();
@@ -437,7 +438,7 @@ async function prepareDeleteInput(page: Page, alternate = false) {
     })
   ).json();
   expect(started.pending?.dialog.kind, started.error).toBe('aggregate');
-  await page.reload();
+  await reloadSettled(page);
   const editor = page.getByRole('dialog', { name: f.aggregate.name, exact: true });
   await expect(editor).toBeVisible();
   await editor.getByRole('button', { name: '行を削除', exact: true }).click();
@@ -466,19 +467,19 @@ for (const alternate of [false, true])
     const ad = page.getByRole('dialog', { name: 'Delete AD input', exact: true });
     await bd.getByRole('button', { name: '確定', exact: true }).click();
     await expect(ad).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await ad.getByLabel('Delete code', { exact: true }).fill('declined draft');
     await ad.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(h.editor.getByRole('alert')).toContainText('Delete input declined AD');
     expect(h.snapshot()).toEqual(h.before);
-    await page.reload();
+    await reloadSettled(page);
     await h.deleting();
     const prompt = page.getByRole('dialog', { name: 'Delete input prompt', exact: true });
     const nested = page.getByRole('dialog', { name: 'Delete nested input', exact: true });
     // A child exception resumes the accepted draft and rolls back child-only writes.
     await bd.getByLabel('Delete code', { exact: true }).fill('explode');
     await bd.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
-    await page.reload();
+    await reloadSettled(page);
     await prompt.getByRole('button', { name: '確定', exact: true }).click();
     await expect(bd.locator('.input-dialog-message')).toContainText('delete prompt exploded');
     await expect(bd.getByLabel('Delete code', { exact: true })).toHaveValue('explode');
@@ -496,7 +497,7 @@ for (const alternate of [false, true])
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('draft');
       await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
-      await page.reload();
+      await reloadSettled(page);
       await nested.getByRole('button', { name: 'キャンセル', exact: true }).click();
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('nested draft');
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
@@ -508,7 +509,7 @@ for (const alternate of [false, true])
       await expect(dialog.getByLabel('Delete flag')).not.toBeChecked();
       await expect(dialog.getByLabel('Delete empty')).toHaveValue('');
       await expect(dialog.getByLabel('Delete locked')).toHaveCount(0);
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog.getByLabel('Delete date')).toHaveValue('2024-02-29');
       await expect(dialog.getByLabel('Delete choice')).toHaveValue('0');
       await page.setViewportSize({ width: 390, height: 844 });
@@ -562,7 +563,7 @@ for (const phase of ['BD', 'AD'])
       await dialog.getByRole('button', { name: 'Delete codeを検索して選択' }).click();
       const prompt = page.getByRole('dialog', { name: 'Delete input prompt', exact: true });
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
-      await page.reload();
+      await reloadSettled(page);
       expect(h.snapshot()).toEqual(h.before);
       await prompt.getByRole('button', { name: '確定', exact: true }).click();
       await expect(dialog.getByLabel('Delete code', { exact: true })).toHaveValue(operation);
@@ -574,7 +575,7 @@ for (const phase of ['BD', 'AD'])
         expect(checkpoint.tables[2]).toHaveLength(phase === 'BD' ? 2 : 3);
         expect(checkpoint.history.length - h.before.history.length).toBe(phase === 'BD' ? 3 : 5);
       } else expect(checkpoint).toEqual(h.before);
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog.getByLabel('Delete code', { exact: true })).toHaveValue(operation);
       await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
       await expect(h.editor.getByRole('alert')).toContainText('Delete input declined ' + phase);
@@ -641,7 +642,7 @@ for (const owner of ['atomic', 'preview'] as const)
       await parent.getByRole('button', { name: 'Rule codeを検索して選択' }).click();
       const child = page.getByRole('dialog', { name: 'Normal cancel child', exact: true });
       await expect(child.getByLabel('Cancel value')).toHaveValue(menu ? 'menu' : 'accepted draft');
-      await page.reload();
+      await reloadSettled(page);
       expect(snapshot()).toEqual(before);
       const response = page.waitForResponse((r) => r.url().endsWith('/reply'));
       await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -659,7 +660,7 @@ for (const owner of ['atomic', 'preview'] as const)
       } else {
         await expect(parent.locator('.input-dialog-message')).toHaveText(message);
         await expect(parent.getByLabel('Rule code', { exact: true })).toHaveValue('accepted draft');
-        await page.reload();
+        await reloadSettled(page);
         await expect(parent.locator('.input-dialog-message')).toHaveText(message);
         await parent.getByRole('button', { name: '確定', exact: true }).click();
         if (owner === 'atomic') {
@@ -706,27 +707,27 @@ test('RV-S23-03: exact Long GET survives cancel, reload, re-PUT and original can
   await parent.getByRole('button', { name: 'Long triggerを検索して選択' }).click();
   const child = page.getByRole('dialog', { name: 'Long child', exact: true });
   await expect(child.getByLabel('Long child value')).toHaveValue('9007199254740993');
-  await page.reload();
+  await reloadSettled(page);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Long choice', { exact: true })).toHaveValue('0');
   await expect(parent.getByLabel('Long text choice', { exact: true })).toHaveValue('0');
   await expect(parent.locator('.input-dialog-message')).toHaveText('');
-  await page.reload();
+  await reloadSettled(page);
   await parent.getByRole('button', { name: 'Long triggerを検索して選択' }).click();
   await child.getByRole('button', { name: '確定', exact: true }).click();
   await expect(parent.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   await expect(parent.getByLabel('Long text choice', { exact: true })).toHaveValue('1');
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   await parent.getByRole('button', { name: 'Long triggerを検索して選択' }).click();
   await expect(child.getByLabel('Long child value')).toHaveValue('9007199254740995');
-  await page.reload();
+  await reloadSettled(page);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   await parent.getByRole('button', { name: '確定', exact: true }).click();
   const repeat = page.getByRole('dialog', { name: 'Long repeat', exact: true });
   await expect(repeat.getByLabel('Long choice', { exact: true })).toHaveValue('1');
-  await page.reload();
+  await reloadSettled(page);
   await expect(repeat.getByLabel('Long choice', { exact: true })).toHaveValue('1');
   const final = page.waitForResponse((r) => r.url().endsWith('/reply'));
   await repeat.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -750,14 +751,14 @@ test('RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore 
   await parent.getByRole('button', { name: 'Object triggerを検索して選択' }).click();
   const child = page.getByRole('dialog', { name: 'Object child', exact: true });
   await expect(child.getByLabel('Object child code')).toHaveValue('7');
-  await page.reload();
+  await reloadSettled(page);
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Object choice')).toHaveValue('0');
   await expect(parent.locator('.input-dialog-message')).toHaveText('');
   await parent.getByRole('button', { name: 'Object triggerを検索して選択' }).click();
   await child.getByRole('button', { name: '確定', exact: true }).click();
   await expect(parent.getByLabel('Object choice')).toHaveValue('1');
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('Object choice')).toHaveValue('1');
   await parent.getByRole('button', { name: 'Object triggerを検索して選択' }).click();
   await expect(child.getByLabel('Object child code')).toHaveValue('8');
@@ -765,7 +766,7 @@ test('RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore 
   await expect(parent.getByLabel('Object choice')).toHaveValue('1');
   await parent.getByRole('button', { name: '確定', exact: true }).click();
   const repeat = page.getByRole('dialog', { name: 'Object repeat', exact: true });
-  await page.reload();
+  await reloadSettled(page);
   await expect(repeat.getByLabel('Object choice')).toHaveValue('1');
   const final = page.waitForResponse((r) => r.url().endsWith('/reply'));
   await repeat.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -844,7 +845,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
         expect(await (await page.request.get(runUrl)).json()).toEqual(offered);
         await dialog.getByLabel('Report code', { exact: true }).fill('explode');
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
-        await page.reload();
+        await reloadSettled(page);
         await prompt.getByRole('button', { name: '確定', exact: true }).click();
         await expect(dialog.locator('.input-dialog-message')).toContainText(
           'report input prompt exploded',
@@ -858,13 +859,13 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
       await dialog.getByLabel('Report code', { exact: true }).fill('draft');
       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('draft');
-      await page.reload();
+      await reloadSettled(page);
       await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('draft');
       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
       await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
-      await page.reload();
+      await reloadSettled(page);
       await expect(nested.getByLabel('Nested value')).toBeEnabled();
       await nested.getByLabel('Nested value').press('Escape');
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('nested draft');
@@ -876,7 +877,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
       await expect(dialog.getByLabel('Report amount')).toHaveValue('0.00');
       await expect(dialog.getByLabel('Report flag')).not.toBeChecked();
       await expect(dialog.getByLabel('Report empty')).toHaveValue('');
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog.getByLabel('Report date')).toHaveValue('2024-02-29');
       await expect(dialog.getByLabel('Report choice')).toHaveValue('0');
       await page.setViewportSize({ width: 390, height: 844 });
@@ -933,8 +934,10 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
             });
           }
           try {
-            await page.reload();
             if (restoreRequested) {
+              await settled(page);
+              // raw-reload: the restore GET is held to observe the pre-restore disabled field.
+              await page.reload();
               await restoreRequested;
               await expect(caller).toBeDisabled();
               // Observe the exact trace state without sending a key to a disabled
@@ -944,7 +947,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
                 await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json(),
               ).toEqual(state);
               expect(h.snapshot().tables[2]).toHaveLength(11);
-            }
+            } else await reloadSettled(page);
           } finally {
             releaseRestore?.();
           }
@@ -993,7 +996,7 @@ for (const index of [0, 4])
       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
       const prompt = page.getByRole('dialog', { name: 'Report input prompt', exact: true });
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
-      await page.reload();
+      await reloadSettled(page);
       expect(h.snapshot()).toEqual(h.before);
       await prompt.getByRole('button', { name: '確定', exact: true }).click();
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
@@ -1004,7 +1007,7 @@ for (const index of [0, 4])
         expect(checkpoint.history.length - h.before.history.length).toBe(3 + 2 * index);
         expect(checkpoint.versions.length - h.before.versions.length).toBe(3 + 2 * index);
       } else expect(checkpoint).toEqual(h.before);
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
       await expect(dialog.getByLabel('Report code', { exact: true })).toBeEnabled();
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
@@ -1052,7 +1055,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         await dialog.getByLabel('Report amount').fill('2.25');
         await dialog.getByLabel('Report code', { exact: true }).fill('explode');
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
-        await page.reload();
+        await reloadSettled(page);
         await prompt.getByRole('button', { name: '確定', exact: true }).click();
         await expect(dialog.locator('.input-dialog-message')).toContainText(
           'report input prompt exploded',
@@ -1060,13 +1063,13 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('explode');
         await dialog.getByLabel('Report code', { exact: true }).fill('draft');
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
-        await page.reload();
+        await reloadSettled(page);
         await prompt.getByRole('button', { name: 'キャンセル', exact: true }).click();
         await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('draft');
         await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
         await prompt.getByLabel('Prompt value', { exact: true }).fill('nested draft');
         await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
-        await page.reload();
+        await reloadSettled(page);
         await expect(nested.getByLabel('Nested value')).toBeEnabled();
         await nested.getByLabel('Nested value').press('Escape');
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
@@ -1078,7 +1081,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         await prompt.getByRole('button', { name: '確定', exact: true }).click();
         await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue('chosen');
         await expect(dialog.getByLabel('Report amount')).toHaveValue('0.00');
-        await page.reload();
+        await reloadSettled(page);
         await expect(dialog.getByLabel('Report date')).toHaveValue('2024-02-29');
         await expect(dialog.getByLabel('Report choice')).toHaveValue('0');
         await expect(dialog.getByLabel('Report flag')).not.toBeChecked();
@@ -1113,7 +1116,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         expect(h.snapshot().tables[2]).toHaveLength(effects);
         expect(h.snapshot().history.length - h.before.history.length).toBe(effects);
         expect(h.snapshot().versions.length - h.before.versions.length).toBe(effects);
-        await page.reload();
+        await reloadSettled(page);
         const caller = page
           .getByRole('dialog', { name: 'Caller after Input390' })
           .getByLabel('Caller value');
@@ -1168,7 +1171,7 @@ for (const index of [0, 5, 15])
       await dialog.getByLabel('Report code', { exact: true }).fill(operation);
       await dialog.getByRole('button', { name: 'Report codeを検索して選択' }).click();
       const prompt = page.getByRole('dialog', { name: 'Report input prompt', exact: true });
-      await page.reload();
+      await reloadSettled(page);
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(operation);
       expect(h.snapshot()).toEqual(h.before);
       await prompt.getByRole('button', { name: '確定', exact: true }).click();
@@ -1179,7 +1182,7 @@ for (const index of [0, 5, 15])
         expect(checkpoint.history.length - h.before.history.length).toBe(3 + 2 * index);
         expect(checkpoint.versions.length - h.before.versions.length).toBe(3 + 2 * index);
       } else expect(checkpoint).toEqual(h.before);
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
       await expect(dialog.getByLabel('Report code', { exact: true })).toBeEnabled();
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
@@ -1211,7 +1214,7 @@ test('S23 XF390 nested detail InputDialog cancellation after reload rolls back p
   await expect(
     page.getByRole('dialog', { name: 'Report nested input', exact: true }),
   ).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   const runUrl = h.base + '/execute/runs/' + h.runId;
   const offered = await (await page.request.get(runUrl)).json();
   expect(h.snapshot()).toEqual(h.before);
@@ -1224,7 +1227,7 @@ test('S23 XF390 nested detail InputDialog cancellation after reload rolls back p
     ).ok(),
   ).toBe(false);
   expect(h.snapshot()).toEqual(h.before);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
 });
@@ -1242,12 +1245,12 @@ test('XF290 nested InputDialog execution cancellation after reload rolls back al
   await expect(
     page.getByRole('dialog', { name: 'Report nested input', exact: true }),
   ).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   expect(h.snapshot()).toEqual(h.before);
   const cancelled = await page.request.delete(h.base + '/execute/runs/' + h.runId, { data: {} });
   expect((await cancelled.json()).status).toBe('cancelled');
   expect(h.snapshot()).toEqual(h.before);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
 });

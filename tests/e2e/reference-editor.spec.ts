@@ -11,6 +11,7 @@ import {
   headerDetailReferenceEditorFixture,
   referenceReportTrace,
 } from '../fixtures/header-detail-reference-editor';
+import { reloadSettled } from './support/settle';
 
 async function typeComposite(control: Locator, text: string) {
   const separator = text.indexOf(';');
@@ -106,7 +107,7 @@ for (const imported of [false, true])
       expect(savedTable.references[0].attributes.Future).toBe('reference');
       expect(saved.definition.documents[0].sourceTree).toBe(doc.sourceTree);
     }
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     first = editor.getByRole('region', { name: '参照 1', exact: true });
     second = editor.getByRole('region', { name: '参照 2', exact: true });
@@ -121,7 +122,7 @@ for (const imported of [false, true])
     ).toBeVisible();
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await expect(
       editor.getByRole('region', { name: '参照 2', exact: true }).getByLabel('対応先キー'),
@@ -218,7 +219,7 @@ for (const imported of [false, true])
       });
     }
     await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await editor
       .getByRole('region', { name: '参照 2', exact: true })
@@ -226,7 +227,7 @@ for (const imported of [false, true])
       .fill("STATE = 'inactive'");
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await expect(
       editor.getByRole('region', { name: '参照 2', exact: true }).getByLabel('参照の固定条件'),
@@ -247,7 +248,7 @@ for (const imported of [false, true])
       EVENTS: 'BR|BR()|BR(catalog)|AR(catalog)|BR(destination)|AR()|',
     });
     await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await editor
       .getByRole('region', { name: '参照 2', exact: true })
@@ -321,7 +322,7 @@ test('RV-02: mixed DATE/INTEGER/DECIMAL three-part mapping and branching hidden 
   expect(
     saved.definition.documents[0].tables[1].fields.map((field: { type: string }) => field.type),
   ).toEqual(['DATE', 'INTEGER', 'DECIMAL', 'INTEGER', 'VARCHAR', 'DECIMAL']);
-  await page.reload();
+  await reloadSettled(page);
   editor = await openReferenceEditor(page);
   await expect(
     editor.getByRole('region', { name: '参照 1', exact: true }).getByLabel('対応元キー'),
@@ -451,7 +452,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       .fill('CODE');
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await page.getByLabel('キー・参照のテーブル').selectOption(owners.at(-1)!);
     await expect(
@@ -469,7 +470,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     );
     expect(saved.definition.documents[0].sourceTree).toBe(source);
     if (form !== 'web') expect(mappings[0].references[0].attributes.Future).toBe('keep-0');
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     for (const tableId of owners) {
       await page.getByLabel('キー・参照のテーブル').selectOption(tableId);
@@ -512,7 +513,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     if (form !== 'legacy') expect(text).toContain('one-note');
     // Edit the actual report header graph, save/reload/apply and produce a filtered PDF.
     await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await page.getByLabel('キー・参照のテーブル').selectOption(report.table);
     await editor
@@ -521,7 +522,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       .fill("STATE = 'inactive'");
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     editor = await openReferenceEditor(page);
     await expect(
       editor.getByRole('region', { name: '参照 2', exact: true }).getByLabel('参照の固定条件'),
@@ -581,7 +582,7 @@ test('design-only reference editing saves without database apply', async ({ page
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '実行に適用', exact: true })).toBeDisabled();
-  await page.reload();
+  await reloadSettled(page);
   await page.locator(`.react-flow__node[data-id="${doc.tables[0]!.id}"]`).click();
   await expect(page.getByLabel('参照別名')).toHaveValue('design-alias');
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBeNull();

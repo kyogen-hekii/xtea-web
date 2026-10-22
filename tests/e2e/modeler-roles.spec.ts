@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function create(page: Page) {
   await page.goto('/');
@@ -46,7 +47,7 @@ test('native: association, cancel, editing, ordering, deletion safety and reload
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await page.getByRole('button', { name: '職種別担当業務' }).click();
   await page
@@ -103,7 +104,7 @@ test('moving either selected owner then editing does not restore old SortKey aft
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await page.getByRole('button', { name: '職種別担当業務' }).click();
   await expect(page.getByRole('list', { name: '職種一覧' }).locator('li').first()).toContainText(
@@ -178,7 +179,7 @@ test('imported roles/tasks share editor; reference changes and protocol survive 
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '職種別担当業務' }).click();
   await expect(page.getByRole('list', { name: '職種一覧' })).toContainText('NEW');
   await page

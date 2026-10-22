@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page, name: string) {
   const m = scriptSyntaxFixture();
@@ -94,7 +95,7 @@ test('checks unsaved text, navigates to the exact UTF-16 position and saves with
   await expect(
     page.getByRole('status').filter({ hasText: '構文エラーは見つかりませんでした' }).first(),
   ).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await openFunction(page, projectId, 'SynChk_START');
   await openPanel(scriptPanel(page, 1));
   await openPanel(scriptPanel(page, 0));

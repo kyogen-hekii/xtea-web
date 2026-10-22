@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function open(page: Page) {
   await page.getByRole('button', { name: '共有データタイプ', exact: true }).click();
@@ -53,7 +54,7 @@ test('new design shares one domain across tables, previews/cancels, commits atom
   await page.getByRole('button', { name: 'TABLE_1.ID', exact: true }).click();
   await expect(page.getByLabel('ID の共有データタイプ')).toHaveValue('DOMAIN_1');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   const state = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
@@ -104,7 +105,7 @@ test('imported design retains independent equal-typed domains, SQL expression, u
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('button', { name: '共有データタイプ', exact: true })).toBeDisabled();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
   const doc = state.definition.documents[0];
   expect(doc.domains.entries).toMatchObject([
@@ -144,7 +145,7 @@ test('imported dictionary bulk selection previews, cancels, confirms and survive
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await save(page);
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
   expect(state.definition.documents[0].tables[0].fields).toMatchObject([
     { id: 'X', domainId: '12', size: 20 },
@@ -234,7 +235,7 @@ test('field-origin creation on FAMILY extra key previews selected field, confirm
   await expect(page.getByRole('button', { name: '変更を確定' })).toBeEnabled();
   await page.getByRole('button', { name: '変更を確定' }).click();
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
   const doc = state.definition.documents[0];
   expect(doc.tables[0].fields[0]).toMatchObject({ domainId: 'D1', type: 'String', size: 10 });

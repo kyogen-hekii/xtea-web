@@ -9,6 +9,7 @@ import {
 import { headerDetailReportFixture } from '../fixtures/header-detail-report';
 import { legacyHeaderDetailXml } from '../fixtures/header-detail-report-legacy';
 import { inspectPdf } from '../fixtures/pdf-inspection';
+import { reloadSettled } from './support/settle';
 
 for (const form of ['web', 'modern', 'legacy']) {
   const imported = form !== 'web';
@@ -66,7 +67,7 @@ for (const form of ['web', 'modern', 'legacy']) {
     await expect
       .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
       .toBe(2);
-    await page.reload();
+    await reloadSettled(page);
     await page
       .locator('.function-browser')
       .getByRole('button', { name: new RegExp(f.report.id) })
@@ -95,7 +96,7 @@ for (const form of ['web', 'modern', 'legacy']) {
     ).toBe(true);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.reload(); // API apply happened outside the mounted editor's local applied-state snapshot.
+    await reloadSettled(page); // API apply happened outside the mounted editor's local applied-state snapshot.
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     await expect(link).toBeVisible();

@@ -13,6 +13,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 for (const reference of [
   'found',
@@ -105,7 +106,7 @@ for (const reference of [
       const dialog = page.getByRole('dialog', { name: title, exact: true });
       await expect(dialog).toBeVisible();
       expect(raw()).toEqual(before);
-      await page.reload();
+      await reloadSettled(page);
       await expect(dialog).toBeVisible();
       const previous = state;
       const replied = page.waitForResponse(
@@ -182,7 +183,7 @@ for (const reference of [
         ).ok(),
       ).toBe(true);
       const committed = raw();
-      await page.reload();
+      await reloadSettled(page);
       await page.getByRole('button', { name: '処理を開始', exact: true }).click();
       await page
         .getByRole('dialog', { name: 'Report BR wait', exact: true })

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function newDesign(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -38,7 +39,7 @@ test('author, classify, copy independently, validate IDs and persist at a narrow
       .find((doc: { kind: string }) => doc.kind === 'design')
       .tables.map((table: { name: string }) => table.name),
   ).toEqual(['Inventory', 'Independent copy']);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await expect(page.getByRole('button', { name: 'Independent copy' })).toBeVisible();
 });

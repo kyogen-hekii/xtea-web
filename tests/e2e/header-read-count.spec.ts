@@ -2,6 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import { headerReadCountFixture, headerReadCountNativeXml } from '../fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-import/src/index';
 import { headerRule } from '../fixtures/header-execution';
+import { reloadSettled } from './support/settle';
 
 async function seed(
   page: Page,
@@ -89,7 +90,7 @@ test('native count dialog resumes once after reload; stop/all/restart preserve p
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const read = page.getByRole('dialog', { name: '明細の追加読取', exact: true });
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
-  await page.reload();
+  await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '追加読取', exact: true }).click();
   await expect(read.getByRole('status')).toHaveText('2行読取・2件選択');
@@ -156,7 +157,7 @@ test('ordinary XF300 key selection enters the retained read lifecycle and reload
   await page.getByRole('button', { name: '見出しを開く', exact: true }).click();
   const read = page.getByRole('dialog', { name: '明細の追加読取', exact: true });
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
-  await page.reload();
+  await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '読取を終了', exact: true }).click();
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
@@ -209,7 +210,7 @@ test('RV-06 tied column resort retains definition tie-breakers in display and ch
     await expect(header.getByRole('checkbox', { checked: true })).toHaveCount(3);
     await expect(read).toHaveCount(0);
   }
-  await page.reload();
+  await reloadSettled(page);
   await expect(rows.nth(0).getByRole('cell', { name: '3', exact: true })).toBeVisible();
   const response = page.waitForResponse(
     (r) => r.url().endsWith('/reply') && r.request().postDataJSON()?.action === 'headerRows',
@@ -242,7 +243,7 @@ test('RV-07 delayed HTTP read replay returns the original serialized snapshot wi
   const replay = await page.request.post(firstReply.url(), { data: savedInput });
   expect(replay.ok()).toBe(true);
   expect(await replay.json()).toEqual(savedState);
-  await page.reload();
+  await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('3行読取・3件選択');
   await read.getByRole('button', { name: '読取を終了', exact: true }).click();
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
@@ -282,7 +283,7 @@ test('RV-02 browser paging and reload use retained rows without more read dialog
   await pager.getByRole('button', { name: '次へ', exact: true }).click();
   await expect(header.getByRole('cell', { name: 'A row 51', exact: true })).toBeVisible();
   await expect(read).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByRole('cell', { name: 'A row 52', exact: true })).toBeVisible();
   await pager.getByRole('button', { name: '前へ', exact: true }).click();
   await expect(header.getByRole('cell', { name: 'A row 1', exact: true })).toBeVisible();
@@ -333,7 +334,7 @@ for (const both of [false, true])
     if (both) {
       await last.getByRole('checkbox').click();
       await expect(last.getByRole('checkbox')).toBeChecked();
-      await page.reload();
+      await reloadSettled(page);
       await expect(last.getByRole('checkbox')).toBeChecked();
       await header
         .locator('.pagination')
@@ -383,7 +384,7 @@ for (const native of [false, true])
     await expect(detail.getByText(/keep-visible/)).toBeVisible();
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-    await page.reload();
+    await reloadSettled(page);
     await page.locator('.function-browser button').filter({ hasText: m.header.id }).click();
     await expect(detail.getByLabel('明細の初期読取件数', { exact: true })).toHaveValue('2');
     await expect(detail.getByLabel('明細を初期一覧する', { exact: true })).toBeChecked();

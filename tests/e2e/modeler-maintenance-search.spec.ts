@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 const query = (page: Page, value: string) =>
   page.getByLabel('設計本文を検索（読取のみ）').fill(value);
@@ -59,7 +60,7 @@ test('new history: editable exact Unicode span, reorder, deletion, save/reload, 
   await close(page);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await query(page, 'İ');
   await results(page).first().click();
@@ -119,7 +120,7 @@ test('import duplicate native IDs: navigate the correct internal entry; pending 
   release();
   await saving;
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '設計モデルを追加' }).click();
   await query(page, '説明');
   await expect(results(page)).toHaveCount(0);

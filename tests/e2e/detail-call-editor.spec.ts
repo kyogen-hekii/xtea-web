@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { detailCallEditorFixture } from '../fixtures/detail-call-editor';
+import { reloadSettled } from './support/settle';
 
 const CALL_BOX = '明細行の選択時の動作';
 const TARGET = '明細から開く機能ID';
@@ -116,7 +117,7 @@ test('editor-set row call keeps keys, columns and additional parms through save,
     .fill('INSTANCE_MODE:INQ;FROM:EDITOR');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect.poll(async () => (await savedRevision(page, base)).revision).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   call = await openDetailCall(page, projectId, m.header.id, '明細定義 1');
   await expect(call.getByRole('radio', { name: 'COLUMNS（全カラム）' })).toBeChecked();
   await expect(call.getByRole('textbox', { name: '追加の固定パラメータ' })).toHaveValue(
@@ -159,7 +160,7 @@ test('editor-set row return returns the row to the caller and closes the frame w
   await expect(call.getByRole('textbox', { name: '追加の固定パラメータ' })).toBeDisabled();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect.poll(async () => (await savedRevision(page, base)).revision).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(m.header.id) }).click();
   await expect(
     page
@@ -211,7 +212,7 @@ test('unknown stored targets and exchange values are kept with warnings and NONE
   expect(headerFn.details[0]!.attributes.ParmType).toBe('FOO');
   expect(headerFn.details[1]!.attributes.DetailFunction).toBe('NONE');
 
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(m.header.id) }).click();
   await expect(callTarget(call)).toHaveValue('NO_SUCH_FUNC,EXTRA:1');
   await expect(call.getByText(/実行ではKEYSとして扱います/)).toBeVisible();
@@ -273,7 +274,7 @@ test('a NONE detail can be switched to a call in the editor and the new call rea
 
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect.poll(async () => (await savedRevision(page, base)).revision).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   const reopened = await openDetailCall(page, projectId, m.header.id, '明細定義 2');
   await expect(reopened.getByRole('radio', { name: '機能を起動' })).toBeChecked();
   await expect(callTarget(reopened)).toHaveValue(m.child.id);
@@ -318,7 +319,7 @@ test('a returning detail can be switched to a call and the target can be retyped
   await expect(call2.getByText(/NONE）になります/)).toHaveCount(0);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect.poll(async () => (await savedRevision(page, base)).revision).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   const reopened = await openDetailCall(page, projectId, m.header.id, '明細定義 2');
   await expect(reopened.getByRole('radio', { name: '機能を起動' })).toBeChecked();
   await expect(callTarget(reopened)).toHaveValue(m.child.id);
@@ -422,7 +423,7 @@ test('re-importing the same definition discards a remembered call target', async
   await target.fill(m.child.id);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect.poll(async () => (await savedRevision(page, base)).revision).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   const reopened = await openDetailCall(page, projectId, m.header.id, '明細定義 2');
   await expect(callTarget(reopened)).toHaveValue(m.child.id);
   expect(errors).toEqual([]);
@@ -457,7 +458,7 @@ test('re-importing the same NONE definition discards an empty call edit', async 
   await callTarget(call2).fill(m.child.id);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect.poll(async () => (await savedRevision(page, base)).revision).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   const reopened = await openDetailCall(page, projectId, m.header.id, '明細定義 2');
   await expect(reopened.getByRole('radio', { name: '機能を起動' })).toBeChecked();
   await expect(callTarget(reopened)).toHaveValue(m.child.id);
@@ -492,7 +493,7 @@ test('a comma-prefixed call target keeps the raw value and calls the first ID at
   expect(saved.issues.some((issue) => issue.message.includes('明細から開く機能がありません'))).toBe(
     false,
   );
-  await page.reload();
+  await reloadSettled(page);
   const reopened = await openDetailCall(page, projectId, m.header.id, '明細定義 2');
   // 生値と、今回入れた追加パラメータの両方が保存・再読込で保持される。
   await expect(callTarget(reopened)).toHaveValue(m.child.id + ',EXTRA:2');

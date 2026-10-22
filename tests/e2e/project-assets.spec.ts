@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { assetFontFixture } from '../fixtures/project-assets';
+import { reloadSettled } from './support/settle';
 
 test('project assets manage image/font/attachment bytes, inspect references, survive reload and portable import at narrow width', async ({
   page,
@@ -82,7 +83,7 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
   await page.getByRole('button', { name: 'ファイルを保存', exact: true }).click();
   await expect(page.getByText(/画像形式はPNG/)).toBeVisible();
   await expect(inventory.getByRole('listitem')).toHaveCount(3);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
   await expect(inventory.getByRole('listitem')).toHaveCount(3);
   const portableDownload = page.waitForEvent('download');
@@ -122,7 +123,7 @@ test('project assets manage image/font/attachment bytes, inspect references, sur
     .poll(async () => (await page.request.get(`/api/projects/${second}/assets/portable`)).json())
     .toEqual(bundle);
   await importedReload;
-  await page.reload();
+  await reloadSettled(page);
   await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
   await expect(inventory.getByRole('listitem')).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(

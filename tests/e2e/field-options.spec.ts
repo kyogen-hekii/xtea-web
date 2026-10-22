@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { fieldOptionsFixture } from '../fixtures/field-options';
+import { reloadSettled } from './support/settle';
 
 test('designers set code and fixed choices; forms store codes, exact decimals and empty false while filters show names', async ({
   page,
@@ -144,7 +145,7 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
   await expect(page.getByRole('cell', { name: '最後', exact: true })).toHaveCount(0);
   await page.getByLabel('検索条件 確認済み').selectOption({ label: '指定なし' });
   await expect(page.getByRole('cell', { name: '最後', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   const restored = page.getByRole('dialog', { name: model.list.name, exact: true });
   await expect(restored.getByLabel('検索条件 確認済み').locator('option:checked')).toHaveText(
     '指定なし',

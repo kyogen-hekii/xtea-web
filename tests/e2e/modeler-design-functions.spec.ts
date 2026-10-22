@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function create(page: Page) {
   await page.goto('/');
@@ -37,7 +38,7 @@ test('design-only native creation, cancel/invalid, document safety and persisten
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const doc = state.definition.documents.find((item: { kind: string }) => item.kind === 'design');
   expect(doc.functions).toMatchObject([
@@ -105,7 +106,7 @@ test('imported functions retain unknown type, IO and call/task data; referenced 
       ['IOPanel', 'FunctionUsedByThis', 'TaskFunctionIO'].includes(entry.kind),
     ),
   ).toHaveLength(3);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: 'Design / 設計モデル' });
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   await page.getByLabel('設計機能を選択').selectOption('0');

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   const fixture = scriptSyntaxFixture('Aid');
@@ -105,7 +106,7 @@ test('function and detail: local editing aids, read-only names, check and save/r
   ).scripts[0].text as string;
   expect(text).toContain('Aid_LOG_ID.value');
   expect(text).toContain('session.');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Aid_START/ }).click();
   const reloaded = page.locator('.script-definition').first();
   await reloaded.locator('summary').click();
@@ -284,7 +285,7 @@ test('quoted interpolation cannot end a template during formatting, name display
   ).toBe(formatted);
   await panel.getByRole('button', { name: 'IDモードに戻す' }).click();
   await expect(code).toHaveValue(formatted);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Aid_START/ }).click();
   const reloaded = page.locator('.script-definition').first();
   await reloaded.locator('summary').click();
@@ -335,7 +336,7 @@ test('regex delimiters, division and nested templates do not change literal cont
   ).toBe(formatted);
   await panel.getByRole('button', { name: 'IDモードに戻す' }).click();
   await expect(code).toHaveValue(formatted);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Aid_START/ }).click();
   const reloaded = page.locator('.script-definition').first();
   await reloaded.locator('summary').click();
@@ -378,7 +379,7 @@ test('ASI before regex/backtick keeps literal bytes through format, name mode an
   ).toBe(source);
   await panel.getByRole('button', { name: 'IDモードに戻す' }).click();
   await expect(code).toHaveValue(source);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Aid_START/ }).click();
   const reloaded = page.locator('.script-definition').first();
   await reloaded.locator('summary').click();
@@ -456,7 +457,7 @@ test('system login/shared and table surfaces check without executing and persist
     'var safe = "日本語";',
     'var safe = "日本語";',
   ]);
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.react-flow__node').first().click();
   const tablePanel = page.locator('.modeler-inspector .script-definition').first();
   await check(tablePanel);
@@ -517,7 +518,7 @@ test('imported scripts use the same name display and LF-normalized editing coord
   ).scripts[0].text;
   expect(text).toContain('Imported_LOG_ID.valuevar x');
   expect(text).not.toContain('ログ_番号');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Imported_START/ }).click();
   await page.locator('.script-definition').first().locator('summary').click();
   await expect(

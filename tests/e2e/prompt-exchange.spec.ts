@@ -15,6 +15,7 @@ import {
 import { promptFixture } from '../fixtures/prompt';
 import { batchFixture } from '../fixtures/batch-list';
 import { ownerCollisionFixture } from '../fixtures/owner-collision';
+import { reloadSettled } from './support/settle';
 
 async function prepare(
   page: import('@playwright/test').Page,
@@ -73,7 +74,7 @@ for (const type of ['XF290', 'XF390'] as const) {
       const child = page.getByRole('dialog', { name: 'Report exchange', exact: true });
       await child.getByLabel('Report value', { exact: true }).fill('must not GET');
       await child.getByRole('button', { name: '確定', exact: true }).click();
-      await page.reload();
+      await reloadSettled(page);
       await expect(parent.getByLabel('Value', { exact: true })).toHaveValue('code99');
       await expect(parent.getByLabel('File', { exact: true })).toHaveValue('');
       const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
@@ -142,7 +143,7 @@ for (const type of ['XF290', 'XF390'] as const) {
         await value.fill('explode');
         await prompt.click();
         await expect(parent.getByText(/recoverable report prompt/).first()).toBeVisible();
-        await page.reload();
+        await reloadSettled(page);
         await expect(value).toHaveValue('explode');
         const links = page.getByRole('link', { name: /PDFをダウンロード/ });
         await expect(links).toHaveCount(0);
@@ -217,7 +218,7 @@ for (const type of ['XF290', 'XF390'] as const) {
           await value.fill(scenario);
           await prompt.click();
           await expect(child).toBeVisible();
-          await page.reload();
+          await reloadSettled(page);
           await child.getByLabel('Report value', { exact: true }).fill('report selected');
           await child
             .getByRole('button', {
@@ -230,7 +231,7 @@ for (const type of ['XF290', 'XF390'] as const) {
             cell ? 'batch draft' : 'row draft',
           );
         }
-        await page.reload();
+        await reloadSettled(page);
         await expect(value).toHaveValue('report selected');
         await parent.getByRole('button', { name: '閉じて戻る', exact: true }).click();
         const links = page.getByRole('link', { name: /PDFをダウンロード/ });
@@ -338,7 +339,7 @@ for (const type of ['XF290', 'XF390'] as const) {
           await value.fill(scenario);
           await prompt.click();
           await expect(child).toBeVisible();
-          await page.reload();
+          await reloadSettled(page);
           await expect(child.getByLabel('Report value', { exact: true })).toHaveValue(scenario);
           await child.getByLabel('Report value', { exact: true }).fill('should not apply');
           await child
@@ -364,12 +365,12 @@ for (const type of ['XF290', 'XF390'] as const) {
         const list = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
         await list.getByRole('button', { name: '検索', exact: true }).click();
         await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
-        await page.reload();
+        await reloadSettled(page);
         await list.getByRole('button', { name: 'この行を選択' }).last().click();
         await expect(child.getByLabel('Report value', { exact: true })).toHaveValue('B title');
         await child.getByRole('button', { name: '確定', exact: true }).click();
         await expect(value).toHaveValue('B title');
-        await page.reload();
+        await reloadSettled(page);
         await expect(value).toHaveValue('B title');
         if (caller === 'detail') {
           await expect(parent.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
@@ -438,7 +439,7 @@ test('RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/
     await parent.getByLabel('Value', { exact: true }).fill(scenario);
     await parent.getByRole('button', { name: 'Valueを検索して選択' }).click();
     await expect(child.getByLabel('Report value', { exact: true })).toHaveValue(scenario);
-    await page.reload();
+    await reloadSettled(page);
     await child.getByLabel('Report value', { exact: true }).fill('detail cancel reply');
     await child
       .getByRole('button', {
@@ -458,17 +459,17 @@ test('RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/
   await parent.getByLabel('Value', { exact: true }).fill('normal');
   await parent.getByRole('button', { name: 'Valueを検索して選択' }).click();
   await expect(child.getByLabel('Report value', { exact: true })).toHaveValue('normal');
-  await page.reload();
+  await reloadSettled(page);
   await child.getByRole('button', { name: 'Report valueを検索して選択' }).click();
   const list = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
   await list.getByRole('button', { name: '検索', exact: true }).click();
   await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
-  await page.reload();
+  await reloadSettled(page);
   await list.getByRole('button', { name: 'この行を選択' }).click();
   await expect(child.getByLabel('Report value', { exact: true })).toHaveValue('B title');
   await child.getByRole('button', { name: '確定', exact: true }).click();
   await expect(parent.getByLabel('Value', { exact: true })).toHaveValue('B title');
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('Value', { exact: true })).toHaveValue('B title');
   await expect(parent.getByLabel('File', { exact: true })).toHaveValue(/^report-.*\.pdf$/);
   await expect(links).toHaveCount(0);
@@ -544,7 +545,7 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
     await value.fill('cancel draft');
     await prompt.click();
     await expect(child).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(child.getByLabel('Chosen', { exact: true })).toHaveValue('cancel draft');
     await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(value).toHaveValue('cancel draft');
@@ -554,7 +555,7 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
     const list = page.getByRole('dialog', { name: 'プロジェクトの選択', exact: true });
     await list.getByRole('button', { name: '検索', exact: true }).click();
     await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(2);
-    await page.reload();
+    await reloadSettled(page);
     await list.getByRole('button', { name: 'この行を選択' }).first().click();
     await child.getByRole('button', { name: '確定', exact: true }).click();
     await expect(value).toHaveValue('A title');
@@ -564,7 +565,7 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
         'unsaved header',
       );
     }
-    await page.reload();
+    await reloadSettled(page);
     await expect(value).toHaveValue('A title');
     if (caller !== 'filter') {
       await parent.getByRole('button', { name: 'まとめて保存', exact: true }).click();
@@ -606,11 +607,11 @@ for (const code of ['00', '10']) {
     await parent.getByRole('button', { name: '1行 説明を検索して選択', exact: true }).click();
     const child = page.getByRole('dialog', { name: 'Review cell child', exact: true });
     await expect(child).toContainText('Received parent draft');
-    await page.reload();
+    await reloadSettled(page);
     await child.getByRole('button', { name: '確定', exact: true }).click();
     const expected = code === '00' ? 'selected' : 'parent draft';
     await expect(input).toHaveValue(expected);
-    await page.reload();
+    await reloadSettled(page);
     await expect(input).toHaveValue(expected);
     await parent.getByRole('button', { name: '更新', exact: true }).click();
     await expect(parent).not.toBeVisible();
@@ -681,7 +682,7 @@ test('RV-R28-04 detail prompt sends colliding header source without changing the
   await parent.getByRole('button', { name: '作業名を検索して選択', exact: true }).click();
   const child = page.getByRole('dialog', { name: 'Collision prompt', exact: true });
   await expect(child).toContainText('Received 10.00');
-  await page.reload();
+  await reloadSettled(page);
   await expect(child).toContainText('Received 10.00');
   await child.getByRole('button', { name: '確定', exact: true }).click();
   await expect(parent.getByLabel('作業名', { exact: true })).toHaveValue('selected');
@@ -714,13 +715,13 @@ test('InputDialog nested prompters use one retained run, restore drafts on reloa
   await child.getByRole('button', { name: 'Child valueを検索して選択' }).click();
   const choices = page.getByRole('dialog', { name: 'Nested choices', exact: true });
   await expect(choices.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
-  await page.reload();
+  await reloadSettled(page);
   await expect(choices.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
   await choices.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(child.getByLabel('Child value', { exact: true })).toHaveValue('nested draft');
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('Code', { exact: true })).toHaveValue('parent draft');
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('Code', { exact: true })).toHaveValue('parent draft');
   await parent.getByRole('button', { name: 'Codeを検索して選択' }).click();
   await child.getByRole('button', { name: 'Child valueを検索して選択' }).click();
@@ -731,7 +732,7 @@ test('InputDialog nested prompters use one retained run, restore drafts on reloa
   await expect(parent.getByLabel('Empty', { exact: true })).toHaveValue('');
   await expect(parent.getByLabel('Note', { exact: true })).toHaveValue('keep null');
   await expect(parent.getByLabel('Flag', { exact: true })).not.toBeChecked();
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('Code', { exact: true })).toHaveValue('Selected choice');
   const final = page.waitForResponse((response) => response.url().endsWith('/reply'));
   await parent.getByRole('button', { name: '確定', exact: true }).click();
@@ -768,7 +769,7 @@ for (const editable of [true, false]) {
       await expect(child).toContainText('Received ' + Math.fround(sent));
       await child.getByRole('button', { name: '確定', exact: true }).click();
       await expect(amount).toHaveValue('1.23');
-      await page.reload();
+      await reloadSettled(page);
       await expect(amount).toHaveValue('1.23');
       if (!editable) await expect(amount).toBeDisabled();
     }
@@ -838,13 +839,13 @@ test('record to script to InputDialog to list restores the same parent draft, an
   await list.getByRole('button', { name: '検索', exact: true }).click();
   // Reload only after the debounced query has been accepted and offered by the server.
   await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
-  await page.reload();
+  await reloadSettled(page);
   await expect(list.getByRole('button', { name: 'この行を選択' })).toHaveCount(1);
   await list.getByRole('button', { name: 'この行を選択' }).click();
   await childDialog.getByRole('button', { name: '確定', exact: true }).click();
   await expect(parent.getByLabel('作業名', { exact: true })).toHaveValue('A title');
   await expect(parent.getByLabel('費用', { exact: true })).toHaveValue('999999999999999999.99');
-  await page.reload();
+  await reloadSettled(page);
   await expect(parent.getByLabel('作業名', { exact: true })).toHaveValue('A title');
   await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
   expect(

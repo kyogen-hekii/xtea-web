@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 const block = (page: Page, type: string) =>
   page
@@ -114,7 +115,7 @@ test('imported four key types: membership/deletion guards, order-only moves, A/D
       { field: 'c', sortKey: '0020', ascDesc: 'D' },
     ],
   });
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').filter({ hasText: 'Alpha' }).click();
   await expect(sk.locator('.key-components > li').first()).toContainText('Second');
   await expect(xk.locator('.key-components > li').last()).toContainText('降順(D)');

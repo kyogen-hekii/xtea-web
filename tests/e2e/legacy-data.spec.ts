@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { dataFixture, definitionInput } from '../fixtures/legacy/data';
+import { reloadSettled } from './support/settle';
 
 test('imports business data, searches it, inspects nulls, downloads the source and reopens on mobile', async ({
   page,
@@ -45,7 +46,7 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '移行用JSONをダウンロード' }).click();
   expect((await download).suggestedFilename()).toBe('xtea-data.json');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '業務データ', exact: true }).click();
   await expect(region.getByRole('cell', { name: '総務部', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

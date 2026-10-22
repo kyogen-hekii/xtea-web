@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { systemVariantsFixture } from '../fixtures/system-variants';
+import { reloadSettled } from './support/settle';
 
 test('Web-created control metadata drives guest updates and persists across browser reload', async ({
   page,
@@ -46,7 +47,7 @@ test('Web-created control metadata drives guest updates and persists across brow
   await expect(page.getByRole('status')).toContainText('Settings saved');
   await page.getByRole('button', { name: /Read settings.*OtherSettings_view/ }).click();
   await expect(page.getByRole('cell', { name: '<CURRENT>/reports', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   const restored = page.getByRole('dialog', { name: viewer.name, exact: true });
   await expect(
     restored.getByRole('cell', { name: '<CURRENT>/reports', exact: true }),

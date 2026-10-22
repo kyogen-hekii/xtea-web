@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 const panel = (page: Page) => page.getByRole('region', { name: 'モデルのテーブル・項目名を置換' });
 async function preview(page: Page, query: string, replacement: string) {
@@ -77,7 +78,7 @@ test('new design: preview, cancel, edit/stale rejection, confirm and save/reload
   await expect(
     panel(page).getByRole('button', { name: 'プレビューしたモデル名を下書きに反映' }),
   ).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await page
     .getByRole('combobox', { name: '編集中の定義' })
     .selectOption({ label: '新しい設計モデル / 設計モデル' });
@@ -117,7 +118,7 @@ test('small imported design: same projected names, Unicode/literal, no sourceTre
   await page.locator('.table-selector button').first().click();
   await expect(page.getByLabel('テーブル名')).toHaveValue('$&東京');
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.locator('.table-selector button').first().click();
   await expect(page.getByLabel('テーブル名')).toHaveValue('$&東京');
   await page.setViewportSize({ width: 390, height: 844 });

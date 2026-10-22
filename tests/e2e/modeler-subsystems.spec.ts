@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function open(page: Page) {
   await page.getByRole('button', { name: 'アプリケーション構成' }).click();
@@ -45,7 +46,7 @@ test('new design: validation, create/edit/assign and reload preserve hierarchy',
   ).toContainText('1');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await open(page);
   await expect(page.getByRole('table', { name: 'サブシステム一覧' })).toContainText(
@@ -124,7 +125,7 @@ test('imported design: metrics, children, cross-subsystem calls and unknown meta
   expect(doc.diagrams[0].nodes).toHaveLength(2);
   expect(doc.diagrams[0].id).toBe('C');
   expect(doc.functions.map((fn: { group: string }) => fn.group)).toEqual(['C', 'C']);
-  await page.reload();
+  await reloadSettled(page);
   await open(page);
   await expect(page.getByRole('table', { name: 'サブシステム一覧' })).toContainText('Edited');
 });
@@ -154,7 +155,7 @@ test('native SortKey reorders only displayed subsystem rows and independent func
   await expect(rows.first()).toContainText('First');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await open(page);
   await expect(
     page.getByRole('table', { name: 'サブシステム一覧' }).locator('tbody tr').first(),
@@ -193,7 +194,7 @@ test('function move deduplicates IO display nodes and links connected tables in 
       .find((item: { id: string }) => item.id === 'A')
       .relations.map((rel: { relationship: string }) => rel.relationship),
   ).toEqual(['R']);
-  await page.reload();
+  await reloadSettled(page);
   await open(page);
   await page
     .getByRole('table', { name: 'サブシステム一覧' })

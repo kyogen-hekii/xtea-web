@@ -25,6 +25,7 @@ import {
   configureAggregateCancellation,
   retainedOwnerLifetimeFixture,
 } from '../fixtures/retained-owner-lifetime';
+import { reloadSettled } from './support/settle';
 
 async function setupReportLifetime(
   page: Page,
@@ -243,7 +244,7 @@ test('R29 ordinary XF000 caller cancellation after recovered report close preser
   expect(parent.pending?.dialog.title, parent.error).toBe('Caller after report');
   expect(parent.commits).toBe(2);
   const checkpoint = t.raw();
-  await page.reload();
+  await reloadSettled(page);
   const caller = page.getByRole('dialog', { name: 'Caller after report', exact: true });
   await expect(caller.getByRole('button', { name: 'キャンセル', exact: true })).toBeEnabled();
   // Use the active modal's cancellation; the outside stop control is behind it.
@@ -405,7 +406,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const) {
     );
     expect(restored.pending?.dialog.kind, restored.error).toBe('record');
     await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('accepted parent draft');
-    await page.reload();
+    await reloadSettled(page);
     await expect(parent.getByLabel('Title', { exact: true })).toHaveValue('accepted parent draft');
     await parent.getByRole('button', { name: '入力を確認', exact: true }).click();
     const checkpoint = t.raw();
@@ -507,7 +508,7 @@ test('ordinary record button CALL suspends input and grandchild, reloads, and re
   await input.getByRole('button', { name: '確定', exact: true }).click();
   const child = page.getByRole('dialog', { name: f.child.name, exact: true });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(child.getByLabel('番号', { exact: true })).toBeEnabled();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(parent.getByLabel('件名', { exact: true })).toHaveValue('unsaved draft');
@@ -618,7 +619,7 @@ test('ordinary XF100 read rules use the same retained stack, with input/child re
   await page.getByRole('button', { name: new RegExp(f.list.name) }).click();
   const input = page.getByRole('dialog', { name: '一覧の読取中', exact: true });
   await expect(input).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(input.getByLabel('一覧の回答', { exact: true })).toBeEnabled();
   await input.getByRole('button', { name: '確定', exact: true }).click();
   const child = page.getByRole('dialog', { name: f.child.name, exact: true });
@@ -626,7 +627,7 @@ test('ordinary XF100 read rules use the same retained stack, with input/child re
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   const list = page.getByRole('dialog', { name: f.list.name, exact: true });
   await expect(list).toContainText('resumed once');
-  await page.reload();
+  await reloadSettled(page);
   await expect(list).toContainText('resumed once');
   await list.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(list).toBeHidden();
@@ -689,13 +690,13 @@ for (const owner of ['batch', 'edit'] as const)
     await open(owner);
     const input = page.getByRole('dialog', { name: '共通ownerの入力', exact: true });
     await expect(input).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(input.getByLabel('保持する回答', { exact: true })).toBeEnabled();
     await input.getByLabel('保持する回答', { exact: true }).fill('answer');
     await input.getByRole('button', { name: '確定', exact: true }).click();
     const child = page.getByRole('dialog', { name: f.grandchild.name, exact: true });
     await expect(child).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(child.getByLabel('記録番号', { exact: true })).toBeEnabled();
     await child.getByLabel('記録番号', { exact: true }).fill('child');
     await child.getByRole('button', { name: '保存する', exact: true }).click();
@@ -704,7 +705,7 @@ for (const owner of ['batch', 'edit'] as const)
         'before / resumed',
       );
     else await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('before / resumed');
-    await page.reload();
+    await reloadSettled(page);
     if (owner === 'batch') {
       const parent = page.getByRole('dialog', { name: f.batch.name });
       await expect(parent).toContainText('before / resumed');
@@ -754,7 +755,7 @@ for (const code of ['00', '99', 'missing'])
     if (code === '00') {
       const bc = page.getByRole('dialog', { name: '閉じたownerのBC', exact: true });
       await expect(bc).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       await expect(bc.getByRole('button', { name: '完了', exact: true })).toBeEnabled();
       await bc.getByRole('button', { name: '完了', exact: true }).click();
     }
@@ -789,7 +790,7 @@ test('ordinary XF310 CALL_TO_ADD restores staged edits after cancel/99/error and
     await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
     const child = page.getByRole('dialog', { name: '追加の終了方法', exact: true });
     await expect(child).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(child.getByRole('button', { name: '99', exact: true })).toBeEnabled();
     await child
       .getByRole('button', {
@@ -842,7 +843,7 @@ test('ordinary XF310 recovery before key selection completes uses the live run a
   ).json();
   expect(started.aggregateKey).toBeUndefined();
   expect(started.pending.dialog.title).toBe(f.edit.name + '・見出しキー');
-  await page.reload();
+  await reloadSettled(page);
   const keys = page.getByRole('dialog', { name: f.edit.name + '・見出しキー', exact: true });
   for (const [key, value] of Object.entries(f.key))
     await keys
@@ -851,7 +852,7 @@ test('ordinary XF310 recovery before key selection completes uses the live run a
   await keys.getByRole('button', { name: '確定', exact: true }).click();
   const read = page.getByRole('dialog', { name: 'initial read owner', exact: true });
   await expect(read).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(read.getByRole('button', { name: 'continue', exact: true })).toBeEnabled();
   await read.getByRole('button', { name: 'continue', exact: true }).click();
   await page.getByLabel('見出し名', { exact: true }).fill('saved after recovery');
@@ -903,7 +904,7 @@ for (const ending of ['key-cancel', 'parent-cancel', 'stop', 'header-reselect'])
     }
     const original = (await (await page.request.get(base + '/execute')).json()).execution;
     expect(original.status).toBe('waiting');
-    await page.reload();
+    await reloadSettled(page);
     if (ending === 'key-cancel') {
       const keys = page.getByRole('dialog', { name: f.edit.name + '・見出しキー', exact: true });
       await keys.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -961,7 +962,7 @@ for (const owner of ['edit', 'batch'] as const)
     if (owner === 'edit') await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
     else await expect(page.getByRole('dialog', { name: f.batch.name, exact: true })).toBeVisible();
     const original = (await (await page.request.get(base + '/execute')).json()).execution;
-    await page.reload();
+    await reloadSettled(page);
     if (owner === 'batch') {
       const restored = page.getByRole('dialog', { name: f.batch.name, exact: true });
       await expect(restored.getByRole('button', { name: '閉じる', exact: true })).toBeEnabled();
@@ -1047,7 +1048,7 @@ test('RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retai
   await child.getByRole('button', { name: '保存する', exact: true }).click();
   const bc = page.getByRole('dialog', { name: 'BC cancel after reload', exact: true });
   await expect(bc).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(bc.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
   const terminal = page.waitForResponse(
     (response) =>
@@ -1154,12 +1155,12 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
     const before = raw();
     const rule = page.getByRole('dialog', { name: 'owner ' + phase, exact: true });
     await expect(rule).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(rule.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await rule.getByRole('button', { name: '確定', exact: true }).click();
     const child = page.getByRole('dialog', { name: f.child.name, exact: true });
     await expect(child).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(child.getByLabel('記録番号', { exact: true })).toBeEnabled();
     if (ending === 'save') {
       await child.getByLabel('記録番号', { exact: true }).fill('durable');
@@ -1176,7 +1177,7 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
         ['detail-AD', 'header-BD', 'header-AD'].includes(phase) ? 0 : 1,
       );
     }
-    await page.reload();
+    await reloadSettled(page);
     await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     const terminal = page.waitForResponse(
       (response) =>
@@ -1221,7 +1222,7 @@ test('R22 pre-BC native number and accepted draft survive cancelled child and re
     editor.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
   ).toHaveValue('accepted draft');
   for (let i = 0; i < 2; i++) {
-    await page.reload();
+    await reloadSettled(page);
     await expect(editor.getByRole('region')).toHaveCount(2);
     await expect(
       editor.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
@@ -1250,7 +1251,7 @@ test('R22 header AD child exception after explicit commit survives reload and te
     .click();
   const child = page.getByRole('dialog', { name: '子の終了前', exact: true });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
   await child.getByRole('button', { name: '確定', exact: true }).click();
   const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
@@ -1259,7 +1260,7 @@ test('R22 header AD child exception after explicit commit survives reload and te
   expect(checkpoint.tables[0]).toEqual([]);
   expect(checkpoint.tables[1]).toEqual([]);
   expect(checkpoint.tables[2]).toMatchObject([{ ID: 'child-before' }]);
-  await page.reload();
+  await reloadSettled(page);
   await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
   const terminal = page.waitForResponse(
     (response) =>
@@ -1285,18 +1286,18 @@ for (const ending of ['99', 'rollback'] as const)
     const before = raw();
     const owner = page.getByRole('dialog', { name: 'owner header-AD', exact: true });
     await expect(owner).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(owner.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await owner.getByRole('button', { name: '確定', exact: true }).click();
     const child = page.getByRole('dialog', { name: '子の終了前', exact: true });
     await expect(child).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(child.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     await child.getByRole('button', { name: '確定', exact: true }).click();
     const after = page.getByRole('dialog', { name: 'parent after child', exact: true });
     await expect(after).toBeVisible();
     expect(raw()).toEqual(before); // Shared rollback, not just a callee-local savepoint.
-    await page.reload();
+    await reloadSettled(page);
     await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     const terminal = page.waitForResponse(
       (response) =>
@@ -1362,7 +1363,7 @@ for (const path of ['row-input', 'row-call', 'reload'] as const)
       exact: true,
     });
     await expect(wait).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(wait.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
     const terminal = page.waitForResponse(
       (response) =>

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 test('duplicate native owner IDs: source-identity assignment, rename, exact navigation and unknown attributes survive reload', async ({
   page,
@@ -46,7 +47,7 @@ test('duplicate native owner IDs: source-identity assignment, rename, exact navi
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${id}/application`)).json();
   const doc = state.definition.documents.find((item: { kind: string }) => item.kind === 'design');
   expect(doc.tables).toHaveLength(2);

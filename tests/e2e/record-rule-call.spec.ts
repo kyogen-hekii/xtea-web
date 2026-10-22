@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
+import { reloadSettled } from './support/settle';
 
 test('a form rule waits for input and a child screen, survives reload and resumes the parent once', async ({
   page,
@@ -53,7 +54,7 @@ test('a form rule waits for input and a child screen, survives reload and resume
     if (route.request().method() === 'GET') await recoveryGate;
     await route.continue();
   });
-  await page.reload();
+  await reloadSettled(page);
   await expect(child.getByLabel('番号', { exact: true })).toBeDisabled();
   await expect(child.getByRole('button', { name: '保存する', exact: true })).toBeDisabled();
   resumeRecovery();

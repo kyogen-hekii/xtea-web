@@ -10,6 +10,7 @@ import {
 import { reportFilterConditionsFixture } from '../fixtures/report-filter-conditions';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { floatingFilterFixture } from '../fixtures/filter-floating';
+import { reloadSettled } from './support/settle';
 
 test('web filter options edit/save/reload and browser OR/AND, zero and REFLECT use the shared runtime', async ({
   page,
@@ -84,7 +85,7 @@ test('web filter options edit/save/reload and browser OR/AND, zero and REFLECT u
     .getByRole('textbox', { name: 'BrowserGroups_TASK.COST のオプション', exact: true })
     .fill('EQ,IGNORE_IF_ZERO');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /条件グループ.*BrowserGroups_FILTERS/ }).click();
   await expect(labelOptions.nth(0)).toHaveValue('SCAN');
   await expect(
@@ -207,7 +208,7 @@ test('XF110 Editor reload, real grouped filtering and selection-only REFLECT sur
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
   await expect(labelOptions.nth(0)).toHaveValue('SCAN');
   await expect(amountOptions).toHaveValue('EQ,IGNORE_IF_ZERO');
@@ -242,7 +243,7 @@ test('XF110 Editor reload, real grouped filtering and selection-only REFLECT sur
   await input('参照名').fill('alpha');
   await search();
   await dialog.getByRole('checkbox', { name: '1行を選択', exact: true }).check();
-  await page.reload();
+  await reloadSettled(page);
   await expect(input('反映')).toHaveValue('  filter input  ');
   await expect(dialog.getByRole('checkbox', { name: '1行を選択', exact: true })).toBeChecked();
   await page.screenshot({ path: '.scratch/filter-groups-xf110.png', fullPage: true });
@@ -326,7 +327,7 @@ for (const native of [false, true]) {
     await expect
       .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
       .toBe(2);
-    await page.reload();
+    await reloadSettled(page);
     await selectReport();
     await expect(condition).toHaveValue(edited);
     const saved = await (await page.request.get(base + '/application')).json();
@@ -343,7 +344,7 @@ for (const native of [false, true]) {
       ).ok(),
     ).toBe(true);
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.reload();
+    await reloadSettled(page);
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     await expect(link).toBeVisible();
@@ -468,7 +469,7 @@ test('R25-RV-01/RV-02 virtual FLOAT comparisons and guest REFLECT agree in real 
   await expect(
     dialog.getByRole('cell', { name: 'primary:0|refer:2.5|terminal:2.5', exact: true }),
   ).toHaveCount(2);
-  await page.reload();
+  await reloadSettled(page);
   await expect(input('Float reflection')).toHaveValue('2.5');
   await expect(
     dialog.getByRole('cell', { name: 'primary:0|refer:2.5|terminal:2.5', exact: true }),
@@ -489,7 +490,7 @@ test('R25-RV-01/RV-02 virtual FLOAT comparisons and guest REFLECT agree in real 
   await expect(
     dialog.getByRole('cell', { name: 'primary:0|refer:0|terminal:0', exact: true }),
   ).toHaveCount(1);
-  await page.reload();
+  await reloadSettled(page);
   await expect(input('EQ one')).toHaveValue(unicodeNumber);
   await expect(input('Float reflection')).toHaveValue(unicodeNumber);
   await expect(dialog.getByRole('cell', { name: 'row33', exact: true })).toHaveCount(1);

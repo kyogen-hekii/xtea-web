@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { modelerScanScopes, newDetail, newFunction, newTable } from '@xtea/model';
+import { reloadSettled } from './support/settle';
 
 async function create(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -96,7 +97,7 @@ test('design-only: select literal repeated matches, preview, cancel, apply, save
   await page.getByRole('button', { name: '閉じる' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await page.getByRole('button', { name: 'システム定義' }).click();
   await expect(page.getByLabel('システムの説明')).toHaveValue('東京 $&\\1');
@@ -137,7 +138,7 @@ test('imported design retains provenance and searches projected term', async ({ 
   await page.getByRole('button', { name: 'プレビューした置換を下書きに反映' }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('全体スキャンの検索文字列').fill('大阪');
   await expect(
     page.getByRole('list', { name: '全体スキャン結果' }).getByRole('button'),
@@ -183,7 +184,7 @@ test('imported projected table/field metadata replaces safely and reloads withou
   await page.getByRole('button', { name: 'プレビューした置換を下書きに反映' }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   const after = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
   const saved = after.definition.documents.find((doc: { kind: string }) => doc.kind === 'design');
   expect(saved.tables[0].id).toBe('A');

@@ -11,6 +11,7 @@ import {
   aggregateNumberingDeleteFixture,
   aggregateNumberingDeleteXml,
 } from '../fixtures/aggregate-numbering-delete';
+import { reloadSettled } from './support/settle';
 
 for (const alternate of [false, true])
   for (const nonempty of [false, true])
@@ -225,7 +226,7 @@ for (const imported of [false, true]) {
     await page.getByRole('checkbox', { name: '明細行番号を自動採番する', exact: true }).check();
     await page.getByRole('button', { name: '設計を保存', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await page.getByRole('button', { name: /Aggregate/ }).click();
     await expect(
       page.getByRole('checkbox', { name: '明細行番号を自動採番する', exact: true }),
@@ -266,7 +267,7 @@ for (const imported of [false, true]) {
       ).toBe(true);
     }
     await page.goto('/#/projects/' + project.id + '/run');
-    await page.reload(); // API apply happened after this SPA's editor load.
+    await reloadSettled(page); // API apply happened after this SPA's editor load.
     await page.getByRole('button', { name: /採番と見出し削除.*Aggregate/ }).click();
     const keyLabel = imported ? '2026-10-01 / original' : 'north / A / original';
     await page.getByRole('button', { name: keyLabel, exact: true }).click();
@@ -281,7 +282,7 @@ for (const imported of [false, true]) {
     await added.getByLabel('明細名', { exact: true }).fill('saved line');
     await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
     await expect(editor.getByRole('alert')).toContainText('まだ保存');
-    await page.reload();
+    await reloadSettled(page);
     await expect(added.getByLabel('明細名', { exact: true })).toHaveValue('saved line');
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
     await expect(

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 const xml = `<System Name="Design"><Subsystem ID="A" Name="Alpha"/><Subsystem ID="B" Name="Beta"/><Table ID="T" Name="Table" SubsystemID="A"><TableField ID="1" Name="First"/><TableField ID="2" Name="Second"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table><Function ID="F" Name="Owner" SubsystemID="A"><IOTable ID="1" TableID="T" Position="PRIMARY" OpR="+" SortKey="0010" Descriptions="前段#EOL#後段"><IOTableField FieldID="1" Descriptions="read"/></IOTable></Function><Function ID="G" Name="External" SubsystemID="B"><IOTable ID="1" TableID="T" OpU="+"/></Function></System>`;
 test('native table IO: fields, CRUD, copy/delete, derived cross-subsystem use, persistence and narrow viewport', async ({
@@ -39,7 +40,7 @@ test('native table IO: fields, CRUD, copy/delete, derived cross-subsystem use, p
   await page.getByRole('button', { name: '入出力を保存' }).click();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: 'Design / 設計モデル' });
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   await page.getByLabel('設計機能を選択').selectOption('0');

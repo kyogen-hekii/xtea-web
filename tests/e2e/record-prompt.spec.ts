@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import { promptFixture } from '../fixtures/prompt';
+import { reloadSettled } from './support/settle';
 
 test('ordinary forms resume a prompt after reload, retain exact draft values and return to the filtered list', async ({
   page,
@@ -76,7 +77,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
       })
     ).status(),
   ).toBe(409);
-  await page.reload();
+  await reloadSettled(page);
   await expect(prompt.getByLabel('検索条件 対象年度')).toHaveValue('2026');
   await prompt
     .getByRole('row')
@@ -98,7 +99,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('データは正常に登録されました。');
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Flow_TASK_EDIT/ }).click();
   await page.getByLabel('レコードを検索', { exact: true }).fill('B計画');
   await page

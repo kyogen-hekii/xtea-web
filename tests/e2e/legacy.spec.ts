@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 test('imports both formats, browses related definitions, preserves source and reopens the project', async ({
   page,
@@ -47,7 +48,7 @@ test('imports both formats, browses related definitions, preserves source and re
   await page.getByRole('button', { name: /基本設計 mini.xead/ }).click();
   await page.getByRole('button', { name: /^テーブル/ }).click();
   await expect(detail.getByRole('cell', { name: 'String', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: /実行仕様 mini.xeaf/ })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

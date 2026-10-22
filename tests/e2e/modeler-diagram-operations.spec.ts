@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 const xml = `<?xml version="1.0"?><System Name="Operations">
 <Table ID="T" Name="First"><TableField ID="1" Name="ID"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table>
@@ -107,7 +108,7 @@ test('diagram-local multi-move, undo, endpoints, hidden-edge restore and automat
   await expect(page.locator('.react-flow__edge')).toHaveCount(0);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.react-flow__edge')).toHaveCount(0);
   await page.setViewportSize({ width: 570, height: 820 });
   await page.getByRole('combobox', { name: '非表示の関連を復元' }).selectOption('R');
@@ -138,7 +139,7 @@ test('diagram-local multi-move, undo, endpoints, hidden-edge restore and automat
   await page.getByRole('button', { name: '位置と幅を自動調整' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const adjusted = await state();
   expect(
     adjusted.diagrams[0].nodes.map(
@@ -211,7 +212,7 @@ test('web-created empty and shared-table diagrams support undo, save, reload and
   }
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   await page.unroute('**/api/projects/*/application');
-  await page.reload();
+  await reloadSettled(page);
   await page
     .getByRole('combobox', { name: 'アプリケーションで絞り込む' })
     .selectOption('DIAGRAM_2');
@@ -285,7 +286,7 @@ test('new M10 relationship appears only in the active imported diagram; editing 
   const modifiedPath = await page.locator('.react-flow__edge-path').getAttribute('d');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
   const roundedPath = (path: string | null) =>
     path?.replace(/-?\d+(?:\.\d+)?/g, (value) => Number(value).toFixed(0));
@@ -328,7 +329,7 @@ test('undo tracks later width edits and refuses to discard a table added after m
   await expect(page.getByRole('button', { name: '図の操作を元に戻す' })).toBeDisabled();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const doc = (await (await page.request.get('/api/projects/' + id + '/application')).json())
     .definition.documents[0];
   expect(doc.tables).toHaveLength(2);

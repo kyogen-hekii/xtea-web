@@ -3,6 +3,7 @@ import { recordExecutionFixture } from '../fixtures/record-execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { readFileSync } from 'node:fs';
+import { reloadSettled } from './support/settle';
 
 test('XF110 list, detail and batch controls render native state and survive rejection/reload/correction', async ({
   page,
@@ -112,7 +113,7 @@ test('XF110 list, detail and batch controls render native state and survive reje
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
   await expect(dialog.getByRole('alert').filter({ hasText: 'バッチ候補' })).toBeVisible();
   await expect(comment.locator('option')).toContainText(['選択してください', 'fresh']);
-  await page.reload();
+  await reloadSettled(page);
   await expect(locked).toBeDisabled();
   await expect(comment.locator('option')).toContainText(['選択してください', 'fresh']);
   await comment.selectOption({ label: 'fresh' });
@@ -193,7 +194,7 @@ test('S04-RV-02/04: XF200 [] restores scalar input and flag-only errors render, 
   const fieldStatus = dialog.locator('[id="field-status-' + f.table.id + '.TITLE"]');
   await expect(fieldStatus.getByRole('alert')).toHaveText('入力を確認してください。');
   await expect(title).toHaveAttribute('aria-describedby', 'field-status-' + f.table.id + '.TITLE');
-  await page.reload();
+  await reloadSettled(page);
   await expect(title).toHaveAttribute('aria-invalid', 'true');
   await title.fill('corrected');
   await dialog.getByRole('button', { name: '入力を確認', exact: true }).click();
@@ -461,7 +462,7 @@ test('batch header and row rule controls disable real inputs and guard forged ag
     '1.25',
     '2.50',
   ]);
-  await page.reload();
+  await reloadSettled(page);
   // Restore the same retained invocation; do not reread rules or replace its new-row scope.
   await expect(
     page.getByRole('region', { name: '明細行 1' }).getByLabel('作業名', { exact: true }),
@@ -661,7 +662,7 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   expect(rejected.pending.dialog.snapshot.rows[0].values[prefix + '_TASK.LABEL']).toBe('accepted');
   expect(rejected.pending.dialog.input.rows[0].values.LABEL).toBe('accepted');
   // Synchronize the browser with the new step produced by the direct API reply.
-  await page.reload();
+  await reloadSettled(page);
   await expect(label).toBeDisabled();
   await expect(label).toHaveValue('accepted');
   await row.getByLabel('費用', { exact: true }).fill('2.50');
@@ -741,7 +742,7 @@ test('renamed Web definition keeps rule controls across reload and rejects forge
     },
   });
   expect(forged.status()).toBe(422);
-  await page.reload();
+  await reloadSettled(page);
   await expect(
     page.getByRole('dialog', { name: model.form.name }).getByLabel('状態', { exact: true }),
   ).toHaveValue('v:0');

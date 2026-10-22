@@ -2,6 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import { newDocument, newTable, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { reloadSettled } from './support/settle';
 
 async function create(page: Page, name = 'Launch settings') {
   const { project } = await (await page.request.post('/api/projects', { data: { name } })).json();
@@ -53,7 +54,7 @@ test('new definitions persist display/launch settings, launch only the active ve
   await page.getByRole('button', { name: '一覧を作る', exact: true }).click();
   await page.getByLabel('Driver起動機能', { exact: true }).selectOption('FUNCTION_1');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('Driver起動機能', { exact: true })).toHaveValue('FUNCTION_1');
   await page.getByText('Editor表示設定', { exact: true }).click();
   await expect(page.getByLabel('ScriptFontSize', { exact: true })).toHaveValue('22');
@@ -84,7 +85,7 @@ test('new definitions persist display/launch settings, launch only the active ve
   await inspector.getByRole('button', { name: '設定を下書きに反映' }).click();
   await save(page);
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByTestId('launch-identity')).toContainText('有効版 1');
   await expect(page.getByText('下書き（保存版 2', { exact: false })).toBeVisible();
   await expect(page.getByTestId('launch-identity')).not.toContainText('Unapplied name');
@@ -109,7 +110,7 @@ test('native imports preserve unsupported and unknown launch settings through UI
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByLabel('Driver起動機能', { exact: true }).selectOption('Find');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByLabel('Driver起動機能', { exact: true })).toHaveValue('Find');
   await page.getByText('Editor表示設定', { exact: true }).click();
   await expect(page.getByText('旧Java VM・外部プロセス起動', { exact: false })).toBeVisible();
@@ -122,7 +123,7 @@ test('native imports preserve unsupported and unknown launch settings through UI
   });
   await apply(page);
   await expect(page.getByTestId('launch-identity')).toContainText('Native launch');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByTestId('launch-identity')).toContainText(`有効版 ${state.revision}`);
 });
 
@@ -186,7 +187,7 @@ test('related design uses explicit confirmed IDs, offers multiple choices and re
   await expect(inspector.getByLabel('システム名', { exact: true })).toHaveValue(
     'pending inspector',
   );
-  await page.reload();
+  await reloadSettled(page);
   await page.getByText('関連Modeler設計', { exact: true }).click();
   await expect(
     related.getByRole('button', { name: 'この設計を開く', exact: true }).nth(2),
@@ -277,7 +278,7 @@ test('returning to a stale runtime blocks old controls; explicit reload shows th
   await page.route('**/api/projects/*/execute', (route) =>
     route.fulfill({ status: 422, json: { error: 'Launch unavailable' } }),
   );
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByRole('alert')).toContainText('Launch unavailable');
   await page.getByRole('button', { name: '編集へ戻る', exact: true }).click();
   await expect(page.getByLabel('Driver起動機能', { exact: true })).toBeVisible();

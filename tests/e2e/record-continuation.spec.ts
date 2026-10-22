@@ -10,6 +10,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 test('Editor persists composite detail numbering and browser copy/repeat leaves the source intact', async ({
   page,
@@ -34,7 +35,7 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
   await expect(page.getByLabel('明細行番号を自動採番する', { exact: true })).toBeChecked();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
@@ -64,7 +65,7 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   const choice = page.getByRole('dialog', { name: '続けて登録', exact: true });
   await expect(choice).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await choice.getByRole('button', { name: '続けて登録', exact: true }).click();
   dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByLabel('行番号', { exact: true })).toHaveValue('');
@@ -115,7 +116,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await expect
         .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
         .toBe(2);
-      await page.reload();
+      await reloadSettled(page);
       await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
       await expect(page.getByLabel('登録後に開く機能', { exact: true })).toHaveValue(f.child.id);
       await expect(page.getByLabel('登録後に続けて入力する', { exact: true })).toBeChecked();
@@ -176,7 +177,7 @@ for (const type of ['XF110', 'XF310'] as const)
           finalButton = dialog.getByRole('button', { name: 'まとめて保存', exact: true });
         }
         expect(read()).toBe('inserted header');
-        await page.reload();
+        await reloadSettled(page);
         dialog = page.getByRole('dialog', { name: f.child.name, exact: true });
         await expect(dialog).toBeVisible();
         await page.screenshot({
@@ -251,7 +252,7 @@ for (const type of ['XF290', 'XF390'] as const)
       await expect
         .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
         .toBe(2);
-      await page.reload();
+      await reloadSettled(page);
       await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
       await expect(page.getByLabel('登録後に開く機能', { exact: true })).toHaveValue(f.child.id);
       await page.getByRole('button', { name: '実行に適用', exact: true }).click();
@@ -281,7 +282,7 @@ for (const type of ['XF290', 'XF390'] as const)
       expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
       expect(read().log.map((row) => row.ID)).toEqual(outcome === 'commitError' ? ['REPORT'] : []);
       await expect(page.getByRole('dialog', { name: '続けて登録', exact: true })).toHaveCount(0);
-      await page.reload();
+      await reloadSettled(page);
       await expect(checkpoint).toBeVisible();
       const replied = page.waitForResponse((response) =>
         /\/runs\/[^/]+\/reply$/.test(response.url()),
@@ -364,7 +365,7 @@ for (const afterInsert of [false, true]) {
       await expect
         .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
         .toBe(2);
-      await page.reload();
+      await reloadSettled(page);
       await page.getByRole('button', { name: new RegExp(f.form.id) }).click();
       await expect(page.getByLabel('登録後に続けて入力する', { exact: true })).toBeChecked();
       await expect(page.getByLabel('入力時の案内', { exact: true })).toHaveValue(
@@ -408,7 +409,7 @@ for (const afterInsert of [false, true]) {
       } else {
         const choice = page.getByRole('dialog', { name: '続けて登録', exact: true });
         await expect(choice).toContainText('登録しました。');
-        await page.reload();
+        await reloadSettled(page);
         await choice.getByRole('button', { name: '続けて登録', exact: true }).click();
         dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
         await expect(dialog.getByLabel('名称', { exact: true })).toHaveValue('保存する記録');

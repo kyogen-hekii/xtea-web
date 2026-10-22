@@ -7,6 +7,7 @@ import {
   type Route,
 } from './support/runtime-test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
+import { reloadSettled } from './support/settle';
 
 async function setup(
   page: Page,
@@ -211,7 +212,7 @@ test('external-add waits use the parent common execution, restore edits and reje
       })
     ).status(),
   ).toBe(422);
-  await page.reload();
+  await reloadSettled(page);
   await expect(child).toBeVisible();
   const received = page.waitForResponse(
     (response) =>
@@ -298,7 +299,7 @@ test('RV-R21-02 accepted row versions survive child-wait reload and preserve the
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
   const child = page.getByRole('dialog', { name: '外部追加の確認' });
   await expect(child).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(child).toBeVisible();
   await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(child).toHaveCount(0);
@@ -498,7 +499,7 @@ for (const check of [false, true])
         await page.getByRole('button', { name: '入力を確認', exact: true }).click();
         const next = (await (await checked).json()).pending.dialog;
         expect(next.message).toContain('まだ保存していません');
-        await page.reload();
+        await reloadSettled(page);
         await expect(title).toHaveValue('初回返信より新しい見出し');
         await row.getByLabel('内容', { exact: true }).fill('復元して再確認');
         const refreshed = await refreshRow(page);
@@ -728,7 +729,7 @@ test('INT-RV01 accepted BC holds edits through a delayed executed reply and reta
     const checked = page.waitForResponse((response) => isReply(response, 'check'));
     await page.getByRole('button', { name: '入力を確認', exact: true }).click();
     expect((await (await checked).json()).pending.dialog.message).toContain('まだ保存していません');
-    await page.reload();
+    await reloadSettled(page);
     await expect(title).toHaveValue('acknowledged calculation');
     await save(page);
     expect(

@@ -2,6 +2,7 @@ import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { newField, newFunction } from '@xtea/model';
 import { initialListingFixture } from '../fixtures/initial-listing';
+import { reloadSettled } from './support/settle';
 
 async function create(
   page: import('@playwright/test').Page,
@@ -60,7 +61,7 @@ test('direct zero-count pagination retains all read effects until an explicit re
   expect(
     (await (await page.request.get(base + '/execute')).json()).session.attributes.ReadTimes,
   ).toBeUndefined();
-  await page.reload();
+  await reloadSettled(page);
   direct = page.getByRole('dialog', { name: f.observer.name });
   await expect(direct.getByRole('cell', { name: 'row52' })).toBeVisible();
   await direct.getByRole('button', { name: '再検索' }).click();
@@ -153,7 +154,7 @@ test('normal one-row CALL returns to its existing page without an automatic requ
   await expect(listing.getByText('child 1')).toBeVisible();
   await expect(listing.getByRole('cell', { name: 'row1' })).toBeVisible();
   expect(queries).toBe(1);
-  await page.reload();
+  await reloadSettled(page);
   listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByText('child 1')).toBeVisible();
   expect(queries).toBe(1);
@@ -206,7 +207,7 @@ test('post-write auto-CALL relists once with retained deferred filters and does 
   await listing.getByRole('button', { name: '検索', exact: true }).click();
   await expect(listing.getByRole('cell', { name: 'row1 updated' })).toBeVisible();
   expect(queries).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await expect(
     page
       .getByRole('dialog', { name: f.selection.name })
@@ -249,7 +250,7 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
   await listing.getByRole('button', { name: '次へ', exact: true }).click();
   await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
   expect(queries).toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
   expect(queries).toBe(2);

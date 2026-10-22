@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { definitionScanEntries } from '@xtea/model';
 import { newScanNodes, scanNodesXml } from '../fixtures/definition-scan-nodes';
+import { reloadSettled } from './support/settle';
 
 const scanner = (page: Page) => page.getByRole('region', { name: '編集定義を走査・置換' });
 const bookmarks = (page: Page) =>
@@ -154,7 +155,7 @@ for (const kind of ['native', 'new'] as const) {
         Descriptions: '京都 description',
         Future: 'group',
       });
-    await page.reload();
+    await reloadSettled(page);
     await scanner(page).getByLabel('定義走査の検索文字列').fill('京都');
     await scanner(page)
       .getByRole('list', { name: '定義走査の結果' })

@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { reloadSettled } from './support/settle';
 
 test('the editor saves fixed header/detail conditions; applying them scopes the runtime and clearing restores rows', async ({
   page,
@@ -62,7 +63,7 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await expect
     .poll(async () => (await (await page.request.get(base + '/application')).json()).revision)
     .toBe(2);
-  await page.reload();
+  await reloadSettled(page);
   await editorInquiry.click();
   await expect(page.getByLabel('固定検索条件', { exact: true })).toHaveValue("CODE = 'A'");
   await expect(detail.getByLabel('明細の固定検索条件', { exact: true })).toHaveValue('SEQ >= 2');

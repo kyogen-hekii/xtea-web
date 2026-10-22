@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ApplicationDefinition } from '@xtea/model';
+import { reloadSettled } from './support/settle';
 
 const undo = (page: Page) => page.getByRole('button', { name: '定義を元に戻す', exact: true });
 const redo = (page: Page) => page.getByRole('button', { name: '定義をやり直す', exact: true });
@@ -205,7 +206,7 @@ test('imported domain propagation, cancelled preview and diagram multi-edit are 
   await redo(page).click();
   expect(await snapshot(page)).toEqual(moved);
   await saved(page);
-  await page.reload();
+  await reloadSettled(page);
   expect((await snapshot(page)).documents).toEqual(moved.documents);
   await expect(undo(page)).toBeDisabled();
 });
@@ -321,7 +322,7 @@ test('save lock/reset, document-local switch/revert/cancel, conflict and import/
   });
   await expect(undo(page)).toBeDisabled();
   expect(await snapshot(page)).toEqual(baseline);
-  await page.reload();
+  await reloadSettled(page);
   await expect(undo(page)).toBeDisabled();
   await expect(page.getByLabel('編集中の定義')).toContainText('External writer');
   const persisted = await (await page.request.get(url)).json();

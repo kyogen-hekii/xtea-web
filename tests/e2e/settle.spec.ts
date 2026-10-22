@@ -1,0 +1,91 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { test, expect, type Page } from './support/runtime-test';
+import { isRetainedQuery } from './retained-query';
+import { initialListingFixture } from '../fixtures/initial-listing';
+import { reloadSettled, settled } from './support/settle';
+
+async function startedSelection(page: Page, name: string) {
+  const f = initialListingFixture(name, 3);
+  f.selection.attributes.InitialReadCount = '1';
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '待機' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const reads = { count: 0 };
+  page.on('request', (request) => {
+    if (isRetainedQuery(request)) reads.count++;
+  });
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: f.selection.name });
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(dialog.getByRole('cell', { name: 'row1' })).toBeVisible();
+  expect(reads.count).toBe(1);
+  return { base, dialog, reads };
+}
+
+test('reloadSettled covers delayed bootstrap and run recovery that finish after the load event', async ({
+  page,
+}) => {
+  const { base, dialog, reads } = await startedSelection(page, 'SettleRecovery');
+  // Immediate, non-retrying probes: auto-waiting assertions would hide the race.
+  const ready = () => dialog.locator('button:enabled', { hasText: '続きを読む' }).isVisible();
+  const delivered = { bootstrap: 0, run: 0 };
+  await page.route(
+    (url) => url.pathname === base || url.pathname.startsWith(base + '/execute/runs/'),
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const response = await route.fetch();
+      await delay(1_500);
+      if (page.isClosed()) return;
+      await route.fulfill({ response });
+      if (new URL(route.request().url()).pathname === base) delivered.bootstrap++;
+      else delivered.run++;
+    },
+  );
+  await settled(page);
+  // raw-reload: negative control; the load event precedes the delayed bootstrap.
+  await page.reload();
+  expect(delivered.bootstrap).toBe(0);
+  expect(await ready()).toBe(false);
+  await settled(page);
+  expect(delivered).toEqual({ bootstrap: 1, run: expect.any(Number) });
+  expect(delivered.run).toBeGreaterThan(0);
+  expect(await ready()).toBe(true);
+  expect(await dialog.getByRole('cell', { name: 'row1' }).isVisible()).toBe(true);
+
+  await reloadSettled(page);
+  expect(delivered.bootstrap).toBe(2);
+  expect(await ready()).toBe(true);
+  expect(await dialog.getByRole('cell', { name: 'row1' }).isVisible()).toBe(true);
+  await page.unrouteAll({ behavior: 'wait' });
+  expect(reads.count).toBe(1);
+});
+
+test('reloadSettled lets a pending debounced query finish instead of racing navigation', async ({
+  page,
+}) => {
+  const { dialog, reads } = await startedSelection(page, 'SettleDebounce');
+  await dialog.getByLabel('候補を検索').fill('row2');
+  // The 180 ms debounce has not sent the query yet; settling must include it.
+  await reloadSettled(page);
+  expect(reads.count).toBe(2);
+  await expect(dialog.getByLabel('候補を検索')).toHaveValue('row2');
+  await expect(dialog.getByRole('cell', { name: 'row2' })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: 'row1' })).toHaveCount(0);
+  expect(reads.count).toBe(2);
+});

@@ -9,6 +9,7 @@ import { newFunction } from '@xtea/model';
 import { nativePreviewFixture } from '../fixtures/definition-preview-native';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
+import { reloadSettled } from './support/settle';
 
 const preview = (page: Page) => page.getByRole('dialog', { name: /^起動前プレビュー:/ });
 async function openPreview(page: Page) {
@@ -71,7 +72,7 @@ test('new unsaved definition previews, navigates, edits layout and persists befo
   expect(calls).toEqual([]);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await openPreview(page);
   await expect(preview(page).getByRole('tab', { name: '未保存のタブ' })).toBeVisible();
   await expect(preview(page).locator('[data-preview-source="TABLE_1.FIELD_2"]')).toContainText(
@@ -195,7 +196,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   await expect(option).toBeFocused();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await openPreview(page);
   await expect(preview(page)).toContainText('無効なサイズ');
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
@@ -230,7 +231,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
   await openPreview(page);
   expect(await sources()).toEqual([f.table.id + '.TITLE', f.table.id + '.ID']);
@@ -270,7 +271,7 @@ test('native imported Order, TabField and unknown attributes use canonical previ
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await openPreview(page);
   await expect(preview(page).locator('[data-function-button="definition-0"]')).toContainText('F9');
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
@@ -332,7 +333,7 @@ test('RV01/02/04: native owner links, actual 400px columns, legacy batch recover
     .fill('VERTICAL,WIDTH(400),ROWS(2),COMMENT(reload)');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /BATCH.*XF110/ }).click();
   await openPreview(page);
   await preview(page).getByLabel('プレビュー段階').selectOption('edit');
@@ -356,7 +357,7 @@ test('RV01/02/04: native owner links, actual 400px columns, legacy batch recover
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /BATCH.*XF110/ }).click();
   await openPreview(page);
   await preview(page).getByLabel('プレビュー段階').selectOption('edit');
@@ -432,7 +433,7 @@ test('RV03/06: real XF110 select/edit stages share preview captions, filter marg
   ).json();
   expect(seed.status, seed.error).toBe('completed');
   await page.goto(`/#/projects/${project.id}/run`);
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(f.batch.id) }).click();
   const runtime = page.getByRole('dialog', { name: f.batch.name });
   await expect(runtime.locator('.metadata-filters .record-field').first()).toHaveCSS(
@@ -590,7 +591,7 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   page.off('request', observe);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.reload();
+  await reloadSettled(page);
   await checkPreview();
   await page.setViewportSize({ width: 390, height: 844 });
   expect((await previewCells.first().boundingBox())!.width).toBeCloseTo(400, 0);
@@ -627,7 +628,7 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   for (const values of f.candidates) await create(f.source.id, values);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/#/projects/${project.id}/run`);
-  await page.reload(); // API apply is separate from the editor's cached draft/active state.
+  await reloadSettled(page); // API apply is separate from the editor's cached draft/active state.
   await page.getByRole('button', { name: /候補レイアウト見出し/ }).click();
   await page.getByLabel('見出し名', { exact: true }).fill('取り消しても保持');
   const opener = page.getByRole('button', { name: '候補から行を追加', exact: true });

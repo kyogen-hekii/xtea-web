@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { applicationSchema, newDocument, newField, newTable } from '@xtea/model';
 import { exportNativeDefinitionsXml, exportNativeDefinitionTree } from '@xtea/legacy-import';
+import { reloadSettled } from './support/settle';
 
 async function link(page: Page, from: string, to: string, title = 'テーブルの関連を追加') {
   const start = page.locator(`.react-flow__node[data-id="${from}"] .react-flow__handle-right`);
@@ -35,7 +36,7 @@ test('runtime model: PK drag creates reference fields, cancel does not mutate an
   await expect(child).toContainText('新しいテーブル・識別子');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.react-flow__edge')).toContainText('参照・削除制約');
   const doc = await state(page, 'runtime');
   expect(doc.tables[1].fields).toMatchObject([{ id: 'ID' }, { id: 'TABLE_1_ID', nullable: true }]);
@@ -78,7 +79,7 @@ test('new design: graph drag, explicit keys, cancel and save/reload on narrow vi
   await expect(page.locator('.react-flow__edge')).toContainText('派生');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await page.setViewportSize({ width: 820, height: 720 });
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await expect(page.locator('.react-flow__edge')).toContainText('派生');
@@ -129,7 +130,7 @@ test('imported design: existing conditional relationship and unknown source attr
   await page.getByLabel('テーブル名').fill('変更済');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const after = (await state(page)).relationships;
   expect(after[0]).toEqual(before[0]);
   expect(after[1]).toMatchObject({
@@ -217,7 +218,7 @@ test('composite design: reverse drags draw all semantic terminals; invalid/dupli
     'SUBTYPE',
   ]);
   expect(saved.tables).toEqual(originalTables);
-  await page.reload();
+  await reloadSettled(page);
   await page.setViewportSize({ width: 480, height: 720 });
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await page.getByLabel('関連定義を選ぶ').selectOption({ index: 1 });
@@ -235,7 +236,7 @@ test('composite design: reverse drags draw all semantic terminals; invalid/dupli
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   expect(
     (await state(page)).relationships.map((relation: { type: string }) => relation.type),
   ).toEqual(['REFFER', 'SUBTYPE']);
@@ -275,14 +276,14 @@ test('inconsistent and incomplete native relationships stay visible and unchange
   await page.getByLabel('テーブル名').fill('unrelated metadata');
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   expect((await state(page)).relationships).toEqual(before);
   await page.getByLabel('関連定義を選ぶ').selectOption({ index: 2 });
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '関連を削除', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   expect((await state(page)).relationships).toEqual([before[0]]);
 });
 
@@ -345,7 +346,7 @@ test('M10-RV-03: native XML to Web JSON to a fresh project saves, reloads and ex
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   const reloaded = await state(page);
   expect(reloaded.relationships).toEqual(original.relationships);

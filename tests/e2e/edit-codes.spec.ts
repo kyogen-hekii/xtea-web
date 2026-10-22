@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { dateEditCodes, newDocument, newTable, newField, newFunction } from '@xtea/model';
+import { reloadSettled } from './support/settle';
 
 test('shared EditCodes display, editor selection/diagnostic, raw API values and reload', async ({
   page,
@@ -99,7 +100,7 @@ test('shared EditCodes display, editor selection/diagnostic, raw API values and 
   await inspector.getByRole('button', { name: '設定を下書きに反映' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await inspector.getByText('起動・日付・フォント・ハッシュ').click();
   await expect(selection).toHaveValue('en11');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
@@ -221,7 +222,7 @@ test('RV-03 oversized PERCENT paste/blur stays local, preserves other drafts thr
         await page.request.post(base + '/execute/' + form.id + '/record', { data: { ID: 'A' } })
       ).json()
     ).values;
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog).toBeVisible();
   await expect(rate).toHaveValue(oversized);
   await expect(dialog.getByRole('alert').filter({ hasText: '10000' })).toBeVisible();

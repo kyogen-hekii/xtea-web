@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { sessionOffsetFixture } from '../fixtures/session-offset';
+import { reloadSettled } from './support/settle';
 
 test('imported offset script runs in UI; edited definition persists after reload and applies', async ({
   page,
@@ -34,7 +35,7 @@ test('imported offset script runs in UI; edited definition persists after reload
   const script = `session.setAttribute('OffsetResult', session.getOffsetDateTime('2028-12-31', '23:59', 2));`;
   await panel.getByRole('textbox', { name: 'スクリプト' }).fill(script);
   await page.getByRole('button', { name: '設計を保存' }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /OFFSET_RUN/ }).click();
   await page.locator('.script-definition').first().locator('summary').click();
   await expect(

@@ -5,6 +5,7 @@ import { isRetainedQuery } from './retained-query';
 import { newFunction, newField } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { r08ReviewFixture } from '../fixtures/r08-review';
+import { reloadSettled } from './support/settle';
 
 test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout', async ({
   page,
@@ -170,7 +171,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   release();
   const callDialog = page.getByRole('dialog', { name: 'ボタンCALL', exact: true });
   await expect(callDialog.getByLabel('引数', { exact: true })).toHaveValue('explicit');
-  await page.reload();
+  await reloadSettled(page);
   await expect(callDialog.getByLabel('引数', { exact: true })).toHaveValue('explicit');
   expect(reads).toBe(postSaveReads);
   await callDialog.getByRole('button', { name: '確定', exact: true }).click();
@@ -318,7 +319,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   );
   expect(reads).toBe(outputReads);
   await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeEnabled();
-  await page.reload();
+  await reloadSettled(page);
   listing = page.getByRole('dialog', { name: list.name, exact: true });
   await expect(listing.getByLabel('候補を検索', { exact: true })).toHaveValue('タイトル');
   await expect(listing.getByLabel('検索条件 名前の条件', { exact: true })).toHaveValue('タイトル');
@@ -354,7 +355,7 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
   await a.check();
   await listing.getByRole('button', { name: 'チェックを保持CALL', exact: true }).click();
   await expect(call.getByLabel('結果コード', { exact: true })).toHaveValue('00');
-  await page.reload();
+  await reloadSettled(page);
   await expect(call.getByLabel('結果コード', { exact: true })).toHaveValue('00');
   await call.getByRole('button', { name: '確定', exact: true }).click();
   await expect(a).toBeChecked();
@@ -375,7 +376,7 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
   ).toContain('プロジェクト名');
   await expect(a).not.toBeChecked();
   await expect(b).toBeChecked();
-  await page.reload();
+  await reloadSettled(page);
   await expect(b).toBeChecked();
   expect(reads).toBe(0);
   await listing
@@ -383,7 +384,7 @@ test('RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverab
     .click();
   await link.getByRole('button', { name: '確定', exact: true }).click();
   await expect(b).toBeChecked();
-  await page.reload();
+  await reloadSettled(page);
   await expect(b).toBeChecked();
   expect(reads).toBe(0);
   await listing
@@ -546,7 +547,7 @@ for (const nested of [false, true])
       await listing.getByRole('button', { name: 'この行を選択', exact: true }).first().click();
       const refresh = page.getByRole('dialog', { name: '共有値の再読取', exact: true });
       await expect(refresh).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       await expect(refresh).toBeVisible();
       await refresh.getByRole('button', { name: '確定', exact: true }).click();
       if (route === 'self') {

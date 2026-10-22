@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -209,7 +210,7 @@ test('native XF310 Column and Menu aliases survive selective replacement, direct
     });
   };
   assertAliases(await document());
-  await page.reload();
+  await reloadSettled(page);
   assertAliases(await document());
 });
 
@@ -290,7 +291,7 @@ test('imported nested projected options and XF310 predicates save and reload con
     visible: false,
   });
   expect(saved.functions[0].details[0].buttons[0].attributes.Future).toBe('kept');
-  await page.reload();
+  await reloadSettled(page);
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
   const reloaded = (await (await page.request.get(route)).json()).definition.documents.find(
     (d: { kind: string }) => d.kind === 'runtime',

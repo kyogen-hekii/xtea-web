@@ -1,6 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { newFunction, type ModelScript } from '@xtea/model';
 import { ownerCollisionFixture } from '../fixtures/owner-collision';
+import { reloadSettled } from './support/settle';
 
 const script = (id: string, event: string, phase: string, text: string): ModelScript => ({
   id,
@@ -106,7 +107,7 @@ test('G01-RV-01: same-alias header bindings and detail displays remain independe
   // A black disabled reference uses the theme's muted color, not the header's red.
   await expect(first).not.toHaveCSS('color', 'rgb(255, 0, 0)');
   await expect(second).toHaveValue('30.00');
-  await page.reload();
+  await reloadSettled(page);
   await expect(header).toHaveValue('15');
   await expect(first).toHaveValue('20.00');
   await expect(second).toHaveValue('30.00');

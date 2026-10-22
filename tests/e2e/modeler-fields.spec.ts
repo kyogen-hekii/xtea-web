@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 const projectId = (page: Page) => /#\/projects\/([^/]+)/.exec(page.url())![1]!;
 async function state(page: Page) {
@@ -123,7 +124,7 @@ test('whole Web field editing at narrow width: attributes confirm/cancel, type/r
       SortKey: '0010',
     },
   });
-  await page.reload();
+  await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await selectTable(page, '新しいテーブル');
   await page.locator('.table-editor .field-definition').first().locator('summary').click();
@@ -185,7 +186,7 @@ test('imported native properties, unknown metadata, PK effective rules and depen
   });
   expect(response.status()).toBe(422);
   expect((await state(page)).revision).toBe(saved.revision);
-  await page.reload();
+  await reloadSettled(page);
   await selectTable(page, 'Table');
   await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await expect(page.getByLabel('RENAMED のエイリアス')).toHaveValue('NEWCOL');
@@ -218,7 +219,7 @@ test('RV-01 unknown native I/O attributes disable field deletion and cannot be b
   });
   expect(response.status()).toBe(422);
   expect((await state(page)).revision).toBe(saved.revision);
-  await page.reload();
+  await reloadSettled(page);
   await selectTable(page, 'Table');
   await expect(page.locator('.table-editor .field-definition summary > strong')).toHaveText(['A']);
   expect((await state(page)).definition.documents[0].sourceTree).toContain('Future');
@@ -248,7 +249,7 @@ test('common-domain selection rejects relation inconsistencies atomically; field
   await expect(page.getByRole('dialog', { name: '共有データタイプ', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('EXTRA の共有データタイプ')).toHaveValue('DOMAIN_1');
   await save(page);
-  await page.reload();
+  await reloadSettled(page);
   const saved = await state(page);
   const doc = saved.definition.documents[0];
   expect(doc.tables[0].fields[1]).toMatchObject({ domainId: 'DOMAIN_1', size: 25 });

@@ -9,6 +9,7 @@ import {
   reportFieldValuesReviewFixture,
   tinyReportDecimal,
 } from '../fixtures/header-detail-report-field-values-review';
+import { reloadSettled } from './support/settle';
 
 for (const mode of ['null', 'values'] as const)
   test(`RV-S03-B2 sorted buffer ${mode}: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites`, async ({
@@ -50,7 +51,7 @@ for (const mode of ['null', 'values'] as const)
       expect(state.status, state.error).toBe('waiting');
       const wait = page.getByRole('dialog', { name: 'Review buffer wait', exact: true });
       await expect(wait).toBeVisible();
-      await page.reload();
+      await reloadSettled(page);
       await wait.getByRole('button', { name: 'Continue', exact: true }).click();
       await expect(link).toBeVisible();
       const downloading = page.waitForEvent('download');
@@ -107,7 +108,7 @@ test('XF390 typed NULL/current-old fields and independent sorted blocks survive 
   ]) {
     const dialog = page.getByRole('dialog', { name, exact: true });
     await expect(dialog).toBeVisible();
-    await page.reload();
+    await reloadSettled(page);
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: button, exact: true }).click();
   }
@@ -210,7 +211,7 @@ test('same-raw XF110 NULL draft survives browser restoration and PREV/NEXT befor
       })
     ).ok(),
   ).toBe(true);
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByRole('textbox', { name: '2行 数量', exact: true })).toHaveValue('');
   await dialog.getByRole('button', { name: '検索条件に戻る', exact: true }).click();
   await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
@@ -292,10 +293,10 @@ test('XF110 typed old values and field identity survive PREV/NEXT, rule input wa
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
   const option = page.getByRole('dialog', { name: 'Field wait', exact: true });
   await expect(option).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await option.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(dialog.getByRole('alert').filter({ hasText: 'retry value' })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(dialog.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('9');
   await dialog.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
@@ -398,7 +399,7 @@ test('typed values and old snapshots survive a failed save, reload, checkOnly an
   await dialog.getByLabel('件名', { exact: true }).fill('reject');
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
   await expect(dialog.locator('.field-error')).toContainText('登録できません');
-  await page.reload();
+  await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue('reject');
   await dialog.getByLabel('件名', { exact: true }).fill('after');

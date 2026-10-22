@@ -5,6 +5,7 @@ import { newField, type ApplicationDefinition } from '@xtea/model';
 import { authoredApplyDefinition, importedApplyXml } from '../fixtures/application-apply';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier as q } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 function database(id: string) {
   return openDatabase(join(resolve('.scratch/e2e-projects'), id, 'data.sqlite3'));
@@ -151,12 +152,12 @@ for (const imported of [false, true])
       cancelDb.close();
     }
     expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
-    await page.reload();
+    await reloadSettled(page);
     await expect(page.getByText('保存版 2', { exact: true })).toBeVisible();
     await inspect(page);
     await confirm(page);
     await expect(dialog(page)).toBeHidden();
-    await page.reload();
+    await reloadSettled(page);
     const after = await (await page.request.get(base + '/application')).json();
     expect({
       revision: after.revision,
@@ -275,7 +276,7 @@ test('UI rejects stale data/draft/schema inspections, then rolls back a late fai
   await expect(dialog(page).getByRole('alert')).toContainText('版が変わっています');
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
   await cancelInspection(page);
-  await page.reload();
+  await reloadSettled(page);
   await inspect(page);
   db = database(project.id);
   db.exec('CREATE INDEX changed_schema ON ' + q(physical) + '(TITLE)');
@@ -374,7 +375,7 @@ test('browser inspection rejects duplicate keys and precision loss, then applies
     dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
   ).toBeDisabled();
   await cancelInspection(page);
-  await page.reload();
+  await reloadSettled(page);
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(3);
   const after = database(project.id);
   try {
@@ -450,7 +451,7 @@ test('review: invalid first publication stays inactive; additive and metadata-on
   await inspect(page);
   await confirm(page);
   await expect(dialog(page)).toBeHidden();
-  await page.reload();
+  await reloadSettled(page);
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(3);
   db = database(project.id);
   try {
@@ -503,7 +504,7 @@ test('review: invalid first publication stays inactive; additive and metadata-on
   await inspect(page);
   await confirm(page);
   await expect(dialog(page)).toBeHidden();
-  await page.reload();
+  await reloadSettled(page);
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(4);
   db = database(project.id);
   try {

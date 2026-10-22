@@ -1,5 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { sessionRatesFixture } from '../fixtures/session-rates';
+import { reloadSettled } from './support/settle';
 
 test('Web-created control metadata survives apply/reload and drives guest rate, tax and code APIs', async ({
   page,
@@ -102,7 +103,7 @@ test('Web-created control metadata survives apply/reload and drives guest rate, 
     Duty: '-79',
     Label: 'New code',
   });
-  await page.reload();
+  await reloadSettled(page);
   const reloaded = await (await page.request.get(base + '/execute')).json();
   expect(reloaded.session.attributes).toMatchObject(state.session.attributes);
   expect(reloaded.session.id).toBe(state.session.id);

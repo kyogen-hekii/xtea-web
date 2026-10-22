@@ -7,6 +7,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
+import { reloadSettled } from './support/settle';
 
 for (const kind of transactionReportKinds)
   for (const mode of ['child-retry', 'missing-01', 'handled-99'] as const)
@@ -159,7 +160,7 @@ for (const kind of transactionReportKinds)
           .filter({ has: page.getByLabel('Code', { exact: true }) });
         await expect(form).toBeVisible();
         expect(observe()).toEqual(before);
-        await page.reload();
+        await reloadSettled(page);
         await form.getByLabel('Code', { exact: true }).fill('CHILD');
         await form.getByLabel('Label', { exact: true }).fill('saved child');
         await form.getByRole('button', { name: '保存する', exact: true }).click();
@@ -175,13 +176,13 @@ for (const kind of transactionReportKinds)
         expect(childCheckpoint.versions.length).toBe(before.versions.length + 3);
         expect(await attributes()).toMatchObject({ parent: 'pending', report: 'kept' });
         expect((await attributes()).pending).toBeUndefined();
-        await page.reload();
+        await reloadSettled(page);
         await wait.getByRole('button', { name: 'Continue', exact: true }).click();
         await expect(editor.getByRole('alert')).toContainText(
           'report failed after child checkpoint',
         );
         expect(observe()).toEqual(childCheckpoint);
-        await page.reload();
+        await reloadSettled(page);
         await expect(editor.getByRole('alert')).toContainText(
           'report failed after child checkpoint',
         );
@@ -196,7 +197,7 @@ for (const kind of transactionReportKinds)
         await expect(handled).toBeVisible();
         expect(observe()).toEqual(before);
         expect((await attributes()).parent).toBeUndefined();
-        await page.reload();
+        await reloadSettled(page);
         await handled.getByRole('button', { name: 'Continue', exact: true }).click();
       }
       const parent = page.getByRole('dialog', { name: 'Parent after report', exact: true });
@@ -234,7 +235,7 @@ for (const kind of transactionReportKinds)
       } finally {
         await foreign.close();
       }
-      await page.reload();
+      await reloadSettled(page);
       await parent.getByRole('button', { name: 'キャンセル', exact: true }).click();
       await expect(parent).toHaveCount(0);
       expect(observe()).toEqual(checkpoint);

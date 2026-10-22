@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { newScanNodes, webDuplicateScanNodes } from '../fixtures/definition-scan-nodes';
+import { reloadSettled } from './support/settle';
 
 const scanner = (page: Page) => page.getByRole('region', { name: '編集定義を走査・置換' });
 const bookmarks = (page: Page) =>
@@ -31,7 +32,7 @@ for (const kind of ['unique', 'duplicate'] as const) {
     expect(
       stored.definition.documents[0].functions.find((fn: { id: string }) => fn.id === 'R').fields,
     ).toEqual(input);
-    await page.reload();
+    await reloadSettled(page);
     const save = page.getByRole('button', { name: '設計を保存', exact: true });
     const undo = page.getByRole('button', { name: '定義を元に戻す', exact: true });
     const options = bookmarks(page)
@@ -97,7 +98,7 @@ for (const kind of ['unique', 'duplicate'] as const) {
       expect(doc.sourceHash).toBe(definition.documents[0]!.sourceHash);
     }
     await expect(undo).toBeDisabled();
-    await page.reload();
+    await reloadSettled(page);
     await expect(options).toHaveText(owners);
     await expect(save).toBeDisabled();
     // Session-local slots reset on reload, but their persisted targets do not change.
@@ -210,7 +211,7 @@ for (const kind of ['filter', 'tabfield'] as const) {
     expect(persisted.sourceTree).toBe('');
     if (kind === 'tabfield')
       expect(rows.map((row: { tab: string }) => row.tab)).toEqual(['two', 'one']);
-    await page.reload();
+    await reloadSettled(page);
     for (const [index, owner] of owners.entries()) {
       await bookmarks(page).getByLabel('しおり対象ノード').selectOption(owner);
       await bookmarks(page).getByRole('button', { name: '設定', exact: true }).nth(index).click();
@@ -224,7 +225,7 @@ for (const kind of ['filter', 'tabfield'] as const) {
     await expect(scanner(page).getByLabel('走査結果の本文')).toHaveValue('Picked second');
     await page.getByRole('button', { name: '設計を保存' }).click();
     await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-    await page.reload();
+    await reloadSettled(page);
     await scanner(page).getByLabel('定義走査の検索文字列').fill('Picked');
     await expect(captions).toHaveCount(1);
     expect((await captions.allTextContents())[0]).toContain(owners[1]);

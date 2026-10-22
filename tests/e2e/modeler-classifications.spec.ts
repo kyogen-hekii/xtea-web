@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function create(page: Page) {
   await page.goto('/');
@@ -70,7 +71,7 @@ test('new design: all four dictionaries, draft/cancel, order, invalid ID, delete
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const entries = state.definition.documents.find((doc: { kind: string }) => doc.kind === 'design')
     .nativeDefinitions.entries;
@@ -122,7 +123,7 @@ test('four imported descriptions display newlines and save native #EOL# across r
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const doc = state.definition.documents.find((entry: { kind: string }) => entry.kind === 'design');
   for (const [kind, label] of kinds) {
@@ -226,7 +227,7 @@ test('where-used opens exact role, task and design function inspector; direct ed
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   const id = project(page);
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${id}/application`)).json();
   const doc = state.definition.documents.find((entry: { kind: string }) => entry.kind === 'design');
   const owners = doc.nativeDefinitions.entries;
@@ -349,7 +350,7 @@ test('import: each used entry and source metadata, rename propagation, usage nav
   expect((await (await page.request.get(`/api/projects/${id}/application`)).json()).revision).toBe(
     state.revision,
   );
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: '分類辞書' }).click();
   await page.getByLabel('分類を選択').selectOption('Department');
   await expect(page.getByRole('list', { name: '部門一覧' })).toContainText('Department_NEW');

@@ -9,6 +9,7 @@ import {
   importedFunctionDefinitionFixture,
   newFunctionDefinitionFixture,
 } from '../fixtures/function-definition-editor';
+import { reloadSettled } from './support/settle';
 
 const path = (...parts: (string | number)[]) => JSON.stringify(parts);
 async function setup(page: Page, definition: ApplicationDefinition) {
@@ -108,7 +109,7 @@ test('RV-INT-01: bulk FieldOptions agree with the form across history, persisten
   const saved = await save();
   const savedField = saved.documents[0]!.functions[index]!.columns[column]!;
   expect(savedField).toMatchObject({ options: 'CAPTION(New)', caption: 'New', visible: true });
-  await page.reload();
+  await reloadSettled(page);
   form = await open();
   await assertForm('New', true);
   const xml = exportRuntimeFunctionsXml(saved.documents[0]!);
@@ -256,7 +257,7 @@ test('native projected phrases use canonical node operations through bulk edit/c
     'second',
   ]);
   expect(xml.match(/token="first"/g)).toHaveLength(2);
-  await page.reload();
+  await reloadSettled(page);
   await nodes(page);
   await expect(selection.locator('option[value^="native:"]')).toHaveCount(0);
 });

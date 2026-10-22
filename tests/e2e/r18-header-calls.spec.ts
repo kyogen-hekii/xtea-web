@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { headerCallsFixture, importedHeaderCallsXml } from '../fixtures/r18-header-calls';
+import { reloadSettled } from './support/settle';
 
 test('ordinary header launch uses retained execution, edited links on tab 20, child/reload and source-specific refresh', async ({
   page,
@@ -70,7 +71,7 @@ test('ordinary header launch uses retained execution, edited links on tab 20, ch
   });
   await optionInput.fill(options);
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: new RegExp(m.header.name + '.*' + m.headerId) }).click();
   await expect(optionInput).toHaveValue(options);
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
@@ -108,14 +109,14 @@ test('ordinary header launch uses retained execution, edited links on tab 20, ch
     exact: true,
   });
   await expect(child.getByLabel('内容', { exact: true })).toHaveValue('linked task');
-  await page.reload();
+  await reloadSettled(page);
   await expect(child).toBeVisible();
   await child.getByRole('button', { name: '編集する', exact: true }).click();
   await child.getByLabel('内容', { exact: true }).fill('linked saved');
   await child.getByRole('button', { name: '保存する', exact: true }).click();
   // LINKED code 20 does not refresh. Keep the original row offer and query even after reload.
   await expect(header.getByRole('button', { name: 'linked task', exact: true })).toBeVisible();
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByRole('tab').nth(19)).toHaveAttribute('aria-selected', 'true');
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toHaveValue(
     'linked',
@@ -190,7 +191,7 @@ test('imported definitions round-trip through the same editor and ordinary retai
   const before = await field.inputValue();
   await field.fill(before + ',CAPTION(native caption)');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   await page.getByRole('button', { name: /Imported header.*VIEW/ }).click();
   await expect(field).toHaveValue(before + ',CAPTION(native caption)');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
@@ -209,7 +210,7 @@ test('imported definitions round-trip through the same editor and ordinary retai
     'aria-selected',
     'true',
   );
-  await page.reload();
+  await reloadSettled(page);
   await expect(header.getByRole('button', { name: 'native link', exact: true })).toBeVisible();
   await header.getByRole('button', { name: '終了する', exact: true }).click();
   await expect(header).toHaveCount(0);

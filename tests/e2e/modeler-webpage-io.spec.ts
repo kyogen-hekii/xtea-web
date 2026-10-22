@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -81,7 +82,7 @@ test('WebPage and fields CRUD/copy, nested relative content, reload, security an
   await page.getByRole('button', { name: 'Webページをコピー' }).click();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const entries = state.definition.documents.find((d: { kind: string }) => d.kind === 'design')
     .nativeDefinitions.entries;
@@ -183,7 +184,7 @@ test('edit and reorder normal fields; replace same-path HTML and reload external
   await page.getByRole('button', { name: 'Webページを保存' }).click();
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
-  await page.reload();
+  await reloadSettled(page);
   const state = await (await page.request.get(`/api/projects/${project(page)}/application`)).json();
   const entries = state.definition.documents.find((d: { kind: string }) => d.kind === 'design')
     .nativeDefinitions.entries;
