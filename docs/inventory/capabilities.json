@@ -987,7 +987,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "メニュー項目・表示順・表題・ヘルプを登録する",
-      "remaining": "条件6の利用可能メニュー認可はS12の認証・利用者grantモデル待ち。共有8型の副作用なしruntime preload、SKIP_PRELOAD、版別再利用・失効、診断と通常起動fallbackは統合済み。残る実装条件は認証済みgrantを準備・起動・子呼出前の共通境界へ接続すること。原版GUI・Windows/Mac比較は未検証。証拠: docs/review/reports/E05-a96fc6e4.md。",
+      "remaining": "条件6の利用可能メニュー認可はS12の認証・利用者grantモデル待ち。共有8型の副作用なしruntime preload、SKIP_PRELOAD、版別再利用・失効、診断と通常起動fallbackは統合済み。残る実装条件は認証済みgrantを準備・起動・子呼出前の共通境界へ接続すること。原版GUI・Windows/Mac比較は未検証。証拠: docs/review/reports/E05-1dc3e4f9.md。",
       "sources": ["driver/help/Menu.HTML"],
       "implementationEvidence": [
         "apps/web/src/MenuEditor.tsx",
@@ -998,7 +998,8 @@
         "docs/review/reports/E05-aff3386.md",
         "packages/model/src/runtime-preparation.ts",
         "packages/storage/src/application-preparation.ts",
-        "docs/review/reports/E05-a96fc6e4.md"
+        "docs/review/reports/E05-a96fc6e4.md",
+        "docs/review/reports/E05-1dc3e4f9.md"
       ],
       "verification": {
         "status": "partial-tests",
@@ -1015,7 +1016,7 @@
           "packages/storage/src/application-preparation-versions.test.ts",
           "apps/server/src/runtime-preparation.test.ts"
         ],
-        "note": "条件1–5と利用可能なruntime準備条件7–12を統合・独立レビュー済み。条件6のS12依存は未解決。full gate .scratch/gate/6d850adc8f3b.json。原版比較は未検証。"
+        "note": "条件1–5と利用可能なruntime準備条件7–12を統合・独立レビュー済み。条件6のS12依存は未解決。full gate .scratch/gate/1dc3e4f926f0.json。原版比較は未検証。"
       },
       "compatibility": "unverified"
     },
