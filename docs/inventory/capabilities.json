@@ -3954,13 +3954,20 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "全型の境界・文字・大量データを入出力して照合する",
-      "remaining": "全型・件数上限・性能予算とタイムアウト",
+      "remaining": "U17 native numeric provenance and S19 binary-object/file lifetime dependencies; product decision on workload/hardware/performance targets. Unsupported physical types remain explicit owning-adapter implementation gaps, not accepted compatibility. Original comparison and Mac acceptance remain unverified. Available boundary/limit/recovery criteria integrated; docs/tasks/O07-evidence.md and docs/review/reports/O07-e18a75d9.md.",
       "sources": [
         "driver/help/System.HTML",
         "driver/help/Table.HTML",
         "driver/help/EditCodes.HTML"
       ],
-      "implementationEvidence": ["packages/storage/src/application-store.ts"],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts",
+        "packages/storage/src/numbering-keys.ts",
+        "packages/storage/src/data-boundaries.test.ts",
+        "packages/storage/src/numbering-key-upgrade.test.ts",
+        "docs/tasks/O07-evidence.md",
+        "docs/review/reports/O07-e18a75d9.md"
+      ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": ["packages/storage/src/application.test.ts"],
@@ -4026,13 +4033,20 @@
       "status": "partial",
       "workPackage": "P01",
       "acceptance": "原本の版・ハッシュ・利用条件と改変履歴を追跡する",
-      "remaining": "配布パッケージの帰属表示とライセンス整理",
+      "remaining": "Final distribution profile and owner licensing decisions; unavailable pinned Modeler distribution terms; unresolved component terms/notices, font provenance and native LGPL/MPL/patent obligations, target-platform acceptance. Local blocked-inspection artifact provenance/notices/checks integrated; docs/tasks/O10-evidence.md and docs/review/reports/O10-0aed674f.md. No distribution authorization or original compatibility claim.",
       "sources": [
         "driver/help/Index.html",
         "modeler/Licence.txt",
         "driver/Licence.txt"
       ],
-      "implementationEvidence": ["packages/storage/src/application-store.ts"],
+      "implementationEvidence": [
+        "tools/distribution.mjs",
+        "tools/distribution-css.mjs",
+        "tools/gate-distribution.test.mjs",
+        "docs/distribution/materials.json",
+        "docs/tasks/O10-evidence.md",
+        "docs/review/reports/O10-0aed674f.md"
+      ],
       "verification": {
         "status": "partial-tests",
         "relatedTests": ["packages/storage/src/application.test.ts"],
