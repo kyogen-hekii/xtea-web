@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 const xml = `<System Name="DDL design" DDLCommentMark="--" DDLSectionMark=";" DDLCommentWithAlias="0" DDLConvertCamel="true" UseTableNameToCreateTable="false" Custom="retain"><Future Value="keep"/><DataType ID="A" Name="Account" BasicType="INTEGER" Length="8" Decimal="0" SQLExpression="BIGINT"/><DataType ID="B" Name="Period" BasicType="String" Length="6" Decimal="0" SQLExpression="CHAR(6)"/><Table ID="P" Name="Parent" Alias="ParentAccount"><TableField ID="a" Name="Account" Alias="AccountId" DataTypeID="A" NotNull="true"/><TableField ID="b" Name="Period" Alias="YearMonth" DataTypeID="B"/><TableKey ID="pk" Type="PK"><TableKeyField FieldID="b" SortKey="0010"/><TableKeyField FieldID="a" SortKey="0020"/></TableKey></Table><Table ID="C" Name="Child" Alias="ChildAccount"><TableField ID="x" Name="Account" Alias="LocalAccount" DataTypeID="A"/><TableField ID="y" Name="Period" Alias="LocalPeriod" DataTypeID="B"/><TableKey ID="fk" Type="FK"><TableKeyField FieldID="x" SortKey="0010"/><TableKeyField FieldID="y" SortKey="0020"/></TableKey><TableKey ID="ix" Type="XK"><TableKeyField FieldID="y" SortKey="0010" AscDesc="D"/><TableKeyField FieldID="x" SortKey="0020" AscDesc="A"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="P" Table2ID="C" TableKey1ID="pk" TableKey2ID="fk" ExistWhen1="" ExistWhen2="opposite" Custom="keep"/></System>`;
 async function importDesign(page: Page, content = xml) {
@@ -61,6 +61,7 @@ test('imported design previews composite reordered keys, settings, selection and
   expect(afterPreview.revision).toBe(initial.revision);
   expect(afterPreview.activeRevision).toBeNull();
   await page.getByRole('button', { name: 'DDL設定を下書きに反映' }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('下書きに反映');
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();

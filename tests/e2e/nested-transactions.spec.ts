@@ -6,7 +6,7 @@ import { newFunction } from '@xtea/model';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { resolve, join } from 'node:path';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('nested child commit survives parent browser cancel and reload; uncommitted work does not', async ({
   page,
@@ -322,6 +322,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await editor.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
       await editor.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
       await editor.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+      await settled(page);
       await expect(editor.getByRole('status')).toContainText('業務データは未保存');
     } else {
       await editor.getByLabel('プロジェクト名', { exact: true }).fill('checkpoint');

@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
-import { reloadHeld, reloadSettled } from './support/settle';
+import { reloadHeld, reloadSettled, settled } from './support/settle';
 
 test('common XF300 retains search and tab through child save, browser recovery and mobile layout', async ({
   page,
@@ -216,6 +216,7 @@ test('detail rows call their function and checked rows return to the caller', as
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
   await expect(header.getByText('row task', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '行の処理を開く', exact: true }).first().click();
+  await settled(page);
   await expect(header.getByRole('status')).toHaveText('処理は正常に完了しました。');
   await header.getByRole('tab').nth(1).click();
   const boxes = header.getByRole('checkbox');
@@ -242,6 +243,7 @@ test('detail rows call their function and checked rows return to the caller', as
   await expect(boxes.nth(0)).toBeChecked();
   await expect(boxes.nth(1)).toBeChecked();
   await header.getByRole('button', { name: '選択行を返す', exact: true }).click();
+  await settled(page);
   await expect(header.getByRole('status')).toHaveText('選択行を返信しました。');
   await expect(boxes.nth(0)).toBeChecked();
   await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();

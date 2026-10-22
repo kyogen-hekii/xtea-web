@@ -25,7 +25,7 @@ import {
   configureAggregateCancellation,
   retainedOwnerLifetimeFixture,
 } from '../fixtures/retained-owner-lifetime';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 async function setupReportLifetime(
   page: Page,
@@ -599,6 +599,7 @@ for (const code of ['00', '20', '30']) {
     }
     expect(result.status, result.error).toBe('completed');
     expect(result.result).toMatchObject({ RETURN_TO: 'MENU', RETURN_CODE: code });
+    await settled(page);
     await expect(page.getByRole('status')).toContainText(
       code === '00'
         ? '処理は正常に完了しました。'

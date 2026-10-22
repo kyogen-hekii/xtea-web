@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
-import { reloadHeld } from './support/settle';
+import { reloadHeld, settled } from './support/settle';
 
 test('a form rule waits for input and a child screen, survives reload and resumes the parent once', async ({
   page,
@@ -78,6 +78,7 @@ test('a form rule waits for input and a child screen, survives reload and resume
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: '.scratch/record-rule-call-mobile.png', fullPage: true });
   await parent.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('データは正常に更新されました。');
   const records = await (
     await page.request.get(base + '/execute/' + f.form.id + '/records')

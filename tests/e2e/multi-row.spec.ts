@@ -3,7 +3,7 @@ import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { promptFixture } from '../fixtures/prompt';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('a Web-created record prompt closes RETURN_ROWS to its caller without exchanging code-10 columns', async ({
   page,
@@ -355,6 +355,7 @@ test('an imported list returns selected rows across pages and resumes its caller
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
   await dialog.getByRole('button', { name: '選択した行を返信', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('1、52');
   expect(errors).toEqual([]);
 });
@@ -395,6 +396,7 @@ test('without a return target the confirmed row set survives a reload until the 
   await dialog.getByRole('checkbox', { name: '行を選択 3', exact: true }).uncheck();
   // Closing returns the last confirmed set, not unsubmitted checkbox changes.
   await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('1、3');
 });
 
@@ -433,6 +435,7 @@ test('NULL amounts stay empty in the list and return the original sentinel to th
   await dialog.getByRole('checkbox', { name: '行を選択 1', exact: true }).check();
   await dialog.getByRole('checkbox', { name: '行を選択 2', exact: true }).check();
   await dialog.getByRole('button', { name: '選択した行を返信', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('金額の返信: 0.0<ListSeparator>0.0');
   // Opening the same imported function again still reads physical NULLs.
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();

@@ -26,7 +26,7 @@ import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('checklist restores initial choices after reload, keeps filtered choices and saves once', async ({
   page,
@@ -75,6 +75,7 @@ test('checklist restores initial choices after reload, keeps filtered choices an
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
   await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('2件を保存しました');
   const records = await (
     await page.request.get(base + '/execute/BrowserChecks_List/records')
@@ -90,6 +91,7 @@ test('checklist restores initial choices after reload, keeps filtered choices an
     .getByRole('dialog', { name: '対象をまとめて選択' })
     .getByRole('button', { name: 'キャンセル', exact: true })
     .click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('選択を取り消しました');
   expect(
     (await (await page.request.get(base + '/execute/BrowserChecks_List/records')).json()).total,
@@ -158,6 +160,7 @@ for (const type of ['XF100', 'XF200'] as const) {
       await expect(owner.getByLabel('説明', { exact: true })).toHaveValue('A;B');
       await owner.getByRole('button', { name: 'キャンセル', exact: true }).click();
     }
+    await settled(page);
     await expect(page.getByRole('status')).toContainText('retained owner complete');
     const list = f.document.functions.find((fn) => fn.type === 'XF200')!;
     expect(
@@ -241,6 +244,7 @@ test('XF300 header and detail checklist callers resume in the same browser frame
   const header = page.getByRole('dialog', { name: f.header.name, exact: true });
   await expect(header.getByText('D', { exact: true })).toBeVisible();
   await header.getByRole('button', { name: '終了する', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('header owner complete');
 });
 
@@ -328,6 +332,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
     dialog = page.getByRole('dialog', { name: 'Repeated descending' });
     await expect(dialog.locator('.checklist-rows label')).toHaveText(['Zulu', 'Alpha']);
+    await settled(page);
     await expect(dialog.getByRole('status')).toContainText('2件を選択');
     await dialog.getByRole('checkbox', { name: 'Zulu' }).uncheck();
     await dialog.getByRole('checkbox', { name: 'Alpha' }).uncheck();
@@ -351,6 +356,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await expect(dialog.locator('.checklist-rows label')).toHaveText(['Alpha', 'Zulu']);
     await expect(dialog.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
+    await settled(page);
     await expect(page.getByRole('status')).toContainText('selection tests complete');
   });
 }
@@ -479,6 +485,7 @@ for (const schedule of [false, true])
           editor.getByRole('button', { name: '削除を取り消す', exact: true }),
         ).toHaveCount(2);
         await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+        await settled(page);
         await expect(page.getByRole('status')).toContainText('delete checklist complete');
         expect(observe()).toEqual(baseline);
         expect(errors).toEqual([]);
@@ -499,6 +506,7 @@ for (const schedule of [false, true])
       } else expect(checkpoint).toEqual(baseline);
       await answer('Header AD', checkpoint, outcome === 'decline');
       if (outcome === 'save') {
+        await settled(page);
         await expect(page.getByRole('status')).toContainText('delete checklist complete');
         const after = observe();
         expect(after.tables[0]).toHaveLength(1);
@@ -522,6 +530,7 @@ for (const schedule of [false, true])
           editor.getByRole('button', { name: '削除を取り消す', exact: true }),
         ).toHaveCount(2);
         await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+        await settled(page);
         await expect(page.getByRole('status')).toContainText('delete checklist complete');
         expect(observe()).toEqual(checkpoint);
       }
@@ -679,6 +688,7 @@ for (const type of ['XF110', 'XF310'] as const) {
       'After owner mutation',
     ])
       await answer(title);
+    await settled(page);
     await expect(page.getByRole('status')).toContainText('retained checklist complete');
     const saved = await ownerRecord();
     expect(

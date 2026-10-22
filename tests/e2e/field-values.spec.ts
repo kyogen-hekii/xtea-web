@@ -9,7 +9,7 @@ import {
   reportFieldValuesReviewFixture,
   tinyReportDecimal,
 } from '../fixtures/header-detail-report-field-values-review';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 for (const mode of ['null', 'values'] as const)
   test(`RV-S03-B2 sorted buffer ${mode}: real owner NULL rollback or Double/CLOB restoration and PDF without DB rewrites`, async ({
@@ -216,6 +216,7 @@ test('same-raw XF110 NULL draft survives browser restoration and PREV/NEXT befor
   await dialog.getByRole('button', { name: '検索条件に戻る', exact: true }).click();
   await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+  await settled(page);
   await expect(dialog.getByRole('status')).toContainText('全行');
   await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -300,6 +301,7 @@ test('XF110 typed old values and field identity survive PREV/NEXT, rule input wa
   await expect(dialog.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('9');
   await dialog.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
   await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+  await settled(page);
   await expect(dialog.getByRole('status')).toContainText('全行');
   await dialog.getByRole('button', { name: '更新', exact: true }).click();
   await expect(dialog).toHaveCount(0);

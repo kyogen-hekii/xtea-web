@@ -5,7 +5,7 @@ import {
   instanceBatchFixture,
 } from '../fixtures/instance-state';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('dynamic script bindings and field identity survive input, child, reload and parent cancel', async ({
   page,
@@ -129,6 +129,7 @@ test('XF110 SubList dynamic input and child cancellation survive browser recover
   await expect(batch.getByRole('alert').filter({ hasText: 'correct and retry' })).toBeVisible();
   await note.fill('fixed');
   await batch.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+  await settled(page);
   await expect(batch.getByRole('status')).toContainText('全行');
   await reloadSettled(page);
   await expect(note).toHaveValue('fixed');
@@ -137,6 +138,7 @@ test('XF110 SubList dynamic input and child cancellation survive browser recover
   await batch.getByRole('button', { name: '選択した対象を編集' }).click();
   await expect(note).toHaveValue('fixed');
   await batch.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+  await settled(page);
   await expect(batch.getByRole('status')).toContainText('全行');
   await batch.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(batch).toHaveCount(0);

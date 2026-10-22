@@ -2,7 +2,7 @@ import { expect, test, type Page } from './support/runtime-test';
 import { headerReadCountFixture, headerReadCountNativeXml } from '../fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-import/src/index';
 import { headerRule } from '../fixtures/header-execution';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 async function seed(
   page: Page,
@@ -89,14 +89,17 @@ test('native count dialog resumes once after reload; stop/all/restart preserve p
   await page.locator('.function-browser button').filter({ hasText: m.root.id }).click();
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const read = page.getByRole('dialog', { name: '明細の追加読取', exact: true });
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '追加読取', exact: true }).click();
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('2行読取・2件選択');
   await read.getByRole('checkbox', { name: '指定行から読み直す' }).check();
   await read.getByLabel('次の読取行', { exact: true }).fill('1');
   await read.getByRole('button', { name: '追加読取', exact: true }).click();
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '残りをすべて読む', exact: true }).click();
   const header = page.getByRole('dialog', { name: m.header.name, exact: true });
@@ -108,6 +111,7 @@ test('native count dialog resumes once after reload; stop/all/restart preserve p
   await header.getByRole('tab', { name: '作業', exact: true }).click();
   await expect(header.getByRole('cell', { name: 'A row 1', exact: true })).toBeVisible();
   await header.getByRole('button', { name: '明細を再検索', exact: true }).click();
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '読取を終了', exact: true }).click();
   await expect(header.getByRole('cell', { name: 'A row 1', exact: true })).toBeVisible();
@@ -139,6 +143,7 @@ test('list launch supplies composite keys to the same read lifecycle and child 2
   await record.getByRole('button', { name: '編集する', exact: true }).click();
   await record.getByLabel('プロジェクト名', { exact: true }).fill('edited parent');
   await record.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await read.getByRole('button', { name: '残りをすべて読む', exact: true }).click();
   await expect(header.getByText('edited parent', { exact: true }).first()).toBeVisible();
@@ -156,6 +161,7 @@ test('ordinary XF300 key selection enters the retained read lifecycle and reload
   await page.getByLabel('見出しキー CODE', { exact: true }).fill('A');
   await page.getByRole('button', { name: '見出しを開く', exact: true }).click();
   const read = page.getByRole('dialog', { name: '明細の追加読取', exact: true });
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
   await reloadSettled(page);
   await expect(read.getByRole('status')).toHaveText('1行読取・1件選択');
@@ -237,8 +243,10 @@ test('RV-07 delayed HTTP read replay returns the original serialized snapshot wi
   const savedInput = firstReply.request().postDataJSON();
   const savedState = await firstReply.json();
   expect(savedState.pending.dialog.page.records).toHaveLength(2);
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('2行読取・2件選択');
   await read.getByRole('button', { name: '追加読取', exact: true }).click();
+  await settled(page);
   await expect(read.getByRole('status')).toHaveText('3行読取・3件選択');
   const replay = await page.request.post(firstReply.url(), { data: savedInput });
   expect(replay.ok()).toBe(true);
@@ -403,6 +411,7 @@ for (const native of [false, true])
     await page.goto('/#/projects/' + m.project.id + '/run');
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     const read = page.getByRole('dialog', { name: '明細の追加読取', exact: true });
+    await settled(page);
     await expect(read.getByRole('status')).toHaveText('2行読取・2件選択');
     await read.getByRole('button', { name: '読取を終了', exact: true }).click();
     await page

@@ -5,7 +5,7 @@ import {
   headerTabsFixture,
   headerTabsManyFixture,
 } from '../fixtures/header-tabs';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('the common frame reaches the 20th tab, keeps rows and query state, and survives a child and reload', async ({
   page,
@@ -61,6 +61,7 @@ test('the common frame reaches the 20th tab, keeps rows and query state, and sur
 
   // A child call keeps every tab's rows and the entered search values.
   await header.getByRole('button', { name: '子を呼び出す', exact: true }).click();
+  await settled(page);
   await expect(header.getByRole('status')).toHaveText('処理は正常に完了しました。');
   await expect(header.getByRole('textbox', { name: '明細を検索', exact: true })).toHaveValue(
     'row 19',
@@ -144,6 +145,7 @@ test('a deferred tab waits for the search press while HEADER-20 re-lists readabl
   // HEADER-20 re-reads the header (the first read's write becomes visible), re-lists the
   // readable tabs and clears the deferred tab again.
   await header.getByRole('button', { name: '見出しを編集', exact: true }).click();
+  await settled(page);
   await expect(header.getByRole('status')).toHaveText('child result');
   await expect(header.getByText('再読取後', { exact: true })).toBeVisible();
   await expect(header.getByText('memorized', { exact: true })).toBeHidden();
@@ -206,6 +208,7 @@ test('an active tab disabled by a re-read keeps the frame usable', async ({ page
   // CALL-20 re-reads the header; the re-applied token disables the active first tab. The
   // frame survives, shows the explicit notice and the remaining tabs stay selectable.
   await header.getByRole('button', { name: '子を呼び出す', exact: true }).click();
+  await settled(page);
   await expect(header.getByRole('status')).toHaveText('データは正常に更新されました。');
   await expect(header.getByText('選択できる明細タブがありません。')).toBeVisible();
   await header.getByRole('tab').nth(1).click();

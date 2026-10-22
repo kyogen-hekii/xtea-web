@@ -6,7 +6,7 @@ import {
   withSimultaneousBatchBindings,
 } from '../fixtures/batch-grouping';
 import { newField } from '@xtea/model';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 for (const prefix of ['BatchGroupsBrowser', 'OtherGroupsBrowser'])
   test(
@@ -187,6 +187,7 @@ for (const followUp of [false, true])
     if (!followUp)
       await dialog.getByRole('checkbox', { name: '作成したバッチを確認する' }).uncheck();
     await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await settled(page);
     await expect(dialog.getByRole('status')).toContainText('全行');
     const listed = () =>
       page.request.get(base + '/execute/' + f.list.id + '/records?offset=0').then((r) => r.json());
@@ -295,6 +296,7 @@ test('RV-R14-12: detail KeyFields do not hide independent batch choices; selecti
     await expect(dialog.getByLabel('バッチ バッチ番号', { exact: true })).toBeDisabled();
     await expect(dialog.getByLabel('バッチ バッチ番号', { exact: true })).toHaveValue('');
     await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await settled(page);
     await expect(dialog.getByRole('status')).toContainText('全行');
   };
   await open();

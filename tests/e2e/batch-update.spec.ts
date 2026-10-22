@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
   test(`${prefix}: all-row errors, CHECK/retry/restore, UPDATE and exact selected set`, async ({
@@ -62,8 +62,30 @@ for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
     await expect(dialog.getByRole('alert').filter({ hasText: '桁数' })).toBeVisible();
     await dialog.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
     await dialog.getByRole('textbox', { name: '2行 数量', exact: true }).fill('11');
+    // Hold CHECK so the retained validation result and accessible busy status
+    // coexist deterministically, as they did in the parallel integration failure.
+    let releaseCheck!: () => void;
+    const heldCheck = new Promise<void>((resolve) => {
+      releaseCheck = resolve;
+    });
+    await page.route('**/reply', async (route) => {
+      if (route.request().postDataJSON()?.action === 'batchCheck') await heldCheck;
+      await route.continue();
+    });
     // Native Enter invokes CHECK without writing. The explicit button is also accessible.
+    await settled(page);
     await dialog.getByRole('textbox', { name: '2行 数量', exact: true }).press('Enter');
+    try {
+      await expect(dialog).toHaveAttribute('aria-busy', 'true');
+      await expect(dialog.getByRole('status')).toHaveCount(2);
+      await expect(dialog.getByRole('status').filter({ hasText: '処理しています' })).toBeVisible();
+      await expect(dialog.getByRole('status').filter({ hasText: '数量9' })).toBeVisible();
+    } finally {
+      releaseCheck();
+    }
+    // Result assertions require the completed reply, not the still-visible old result.
+    await settled(page);
+    await page.unroute('**/reply');
     await expect(dialog.getByRole('status')).toContainText('全行の更新検査');
     await expect(dialog.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveAttribute(
       'aria-invalid',
@@ -73,6 +95,7 @@ for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
     dialog = page.getByRole('dialog', { name: f.batch.name });
     await expect(dialog.getByRole('textbox', { name: '2行 数量', exact: true })).toHaveValue('11');
     await dialog.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await settled(page);
     await expect(dialog.getByRole('status')).toContainText('業務データは未保存');
     await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
     await expect(dialog).toHaveCount(0);

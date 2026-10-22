@@ -1,7 +1,7 @@
 import { test, expect } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import { promptFixture } from '../fixtures/prompt';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 test('ordinary forms resume a prompt after reload, retain exact draft values and return to the filtered list', async ({
   page,
@@ -98,6 +98,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   await page.screenshot({ path: '.scratch/ordinary-record-prompt-mobile.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await settled(page);
   await expect(page.getByRole('status')).toContainText('データは正常に登録されました。');
   await reloadSettled(page);
   await page.getByRole('button', { name: /Flow_TASK_EDIT/ }).click();
