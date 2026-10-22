@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   fieldOptionDefinition,
+  unpadChar,
   driverPromptTrim,
   type FieldChoices,
   type FieldChoiceMap,
@@ -107,7 +108,7 @@ export function fieldChoices(
       )!;
       return {
         ...item,
-        value: field.type === 'CHAR' ? value.trimEnd() : value,
+        value: field.type === 'CHAR' ? unpadChar(value) : value,
       };
     }),
   };
@@ -152,7 +153,7 @@ export function validateFieldChoices(
     const choices = fieldChoices(db, document, field);
     if (!choices) continue;
     const raw = values[field.id] ?? null;
-    const value = field.type === 'CHAR' ? (raw?.trimEnd() ?? null) : raw;
+    const value = field.type === 'CHAR' && raw != null ? unpadChar(raw) : raw;
     if (field.nullable && (value === null || value === '')) continue;
     if (!choices.items.some((item) => item.value === value))
       throw new StorageError(field.name + ': 定義された候補から選択してください。', 422, field.id);

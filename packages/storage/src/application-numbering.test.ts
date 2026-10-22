@@ -934,6 +934,133 @@ test('set and get interleave with rollback, audit tokens and exactly-once replay
   }
 });
 
+test('RV01 Unicode CHAR numbering keys remain distinct through set/get, pending journal replay and restart without unrelated 409s', () => {
+  const { db, path, document, numbers, store, id, physical } = setup('UnicodeNumbers', (model) => {
+    model.document.functions.push(newFunction('ControlEdit', model.numbers, 'XF200'));
+  });
+  const codes = ['K', 'K\u3000', 'K\u00a0', 'K\u00a0\u3000'];
+  const versionRows = (connection: DatabaseSync) =>
+    connection.prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key').all();
+  const state = (connection: DatabaseSync) => ({
+    rows: connection.prepare('SELECT * FROM ' + physical + ' ORDER BY IDNUMBER').all(),
+    versions: versionRows(connection),
+    history: connection.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+  });
+  let recovered: DatabaseSync | undefined;
+  try {
+    for (const [index, code] of codes.entries())
+      store.writeApplicationRecord(id, 'ControlEdit', 'create', {
+        definitionRevision: 1,
+        values: {
+          IDNUMBER: code,
+          NRCURRENT: '5',
+          NRNUMDIGIT: '3',
+          TXPREFIX: 'N' + index,
+          FGWITHCD: 'F',
+        },
+      });
+    const held = codes.map((code) =>
+      store.applicationRecord(id, 'ControlEdit', { IDNUMBER: code }),
+    );
+    const baseline = state(db);
+    db.exec('BEGIN IMMEDIATE');
+    for (const [index, code] of codes.entries()) {
+      if (!index) continue; // The bare K offer stays open while every Unicode key changes.
+      const before = new Map(versionRows(db).map((row) => [row.record_key, row.token]));
+      expect(getNextNumber(db, document, code)).toBe('N' + index + '005');
+      setNextNumber(db, document, code, 20 + index);
+      expect(versionRows(db).map((row) => row.record_key)).toEqual(
+        codes.map((key) => JSON.stringify([key])).sort(),
+      );
+      for (const row of versionRows(db))
+        if (row.record_key === JSON.stringify([code]))
+          expect(row.token).not.toBe(before.get(row.record_key));
+        else expect(row.token).toBe(before.get(row.record_key));
+    }
+    // Leave all six durable reservations pending. Deliberately bypass endTransaction's
+    // immediate recovery so openDatabase must replay them on the next connection.
+    db.exec('ROLLBACK');
+    expect(state(db)).toEqual(baseline);
+    db.close();
+    const log = new DatabaseSync(path + '.numbers', { readOnly: true });
+    let events: { id: string; code: string }[];
+    try {
+      events = log
+        .prepare('SELECT id,target FROM events ORDER BY sequence')
+        .all()
+        .map((row, index) => {
+          const target = JSON.parse(String(row.target));
+          const code = codes[1 + Math.floor(index / 2)]!;
+          expect(target).toMatchObject({
+            document: document.id,
+            table: numbers.id,
+            key: code.padEnd(16),
+            recordKey: JSON.stringify([code]),
+          });
+          return { id: String(row.id), code };
+        });
+    } finally {
+      log.close();
+    }
+    expect(events).toHaveLength(6);
+    recovered = openDatabase(path);
+    expect(
+      recovered.prepare('SELECT sequence FROM xtea_numbering_checkpoint').get()!.sequence,
+    ).toBe(6);
+    const tokens = new Map(versionRows(recovered).map((row) => [row.record_key, row.token]));
+    expect(tokens.get('["K"]')).toBe(
+      baseline.versions.find((row) => row.record_key === '["K"]')!.token,
+    );
+    for (const [index, code] of codes.entries()) {
+      const current = store.applicationRecord(id, 'ControlEdit', { IDNUMBER: code });
+      expect(current.key.IDNUMBER).toBe(code);
+      const row = recovered
+        .prepare('SELECT NRCURRENT,UPDCOUNTER FROM ' + physical + ' WHERE IDNUMBER=?')
+        .get(code.padEnd(16));
+      expect(row).toMatchObject({ NRCURRENT: index ? 20 + index : 5, UPDCOUNTER: index ? 2 : 0 });
+      if (index) {
+        expect(tokens.get(JSON.stringify([code]))).toBe(
+          events.findLast((event) => event.code === code)!.id,
+        );
+        expect(() =>
+          store.writeApplicationRecord(id, 'ControlEdit', 'update', {
+            definitionRevision: 1,
+            key: held[index]!.key,
+            revision: held[index]!.revision,
+            values: { TXPREFIX: 'stale' },
+          }),
+        ).toThrowError(expect.objectContaining({ status: 409 }));
+      } else expect(current.revision).toBe(held[0]!.revision);
+    }
+    // The offer predates BOTH live reservations and replay; neither may change K's token.
+    expect(
+      store.writeApplicationRecord(id, 'ControlEdit', 'update', {
+        definitionRevision: 1,
+        key: held[0]!.key,
+        revision: held[0]!.revision,
+        values: { TXPREFIX: 'form' },
+      })!.key,
+    ).toEqual({ IDNUMBER: 'K' });
+    const replayed = state(recovered);
+    recovered.close();
+    recovered = openDatabase(path);
+    expect(state(recovered)).toEqual(replayed); // No duplicate audit or version churn.
+    expect(
+      recovered.prepare('SELECT sequence FROM xtea_numbering_checkpoint').get()!.sequence,
+    ).toBe(6);
+    for (const [index, code] of codes.entries()) {
+      if (!index) continue;
+      expect(getNextNumber(recovered, document, code)).toBe('N' + index + '0' + (20 + index));
+    }
+  } finally {
+    if (recovered?.isOpen) recovered.close();
+    if (db.isOpen) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      db.close();
+    }
+  }
+});
+
 test('first pending reservation leaves no checkpoint but a DB-only restore still fails closed', () => {
   const { db, path, document } = setup('FirstPending');
   const restoredPath = path + '.unpaired';

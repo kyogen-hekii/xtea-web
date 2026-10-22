@@ -59,6 +59,48 @@ function rejectUnchanged(bytes: Buffer) {
   expect(readFileSync(file)).toEqual(before);
   expect(readdirSync(join(target.root, '.project-restores'))).toEqual([]);
 }
+test.each(['\u3000', '\u00a0'])(
+  'RV01 backup accepts distinct Unicode numbering keys (%j) and rejects a Unicode-stripped v2 journal key',
+  (suffix) => {
+    const { store, id, f, file } = numbered();
+    const db = openDatabase(file);
+    try {
+      const insert = db.prepare(
+        'INSERT INTO "' +
+          physicalTable(db, f.document.id, f.numbers.id) +
+          "\" (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,1,3,?,'F')",
+      );
+      insert.run('K'.padEnd(16), 'B');
+      insert.run(('K' + suffix).padEnd(16), 'U');
+      expect(getNextNumber(db, f.document, 'K')).toBe('B001');
+      expect(getNextNumber(db, f.document, 'K' + suffix)).toBe('U001');
+    } finally {
+      db.close();
+    }
+    const bundle = store.exportBackup(id);
+    const target = new ProjectStore(root());
+    const restored = target.confirmRestore(
+      target.previewBackup(Buffer.from(JSON.stringify(bundle))).id,
+    );
+    const recovered = openDatabase(join(target.root, restored.id, 'data.sqlite3'));
+    try {
+      expect(getNextNumber(recovered, f.document, 'K')).toBe('B002');
+      expect(getNextNumber(recovered, f.document, 'K' + suffix)).toBe('U002');
+    } finally {
+      recovered.close();
+    }
+    // Current reservations declare keyVersion=2. The exact old unversioned
+    // trimEnd encoding is upgrade input, not tamper (numbering-key-upgrade.test.ts).
+    rejectUnchanged(
+      mutate(
+        bundle,
+        'data.sqlite3.numbers',
+        `UPDATE events SET target=json_set(target,'$.recordKey','["K"]') WHERE sequence=3`,
+      ),
+    );
+  },
+);
+
 test('RV-O03-01 rejects a rehashed hostile BEFORE INSERT journal trigger after extraction', () => {
   const { bundle } = numbered();
   rejectUnchanged(

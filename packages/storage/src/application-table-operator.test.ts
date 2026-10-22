@@ -118,6 +118,31 @@ test('TableOperator projects columns, sorts by multiple fields, preserves decima
   }
 });
 
+test('raw CHAR padding/Unicode remain stored while native generated and explicit SQL getters use Java String.trim', () => {
+  const { db, run, table, physical } = fixture('TrimContract');
+  try {
+    const raw = ' \t日本e\u0301\u{2000b}\r\n ';
+    const unicodeSpaces = '\u00a0\u3000日本\u3000\u00a0';
+    db.prepare('UPDATE ' + physical + ' SET CATEGORY=?, NOTE=? WHERE ID=1').run(' A   ', raw);
+    db.prepare('UPDATE ' + physical + ' SET NOTE=? WHERE ID=2').run(unicodeSpaces);
+    for (const explicit of [false, true]) {
+      const select = explicit
+        ? `op.setSqlText('SELECT CATEGORY,NOTE,DAY FROM ${table.id} ORDER BY ID');`
+        : 'op.setOrderBy("ID");';
+      expect(
+        run(
+          `${select} op.next(); const first=[op.getValueOf('CATEGORY'),op.getValueOf('NOTE')]; op.next(); session.setAttribute('Result',JSON.stringify([first,op.getValueOf('NOTE'),op.getValueOf('DAY')]));`,
+        ),
+      ).toEqual([['A', '日本e\u0301\u{2000b}'], unicodeSpaces, '']);
+    }
+    expect(db.prepare('SELECT CATEGORY,NOTE FROM ' + physical + ' WHERE ID=1').get()).toMatchObject(
+      { CATEGORY: ' A   ', NOTE: raw },
+    );
+  } finally {
+    db.close();
+  }
+});
+
 test('TableOperator typed comparisons and explicit AND/OR grouping use bound values without losing large decimals', () => {
   const { db, run, table } = fixture();
   try {

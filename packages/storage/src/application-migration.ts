@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
-  dataColumnSchema,
+  dataTypeProblem,
   type ModelDocument,
   type ModelTable,
   type ModelField,
@@ -343,9 +343,12 @@ function entries(
       )
     )
       change.errors.push('主キーに物理項目を指定してください。');
-    for (const field of table.fields.filter((field) => !field.virtual))
-      if (!dataColumnSchema.shape.type.safeParse(field.type).success)
-        change.errors.push(field.id + ': 未対応のデータ型です: ' + field.type);
+    for (const field of table.fields.filter((field) => !field.virtual)) {
+      // Validate even empty tables and nullable fields before staging DDL. Do not
+      // apply transfer-file identifier or scale ceilings to application fields.
+      const problem = dataTypeProblem(field);
+      if (problem) change.errors.push(field.id + ': ' + problem);
+    }
     if (direct && renameSource && !consumedRename && direct.physical !== renameSource.physical) {
       change.differences.push('改名先の旧割当を退避・置換: ' + table.id);
       change.destructive = true;

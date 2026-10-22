@@ -1,7 +1,8 @@
-import { createJavaNumericInput, javaDoubleString, inputNumericText } from '@xtea/model';
+import { createJavaNumericInput, javaDoubleString, inputNumericText, unpadChar } from '@xtea/model';
 
 /** Guest objects keep raw NULL/exact decimals separate from the script-facing value. */
 export const fieldEnvironment = `
+  const __unpadChar=(${unpadChar.toString()});
   const __javaNumeric=(${createJavaNumericInput.toString()})(${javaDoubleString.toString()});
   const __reportNumericText=(value,decimal,floating) => (${inputNumericText.toString()})(value,decimal,floating,__javaNumeric);
   class ScriptField {
@@ -306,7 +307,7 @@ export const fieldEnvironment = `
       // receive empty strings from XFUtility instead. Preserve report DATE state.
       if(this.report && this.definition.type==='DATE' && value==null) return;
       if(this.report && this.detailNumeric() && (value==null || value==='')) value=this.reportComponentNumber(value);
-      if (!this.report && !this.reportColumn && value != null && this.definition.type==='CHAR') value=String(value).trimEnd();
+      if (!this.report && !this.reportColumn && value != null && this.definition.type==='CHAR') value=__unpadChar(String(value));
       this.floatRead=false;
       if (this.isDetail()) this.columnOrigin=fromRead?'read':'set';
       if (this.kind==='evaluator' && value != null) {

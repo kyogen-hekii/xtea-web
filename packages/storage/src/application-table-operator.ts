@@ -7,7 +7,7 @@ import {
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { compileOperatorWrite } from './application-operator-write-sql';
-import { newField, primaryKey, type ModelDocument } from '@xtea/model';
+import { driverPromptTrim, unpadChar, newField, primaryKey, type ModelDocument } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   bindQueryValue,
@@ -76,7 +76,13 @@ export function executeTableOperator(
       Object.fromEntries(
         Object.entries(row).map(([key, value]) => [
           key,
-          value === null ? (options.rawRows ? null : '') : options.rawRows ? value : value.trim(),
+          value === null
+            ? options.rawRows
+              ? null
+              : ''
+            : options.rawRows
+              ? value
+              : driverPromptTrim(value),
         ]),
       ),
     );
@@ -435,7 +441,7 @@ export function executeTableOperator(
         checkDeadline();
         const key = JSON.stringify(
           primaryKey(table).map((id) =>
-            field(id).type === 'CHAR' ? (row[id]?.trimEnd() ?? null) : (row[id] ?? null),
+            field(id).type === 'CHAR' && row[id] != null ? unpadChar(row[id]) : (row[id] ?? null),
           ),
         );
         db.prepare(
@@ -520,7 +526,13 @@ export function executeTableOperator(
     Object.fromEntries(
       Object.entries(row).map(([key, value]) => [
         key,
-        value === null ? (options.rawRows ? null : '') : options.rawRows ? value : value.trim(),
+        value === null
+          ? options.rawRows
+            ? null
+            : ''
+          : options.rawRows
+            ? value
+            : driverPromptTrim(value),
       ]),
     ),
   );

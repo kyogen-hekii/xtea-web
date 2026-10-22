@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  unpadChar,
   referenceFetchedFields,
   fieldOptionDefinition,
   sourceField,
@@ -27,7 +28,7 @@ export function wire(value: SQLOutputValue | undefined, trim = false): string | 
     : value instanceof Uint8Array
       ? Buffer.from(value).toString('base64')
       : trim
-        ? String(value).trimEnd()
+        ? unpadChar(String(value))
         : String(value);
 }
 
@@ -112,7 +113,7 @@ function validateFieldInput(field: ModelField, value: string | null, isKey = fal
     option?.kind === 'boolean' &&
     value !== null &&
     option.values.some((item) =>
-      field.type === 'CHAR' ? item.trimEnd() === value.trimEnd() : item === value,
+      field.type === 'CHAR' ? unpadChar(item) === unpadChar(value) : item === value,
     );
   if ((!field.nullable || isKey) && (value === null || (!value.trim() && !booleanValue)))
     fail(field.name + 'を入力してください。', field.id);
@@ -221,7 +222,7 @@ export function validateReferences(
       return boundValue(
         target,
         targetKeys[index]!,
-        field.type === 'CHAR' ? (normalized?.trimEnd() ?? null) : normalized,
+        field.type === 'CHAR' && normalized !== null ? unpadChar(normalized) : normalized,
       );
     });
     const local = fields.map((field) => field.id);

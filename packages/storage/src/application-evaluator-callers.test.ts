@@ -293,7 +293,20 @@ for (const outcome of ['readOnly', 'write', 'throw'] as const)
     ).toEqual(ids);
   });
 
-for (const failure of ['quota', 'interrupt'] as const)
+const exhaustion = {
+  quota: (calls: number) => `for(var i=0;i<${calls};i++) session.getToday();`,
+  interrupt: () => 'while(true) {}',
+  memory: () => 'var heap=[]; while(true) heap.push(new Array(65536).fill(123));',
+  stack: () => 'function recurse(){return 1+recurse();} recurse();',
+};
+const exhaustionError = {
+  quota: 'API呼出回数',
+  interrupt: '実行時間',
+  memory: 'memory',
+  stack: 'stack',
+};
+
+for (const failure of ['quota', 'interrupt', 'memory', 'stack'] as const)
   test(`RV-S08-02: retained XF310 retires ${failure} VM and a fresh invocation can commit`, async () => {
     const prefix = 'Retired_' + failure;
     const definition = headerDetailFixture(prefix);
@@ -310,7 +323,7 @@ for (const failure of ['quota', 'interrupt'] as const)
       if(${side.id}_VALUE.value===1) {
         var op=instance.createTableOperator('Insert','${side.id}');op.addValue('ID',2);op.addValue('VALUE',2);op.execute();
         session.setAttribute('Exhausted','discard');
-        ${failure === 'quota' ? 'for(var i=0;i<1001;i++) session.getToday();' : 'while(true) {}'}
+        ${exhaustion[failure](1001)}
       }`,
       ),
     ];
@@ -349,7 +362,7 @@ for (const failure of ['quota', 'interrupt'] as const)
     };
     const failed = await save(await start(), 'exhaust');
     expect(failed.status, failed.error ?? failed.pending?.dialog.message).toBe('failed');
-    expect(failed.error).toContain(failure === 'quota' ? 'API呼出回数' : '実行時間');
+    expect(failed.error).toContain(exhaustionError[failure]);
     expect(h.snapshot()).toEqual(before);
     expect(h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted).toBeUndefined();
     const saved = await save(await start(), 'accepted');
@@ -361,7 +374,7 @@ for (const failure of ['quota', 'interrupt'] as const)
     expect(after.versions.length - before.versions.length).toBe(1);
   });
 
-for (const failure of ['quota', 'interrupt'] as const)
+for (const failure of ['quota', 'interrupt', 'memory', 'stack'] as const)
   test(`RV-S08-02: child XF000 VM ${failure} unwinds inner and outer Evaluators before frame rollback`, async () => {
     const f = executionFixture('ChildExhaust_' + failure);
     const t = f.table.id;
@@ -375,7 +388,7 @@ for (const failure of ['quota', 'interrupt'] as const)
       if(${t}_ID.value===2 && instance.parmMap.get('FAIL')) {
         var op=instance.createTableOperator('Insert','${t}');op.addValue('ID',3);op.addValue('COUNT',3);op.execute();
         session.setAttribute('ChildExhausted','discard');
-        ${failure === 'quota' ? 'for(var i=0;i<10001;i++) session.getToday();' : 'while(true) {}'}
+        ${exhaustion[failure](10001)}
       }`,
       ),
     ];
@@ -387,7 +400,9 @@ for (const failure of ['quota', 'interrupt'] as const)
     const before = h.snapshot();
     const failed = await h.start(f.root.id, { FAIL: true });
     expect(failed.status, failed.error).toBe('failed');
-    expect(failed.error).toContain(failure === 'quota' ? 'API呼出回数' : 'interrupted');
+    expect(failed.error).toContain(
+      failure === 'interrupt' ? 'interrupted' : exhaustionError[failure],
+    );
     expect(failed.error).not.toContain('復帰順序');
     expect(failed.error).not.toContain('no such savepoint');
     expect(h.snapshot()).toEqual(before);
@@ -404,6 +419,170 @@ for (const failure of ['quota', 'interrupt'] as const)
     expect(h.snapshot().history).toHaveLength(2);
     expect(h.snapshot().versions).toHaveLength(2);
   });
+
+// QuickJS allocation/stack InternalErrors are catchable JavaScript exceptions,
+// unlike the sticky host API/deadline guard. Exercise actual guest recovery, not
+// a forged Error('out of memory'), before deciding the owner failure boundary.
+function handledExhaustion(failure: 'memory' | 'stack', mode: 'suppress' | 'rethrow' | 'replace') {
+  return `
+    var caught=false;
+    try { ${exhaustion[failure]()} }
+    catch(error) {
+      if(String(error.message).indexOf('${exhaustionError[failure]}')<0) throw error;
+      caught=true;
+      ${mode === 'rethrow' ? 'throw error;' : mode === 'replace' ? "throw Error('handled resource failure');" : ''}
+    } finally { if(typeof heap!=='undefined') heap=null; }
+    if(!caught) throw Error('missing real engine exhaustion');
+    session.setAttribute('ResourceHandler','completed');
+  `;
+}
+
+for (const failure of ['memory', 'stack'] as const)
+  for (const mode of ['suppress', 'rethrow', 'replace'] as const) {
+    test(`RV03 retained rule ${failure}/${mode}: handler/cleanup and ordinary failure boundaries preserve atomic state`, async () => {
+      const prefix = 'HandledRule_' + failure + '_' + mode;
+      const definition = headerDetailFixture(prefix);
+      const document = definition.documents[0]!;
+      const fn = document.functions.find((fn) => fn.type === 'XF310')!;
+      const side = sideEffects(prefix).table;
+      document.tables.push(side);
+      side.scripts = [
+        script(
+          'exhaust',
+          'BC',
+          'BR()',
+          `
+        if(${side.id}_VALUE.value===1) {
+          var op=instance.createTableOperator('Insert','${side.id}');op.addValue('ID',2);op.addValue('VALUE',2);op.execute();
+          session.setAttribute('Exhausted','pending');
+          ${handledExhaustion(failure, mode)}
+        }`,
+        ),
+      ];
+      fn.scripts = [
+        script(
+          'effect',
+          'BU',
+          'AR()',
+          `
+        if(${prefix}_PROJECT_TITLE.value!=='before') {
+          var ev=instance.createTableEvaluator('${side.id}');ev.setValueOf('${side.id}_ID',1);
+          ev.setValueOf('${side.id}_VALUE',${prefix}_PROJECT_TITLE.value==='exhaust' ? 1 : 3);ev.insert();
+        }`,
+        ),
+      ];
+      const h = harness(definition);
+      h.store.writeApplicationRecord(h.id, prefix + '_PROJECT_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { TENANT: '2026', CODE: 'A', TITLE: 'before' },
+      });
+      const start = () => h.start(fn.id, { TENANT: '2026', CODE: 'A' });
+      const save = (s: ExecutionState, title: string) => {
+        const snapshot = (s.pending!.dialog as AggregateDialog).snapshot;
+        return h.reply(s, {
+          action: 'save',
+          aggregate: {
+            definitionRevision: 1,
+            key: snapshot.header.key,
+            revision: snapshot.revision,
+            header: { TITLE: title },
+            rows: [],
+          },
+        });
+      };
+      const before = h.snapshot();
+      const outcome = await save(await start(), 'exhaust');
+      if (mode === 'suppress') {
+        expect(outcome.status, outcome.error).toBe('completed');
+        expect(outcome.commits).toBe(1);
+        const after = h.snapshot();
+        expect(after.tables[3]).toMatchObject([
+          { ID: 1, VALUE: 1 },
+          { ID: 2, VALUE: 2 },
+        ]);
+        expect(after.history.length - before.history.length).toBe(3);
+        expect(after.versions.length - before.versions.length).toBe(2);
+        expect(h.store.activeApplication(h.id, 'owner').session.attributes).toMatchObject({
+          Exhausted: 'pending',
+          ResourceHandler: 'completed',
+        });
+      } else {
+        expect(outcome.status).toBe(mode === 'replace' ? 'waiting' : 'failed');
+        expect(outcome.error ?? outcome.pending?.dialog.message).toContain(
+          mode === 'replace' ? 'handled resource failure' : exhaustionError[failure],
+        );
+        expect(h.snapshot()).toEqual(before);
+        expect(
+          h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted,
+        ).toBeUndefined();
+        // A caught/replaced ordinary exception can retry the SAME retained frame;
+        // escaped engine failures retire it. Neither may retain nested side writes.
+        const recovered = await save(mode === 'replace' ? outcome : await start(), 'accepted');
+        expect(recovered.status, recovered.error).toBe('completed');
+        expect(h.snapshot().tables[3]).toMatchObject([{ ID: 1, VALUE: 3 }]);
+        expect(h.snapshot().history.length - before.history.length).toBe(2);
+        expect(
+          h.store.activeApplication(h.id, 'owner').session.attributes.Exhausted,
+        ).toBeUndefined();
+      }
+    });
+
+    test(`RV03 XF000 ${failure}/${mode}: caught engine errors clean up, escaped errors roll back and fresh invocation recovers`, async () => {
+      const f = executionFixture('HandledExec_' + failure + '_' + mode);
+      const t = f.table.id;
+      f.table.scripts = [
+        script(
+          'nested',
+          'BC',
+          'BR()',
+          `
+        if(${t}_ID.value===1) instance.callFunction('${f.child.id}');
+        if(${t}_ID.value===2 && instance.parmMap.get('FAIL')) {
+          var op=instance.createTableOperator('Insert','${t}');op.addValue('ID',3);op.addValue('COUNT',3);op.execute();
+          session.setAttribute('ChildExhausted','pending');
+          ${handledExhaustion(failure, mode)}
+        }`,
+        ),
+      ];
+      f.child.scripts[0]!.text = `var ev=instance.createTableEvaluator('${t}');ev.setValueOf('${t}_ID',2);ev.setValueOf('${t}_COUNT',20);ev.insert();`;
+      f.root.scripts[0]!.text = `var ev=instance.createTableEvaluator('${t}');ev.setValueOf('${t}_ID',1);ev.setValueOf('${t}_COUNT',10);ev.insert();instance.commit();`;
+      const h = harness(f.definition);
+      const before = h.snapshot();
+      const outcome = await h.start(f.root.id, { FAIL: true });
+      if (mode === 'suppress') {
+        expect(outcome.status, outcome.error).toBe('completed');
+        expect(outcome.commits).toBe(1);
+        expect(h.snapshot().tables[0]).toMatchObject([
+          { ID: 1, COUNT: 10 },
+          { ID: 2, COUNT: 20 },
+          { ID: 3, COUNT: 3 },
+        ]);
+        expect(h.snapshot().history).toHaveLength(3);
+        expect(h.snapshot().versions).toHaveLength(3);
+        expect(h.store.activeApplication(h.id, 'owner').session.attributes).toMatchObject({
+          ChildExhausted: 'pending',
+          ResourceHandler: 'completed',
+        });
+      } else {
+        expect(outcome.status, outcome.error).toBe('failed');
+        expect(outcome.error).toContain(
+          mode === 'replace' ? 'handled resource failure' : exhaustionError[failure],
+        );
+        expect(h.snapshot()).toEqual(before);
+        expect(
+          h.store.activeApplication(h.id, 'owner').session.attributes.ChildExhausted,
+        ).toBeUndefined();
+        const recovered = await h.start(f.root.id, { FAIL: false });
+        expect(recovered.status, recovered.error).toBe('completed');
+        expect(h.snapshot().tables[0]).toMatchObject([
+          { ID: 1, COUNT: 10 },
+          { ID: 2, COUNT: 20 },
+        ]);
+        expect(h.snapshot().history).toHaveLength(2);
+        expect(h.snapshot().versions).toHaveLength(2);
+      }
+    });
+  }
 
 function sideEffects(prefix: string) {
   const table = newTable(prefix + '_Side', 'Rule effects');

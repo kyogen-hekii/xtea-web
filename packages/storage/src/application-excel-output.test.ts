@@ -413,6 +413,42 @@ test('bounded serializer sanitizes names, rejects overlarge outputs and unknown 
   ).toContain('改行&#13;\n次行\t😀');
 });
 
+test('O07 XLSX keeps 1001 Unicode rows and the full cell boundary; excess cells, columns, text and bytes refuse atomically', () => {
+  const text = '日本e\u0301\u{2000b}\u{1f642}\r\n';
+  const rows = Array.from({ length: 1001 }, (_, i) => [{ value: text + i }]);
+  const xml = readXlsx(excelWorkbook({ name: 'Capacity', widths: [100], rows }))[
+    'xl/worksheets/sheet1.xml'
+  ]!;
+  expect((xml.match(/<row /g) ?? []).length).toBe(1001);
+  expect(xml).toContain('日本e\u0301\u{2000b}\u{1f642}&#13;\n1000');
+  const cell = 'あ'.repeat(32767);
+  expect(
+    readXlsx(excelWorkbook({ name: 'Cell', widths: [100], rows: [[{ value: cell }]] }))[
+      'xl/worksheets/sheet1.xml'
+    ],
+  ).toContain(cell);
+  expect(() =>
+    excelWorkbook({ name: 'Cell', widths: [100], rows: [[{ value: cell + 'x' }]] }),
+  ).toThrow('32767');
+  expect(() => excelWorkbook({ name: 'Columns', widths: Array(513).fill(100), rows: [] })).toThrow(
+    '512列',
+  );
+  expect(() =>
+    excelWorkbook({
+      name: 'Cells',
+      widths: [],
+      rows: Array.from({ length: 1001 }, () => Array(500).fill({ value: null })),
+    }),
+  ).toThrow('50万セル');
+  expect(() =>
+    excelWorkbook({
+      name: 'Bytes',
+      widths: [100],
+      rows: Array.from({ length: 200 }, () => [{ value: cell }]),
+    }),
+  ).toThrow('16MiB');
+});
+
 test('XF110 selected marks and edit-stage unsaved cells export without UPDATE or stage changes', async () => {
   const m = await setup('XF110', 'BatchOutput', (model) => {
     model.target.attributes.BatchTable = model.detail.id;

@@ -2,33 +2,71 @@ import { z } from 'zod';
 
 export const LEGACY_DATA_FILE_LIMIT = 10 * 1024 * 1024;
 export const LEGACY_DATA_BODY_LIMIT = 14 * 1024 * 1024;
+/** SQL CHAR pads with U+0020. This is not Java String.trim (native getters),
+ * nor JS trimEnd: NBSP, ideographic spaces and line terminators are data. */
+export function unpadChar(value: string): string {
+  return value.replace(/ +$/, '');
+}
+
+/** Physical dimensions, independent of transfer identifiers and transport ceilings.
+ * Application field IDs and decimal scales have their own schema contracts. */
+export function dataTypeProblem(column: {
+  type: string;
+  size: number;
+  scale: number;
+}): string | null {
+  if (!(losslessDataTypes as readonly string[]).includes(column.type))
+    return '未対応のデータ型です: ' + column.type;
+  if (
+    !Number.isSafeInteger(column.size) ||
+    column.size < 0 ||
+    !Number.isSafeInteger(column.scale) ||
+    column.scale < 0
+  )
+    return '桁数定義が不正です。';
+  if (
+    ['DECIMAL', 'NUMERIC'].includes(column.type) &&
+    (column.size < 1 || column.scale > column.size)
+  )
+    return '小数の桁数定義が不正です。';
+  return null;
+}
 const identifier = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
+/** Exact, lossless physical transfer types. Native virtual/opaque types are not
+ * aliases for these: callers must diagnose unsupported storage explicitly. */
+export const losslessDataTypes = [
+  'CHAR',
+  'VARCHAR',
+  'LONG VARCHAR',
+  'SMALLINT',
+  'INTEGER',
+  'BIGINT',
+  'DECIMAL',
+  'NUMERIC',
+  'DATE',
+  'TIME',
+  'TIMESTAMP',
+  'BOOLEAN',
+  'CHAR FOR BIT DATA',
+  'VARCHAR FOR BIT DATA',
+  'LONG VARCHAR FOR BIT DATA',
+] as const;
 export const dataColumnSchema = z
   .object({
     name: identifier,
-    type: z.enum([
-      'CHAR',
-      'VARCHAR',
-      'LONG VARCHAR',
-      'SMALLINT',
-      'INTEGER',
-      'BIGINT',
-      'DECIMAL',
-      'NUMERIC',
-      'DATE',
-      'TIME',
-      'TIMESTAMP',
-      'BOOLEAN',
-      'CHAR FOR BIT DATA',
-      'VARCHAR FOR BIT DATA',
-      'LONG VARCHAR FOR BIT DATA',
-    ]),
+    type: z.enum(losslessDataTypes),
     size: z.number().int().min(0).max(2147483647),
     scale: z.number().int().min(0).max(31),
     nullable: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (column) =>
+      !['DECIMAL', 'NUMERIC'].includes(column.type) ||
+      (column.size > 0 && column.scale <= column.size),
+    { message: 'Decimal precision must be positive and at least scale', path: ['scale'] },
+  );
 export const dataTableSchema = z
   .object({
     name: identifier,

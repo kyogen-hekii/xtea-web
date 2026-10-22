@@ -3,6 +3,7 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   legacyDataExportSchema,
   legacyDataInputSchema,
+  dataTypeProblem,
   LEGACY_DATA_FILE_LIMIT,
   type DataColumn,
   type DataTable,
@@ -38,26 +39,8 @@ function validDate(value: string) {
   );
 }
 export function sqlValue(column: DataColumn, value: string | null): SQLInputValue {
-  if (
-    ![
-      'CHAR',
-      'VARCHAR',
-      'LONG VARCHAR',
-      'SMALLINT',
-      'INTEGER',
-      'BIGINT',
-      'DECIMAL',
-      'NUMERIC',
-      'DATE',
-      'TIME',
-      'TIMESTAMP',
-      'BOOLEAN',
-      'CHAR FOR BIT DATA',
-      'VARCHAR FOR BIT DATA',
-      'LONG VARCHAR FOR BIT DATA',
-    ].includes(column.type)
-  )
-    invalid('未対応のデータ型です: ' + column.type);
+  const problem = dataTypeProblem(column);
+  if (problem) invalid(column.name + ': ' + problem);
   if (value === null) {
     if (!column.nullable) invalid(column.name + ': NULLにできない項目です。');
     return null;

@@ -90,3 +90,64 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
   });
   expect(errors).toEqual([]);
 });
+
+test('O07 CHAR Unicode suffixes remain in keys and untouched values through record save and reload', async ({
+  page,
+}) => {
+  const model = recordExecutionFixture('UnicodeChar');
+  model.table.fields.find((field) => field.id === 'ID')!.type = 'CHAR';
+  model.table.fields.find((field) => field.id === 'TITLE')!.type = 'CHAR';
+  model.table.scripts = [];
+  const key = 'K\u00a0\u3000';
+  const title = '日本e\u0301\u{2000b}\u00a0\u3000';
+  model.root.scripts[0]!.text = `instance.parmMap.put('ID',${JSON.stringify(key)}); instance.parmMap.put('INSTANCE_MODE','EDIT'); instance.callFunction('${model.form.id}'); instance.returnMap.put('RETURN_MESSAGE','Unicode saved');`;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'CHAR Unicode preservation' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: model.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: model.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        data: {
+          definitionRevision: 1,
+          values: { ID: key, TITLE: title, LOCKED: 'before', STATE: 'new', EXACT: '1.00' },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: model.form.name, exact: true });
+  await expect(dialog.getByLabel('番号', { exact: true })).toHaveValue(key);
+  await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue(title);
+  await reloadSettled(page);
+  await expect(dialog.getByLabel('番号', { exact: true })).toHaveValue(key);
+  await expect(dialog.getByLabel('件名', { exact: true })).toHaveValue(title);
+  await dialog.getByLabel('ルール管理値', { exact: true }).fill('other field changed');
+  await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Unicode saved' })).toBeVisible();
+  await reloadSettled(page);
+  const record = await page.request.post(base + '/execute/' + model.form.id + '/record', {
+    data: { ID: key },
+  });
+  expect(record.ok()).toBe(true);
+  expect((await record.json()).values).toMatchObject({
+    [model.table.id + '.ID']: key,
+    [model.table.id + '.TITLE']: title,
+    [model.table.id + '.LOCKED']: 'other field changed',
+  });
+});

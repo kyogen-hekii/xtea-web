@@ -5,10 +5,12 @@ import {
   applicationSchema,
   modelTableSchema,
   primaryKey,
+  unpadChar,
   type ApplicationDefinition,
   type ModelTable,
 } from '@xtea/model';
 import { StorageError } from './errors';
+import { numberKeyMigrationDDL, parseNumberEvent } from './numbering-keys';
 
 const fail = (message: string): never => {
   throw new StorageError('バックアップ: 管理用SQLite: ' + message, 422);
@@ -28,6 +30,7 @@ CREATE TABLE xtea_asset_state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEG
 CREATE TABLE xtea_assets (path TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, metadata TEXT NOT NULL, bytes BLOB NOT NULL) STRICT;
 CREATE TABLE xtea_numbering_identity (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT;
 CREATE TABLE xtea_numbering_checkpoint (journal TEXT PRIMARY KEY, sequence INTEGER NOT NULL);
+${numberKeyMigrationDDL}
 CREATE TABLE legacy_data_import (id INTEGER PRIMARY KEY CHECK(id=1), report TEXT NOT NULL, original BLOB NOT NULL) STRICT;
 `;
 const journalDDL = `
@@ -166,48 +169,24 @@ export function validateJournalManagement(db: DatabaseSync) {
   const identities = db.prepare('SELECT * FROM identity').all();
   if (identities.length !== 1 || identities[0]!.version !== 1 || !uuid(identities[0]!.id))
     fail('未対応の採番journal識別子です');
-  const targetSchema = z
-    .object({
-      physical: z.string().min(1),
-      document: z.string().min(1),
-      table: z.string().min(1),
-      key: z.string().min(1),
-      recordKey: z.string(),
-    })
-    .strict();
-  const integer = z
-    .string()
-    .regex(/^-?\d+$/)
-    .refine((v) => Number(v) >= -2147483648 && Number(v) <= 2147483647);
-  const stateSchema = z
-    .object({
-      NRCURRENT: integer,
-      NRNUMDIGIT: integer.refine((v) => Number(v) >= 0 && Number(v) <= 1000),
-      TXPREFIX: z.string(),
-      FGWITHCD: z.string(),
-      UPDCOUNTER: integer,
-    })
-    .strict();
+  let lastLegacyKey = 0;
   db.prepare('SELECT * FROM events ORDER BY sequence')
     .all()
     .forEach((row, index) => {
-      if (row.sequence !== index + 1 || !uuid(row.id) || !date(row.occurred_at))
-        fail('採番journalの連続性・属性が不正です');
-      const target = targetSchema.parse(parsed(row.target!));
-      recordKey(target.recordKey);
-      const key = parsed(target.recordKey) as (string | null)[];
-      if (key.length !== 1 || (key[0] !== target.key && key[0] !== target.key.trimEnd()))
-        fail('採番journalのレコードキーが不正です');
-      const before = stateSchema.parse(parsed(row.before_state!));
-      const after = stateSchema.parse(parsed(row.after_state!));
-      if (
-        ['NRNUMDIGIT', 'TXPREFIX', 'FGWITHCD'].some(
-          (key) => before[key as keyof typeof before] !== after[key as keyof typeof after],
-        ) ||
-        Number(after.UPDCOUNTER) !== ((Number(before.UPDCOUNTER) + 1) | 0)
-      )
-        fail('採番journalの状態遷移が不正です');
+      try {
+        const event = parseNumberEvent(row);
+        if (event.sequence !== index + 1) fail('採番journalの連続性・属性が不正です');
+        if (
+          event.target.keyVersion === undefined &&
+          event.target.recordKey !== JSON.stringify([event.target.key]) &&
+          event.target.recordKey !== JSON.stringify([unpadChar(event.target.key)])
+        )
+          lastLegacyKey = event.sequence;
+      } catch (error) {
+        fail(error instanceof Error ? error.message : '採番journalが不正です');
+      }
     });
+  return { lastLegacyKey };
 }
 const positive = (value: SQLOutputValue | undefined) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -249,9 +228,12 @@ export function validateProjectManagement(db: DatabaseSync): number {
     fail('定義・binding・履歴の必須管理表がありません');
   if (
     !hasApplication &&
-    ['xtea_schema_archives', 'xtea_numbering_identity', 'xtea_numbering_checkpoint'].some((t) =>
-      present.has(t),
-    )
+    [
+      'xtea_schema_archives',
+      'xtea_numbering_identity',
+      'xtea_numbering_checkpoint',
+      'xtea_numbering_key_migrations',
+    ].some((t) => present.has(t))
   )
     fail('定義なしの管理表があります');
   if (present.has('xtea_asset_state') !== present.has('xtea_assets'))
@@ -446,5 +428,34 @@ export function validateProjectManagement(db: DatabaseSync): number {
     )
       fail('採番識別子と反映位置が一致しません');
   }
+  if (present.has('xtea_numbering_key_migrations'))
+    for (const row of db.prepare('SELECT * FROM xtea_numbering_key_migrations').all()) {
+      const checkpoint =
+        present.has('xtea_numbering_checkpoint') &&
+        db
+          .prepare('SELECT sequence FROM xtea_numbering_checkpoint WHERE journal=?')
+          .get(row.journal!);
+      if (
+        !uuid(row.journal) ||
+        row.version !== 2 ||
+        !positive(row.sequence) ||
+        !checkpoint ||
+        Number(row.sequence) > Number(checkpoint.sequence)
+      )
+        fail('採番キー移行の属性が不正です');
+      const original = z
+        .array(
+          z
+            .object({
+              document: z.string(),
+              table_id: z.string(),
+              record_key: z.string(),
+              token: z.string().min(1),
+            })
+            .strict(),
+        )
+        .parse(parsed(row.original_versions!));
+      for (const version of original) recordKey(version.record_key);
+    }
   return definitions.size;
 }

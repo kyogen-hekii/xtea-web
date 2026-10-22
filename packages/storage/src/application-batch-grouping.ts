@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   autoNumberId,
+  unpadChar,
   batchConfiguration,
   batchFieldEditable,
   batchGroups,
@@ -365,7 +366,7 @@ export class BatchGrouping {
         fixed &&
         value !== null &&
         !fixed.items.some(
-          (choice) => choice.value === (field.type === 'CHAR' ? value.trimEnd() : value),
+          (choice) => choice.value === (field.type === 'CHAR' ? unpadChar(value) : value),
         )
       )
         throw new StorageError('定義されたバッチ候補から選択してください。', 422, source);

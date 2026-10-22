@@ -355,9 +355,17 @@ export class RuleExecution {
   private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
     let message: string | undefined;
     if (result.error) {
-      const error = this.vm!.dump(result.error) as { message?: string };
+      const error = this.vm!.dump(result.error) as { name?: string; message?: string };
       result.error.dispose();
       message = error.message ?? '実行エラー';
+      // Retire an escaping engine resource error, not an ordinary guest Error
+      // with the same text. Handled QuickJS InternalErrors are recoverable JS
+      // exceptions (including finally); they are not sticky host quota signals.
+      if (
+        error.name === 'InternalError' &&
+        (message === 'out of memory' || message === 'stack overflow')
+      )
+        this.vmFailure ??= message;
     }
     this.vmFailure ??= this.evaluators?.failure ?? undefined;
     if (message || this.vmFailure) {

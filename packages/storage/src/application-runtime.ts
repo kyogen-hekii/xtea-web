@@ -15,6 +15,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
+  unpadChar,
   referenceProblems,
   referenceFetchedFields,
   nativeReferenceOrder,
@@ -1693,7 +1694,7 @@ export class RecordInvocation {
           items: state.valueList.map((value) => ({
             value:
               resolved.field.type === 'CHAR'
-                ? value.trimEnd()
+                ? unpadChar(value)
                 : (normalizeFieldValue(resolved.field, value) ?? ''),
             label: value,
           })),
@@ -2017,7 +2018,9 @@ export class RecordInvocation {
       functionKeyFields(this.ctx.fn, table).map((id) => [
         id,
         table.fields.find((field) => field.id === id)?.type === 'CHAR'
-          ? (prepared.values[id]?.trimEnd() ?? null)
+          ? prepared.values[id] == null
+            ? null
+            : unpadChar(prepared.values[id])
           : (prepared.values[id] ?? null),
       ]),
     );
@@ -3681,7 +3684,9 @@ function* persistWriteSteps(
   const keyText = JSON.stringify(
     primaryKey(table).map((id) =>
       table.fields.find((field) => field.id === id)?.type === 'CHAR'
-        ? (values[id]?.trimEnd() ?? null)
+        ? values[id] == null
+          ? null
+          : unpadChar(values[id])
         : (values[id] ?? null),
     ),
   );

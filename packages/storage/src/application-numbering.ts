@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   autoNumberId,
   primaryKey,
+  unpadChar,
   type ModelDocument,
   type ModelTable,
   type RecordValues,
@@ -71,8 +72,9 @@ function target(db: DatabaseSync, document: ModelDocument, numberId: unknown) {
     document: document.id,
     table: table.id,
     key,
+    keyVersion: 2 as const,
     recordKey: JSON.stringify([
-      table.fields.find((field) => field.id === 'IDNUMBER')!.type === 'CHAR' ? key.trimEnd() : key,
+      table.fields.find((field) => field.id === 'IDNUMBER')!.type === 'CHAR' ? unpadChar(key) : key,
     ]),
   };
 }

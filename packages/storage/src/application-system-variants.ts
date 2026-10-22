@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { primaryKey, type ModelDocument } from '@xtea/model';
+import { primaryKey, unpadChar, type ModelDocument } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { boundValue, normalizeFieldValue } from './application-record-values';
 import { StorageError } from './errors';
@@ -105,7 +105,7 @@ export function setSystemVariant(
         return raw == null
           ? null
           : table.fields.find((item) => item.id === field)?.type === 'CHAR'
-            ? String(raw).trimEnd()
+            ? unpadChar(String(raw))
             : String(raw);
       }),
     );

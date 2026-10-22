@@ -146,6 +146,83 @@ test('set updates counter/history/version atomically, inserts short and quoted I
   }
 });
 
+test('RV01 variant inserts and updates keep Unicode CHAR version keys independent from bare K across restart', () => {
+  const { db, model, api, store, project } = setup('UnicodeVersions');
+  const codes = ['K', 'K\u3000', 'K\u00a0', 'K\u00a0\u3000'];
+  const editor = model.document.functions[0]!.id;
+  const read = (code: string) => store.applicationRecord(project, editor, { IDVARIANT: code });
+  const versions = () =>
+    new Map(
+      db
+        .prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key')
+        .all()
+        .map((row) => [String(row.record_key), String(row.token)]),
+    );
+  try {
+    for (const code of codes) {
+      const before = codes.slice(0, codes.indexOf(code)).map(read);
+      db.exec('BEGIN IMMEDIATE');
+      api.setSystemVariant!(code, 'inserted');
+      db.exec('COMMIT');
+      expect([...versions().keys()].sort()).toEqual(
+        codes
+          .slice(0, codes.indexOf(code) + 1)
+          .map((id) => JSON.stringify([id]))
+          .sort(),
+      );
+      for (const held of before) expect(read(held.key.IDVARIANT!).revision).toBe(held.revision);
+    }
+    for (const code of codes) {
+      const held = codes.map(read);
+      const before = versions();
+      db.exec('BEGIN IMMEDIATE');
+      api.setSystemVariant!(code, 'changed by session');
+      db.exec('COMMIT');
+      const after = versions();
+      for (const other of codes) {
+        const key = JSON.stringify([other]);
+        if (other === code) expect(after.get(key)).not.toBe(before.get(key));
+        else expect(after.get(key)).toBe(before.get(key));
+      }
+      for (const snapshot of held.filter((row) => row.key.IDVARIANT !== code)) {
+        expect(read(snapshot.key.IDVARIANT!).revision).toBe(snapshot.revision);
+        // Saving an offer held before a DIFFERENT key's session write must not 409.
+        expect(
+          store.writeApplicationRecord(project, editor, 'update', {
+            definitionRevision: 1,
+            key: snapshot.key,
+            revision: snapshot.revision,
+            values: { TXVALUE: 'saved from held form' },
+          })!.key,
+        ).toEqual(snapshot.key);
+      }
+      const stale = held.find((row) => row.key.IDVARIANT === code)!;
+      expect(() =>
+        store.writeApplicationRecord(project, editor, 'update', {
+          definitionRevision: 1,
+          key: stale.key,
+          revision: stale.revision,
+          values: { TXVALUE: 'stale must not save' },
+        }),
+      ).toThrowError(expect.objectContaining({ status: 409 }));
+    }
+    const snapshots = codes.map(read);
+    db.close();
+    const reopened = new ProjectStore(store.root);
+    for (const snapshot of snapshots) {
+      const current = reopened.applicationRecord(project, editor, snapshot.key);
+      expect(current.key).toEqual(snapshot.key);
+      expect(current.revision).toBe(snapshot.revision);
+      expect(current.values).toEqual(snapshot.values);
+    }
+  } finally {
+    if (db.isOpen) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      db.close();
+    }
+  }
+});
+
 test('Java integer lexemes and finite Java float lexemes through direct and guest calls', () => {
   const { db, table, api, model } = setup('Lexemes');
   try {

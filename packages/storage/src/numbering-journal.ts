@@ -1,25 +1,21 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { modelTableSchema, unpadChar } from '@xtea/model';
 import { StorageError } from './errors';
+import {
+  canonicalNumberTarget,
+  numberKeyMigrationDDL,
+  parseNumberEvent,
+  type NumberEvent,
+  type NumberState,
+  type NumberTarget,
+} from './numbering-keys';
+export type { NumberState, NumberTarget } from './numbering-keys';
 
 const columns = ['NRCURRENT', 'NRNUMDIGIT', 'TXPREFIX', 'FGWITHCD', 'UPDCOUNTER'] as const;
-export type NumberState = Record<(typeof columns)[number], string>;
-export type NumberTarget = {
-  physical: string;
-  document: string;
-  table: string;
-  key: string;
-  recordKey: string;
-};
-type Event = {
-  sequence: number;
-  id: string;
-  occurredAt: string;
-  target: NumberTarget;
-  before: NumberState;
-  after: NumberState;
-};
+const keyMigrationTable = 'xtea_numbering_key_migrations';
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 const checkpointTable = 'xtea_numbering_checkpoint';
 const identityTable = 'xtea_numbering_identity';
@@ -120,23 +116,132 @@ function checkpoint(db: DatabaseSync, id: string) {
       0,
   );
 }
-function pending(db: DatabaseSync, log: DatabaseSync, id: string): Event[] {
+function pending(db: DatabaseSync, log: DatabaseSync, id: string): NumberEvent[] {
   const after = checkpoint(db, id);
   const last = Number(log.prepare('SELECT MAX(sequence) AS n FROM events').get()!.n ?? 0);
   if (after > last) failure('確定記録がDBの反映位置より古いため、処理を停止しました。');
   const result = log.prepare('SELECT * FROM events WHERE sequence>? ORDER BY sequence').all(after);
   return result.map((row, index) => {
     if (Number(row.sequence) !== after + index + 1) failure('確定記録の連番が欠けています。');
-    return {
-      sequence: Number(row.sequence),
-      id: String(row.id),
-      occurredAt: String(row.occurred_at),
-      target: JSON.parse(String(row.target)),
-      before: JSON.parse(String(row.before_state)),
-      after: JSON.parse(String(row.after_state)),
-    };
+    const event = parsedEvent(row);
+    return { ...event, target: resolvedTarget(db, event.target).target };
   });
 }
+function parsedEvent(row: Record<string, unknown>) {
+  try {
+    return parseNumberEvent(row);
+  } catch (error) {
+    return failure(error instanceof Error ? error.message : '確定記録が不正です。');
+  }
+}
+function resolvedTarget(db: DatabaseSync, target: NumberTarget) {
+  const binding = db
+    .prepare('SELECT physical,definition FROM xtea_table_bindings WHERE document=? AND table_id=?')
+    .get(target.document, target.table);
+  const current = binding?.physical === target.physical;
+  const definition = current
+    ? binding
+    : db
+        .prepare(
+          'SELECT definition FROM xtea_schema_archives WHERE document=? AND table_id=? AND physical=? ORDER BY revision DESC LIMIT 1',
+        )
+        .get(target.document, target.table, target.physical);
+  if (!definition) return failure('確定記録とテーブルの対応が一致しません。');
+  try {
+    return {
+      target: canonicalNumberTarget(
+        target,
+        modelTableSchema.parse(JSON.parse(String(definition.definition))),
+      ),
+      current,
+    };
+  } catch (error) {
+    return failure(error instanceof Error ? error.message : '確定記録の主キーが不正です。');
+  }
+}
+function legacyKeyEvents(db: DatabaseSync, log: DatabaseSync, id: string) {
+  const migrated = db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+    .get(keyMigrationTable)
+    ? Number(
+        db
+          .prepare('SELECT MAX(sequence) AS n FROM ' + keyMigrationTable + ' WHERE journal=?')
+          .get(id)!.n ?? 0,
+      )
+    : 0;
+  return log
+    .prepare(
+      "SELECT * FROM events WHERE sequence>? AND (json_extract(target,'$.keyVersion') IS NULL OR json_extract(target,'$.keyVersion')<>2) ORDER BY sequence",
+    )
+    .all(migrated)
+    .flatMap((row) => {
+      const event = parsedEvent(row);
+      if (
+        event.target.keyVersion !== undefined ||
+        event.target.recordKey === JSON.stringify([event.target.key]) ||
+        event.target.recordKey === JSON.stringify([unpadChar(event.target.key)])
+      )
+        return [];
+      const resolved = resolvedTarget(db, event.target);
+      return event.target.recordKey === resolved.target.recordKey
+        ? []
+        : [
+            {
+              ...event,
+              originalKey: event.target.recordKey,
+              target: resolved.target,
+              current: resolved.current,
+            },
+          ];
+    });
+}
+function versionSnapshot(db: DatabaseSync) {
+  return db.prepare('SELECT * FROM xtea_app_versions ORDER BY document,table_id,record_key').all();
+}
+function repairAppliedKeys(
+  db: DatabaseSync,
+  events: ReturnType<typeof legacyKeyEvents>,
+  applied: number,
+) {
+  const affected = new Map<string, (typeof events)[number]>();
+  for (const event of events.filter((event) => event.current && event.sequence <= applied)) {
+    const history = db
+      .prepare('SELECT document,operation,before_json,after_json FROM xtea_app_history WHERE id=?')
+      .get(event.id);
+    const image = (values: NumberState) => ({
+      table: event.target.table,
+      key: event.target.key,
+      values,
+    });
+    if (
+      !history ||
+      history.document !== event.target.document ||
+      history.operation !== 'number-reservation' ||
+      !isDeepStrictEqual(JSON.parse(String(history.before_json)), image(event.before)) ||
+      !isDeepStrictEqual(JSON.parse(String(history.after_json)), image(event.after))
+    )
+      failure('旧採番の監査と確定記録が一致しません。');
+    // Rotate only a PROVEN polluted alias. A later genuine write to bare K is
+    // untouched. Keep the original token in the append-only migration row; never
+    // restore an old token whose chronology relative to later edits is unknown.
+    db.prepare(
+      'UPDATE xtea_app_versions SET token=? WHERE document=? AND table_id=? AND record_key=? AND token=?',
+    ).run(randomUUID(), event.target.document, event.target.table, event.originalKey, event.id);
+    affected.set(
+      JSON.stringify([event.target.document, event.target.table, event.target.recordKey]),
+      event,
+    );
+  }
+  for (const event of affected.values()) {
+    const { document, table, recordKey } = event.target;
+    // Unknown later edits must not be "restored" to an old token (ABA). Rotate
+    // once, without guessing token chronology or changing any business value.
+    db.prepare(
+      'INSERT INTO xtea_app_versions VALUES (?,?,?,?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+    ).run(document, table, recordKey, randomUUID());
+  }
+}
+
 function read(db: DatabaseSync, target: NumberTarget): NumberState {
   const rows = db
     .prepare(
@@ -286,10 +391,31 @@ function recoverNumberingSnapshot(db: DatabaseSync, readOnly: boolean, allowRepl
     // journal was used before a crash. Never silently accept a substituted empty log.
     if (!identities.length && !checkpoints.length && activeNumbering(db))
       failure('適用中の採番定義と記録の関連付けがありません。復元または移行を確認してください。');
-    if (!pending(db, log, id).length) return;
-    if (readOnly) failure('未反映の確定記録があります。書込接続で復旧してから読み取ってください。');
+    const legacy = legacyKeyEvents(db, log, id);
+    if (!pending(db, log, id).length && !legacy.length) return;
+    if (readOnly)
+      failure(
+        '未反映の確定記録または旧キーの移行があります。書込接続で復旧してから読み取ってください。',
+      );
     if (!allowReplay) return true;
-    replay(db, log, id);
+    trackNumberingChanges(db, () => {
+      const original = legacy.length ? JSON.stringify(versionSnapshot(db)) : '';
+      repairAppliedKeys(db, legacy, checkpoint(db, id));
+      replayEvents(db, log, id);
+      if (legacy.length) {
+        if (
+          !db
+            .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+            .get(keyMigrationTable)
+        )
+          db.exec(numberKeyMigrationDDL);
+        db.prepare('INSERT INTO ' + keyMigrationTable + ' VALUES (?,?,2,?)').run(
+          id,
+          checkpoint(db, id),
+          original,
+        );
+      }
+    });
   } finally {
     log.close();
   }

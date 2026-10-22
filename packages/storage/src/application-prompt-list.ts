@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   promptListDefinition,
+  unpadChar,
   driverPromptTrim,
   sourceField,
   type ModelDocument,
@@ -87,7 +88,7 @@ export function filterPromptLists(
             item.value === ''
               ? ''
               : normalizeFieldValue({ ...resolved.field, nullable: true }, item.value)!;
-          return { ...item, value: resolved.field.type === 'CHAR' ? value.trimEnd() : value };
+          return { ...item, value: resolved.field.type === 'CHAR' ? unpadChar(value) : value };
         }),
     };
   });

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   autoNumberId,
+  unpadChar,
   primaryKey,
   referenceDependencyFields,
   retainedScriptBindings,
@@ -121,7 +122,9 @@ export class TableEvaluators {
     const key = JSON.stringify(
       primaryKey(table).map((id) =>
         table.fields.find((field) => field.id === id)?.type === 'CHAR'
-          ? (values[id]?.trimEnd() ?? null)
+          ? values[id] == null
+            ? null
+            : unpadChar(values[id])
           : (values[id] ?? null),
       ),
     );
@@ -292,7 +295,7 @@ export class TableEvaluators {
         const normalized = normalizeFieldValue(field, value);
         const choices = fieldChoices(this.db, this.document, field);
         const selected =
-          normalized !== null && field.type === 'CHAR' ? normalized.trimEnd() : normalized;
+          normalized !== null && field.type === 'CHAR' ? unpadChar(normalized) : normalized;
         if (
           choices &&
           (!field.nullable || (selected !== null && selected !== '')) &&

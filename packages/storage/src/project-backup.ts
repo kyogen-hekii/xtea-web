@@ -111,7 +111,7 @@ function validateDefinitions(db: DatabaseSync, directory: string) {
 function validateJournal(file: string) {
   const db = validateSQLite(file);
   try {
-    validateJournalManagement(db);
+    return validateJournalManagement(db);
   } finally {
     db.close();
   }
@@ -254,6 +254,7 @@ export class ProjectRestores {
       const inspected = validateSQLite(file);
       const migrations: string[] = [];
       let revisions: number;
+      let keyMigrationSequence = 0;
       try {
         const version = Number(inspected.prepare('PRAGMA user_version').get()!.user_version);
         if (![0, 1].includes(version)) fail('未対応のSQLite保存形式です: ' + version);
@@ -261,10 +262,23 @@ export class ProjectRestores {
         if (!inspected.prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_asset_state'").get())
           migrations.push('旧コンテンツ → assets v1（原本保持）');
         revisions = validateDefinitions(inspected, directory);
+        if (
+          inspected
+            .prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_numbering_key_migrations'")
+            .get()
+        )
+          keyMigrationSequence = Number(
+            inspected.prepare('SELECT MAX(sequence) AS n FROM xtea_numbering_key_migrations').get()!
+              .n ?? 0,
+          );
       } finally {
         inspected.close();
       }
-      if (paths.has('data.sqlite3.numbers')) validateJournal(file + '.numbers');
+      if (
+        paths.has('data.sqlite3.numbers') &&
+        validateJournal(file + '.numbers').lastLegacyKey > keyMigrationSequence
+      )
+        migrations.push('採番レコードキー v1 → v2（原本・旧更新版保持）');
       // Preserve the exact input before any replay/migration. Recovery is inert and never reopened as a project.
       mkdirSync(join(directory, 'recovery'), { mode: 0o700 });
       writeFileSync(join(directory, 'recovery', 'original-backup.json'), bytes, {
