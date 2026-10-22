@@ -1,5 +1,7 @@
 import { useId } from 'react';
 import './ExecutionInputDialog.css';
+import { Notice } from './components';
+import { acceptsRuntimeKey } from './runtime-controls';
 import type { ScriptDialog, ScriptParameters } from '@xtea/model';
 
 type Input = Extract<ScriptDialog, { kind: 'input' | 'option' }>;
@@ -28,11 +30,25 @@ export function ExecutionInputDialog({
   return (
     <form
       className="input-dialog-form"
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
+        event.preventDefault();
+        if (
+          !busy &&
+          acceptsRuntimeKey(event) &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.shiftKey
+        )
+          onReply();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
-        onReply();
+        if (!busy) onReply();
       }}
     >
+      {error && <Notice id={id + '-error'}>{error}</Notice>}
       {[0, 1].map((area) => {
         const fields = dialog.fields.filter((field) => field.area === area);
         return (
@@ -47,7 +63,12 @@ export function ExecutionInputDialog({
                   disabled: busy || !field.editable,
                   'aria-invalid': invalid,
                   'aria-describedby':
-                    field.comment || field.promptDiagnostic ? controlId + '-comment' : undefined,
+                    [
+                      invalid ? id + '-error' : '',
+                      field.comment || field.promptDiagnostic ? controlId + '-comment' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined,
                 };
                 return (
                   <div className="input-dialog-field" key={field.key}>

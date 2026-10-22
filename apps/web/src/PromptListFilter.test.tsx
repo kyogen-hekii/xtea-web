@@ -54,6 +54,53 @@ test('assist keyboard uses case-sensitive prefixes, Right completion, arrows, En
   expect(view.getByRole('option').textContent).toBe('Arbitrary');
 });
 
+test.each([
+  ['composition', { isComposing: true }],
+  ['IME keyCode', { keyCode: 229 }],
+  ['repeat', { repeat: true }],
+  ['control', { ctrlKey: true }],
+  ['shift', { shiftKey: true }],
+  ['alt', { altKey: true }],
+  ['meta', { metaKey: true }],
+  ['default prevented', {}],
+] as const)(
+  'assist ignores %s without changing value, active suggestion, popup or learned entries',
+  (kind, properties) => {
+    let prevent = false;
+    const view = render(
+      <div
+        onKeyDownCapture={(event) => {
+          if (prevent) event.preventDefault();
+        }}
+      >
+        <Control
+          list={{
+            mode: 'assist',
+            source: 'records',
+            items: ['Alpha', 'Alpine'].map((value) => ({ value, label: value })),
+          }}
+        />
+      </div>,
+    );
+    const input = view.getByRole('combobox') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Al' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    const active = input.getAttribute('aria-activedescendant');
+    expect(active).toBeTruthy();
+    prevent = kind === 'default prevented';
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape']) {
+      fireEvent.keyDown(input, { key, ...properties });
+      expect(input.value).toBe('Al');
+      expect(input.getAttribute('aria-activedescendant')).toBe(active);
+      expect(input.getAttribute('aria-expanded')).toBe('true');
+    }
+    fireEvent.change(input, { target: { value: 'NewEntry' } });
+    fireEvent.keyDown(input, { key: 'Enter', ...properties });
+    fireEvent.change(input, { target: { value: 'New' } });
+    expect(view.queryByRole('listbox')).toBeNull();
+  },
+);
+
 test('optional has blank, required initializes to first defined item without blank; empty required is disabled', () => {
   const items = [
     { value: 'Z', label: '最後' },

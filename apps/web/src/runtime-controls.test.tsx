@@ -1,10 +1,99 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test } from 'vitest';
+import { useRef } from 'react';
+import { afterEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { runtimeKeyDown, runtimeRowKeyDown, runtimeTabKeyDown } from './runtime-controls';
+import {
+  RuntimeFocusProvider,
+  useRuntimeScreenFocus,
+  runtimeKeyDown,
+  runtimeRowKeyDown,
+  runtimeTabKeyDown,
+} from './runtime-controls';
 import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function InlineFields({
+  busy,
+  version = '1',
+  invalid = false,
+}: {
+  busy: boolean;
+  version?: string;
+  invalid?: boolean;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const rememberFocus = useRuntimeScreenFocus(root, 'retained', busy, version);
+  return (
+    <div ref={root} onFocusCapture={rememberFocus}>
+      <fieldset disabled={busy}>
+        <input aria-label="Disabled error" aria-invalid disabled />
+        <input aria-label="Hidden error" aria-invalid hidden />
+        <input aria-label="Title" aria-invalid={invalid} />
+        <textarea aria-label="Detail" />
+        <button>Check</button>
+      </fieldset>
+    </div>
+  );
+}
+
+function InlineScreen(props: Parameters<typeof InlineFields>[0]) {
+  return (
+    <RuntimeFocusProvider>
+      <InlineFields {...props} />
+    </RuntimeFocusProvider>
+  );
+}
+
+function inlineFocusSpies() {
+  // jsdom has no layout: retain eligibility of visible, enabled inline controls.
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return (this.closest('[hidden]') ? [] : [new DOMRect(0, 0, 100, 20)]) as unknown as DOMRectList;
+  });
+  return vi.spyOn(HTMLElement.prototype, 'focus');
+}
+
+test('inline retained focus reveals the first eligible invalid control on ready and new offers', () => {
+  const focus = inlineFocusSpies();
+  const view = render(<InlineScreen busy={false} />);
+  const title = view.getByLabelText('Title');
+  view.getByLabelText('Detail').focus();
+  focus.mockClear();
+  view.rerender(<InlineScreen busy invalid />);
+  expect(focus).not.toHaveBeenCalled();
+  view.rerender(<InlineScreen busy={false} invalid />);
+  expect(document.activeElement).toBe(title);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+  view.getByRole('button', { name: 'Check' }).focus();
+  view.rerender(<InlineScreen busy={false} invalid version="2" />);
+  expect(document.activeElement).toBe(title);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+});
+
+test('inline ordinary initial and remembered focus preserve scroll without stealing settled input', () => {
+  const focus = inlineFocusSpies();
+  const view = render(<InlineScreen busy={false} />);
+  expect(document.activeElement).toBe(view.getByLabelText('Title'));
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  const detail = view.getByLabelText('Detail');
+  detail.focus();
+  view.rerender(<InlineScreen busy />);
+  focus.mockClear();
+  view.rerender(<InlineScreen busy={false} />);
+  expect(document.activeElement).toBe(detail);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  focus.mockClear();
+  view.rerender(<InlineScreen busy={false} />);
+  expect(focus).not.toHaveBeenCalled();
+  view.rerender(<InlineScreen busy={false} version="2" />);
+  expect(document.activeElement).toBe(detail);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+});
 
 test('output popup keyboard guards match screen guards and Escape restores the table opener', () => {
   const view = render(

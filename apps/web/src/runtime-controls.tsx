@@ -42,6 +42,11 @@ export function focusable(root: HTMLElement) {
   );
 }
 
+/** Reveal rejected controls for correction; ordinary restoration must not jump the viewport. */
+export function restoreRuntimeFocus(target: HTMLElement | undefined) {
+  target?.focus({ preventScroll: target.getAttribute('aria-invalid') !== 'true' });
+}
+
 /** Inline retained screens share launcher-local focus memory with modal screens. */
 export function useRuntimeScreenFocus(
   root: RefObject<HTMLElement | null>,
@@ -63,7 +68,7 @@ export function useRuntimeScreenFocus(
       elements.find((element) => element.matches('button,a[href]')) ??
       elements[0] ??
       root.current;
-    target.focus({ preventScroll: true });
+    restoreRuntimeFocus(target);
   }, [root, screen, busy, version, memory]);
   return (event: { target: EventTarget }) => {
     if (!busy && event.target instanceof HTMLElement && root.current?.contains(event.target))

@@ -1,6 +1,47 @@
 .studio-page {
   max-width: 1800px;
 }
+/* Content names are user data: allow long unbroken captions without hiding
+   actions or forcing the whole page wider. Tables/canvases keep local scrolling. */
+:is(.application-studio, .function-runtime, .modal) {
+  overflow-wrap: anywhere;
+}
+:is(.application-studio, .function-runtime, .modal) :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+:is(.application-studio, .function-runtime, .modal) :is(button, label, fieldset) {
+  min-width: 0;
+}
+:is(.application-studio, .function-runtime, .modal) button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.modal-heading {
+  flex-wrap: wrap;
+}
+.modal-heading h2 {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.modal-heading .icon-button {
+  flex-shrink: 0;
+}
+:is(.function-browser, .table-selector) button {
+  overflow-wrap: anywhere;
+}
+:is(.record-tabs, .detail-tabs) button {
+  flex-shrink: 0;
+}
+:is(.aggregate-heading, .function-runtime .section-heading) {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  :is(.aggregate-header, .aggregate-row-fields, .record-summary) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .runtime-scope-note {
   padding: 12px 16px;
   font-size: 13px;
@@ -1140,8 +1181,18 @@
 /* M02 システム定義（説明・版・用語とルール・外部資料） */
 .system-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  min-width: min(760px, 82vw);
+  min-width: 0;
+  max-width: 100%;
+}
+.system-editor label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.system-editor :is(input:not([type='checkbox']), select, textarea) {
+  width: 100%;
 }
 .system-terms {
   width: 100%;

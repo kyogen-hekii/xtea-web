@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { promptListSuggestions, type PromptList } from '@xtea/model';
 import { ChoiceSelect } from './FieldChoices';
+import { acceptsRuntimeKey } from './runtime-controls';
 
 export function PromptListFilter({
   list,
@@ -94,6 +95,16 @@ export function PromptListFilter({
           setActive(-1);
         }}
         onKeyDown={(event) => {
+          if (
+            disabled ||
+            event.defaultPrevented ||
+            !acceptsRuntimeKey(event) ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.metaKey ||
+            event.shiftKey
+          )
+            return;
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             setOpen(true);

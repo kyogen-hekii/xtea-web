@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {
   const { project } = await (
@@ -57,6 +57,73 @@ async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed
   }
   return { base, project };
 }
+
+test('O08 RV02: assist ignores IME and consumed keys without changing autocomplete state or learning entries', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const f = promptListFixture('ImeAssist');
+  const { project } = await install(page, f);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
+  const assist = dialog.getByLabel('検索条件 自由入力', { exact: true });
+  await assist.fill('Al');
+  await settled(page);
+  await assist.press('ArrowDown');
+  const active = await assist.getAttribute('aria-activedescendant');
+  expect(active).toBeTruthy();
+  let replies = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/reply')) replies++;
+  });
+  for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter', 'Escape']) {
+    for (const properties of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
+      await assist.dispatchEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...properties,
+      });
+      await expect(assist).toHaveValue('Al');
+      await expect(assist).toHaveAttribute('aria-activedescendant', active!);
+      await expect(assist).toHaveAttribute('aria-expanded', 'true');
+    }
+    await assist.evaluate((element, key) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      event.preventDefault();
+      element.dispatchEvent(event);
+    }, key);
+    await expect(assist).toHaveValue('Al');
+    await expect(assist).toHaveAttribute('aria-activedescendant', active!);
+    await expect(assist).toHaveAttribute('aria-expanded', 'true');
+  }
+  await settled(page);
+  expect(replies).toBe(0);
+  for (const properties of [{ isComposing: true }, { keyCode: 229 }]) {
+    await assist.fill('NewImeEntry');
+    await settled(page);
+    await assist.dispatchEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      ...properties,
+    });
+    await assist.fill('NewIme');
+    await expect(dialog.getByRole('listbox')).toHaveCount(0);
+  }
+  await assist.fill('Al');
+  await settled(page);
+  await assist.press('ArrowRight');
+  await expect(assist).toHaveValue('Alpha');
+  await assist.fill('Al');
+  await settled(page);
+  await assist.press('ArrowDown');
+  await assist.press('ArrowDown');
+  await assist.press('Enter');
+  await expect(assist).toHaveValue('Alpine');
+  await expect(dialog.getByRole('listbox')).toHaveCount(0);
+});
 
 test('Editor persists all three modes; keyboard assistance and code/label selections survive search and reload', async ({
   page,

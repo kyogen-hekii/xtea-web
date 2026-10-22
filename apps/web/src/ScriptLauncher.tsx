@@ -31,6 +31,42 @@ import { downloadRuntimeFile } from './runtime-download';
 import './runtime-output.css';
 import type { ExcelOutputInput } from '@xtea/model';
 
+type InputDraftPending = NonNullable<ExecutionState['pending']>;
+export function inputDraftKey(project: string, run: string, pending: InputDraftPending) {
+  return `xtea-input:${project}:${run}:${pending.stepId}`;
+}
+
+/** Browser drafts are untrusted, step-scoped input, never executable definitions.
+ * Passwords and non-editable/hidden fields are deliberately not persisted. */
+export function inputDraft(pending: InputDraftPending, raw: unknown) {
+  if (pending.dialog.kind !== 'input' || !raw || typeof raw !== 'object') return;
+  const draft = raw as {
+    values?: ScriptParameters;
+    items?: Record<string, number>;
+    error?: string;
+  };
+  if (!draft.values || typeof draft.values !== 'object' || Array.isArray(draft.values)) return;
+  const values: ScriptParameters = {};
+  const items: Record<string, number> = {};
+  for (const field of pending.dialog.fields) {
+    if (field.area === -1 || !field.editable || field.type === 'PASSWORD') continue;
+    const value = draft.values[field.key];
+    if (value === null || ['string', 'number', 'boolean'].includes(typeof value))
+      values[field.key] = value;
+    const index = draft.items?.[field.key];
+    if (
+      field.type === 'LISTBOX' &&
+      Number.isInteger(index) &&
+      index! >= 0 &&
+      index! < field.items.length
+    ) {
+      items[field.key] = index!;
+      values[field.key] = field.items[index!]!.value;
+    }
+  }
+  return { values, items, error: typeof draft.error === 'string' ? draft.error : '' };
+}
+
 export function ScriptLauncher({
   id,
   fn,
@@ -61,6 +97,7 @@ export function ScriptLauncher({
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
   const [busy, setBusy] = useState(!!initialState || autoStart);
   const [error, setError] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
   const [outputMessage, setOutputMessage] = useState('');
   const outputRequest = useRef<AbortController | undefined>(undefined);
   const [values, setValues] = useState<ScriptParameters>({});
@@ -88,8 +125,24 @@ export function ScriptLauncher({
     }
     return data;
   }
-  function receive(next: ExecutionState) {
+  function receive(next: ExecutionState, restoreDraft = false) {
     const previous = current.current;
+    let draft: ReturnType<typeof inputDraft>;
+    try {
+      if (
+        previous?.pending?.dialog.kind === 'input' &&
+        previous.pending.stepId !== next.pending?.stepId
+      )
+        sessionStorage.removeItem(inputDraftKey(id, previous.id, previous.pending));
+      if (restoreDraft && next.pending?.dialog.kind === 'input')
+        draft = inputDraft(
+          next.pending,
+          JSON.parse(sessionStorage.getItem(inputDraftKey(id, next.id, next.pending)) ?? 'null'),
+        );
+    } catch {
+      // Recovery remains usable when optional browser storage is unavailable.
+    }
+    if (draft) setError(draft.error);
     if (
       previous?.pending?.dialog.kind === 'checklist' &&
       previous.pending.stepId !== next.pending?.stepId
@@ -112,8 +165,8 @@ export function ScriptLauncher({
       return;
     }
     setState(next);
-    setInputItems(
-      Object.fromEntries(
+    setInputItems({
+      ...Object.fromEntries(
         next.pending?.dialog.fields
           .filter((field) => field.type === 'LISTBOX')
           .map((field) => [
@@ -124,13 +177,17 @@ export function ScriptLauncher({
               ),
           ]) ?? [],
       ),
-    );
+      ...draft?.items,
+    });
     setValues(
       next.pending?.dialog.kind === 'record'
         ? next.pending.dialog.values
-        : Object.fromEntries(
-            next.pending?.dialog.fields.map((field) => [field.key, field.value]) ?? [],
-          ),
+        : {
+            ...Object.fromEntries(
+              next.pending?.dialog.fields.map((field) => [field.key, field.value]) ?? [],
+            ),
+            ...draft?.values,
+          },
     );
     if (['completed', 'cancelled'].includes(next.status) && finished.current !== next.id) {
       finished.current = next.id;
@@ -161,9 +218,12 @@ export function ScriptLauncher({
     // Do not accept edits until recovery finishes: receive replaces the draft.
     // Share the request across StrictMode mounts so a late duplicate cannot reset it.
     void started.current
-      ?.then(receive)
+      ?.then((next) => receive(next, !!initialState))
       .catch((error) => {
-        if (mounted.current) setError(errorMessage(error));
+        if (mounted.current) {
+          if (initialState) setRecoveryError(errorMessage(error));
+          else setError(errorMessage(error));
+        }
       })
       .finally(() => {
         if (mounted.current) setBusy(false);
@@ -186,6 +246,15 @@ export function ScriptLauncher({
     // One mounted launcher owns this run. Switching functions ends it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, fn.id]);
+  useEffect(() => {
+    if (busy || recoveryError || state?.pending?.dialog.kind !== 'input') return;
+    try {
+      const draft = inputDraft(state.pending, { values, items: inputItems, error });
+      sessionStorage.setItem(inputDraftKey(id, state.id, state.pending), JSON.stringify(draft));
+    } catch {
+      // Storage is optional; an in-memory rejected draft still survives retries.
+    }
+  }, [id, state, values, inputItems, error, busy, recoveryError]);
   async function outputExcel(input: Omit<ExcelOutputInput, 'stepId'>) {
     const run = current.current;
     if (busy || !run?.pending) return;
@@ -361,6 +430,29 @@ export function ScriptLauncher({
       {outputMessage}
     </p>
   ) : undefined;
+  if (recoveryError)
+    return (
+      <Modal title="実行の復元" onClose={() => {}} dismissible={false} busy={busy}>
+        <Notice>{recoveryError}</Notice>
+        <button
+          className="button primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              receive(await request('/runs/' + initialState!.id, 'GET'), true);
+              setRecoveryError('');
+            } catch (cause) {
+              setRecoveryError(errorMessage(cause));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          復元を再試行
+        </button>
+      </Modal>
+    );
   const content = (
     <div className="function-runtime script-launcher">
       {!embedded && (
@@ -843,7 +935,6 @@ export function ScriptLauncher({
             {pending.dialog.kind !== 'input' && pending.dialog.message && (
               <p>{pending.dialog.message}</p>
             )}
-            {error && <Notice>{error}</Notice>}
             {pending.dialog.kind === 'input' ? (
               <ExecutionInputDialog
                 dialog={pending.dialog}

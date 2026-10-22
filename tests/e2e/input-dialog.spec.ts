@@ -111,7 +111,9 @@ for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
     );
     await reloadSettled(page);
     dialog = page.getByRole('dialog', { name: 'Typed input', exact: true });
-    await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('1.38');
+    await expect(dialog.getByLabel('Amount', { exact: true })).toHaveValue('1.234');
+    await expect(dialog.getByLabel('Amount', { exact: true })).toBeFocused();
+    await expect(dialog.getByRole('alert')).toContainText('Amount');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

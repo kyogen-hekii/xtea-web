@@ -13,6 +13,7 @@ import {
   acceptsRuntimeKey,
   focusable,
   focusIdentity,
+  restoreRuntimeFocus,
   useRuntimeFocus,
   runtimeKeyDown,
 } from './runtime-controls';
@@ -67,6 +68,7 @@ export function Modal({
   onClose,
   onEscape,
   busy = false,
+  dismissible = true,
   focusResetKey,
   focusKey,
   width,
@@ -79,6 +81,8 @@ export function Modal({
   /** Optional keyboard/native-cancel route; heading close clicks still use onClose. */
   onEscape?: () => void;
   busy?: boolean;
+  /** Recovery failures must be retried before server-owned controls can be dismissed. */
+  dismissible?: boolean;
   focusResetKey?: string;
   focusKey?: string;
   buttonKeys?: Record<string, string>;
@@ -168,7 +172,7 @@ export function Modal({
       elements.find((element) => element.hasAttribute('data-modal-initial-focus')) ??
       elements.find((element) => element.matches('input,select,textarea')) ??
       elements.find((element) => !element.closest('.modal-heading'));
-    target?.focus({ preventScroll: true });
+    restoreRuntimeFocus(target);
   }, [busy, memory, screen, focusResetKey, visible]);
   return (
     <dialog
@@ -186,12 +190,25 @@ export function Modal({
             : `min(max(160px, ${Math.max(0, height)}px), calc(100% - 32px))`,
       }}
       aria-labelledby={titleId}
+      aria-busy={busy}
+      onKeyDownCapture={(event) => {
+        // Native implicit form submission/button activation must obey the same
+        // composition/repeat guards as explicit runtime shortcuts.
+        if (
+          event.key === 'Enter' &&
+          event.target instanceof HTMLElement &&
+          event.target.closest('dialog') === event.currentTarget &&
+          event.target.matches('input,button') &&
+          (busy || !acceptsRuntimeKey(event))
+        )
+          event.preventDefault();
+      }}
       onFocusCapture={(event) => {
         if (ready.current && !busy && event.target instanceof HTMLElement)
           memory?.set(screen, focusIdentity(event.target));
       }}
       onKeyDown={(event) => {
-        if (!visible) return;
+        if (!visible || event.defaultPrevented) return;
         runtimeKeyDown(event, buttonKeys, busy);
         if (event.key !== 'Escape') return;
         // Native dialog cancel does not expose modifiers, repeat or composition.
@@ -199,6 +216,7 @@ export function Modal({
         if (
           acceptsRuntimeKey(event) &&
           !busy &&
+          dismissible &&
           !event.ctrlKey &&
           !event.altKey &&
           !event.metaKey &&
@@ -210,7 +228,7 @@ export function Modal({
       }}
       onCancel={(event) => {
         event.preventDefault();
-        if (visible && !busy) (onEscape ?? onClose)();
+        if (visible && !busy && dismissible) (onEscape ?? onClose)();
       }}
     >
       <div className="modal-heading">
@@ -220,17 +238,23 @@ export function Modal({
             入力を保持して編集へ
           </button>
         )}
-        <button className="icon-button" aria-label="閉じる" disabled={busy} onClick={onClose}>
+        <button
+          className="icon-button"
+          aria-label="閉じる"
+          disabled={busy || !dismissible}
+          onClick={onClose}
+        >
           <Icon name="close" />
         </button>
       </div>
       <ModalParentContext.Provider value={presentation}>{children}</ModalParentContext.Provider>
+      {busy && <p role="status">処理しています…</p>}
     </dialog>
   );
 }
-export function Notice({ children }: { children: ReactNode }) {
+export function Notice({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <div className="notice" role="alert">
+    <div className="notice" role="alert" id={id}>
       {children}
     </div>
   );

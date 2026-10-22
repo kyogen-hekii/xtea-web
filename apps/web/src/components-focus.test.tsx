@@ -135,7 +135,8 @@ test('ready/mode focus settles before interaction, never redirects input or rese
   expect(quantity.value).toBe('2');
 });
 
-test('ready restores remembered input, prioritizes errors, skips disabled input and resets on mode change', () => {
+test('ready restores remembered input without scrolling, reveals errors, skips disabled input and resets on mode change', () => {
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
   const view = render(<Screen busy={false} mode="EDIT" />);
   const note = view.getByLabelText('Description') as HTMLTextAreaElement;
   const quantity = view.getByLabelText('Quantity');
@@ -145,10 +146,12 @@ test('ready restores remembered input, prioritizes errors, skips disabled input 
   view.rerender(<Screen busy mode="EDIT" />);
   view.rerender(<Screen busy={false} mode="EDIT" />);
   expect(window.document.activeElement).toBe(note);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
   expect(note.value).toBe('held draft');
   view.rerender(<Screen busy mode="EDIT" invalid />);
   view.rerender(<Screen busy={false} mode="EDIT" invalid />);
   expect(window.document.activeElement).toBe(quantity);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
   view.rerender(<Screen busy={false} mode="EDIT" />);
   note.focus();
   view.rerender(<Screen busy mode="EDIT" noteDisabled />);
@@ -195,6 +198,45 @@ test('modal Escape has its own whole-dialog route, including heading focus; clos
     new Event('cancel', { bubbles: true, cancelable: true }),
   );
   expect(escape).toHaveBeenCalledTimes(3);
+});
+
+test('modal names pending status and blocks native IME/repeat Enter without stealing child keys', () => {
+  const screen = (busy = false, child = false) => (
+    <Modal title="Parent" busy={busy} onClose={() => {}}>
+      <input aria-label="Draft" />
+      <button>Commit</button>
+      {child && (
+        <Modal title="Child" onClose={() => {}}>
+          <button>Child commit</button>
+        </Modal>
+      )}
+    </Modal>
+  );
+  const view = render(screen());
+  const commit = view.getByRole('button', { name: 'Commit' });
+  for (const ignored of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
+    expect(fireEvent.keyDown(commit, { key: 'Enter', ...ignored })).toBe(false);
+  expect(fireEvent.keyDown(commit, { key: 'Enter' })).toBe(true);
+  view.rerender(screen(true));
+  expect(view.getByRole('dialog', { name: 'Parent' }).getAttribute('aria-busy')).toBe('true');
+  expect(view.getByRole('status').textContent).toContain('処理しています');
+  expect(fireEvent.keyDown(commit, { key: 'Enter' })).toBe(false);
+  view.rerender(screen(false, true));
+  // Parent capture must not prevent native Enter activation in a nested child.
+  expect(
+    fireEvent.keyDown(view.getByRole('button', { name: 'Child commit' }), { key: 'Enter' }),
+  ).toBe(true);
+});
+
+test('modal does not cancel when a child has already consumed Escape', () => {
+  const close = vi.fn();
+  const view = render(
+    <Modal title="Consumed key" onClose={close}>
+      <input aria-label="Consumed" onKeyDown={(event) => event.preventDefault()} />
+    </Modal>,
+  );
+  fireEvent.keyDown(view.getByLabelText('Consumed'), { key: 'Escape' });
+  expect(close).not.toHaveBeenCalled();
 });
 
 test('modal Escape route respects busy, modifiers, repeat, composition and the topmost dialog', () => {
