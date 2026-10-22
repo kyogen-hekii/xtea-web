@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { activityTimeout } from './activity';
 import {
   clearBookmark,
   reconcileBookmarks,
@@ -40,7 +41,7 @@ export function DefinitionBookmarks({
       setPending(undefined);
       return;
     }
-    const timer = window.setTimeout(() => {
+    const cancel = activityTimeout(() => {
       if (!busy && selectedId === pending && uniqueBookmarkOwner(pending, ownerIds)) {
         const editor = focusEditor();
         editor?.focus();
@@ -48,7 +49,7 @@ export function DefinitionBookmarks({
       }
       setPending((current) => (current === pending ? undefined : current));
     }, 40);
-    return () => window.clearTimeout(timer);
+    return cancel;
     // ownerKey captures membership/order changes, not an unstable array allocation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, busy, selectedId, ownerKey, documentId]);

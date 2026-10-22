@@ -14,6 +14,7 @@ import {
   type RecordValues,
   type ExecuteQuery,
 } from '@xtea/model';
+import { activityTimeout } from './activity';
 import { api, readResponse, errorMessage } from './api';
 import { Loading, Notice } from './components';
 import { AggregateEditor } from './AggregateEditor';
@@ -131,7 +132,7 @@ export function HeaderPicker({
     let live = true;
     setError('');
     setPage(undefined);
-    const timer = setTimeout(() => {
+    const cancel = activityTimeout(() => {
       void api.api.projects[':id'].execute[':functionId'].records
         .$get({ param: { id, functionId: fn.id }, query: { search, offset: String(offset) } })
         .then(readResponse)
@@ -144,7 +145,7 @@ export function HeaderPicker({
     }, 180);
     return () => {
       live = false;
-      clearTimeout(timer);
+      cancel();
     };
   }, [id, fn.id, search, offset]);
   return (
@@ -253,7 +254,7 @@ export function DetailTable({
     let live = true;
     setPage(undefined);
     setError('');
-    const timer = setTimeout(() => {
+    const cancel = activityTimeout(() => {
       const query = {
         search,
         offset,
@@ -291,7 +292,7 @@ export function DetailTable({
     }, 180);
     return () => {
       live = false;
-      clearTimeout(timer);
+      cancel();
     };
   }, [
     id,

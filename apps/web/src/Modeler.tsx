@@ -10,6 +10,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { activityTimeout } from './activity';
 import {
   autoNumberId,
   optionTokens,
@@ -285,7 +286,7 @@ export function Modeler({
       consume();
       return;
     }
-    const timer = window.setTimeout(() => {
+    const cancel = activityTimeout(() => {
       if (
         resolveDefinitionSearchMatch(document, scriptTarget.query, scriptTarget.match, 'tables')
       ) {
@@ -308,7 +309,7 @@ export function Modeler({
       }
       consume();
     }, 30);
-    return () => window.clearTimeout(timer);
+    return cancel;
   }, [document, scriptTarget, busy]);
   // Focus the live editor control, not a copy of the value in the result list.
   useEffect(() => {
@@ -319,7 +320,7 @@ export function Modeler({
       consume();
       return;
     }
-    const timer = window.setTimeout(() => {
+    const cancel = activityTimeout(() => {
       if (busy || !resolveModelerSearchMatch(document, searchTarget.query, searchTarget)) {
         consume();
         return;
@@ -342,7 +343,7 @@ export function Modeler({
       }
       consume();
     }, 50);
-    return () => window.clearTimeout(timer);
+    return cancel;
   }, [searchTarget, document, busy]);
   function documentRoot() {
     return window.document;
@@ -920,7 +921,7 @@ export function Modeler({
             setSearch('');
             setSelected(address.ids[0]);
             if (address.collection === 'fields')
-              window.setTimeout(() => {
+              activityTimeout(() => {
                 const field = Array.from(
                   window.document.querySelectorAll('.field-definition'),
                 ).find((node) =>
@@ -1462,7 +1463,7 @@ export function Modeler({
             setGroup('');
             setSearch('');
             setSelected(table);
-            window.setTimeout(() => {
+            activityTimeout(() => {
               const details = Array.from(
                 window.document.querySelectorAll('.field-definition'),
               ).find((node) => node.querySelector('code')?.textContent === field);

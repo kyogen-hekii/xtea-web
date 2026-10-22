@@ -2,9 +2,12 @@ import { useEffect, useState, type InputHTMLAttributes } from 'react';
 import { hc } from 'hono/client';
 import { assetReference, resolveAsset } from '@xtea/model';
 import type { projectAssetRoutes } from '../../server/src/project-assets';
+import { trackedFetch } from './activity';
 import { errorMessage, readResponse } from './api';
 
-const route = hc<ReturnType<typeof projectAssetRoutes>>('/').api.projects[':id'].assets;
+const route = hc<ReturnType<typeof projectAssetRoutes>>('/', { fetch: trackedFetch }).api.projects[
+  ':id'
+].assets;
 type Inventory = Awaited<ReturnType<typeof load>>;
 async function load(id: string) {
   return readResponse(await route.$get({ param: { id } }));
@@ -59,7 +62,7 @@ export function RecordImageInput({
       const asset = data.assets.find((asset) => asset.path === resolved.path)!;
       if (asset.kind !== 'image' || !imageTypes.has(asset.mime))
         throw new Error('プレビュー対応画像ではありません（PNG/JPEG/GIF/WebP）。');
-      const response = await fetch(
+      const response = await trackedFetch(
         `/api/projects/${encodeURIComponent(projectId)}/assets/download?path=${encodeURIComponent(resolved.path)}`,
       );
       if (!response.ok) {

@@ -1,4 +1,5 @@
 import { resolveContent, type ContentReference } from '@xtea/model';
+import { trackedFetch } from './activity';
 import { api, readResponse } from './api';
 
 export async function importProjectContent(projectId: string, path: string, file: File) {
@@ -34,7 +35,7 @@ export async function importProjectContent(projectId: string, path: string, file
 }
 async function asset(projectId: string, path: string) {
   return (await readResponse(
-    await fetch(
+    await trackedFetch(
       `/api/projects/${encodeURIComponent(projectId)}/content?path=${encodeURIComponent(path)}`,
     ),
   )) as { path: string; mime: string; base64: string };
