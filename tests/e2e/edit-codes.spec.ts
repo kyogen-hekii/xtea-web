@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { dateEditCodes, newDocument, newTable, newField, newFunction } from '@xtea/model';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, reloadSettled } from './support/settle';
 
 test('shared EditCodes display, editor selection/diagnostic, raw API values and reload', async ({
   page,
@@ -70,7 +70,7 @@ test('shared EditCodes display, editor selection/diagnostic, raw API values and 
     .getByRole('button', { name: '編集', exact: true })
     .click();
   await expect(page.getByLabel('対象日', { exact: true })).toHaveValue('2019-05-01');
-  await page.getByLabel('比率', { exact: true }).focus();
+  await focusOn(page.getByLabel('比率', { exact: true }));
   await expect(page.getByLabel('比率', { exact: true })).toHaveValue(values.RATE);
   await expect(page.getByLabel('正確な金額', { exact: true })).toHaveValue(values.EXACT);
   await page.getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -197,7 +197,7 @@ test('RV-03 oversized PERCENT paste/blur stays local, preserves other drafts thr
   const otherDraft = '未保存の日本語入力を保持';
   await note.fill(otherDraft);
   const oversized = '9'.repeat(10001);
-  await rate.focus();
+  await focusOn(rate);
   await expect(rate).toHaveValue(original.RATE);
   await rate.fill(oversized);
   await rate.blur();
@@ -237,7 +237,7 @@ test('RV-03 oversized PERCENT paste/blur stays local, preserves other drafts thr
   expect(rejectedRaw[table.id + '.EXACT']).toBe(original.EXACT);
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   await note.fill(otherDraft);
-  await rate.focus();
+  await focusOn(rate);
   await expect(rate).toHaveValue(original.RATE);
   await rate.fill('2.675');
   await rate.blur();

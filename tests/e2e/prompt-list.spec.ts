@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
-import { reloadSettled, settled } from './support/settle';
+import { focusOn, pressKey, reloadSettled, settled } from './support/settle';
 
 async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {
   const { project } = await (
@@ -70,7 +70,7 @@ test('O08 RV02: assist ignores IME and consumed keys without changing autocomple
   const assist = dialog.getByLabel('検索条件 自由入力', { exact: true });
   await assist.fill('Al');
   await settled(page);
-  await assist.press('ArrowDown');
+  await pressKey(assist, 'ArrowDown');
   const active = await assist.getAttribute('aria-activedescendant');
   expect(active).toBeTruthy();
   let replies = 0;
@@ -114,13 +114,13 @@ test('O08 RV02: assist ignores IME and consumed keys without changing autocomple
   }
   await assist.fill('Al');
   await settled(page);
-  await assist.press('ArrowRight');
+  await pressKey(assist, 'ArrowRight');
   await expect(assist).toHaveValue('Alpha');
   await assist.fill('Al');
   await settled(page);
-  await assist.press('ArrowDown');
-  await assist.press('ArrowDown');
-  await assist.press('Enter');
+  await pressKey(assist, 'ArrowDown');
+  await pressKey(assist, 'ArrowDown');
+  await pressKey(assist, 'Enter');
   await expect(assist).toHaveValue('Alpine');
   await expect(dialog.getByRole('listbox')).toHaveCount(0);
 });
@@ -182,27 +182,27 @@ test('Editor persists all three modes; keyboard assistance and code/label select
   const assist = dialog.getByLabel('検索条件 自由入力', { exact: true });
   await assist.fill('Al');
   await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText(['Alpha', 'Alpine']);
-  await assist.press('ArrowDown');
-  await assist.press('ArrowDown');
-  await assist.press('Enter');
+  await pressKey(assist, 'ArrowDown');
+  await pressKey(assist, 'ArrowDown');
+  await pressKey(assist, 'Enter');
   await expect(assist).toHaveValue('Alpine');
   await assist.fill('Al');
-  await assist.press('ArrowRight');
+  await pressKey(assist, 'ArrowRight');
   await expect(assist).toHaveValue('Alpha');
   await assist.fill('Al');
-  await assist.press('Escape');
+  await pressKey(assist, 'Escape');
   await expect(dialog.getByRole('listbox')).toHaveCount(0);
   await assist.fill('al');
   await expect(dialog.getByRole('listbox')).toHaveCount(0);
   await assist.fill('free text');
   await expect(assist).toHaveValue('free text');
   await assist.fill('');
-  await dialog.getByLabel('検索条件 区分選択').focus();
-  await dialog.getByLabel('検索条件 区分選択').press('End');
+  await focusOn(dialog.getByLabel('検索条件 区分選択'));
+  await pressKey(dialog.getByLabel('検索条件 区分選択'), 'End');
   await expect(dialog.getByLabel('検索条件 区分選択').locator('option:checked')).toHaveText('最後');
-  await required.focus();
-  await required.press('Home');
-  await required.press('ArrowDown');
+  await focusOn(required);
+  await pressKey(required, 'Home');
+  await pressKey(required, 'ArrowDown');
   await expect(required.locator('option:checked')).toHaveText('alpha');
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: '2', exact: true })).toBeVisible();

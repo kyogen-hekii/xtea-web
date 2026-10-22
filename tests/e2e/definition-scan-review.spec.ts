@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, pressKey, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -46,8 +46,8 @@ test('same-field match positions and reclick focus the live textarea', async ({ 
   await hits.nth(1).click();
   await expect(textarea).toBeFocused();
   expect(await selection()).toEqual({ start: 3, end: 5 });
-  await textarea.focus();
-  await textarea.press('Home');
+  await focusOn(textarea);
+  await pressKey(textarea, 'Home');
   await hits.nth(1).click();
   expect(await selection()).toEqual({ start: 3, end: 5 });
   await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('東京 東京');
@@ -90,13 +90,13 @@ test('unnumbered canonical button survives caption rename, sibling deletion and 
   await editor.getByRole('button', { name: 'このボタンを削除' }).nth(1).click();
   await panel.getByLabel('しおり対象ノード').selectOption('system');
   await panel.getByText('ツリーの一時しおり（1〜9）').click();
-  await page.keyboard.press('Control+1');
+  await pressFocused(page, 'Control+1');
   await expect(panel.getByRole('region', { name: 'しおりの現在の定義ノード' })).toContainText(
     '改名',
   );
   await expect(panel.getByRole('region', { name: 'しおりの現在の定義ノード' })).toBeFocused();
-  await page.getByLabel('機能を検索').focus();
-  await page.keyboard.press('Control+Shift+2');
+  await focusOn(page.getByLabel('機能を検索'));
+  await pressFocused(page, 'Control+Shift+2');
   await expect(panel.getByRole('button', { name: 'ジャンプ' }).nth(1)).toBeDisabled();
   let release!: () => void;
   let started!: () => void;
@@ -121,8 +121,10 @@ test('unnumbered canonical button survives caption rename, sibling deletion and 
     await observed;
     await page.evaluate(() => {
       document.body.tabIndex = -1;
+      // raw-keys: browser-side DOM focus
       document.body.focus();
     });
+    // raw-keys: the held save keeps the app pending; the shortcut must be ignored meanwhile.
     await page.keyboard.press('Control+Shift+3');
     await expect(panel.getByRole('button', { name: 'ジャンプ' }).nth(2)).toBeDisabled();
   } finally {

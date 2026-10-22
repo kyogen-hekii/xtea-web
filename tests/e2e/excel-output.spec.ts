@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { excelOutputFixture } from '../fixtures/excel-output';
 import { readXlsx } from '../fixtures/read-xlsx';
 import { nativeExcelOutputFixture } from '../fixtures/native-excel-output';
+import { pressKey } from './support/settle';
 
 async function setup(
   page: Page,
@@ -87,7 +88,7 @@ for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {
               'aria-keyshortcuts',
               'F6',
             );
-          await dialog.getByRole('button', { name: /^Excelへ出力/ }).press('F6');
+          await pressKey(dialog.getByRole('button', { name: /^Excelへ出力/ }), 'F6');
         }
         const file = await downloaded;
         expect(file.suggestedFilename()).toBe(type + ' 出力確認.xlsx');
@@ -137,7 +138,7 @@ for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {
             .toBe(true);
         }
       }
-      await dialog.press('Escape');
+      await pressKey(dialog, 'Escape');
       await expect(dialog).toHaveCount(0);
       const done = await (await page.request.get(m.base + '/execute/runs/' + m.state.id)).json();
       expect(done.result.SURVIVES).toBe('yes');
@@ -206,7 +207,7 @@ test('unrelated definition/API: foreign cookie, project, stale step, replay, inv
   expect(
     readXlsx(await readFile((await (await download).path())!))['xl/worksheets/sheet1.xml'],
   ).toContain('失敗後も未保存');
-  await dialog.press('Escape');
+  await pressKey(dialog, 'Escape');
   await expect(dialog).toHaveCount(0);
   expect((await page.request.post(url, { data: input })).status()).toBe(409);
   const record = await (
@@ -286,7 +287,7 @@ test('focused formatted numeric input exports by function key without blur, roun
   await amount.fill('1,234.50');
   await expect(amount).toBeFocused();
   const download = page.waitForEvent('download');
-  await amount.press('F6');
+  await pressKey(amount, 'F6');
   const sheet = readXlsx(await readFile((await (await download).path())!))[
     'xl/worksheets/sheet1.xml'
   ]!;
@@ -296,7 +297,7 @@ test('focused formatted numeric input exports by function key without blur, roun
   await expect(
     dialog.getByRole('status').filter({ hasText: 'Excelファイルを出力しました。' }),
   ).toBeVisible();
-  await dialog.press('Escape');
+  await pressKey(dialog, 'Escape');
   await expect(dialog).toHaveCount(0);
   const row = await (
     await page.request.post(m.base + '/execute/' + m.form.id + '/record', { data: { ID: '001' } })

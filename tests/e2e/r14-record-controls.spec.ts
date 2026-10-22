@@ -26,7 +26,7 @@ import {
   recordReportControlsFixture,
   recordReportControlSeeds,
 } from '../fixtures/r14-record-report';
-import { reloadSettled, settled } from './support/settle';
+import { pressKey, reloadSettled, settled } from './support/settle';
 
 for (const legacy of [false, true])
   for (const caller of [false, true])
@@ -391,7 +391,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await expect(dialog.getByLabel('参照候補', { exact: true })).toHaveValue('2');
   try {
     await expect(controlsTab).toBeDisabled();
-    // Deliberately early input must stay ignored, not become a queued tab action.
+    // raw-keys: the held tab reply keeps the app pending; the early key must be ignored.
     await controlsTab.press('ArrowRight');
   } finally {
     releaseTab();
@@ -401,7 +401,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   await expect(controlsTab).toHaveAttribute('aria-selected', 'true');
   // Unlike click(), press() does not wait for enabled controls. Send the actual
   // navigation key only after the acknowledged tab/parent restoration settles.
-  await controlsTab.press('ArrowRight');
+  await pressKey(controlsTab, 'ArrowRight');
   await settled(page);
   expect(tabRequests).toEqual(['controls', 'calendar']);
   await page.unroute('**/reply');

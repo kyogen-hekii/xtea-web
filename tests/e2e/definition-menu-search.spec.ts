@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles } from './support/settle';
+import { chooseFiles, settled } from './support/settle';
 
 async function setup(page: Page) {
   const created = await page.request.post('/api/projects', { data: { name: 'Menu scan' } });
@@ -78,7 +78,7 @@ test('new menus: duplicate names, Unicode selection, unsafe and safe URLs remain
     .nth(1)
     .getByLabel(/ ヘルプURL/)
     .fill('https://example.org/東京/追記');
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(cards.nth(1).getByLabel(/ ヘルプURL/)).toBeFocused();
   await expect(cards.nth(0).getByLabel(/ メニュー名/)).toHaveValue('同名 İ東京');
   await expect(cards.nth(1).getByLabel(/ メニュー名/)).toHaveValue('同名 İ東京');
@@ -136,7 +136,7 @@ test('imported projected menus: duplicated IDs omitted, sourceTree/options exclu
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await expect(page.getByLabel('A メニュー名')).toHaveValue('変更済み');
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(page.getByLabel('A メニュー名')).not.toBeFocused();
   // A document switch must invalidate a pending result even when text and IDs match.
   await page.evaluate(() => {
@@ -148,7 +148,7 @@ test('imported projected menus: duplicated IDs omitted, sourceTree/options exclu
       .dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect(page.getByLabel('編集中の定義')).toHaveValue('other-runtime');
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(page.getByLabel('A メニュー名')).not.toBeFocused();
 });
 
@@ -183,6 +183,7 @@ test('busy save discards menu search clicks and does not change the pending draf
       .getByRole('button', { includeHidden: true })
       .first()
       .dispatchEvent('click');
+    // raw-sleep: the held save keeps the app pending, so settling would wait for it.
     await page.waitForTimeout(120);
     await expect(name).not.toBeFocused();
     await expect(name).toHaveValue('待機東京');
@@ -190,6 +191,6 @@ test('busy save discards menu search clicks and does not change the pending draf
     release();
   }
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(name).not.toBeFocused();
 });

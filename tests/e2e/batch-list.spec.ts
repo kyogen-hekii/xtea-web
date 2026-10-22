@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
-import { reloadSettled } from './support/settle';
+import { focusOn, pressFocused, reloadSettled } from './support/settle';
 
 for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
   test(
@@ -49,8 +49,8 @@ for (const prefix of ['BatchBrowser', 'OtherBatchBrowser'])
       await reloadSettled(page);
       dialog = page.getByRole('dialog', { name: f.batch.name });
       await expect(dialog.getByRole('checkbox', { name: '2行を選択', exact: true })).toBeChecked();
-      await dialog.getByRole('checkbox', { name: '2行を選択', exact: true }).focus();
-      await page.keyboard.press('F6');
+      await focusOn(dialog.getByRole('checkbox', { name: '2行を選択', exact: true }));
+      await pressFocused(page, 'F6');
       await expect(dialog.getByRole('heading', { name: '選択した対象の確認・編集' })).toBeVisible();
       await expect(dialog.getByRole('textbox', { name: '1行 説明', exact: true })).toHaveValue(
         'edit-ready',

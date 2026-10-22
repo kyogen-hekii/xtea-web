@@ -19,7 +19,14 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadHeld, reloadSettled, settled } from './support/settle';
+import {
+  focusOn,
+  pressFocused,
+  pressKey,
+  reloadHeld,
+  reloadSettled,
+  settled,
+} from './support/settle';
 
 async function install(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -53,9 +60,9 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
   page.on('request', (request) => {
     if (request.url().endsWith('/reply')) replies++;
   });
-  await copy.focus();
+  await focusOn(copy);
   for (const key of ['F2', 'F8', 'Shift+F3', 'Control+F3', 'Alt+F3', 'Meta+F3'])
-    await page.keyboard.press(key);
+    await pressFocused(page, key);
   await copy.evaluate((element) => {
     element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3', repeat: true, bubbles: true }));
     element.dispatchEvent(
@@ -63,16 +70,16 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
     );
   });
   expect(replies).toBe(0);
-  await copy.focus();
-  await page.keyboard.press('F3'); // Position 1 is Number 3, not F1/F2.
+  await focusOn(copy);
+  await pressFocused(page, 'F3'); // Position 1 is Number 3, not F1/F2.
   const number = dialog.getByLabel('番号', { exact: true });
   await expect(number).toBeEnabled();
   await expect(number).toBeFocused();
   await number.fill('2');
-  await page.keyboard.press('F2');
+  await pressFocused(page, 'F2');
   await expect(dialog.getByRole('button', { name: '登録する', exact: true })).toBeDisabled();
   const checked = page.waitForResponse((response) => response.url().endsWith('/reply'));
-  await number.press('Enter');
+  await pressKey(number, 'Enter');
   expect((await checked).request().postDataJSON().action).toBe('check');
   await expect(number).toBeFocused();
   let releaseRecovery!: () => void;
@@ -97,7 +104,7 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
   await expect(number).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await number.press('Escape'); // independent of disabled EDIT/save
+  await pressKey(number, 'Escape'); // independent of disabled EDIT/save
   await expect(dialog).toHaveCount(0);
   const rows = await (
     await page.request.get(
@@ -139,26 +146,26 @@ test('ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search
   const tab = header.getByRole('tab').first();
   await expect(header.getByRole('tab').nth(1)).toBeDisabled();
   const search = header.getByLabel('明細を検索', { exact: true });
-  await header.getByRole('button', { name: '閉じる', exact: true }).focus();
-  await page.keyboard.press('F1');
+  await focusOn(header.getByRole('button', { name: '閉じる', exact: true }));
+  await pressFocused(page, 'F1');
   await expect(header.locator('[data-runtime-help]')).toBeFocused();
-  await search.focus();
-  await page.keyboard.press('Control+t');
+  await focusOn(search);
+  await pressFocused(page, 'Control+t');
   await expect(tab).toBeFocused();
-  await tab.press('ArrowRight');
+  await pressKey(tab, 'ArrowRight');
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(tab).toBeEnabled();
-  await page.keyboard.press('F3');
+  await pressFocused(page, 'F3');
   await expect(header.getByRole('button', { name: '子の追加処理', exact: true })).toBeDisabled();
   // Child remounts the parent screen. Focus returns to its triggering Number control.
   const edit = header.getByRole('button', { name: '見出しを編集', exact: true });
   await expect(edit).toBeEnabled();
-  await edit.focus();
+  await focusOn(edit);
   await expect(edit).toBeFocused();
-  await page.keyboard.press('F2');
+  await pressFocused(page, 'F2');
   const child = page.getByRole('dialog', { name: f.edit.name, exact: true });
   await expect(child).toBeVisible();
-  await page.keyboard.press('Escape');
+  await pressFocused(page, 'Escape');
   await expect(header).toBeVisible();
   await expect(edit).toBeFocused();
   await search.fill('missing');
@@ -182,15 +189,17 @@ test('ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search
     }
     await route.continue();
   });
-  await edit.focus();
-  await page.keyboard.press('F2');
+  await focusOn(edit);
+  await pressFocused(page, 'F2');
   await expect(edit).toBeDisabled();
+  // raw-keys: the held reply keeps the app pending; repeated keys must be ignored meanwhile.
   await page.keyboard.press('F2');
+  // raw-keys: the held reply keeps the app pending; Escape must not close the caller meanwhile.
   await page.keyboard.press('Escape');
   expect(requests).toBe(1);
   release();
   await expect(child).toBeVisible();
-  await page.keyboard.press('Escape');
+  await pressFocused(page, 'Escape');
   await expect(edit).toBeFocused();
   await reloadSettled(page);
   await expect(search).toHaveValue('missing');
@@ -201,8 +210,8 @@ test('ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search
   expect(stale.ok()).toBe(false);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await header.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await search.focus();
-  await page.keyboard.press('F10');
+  await focusOn(search);
+  await pressFocused(page, 'F10');
   await expect(header).toHaveCount(0);
 });
 
@@ -236,8 +245,8 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
   const record = page.getByRole('dialog', { name: '作業編集を登録', exact: true });
   await record.getByLabel('所属年度', { exact: true }).fill('2026');
   const owner = record.getByLabel('所属コード', { exact: true });
-  await owner.focus();
-  await page.keyboard.press('Shift+Enter');
+  await focusOn(owner);
+  await pressFocused(page, 'Shift+Enter');
   const prompt = page.getByRole('dialog', { name: lookup.name, exact: true });
   await expect(prompt).toBeVisible();
   await expect(prompt.getByLabel('候補を検索', { exact: true })).toBeFocused();
@@ -245,17 +254,17 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
   const rows = prompt.getByRole('button', { name: 'この行を選択' });
   await expect(rows).toHaveCount(2);
   await settled(page);
-  await rows.first().focus();
-  await page.keyboard.press('ArrowDown');
+  await focusOn(rows.first());
+  await pressFocused(page, 'ArrowDown');
   await expect(rows.nth(1)).toBeFocused();
-  await page.keyboard.press('ArrowUp');
+  await pressFocused(page, 'ArrowUp');
   await expect(rows.first()).toBeFocused();
-  await page.keyboard.press('Enter');
+  await pressFocused(page, 'Enter');
   await expect(prompt).toHaveCount(0);
   await expect(owner).toHaveValue('A');
   await expect(owner).toBeFocused();
   await settled(page);
-  await owner.press('Shift+Enter');
+  await pressKey(owner, 'Shift+Enter');
   await expect(prompt).toBeVisible();
   // R32 makes definition-owned OUTPUT executable without closing the prompt.
   await expect(prompt.getByRole('button', { name: '出力', exact: true })).toBeEnabled();
@@ -263,17 +272,17 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
   await expect(rows).toHaveCount(2);
   await settled(page);
   const exported = page.waitForEvent('download');
-  await page.keyboard.press('F8');
+  await pressFocused(page, 'F8');
   const workbook = readXlsx(await readFile((await (await exported).path())!));
   expect(workbook['xl/worksheets/sheet1.xml']).toContain('A計画');
   await expect(prompt).toBeVisible();
   await settled(page);
-  await page.keyboard.press('F2'); // alias of overwritten Position 4, not a stale action
+  await pressFocused(page, 'F2'); // alias of overwritten Position 4, not a stale action
   await expect(prompt).toHaveCount(0);
   await expect(owner).toHaveValue('A');
   await expect(owner).toBeFocused();
   await settled(page);
-  await owner.press('Escape');
+  await pressKey(owner, 'Escape');
   await expect(record).toHaveCount(0);
 });
 
@@ -314,38 +323,38 @@ test('XF110 Number/Position aliases, checkbox Enter/arrows, search, edit CHECK a
   const filter = dialog.getByLabel('検索条件 分類名', { exact: true });
   const next = dialog.getByRole('button', { name: '対象を編集', exact: true });
   await expect(next).toBeDisabled();
-  await filter.press('F4');
+  await pressKey(filter, 'F4');
   await expect(dialog.getByRole('heading', { name: '編集する対象を選択' })).toBeVisible();
   const rows = dialog.getByRole('checkbox', { name: /\d行を選択/ });
   await expect(rows).toHaveCount(3);
-  await rows.first().focus();
-  await rows.first().press('ArrowDown');
+  await focusOn(rows.first());
+  await pressKey(rows.first(), 'ArrowDown');
   await expect(rows.nth(1)).toBeFocused();
-  await rows.nth(1).press('ArrowUp');
+  await pressKey(rows.nth(1), 'ArrowUp');
   await expect(rows.first()).toBeFocused();
-  await rows.first().press('ArrowUp');
+  await pressKey(rows.first(), 'ArrowUp');
   await expect(filter).toBeFocused();
-  await rows.first().focus();
-  await page.keyboard.press('Enter');
+  await focusOn(rows.first());
+  await pressFocused(page, 'Enter');
   await expect(rows.first()).toBeChecked();
   await expect(rows.first()).toBeFocused();
   await expect(next).toBeEnabled();
-  await page.keyboard.press('F10'); // Earlier key follows final NEXT Position, not EXIT.
+  await pressFocused(page, 'F10'); // Earlier key follows final NEXT Position, not EXIT.
   const note = dialog.getByLabel('1行 説明', { exact: true });
   await expect(note).toBeEnabled();
   await expect(dialog.getByLabel('1行 分類', { exact: true })).toBeFocused();
-  await note.press('Shift+Enter');
+  await pressKey(note, 'Shift+Enter');
   const childPrompt = page.getByRole('dialog', { name: '一括項目の候補', exact: true });
   await expect(childPrompt).toBeVisible();
-  await page.keyboard.press('F5');
+  await pressFocused(page, 'F5');
   await expect(childPrompt).toBeVisible();
-  await page.keyboard.press('Escape');
+  await pressFocused(page, 'Escape');
   await expect(childPrompt).toHaveCount(0);
   await expect(note).toBeFocused();
   await note.fill('keyboard draft');
   await dialog.getByLabel('1行 数量', { exact: true }).fill('9');
   const checked = page.waitForResponse((response) => response.url().endsWith('/reply'));
-  await dialog.getByLabel('1行 数量', { exact: true }).press('Enter');
+  await pressKey(dialog.getByLabel('1行 数量', { exact: true }), 'Enter');
   expect((await checked).request().postDataJSON().action).toBe('batchCheck');
   await expect(dialog.getByLabel('1行 数量', { exact: true })).toBeFocused();
   await reloadSettled(page);
@@ -354,25 +363,25 @@ test('XF110 Number/Position aliases, checkbox Enter/arrows, search, edit CHECK a
   await expect(dialog.getByLabel('1行 分類', { exact: true })).toBeFocused();
   await expect(dialog.getByRole('button', { name: '出力', exact: true })).toBeEnabled();
   const exported = page.waitForEvent('download');
-  await page.keyboard.press('F8');
+  await pressFocused(page, 'F8');
   const workbook = readXlsx(await readFile((await (await exported).path())!));
   expect(workbook['xl/worksheets/sheet1.xml']).toContain('edit-ready');
   await expect(dialog.getByLabel('1行 数量', { exact: true })).toHaveValue('9');
   await expect(dialog).toBeVisible();
-  await page.keyboard.press('F5');
+  await pressFocused(page, 'F5');
   await expect(filter).toBeFocused();
   await filter.fill('Alpha');
-  await filter.press('Control+l');
+  await pressKey(filter, 'Control+l');
   await expect(rows).toHaveCount(2);
   await expect(filter).toBeFocused();
-  await filter.press('Control+Shift+l');
+  await pressKey(filter, 'Control+Shift+l');
   await expect(dialog.locator('tbody tr').first().locator('td').nth(2)).toHaveText('1');
   await expect(filter).toBeFocused();
-  await filter.press('Control+l');
+  await pressKey(filter, 'Control+l');
   await expect(dialog.locator('tbody tr').first().locator('td').nth(2)).toHaveText('2');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await filter.press('Escape');
+  await pressKey(filter, 'Escape');
   await expect(dialog).toHaveCount(0);
 });
 
@@ -434,26 +443,26 @@ for (const nested of [false, true])
       if (request.url().endsWith('/reply')) requests++;
     });
     for (const key of ['F3', 'F4', 'F7', 'Shift+F5', 'Control+F5', 'Alt+F5', 'Meta+F5'])
-      await title.press(key);
+      await pressKey(title, key);
     expect(requests).toBe(0);
     const trigger = editor.getByRole('button', { name: '候補呼出', exact: true });
-    await trigger.focus();
-    await page.keyboard.press('F5');
+    await focusOn(trigger);
+    await pressFocused(page, 'F5');
     const child = page.getByRole('dialog', { name: '子の候補確認', exact: true });
     await expect(child).toBeVisible();
     const before = requests;
-    await page.keyboard.press('F3'); // No background aggregate ADD_ROW.
+    await pressFocused(page, 'F3'); // No background aggregate ADD_ROW.
     expect(requests).toBe(before);
-    await page.keyboard.press('Escape');
+    await pressFocused(page, 'Escape');
     await expect(child).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await page.keyboard.press('F5');
+    await pressFocused(page, 'F5');
     await expect(child).toBeVisible();
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     await expect(editor.getByRole('region', { name: '明細行 2', exact: true })).toBeVisible();
     await expect(trigger).toBeFocused();
     const checked = page.waitForResponse((response) => response.url().endsWith('/reply'));
-    await title.press('Enter'); // CHECK independent of disabled UPDATE, also for authorized CALL rows.
+    await pressKey(title, 'Enter'); // CHECK independent of disabled UPDATE, also for authorized CALL rows.
     expect((await checked).request().postDataJSON().action).toBe('check');
     await expect(title).toBeFocused();
     let releaseRecovery!: () => void;
@@ -484,7 +493,7 @@ for (const nested of [false, true])
     expect(await editor.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );
-    await page.keyboard.press('F6'); // Overwritten CALL slot aliases EXIT, not the old child.
+    await pressFocused(page, 'F6'); // Overwritten CALL slot aliases EXIT, not the old child.
     await expect(child).toHaveCount(0);
     await expect(editor).toHaveCount(0);
   });
@@ -579,7 +588,7 @@ for (const nested of [false, true])
       editor.getByRole('button', { name: '旧削除（定義操作）', exact: true }),
     ).toHaveCount(0);
     await title.fill('blocked');
-    await title.press('Enter');
+    await pressKey(title, 'Enter');
     await expect(remove).toBeDisabled();
     await expect(add).toBeDisabled();
     await expect(title).toBeFocused();
@@ -592,7 +601,7 @@ for (const nested of [false, true])
         if (data.action === 'delete') deleteSources.push(data.source);
       }
     });
-    for (const key of ['F2', 'F9', 'F4']) await title.press(key);
+    for (const key of ['F2', 'F9', 'F4']) await pressKey(title, key);
     expect(replies).toBe(0);
     await expect(confirmation).toHaveCount(0);
     const guarded = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
@@ -609,24 +618,24 @@ for (const nested of [false, true])
       (await (await page.request.get(base + '/execute/runs/' + state.id)).json()).pending.stepId,
     ).toBe(guarded.pending.stepId);
     await title.fill('allowed');
-    await title.press('Enter');
+    await pressKey(title, 'Enter');
     await expect(remove).toBeEnabled();
-    await add.focus();
-    await page.keyboard.press('F4');
+    await focusOn(add);
+    await pressFocused(page, 'F4');
     const numberWait = page.getByRole('dialog', { name: '採番ルールの待機', exact: true });
     await expect(numberWait).toBeVisible();
     const beforeWait = replies;
-    await page.keyboard.press('F9');
+    await pressFocused(page, 'F9');
     expect(replies).toBe(beforeWait);
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     const row = editor.getByRole('region', { name: '明細行 1', exact: true });
     await expect(row.getByLabel('明細名', { exact: true })).toHaveValue('番号1');
     await expect(add).toBeFocused();
     // Header DELETE excludes pending new rows. Remove it without claiming native REMOVE_ROW.
     await row.getByRole('button', { name: '行を削除', exact: true }).click();
-    await remove.focus();
+    await focusOn(remove);
     for (const key of ['Shift+F9', 'Control+F9', 'Alt+F9', 'Meta+F9', 'F6'])
-      await page.keyboard.press(key);
+      await pressFocused(page, key);
     await remove.evaluate((element) => {
       for (const properties of [{ repeat: true }, { isComposing: true }])
         element.dispatchEvent(
@@ -634,26 +643,26 @@ for (const nested of [false, true])
         );
     });
     await expect(confirmation).toHaveCount(0);
-    await page.keyboard.press('F2'); // Earlier Number dispatches the final Position's DELETE.
+    await pressFocused(page, 'F2'); // Earlier Number dispatches the final Position's DELETE.
     await expect(confirmation).toBeVisible();
-    await page.keyboard.press('F4');
+    await pressFocused(page, 'F4');
     await expect(numberWait).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await pressFocused(page, 'Escape');
     await expect(confirmation).toHaveCount(0);
     await expect(remove).toBeFocused();
     await remove.click(); // Pointer and shortcut take the same confirmation path.
     await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
     await expect(remove).toBeFocused();
-    await page.keyboard.press('F9');
+    await pressFocused(page, 'F9');
     await reloadSettled(page); // Recover the confirmation, not an actionable background editor.
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     const deleteWait = page.getByRole('dialog', { name: '削除ルールの待機', exact: true });
     await expect(deleteWait).toBeVisible();
     const beforeDeleteWait = replies;
-    await page.keyboard.press('F2');
+    await pressFocused(page, 'F2');
     expect(replies).toBe(beforeDeleteWait);
-    await page.keyboard.press('Escape');
+    await pressFocused(page, 'Escape');
     await expect(title).toHaveAttribute('aria-invalid', 'true');
     await expect(title).toBeFocused();
     await expect(editor.locator('.notice[role="alert"]')).toContainText('待機を取り消しました');
@@ -664,7 +673,7 @@ for (const nested of [false, true])
     expect(await editor.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );
-    await remove.focus();
+    await focusOn(remove);
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -677,16 +686,18 @@ for (const nested of [false, true])
       }
       await route.continue();
     });
-    await page.keyboard.press('F9');
+    await pressFocused(page, 'F9');
     await expect(remove).toBeDisabled();
+    // raw-keys: the held delete keeps the app pending; repeated keys must be ignored meanwhile.
     await page.keyboard.press('F2');
+    // raw-keys: the held delete keeps the app pending; Escape must not close the caller meanwhile.
     await page.keyboard.press('Escape');
     expect(deletes).toBe(1);
     release();
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();
     await expect(deleteWait).toBeVisible();
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     await expect(editor).toHaveCount(0);
     const completed = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
     expect(completed.status, completed.error).toBe('completed');
@@ -818,11 +829,12 @@ for (const nested of [false, true])
       editor.getByRole('button', { name: '旧行削除（定義操作）', exact: true }),
     ).toHaveCount(0);
     await expect(remove).toHaveAttribute('aria-keyshortcuts', 'F5 F6');
-    await value.focus();
+    await focusOn(value);
     await expect(second).toHaveAttribute('aria-current', 'true');
     await expect(remove).toBeEnabled();
     await expect(disabled).toBeDisabled();
-    for (const key of ['F3', 'Shift+F6', 'Control+F6', 'Alt+F6', 'Meta+F6']) await value.press(key);
+    for (const key of ['F3', 'Shift+F6', 'Control+F6', 'Alt+F6', 'Meta+F6'])
+      await pressKey(value, key);
     await value.evaluate((element) => {
       for (const properties of [{ repeat: true }, { isComposing: true }])
         element.dispatchEvent(
@@ -831,7 +843,7 @@ for (const nested of [false, true])
     });
     await expect(confirmation).toHaveCount(0);
     if (nested) await title.fill('unsent header before Editor');
-    await value.press('F5'); // Earlier Number aliases the final REMOVE_ROW Position.
+    await pressKey(value, 'F5'); // Earlier Number aliases the final REMOVE_ROW Position.
     await expect(confirmation).toContainText('明細行 2');
     if (nested) {
       // RV-E22-04: restoring child-first layout effects must not promote the
@@ -871,8 +883,8 @@ for (const nested of [false, true])
           confirmation.evaluate((dialog) => dialog === document.activeElement?.closest('dialog')),
         )
         .toBe(true);
-      await page.keyboard.press('F4');
-      await page.keyboard.press('F7'); // Background ADD/SAVE must still be inert.
+      await pressFocused(page, 'F4');
+      await pressFocused(page, 'F7'); // Background ADD/SAVE must still be inert.
       const retained = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
       expect(retained).toMatchObject({
         id: state.id,
@@ -884,7 +896,7 @@ for (const nested of [false, true])
       expect(mutations).toEqual([]);
       page.off('request', recordMutation);
     }
-    await page.keyboard.press('Escape');
+    await pressFocused(page, 'Escape');
     await expect(confirmation).toHaveCount(0);
     await expect(value).toBeFocused();
     await expect(value).toHaveValue('protected');
@@ -905,10 +917,10 @@ for (const nested of [false, true])
     await expect(remove).toBeFocused();
     expect(raw()).toEqual(before);
     await title.fill('blocked');
-    await title.press('Enter');
+    await pressKey(title, 'Enter');
     await expect(remove).toBeDisabled();
-    await value.focus();
-    await value.press('F6');
+    await focusOn(value);
+    await pressKey(value, 'F6');
     await expect(confirmation).toHaveCount(0);
     await expect(second.getByRole('button', { name: '行を削除', exact: true })).toBeDisabled();
     const guarded = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
@@ -930,20 +942,20 @@ for (const nested of [false, true])
     ).toBe(guarded.pending.stepId);
     expect(raw()).toEqual(before);
     await title.fill('allowed');
-    await title.press('Enter');
+    await pressKey(title, 'Enter');
     await expect(first.getByRole('button', { name: '行を削除', exact: true })).toBeEnabled();
-    await first.focus(); // A focusable row also selects a target when its fields are read-only.
+    await focusOn(first); // A focusable row also selects a target when its fields are read-only.
     await expect(first).toHaveAttribute('aria-current', 'true');
     await remove.click();
     await expect(confirmation).toContainText('明細行 1');
-    await page.keyboard.press('Escape');
+    await pressFocused(page, 'Escape');
     await expect(remove).toBeFocused();
-    await value.focus();
+    await focusOn(value);
     await expect(remove).toBeEnabled();
-    await value.press('F6');
+    await pressKey(value, 'F6');
     await expect(confirmation).toContainText('明細行 2');
-    await page.keyboard.press('F4');
-    await page.keyboard.press('F7'); // Confirmation owns the screen, no background add/save.
+    await pressFocused(page, 'F4');
+    await pressFocused(page, 'F7'); // Confirmation owns the screen, no background add/save.
     await expect(editor.getByRole('region')).toHaveCount(2);
     await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
     const undo = second.getByRole('button', { name: '削除を取り消す', exact: true });
@@ -958,23 +970,23 @@ for (const nested of [false, true])
     await expect(value).toHaveValue('protected');
     await value.fill('allowed detail');
     // A newly previewed row uses the same confirmation but is dropped, not queued for DB deletion.
-    await title.press('F4');
+    await pressKey(title, 'F4');
     const fresh = editor.getByRole('region', { name: '明細行 3', exact: true });
     const freshValue = fresh.getByLabel('明細名', { exact: true });
     await expect(freshValue).toBeEnabled();
-    await freshValue.focus();
+    await focusOn(freshValue);
     await expect(remove).toBeEnabled();
-    await page.keyboard.press('F6');
+    await pressFocused(page, 'F6');
     await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
     await expect(editor.getByRole('region')).toHaveCount(2);
     await expect(second.getByRole('button', { name: '行を削除', exact: true })).toBeFocused();
     expect(raw()).toEqual(before);
-    await value.focus();
+    await focusOn(value);
     await remove.click();
     await expect(confirmation).toContainText('明細行 2');
     await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
     await expect(undo).toBeFocused();
-    await page.keyboard.press('F7');
+    await pressFocused(page, 'F7');
     if (nested) await expect(editor).toHaveCount(0); // Native child SAVE returns 20 to the caller.
     else await expect(editor.getByRole('region')).toHaveCount(1);
     const saved = raw();
@@ -998,7 +1010,7 @@ for (const nested of [false, true])
     expect(completed.status, completed.error).toBe('completed');
     expect(nested ? completed.result.CHILD_CODE : completed.result.RETURN_CODE).toBe('20');
     if (!nested) {
-      await page.keyboard.press('F10');
+      await pressFocused(page, 'F10');
       await expect(editor).toHaveCount(0);
     }
   });
@@ -1053,7 +1065,7 @@ test('RV-R31-01: portalled candidate search Enter belongs to the child; guarded 
     if (request.url().endsWith('/reply')) replies++;
   });
   for (const key of ['Shift+Enter', 'Control+Enter', 'Alt+Enter', 'Meta+Enter'])
-    await title.press(key);
+    await pressKey(title, key);
   await title.evaluate((element) => {
     for (const properties of [{ repeat: true }, { isComposing: true }])
       element.dispatchEvent(
@@ -1067,7 +1079,7 @@ test('RV-R31-01: portalled candidate search Enter belongs to the child; guarded 
   const search = child.getByLabel('候補を検索', { exact: true });
   await search.fill('no matching candidate');
   const before = replies;
-  await search.press('Enter');
+  await pressKey(search, 'Enter');
   await expect(child.getByRole('checkbox')).toHaveCount(0);
   expect(replies).toBe(before + 1);
   await expect(child).toBeVisible();
@@ -1098,13 +1110,13 @@ test('RV-R31-02: every final ADD_SELECTED slot retains its ID, disabled state an
   await expect(enabled).toHaveAttribute('aria-keyshortcuts', 'F6 F5');
   await expect(editor.getByRole('button', { name: '旧候補', exact: true })).toHaveCount(0);
   const title = editor.getByLabel('見出し名', { exact: true });
-  await title.press('F2');
+  await pressKey(title, 'F2');
   const child = page.getByRole('dialog', { name: '行追加候補', exact: true });
   await expect(child).toHaveCount(0);
-  await enabled.focus();
-  await page.keyboard.press('F6');
+  await focusOn(enabled);
+  await pressFocused(page, 'F6');
   await expect(child).toBeVisible();
-  await page.keyboard.press('Escape');
+  await pressFocused(page, 'Escape');
   await expect(child).toHaveCount(0);
   await expect(enabled).toBeFocused();
   await enabled.click();
@@ -1125,7 +1137,7 @@ test('RV-R31-02: an imported ADD_SELECTED without a candidate owner remains visi
   await expect(missing).toHaveAttribute('data-function-button', 'definition-0');
   await expect(missing).toHaveAttribute('aria-keyshortcuts', 'F5');
   await expect(editor.getByText(/R21:.*候補/)).toBeVisible();
-  await editor.getByLabel('見出し名', { exact: true }).press('F5');
+  await pressKey(editor.getByLabel('見出し名', { exact: true }), 'F5');
   await expect(page.getByRole('dialog', { name: '行追加候補', exact: true })).toHaveCount(0);
 });
 
@@ -1143,7 +1155,7 @@ test('RV-R31-03: read-only ordinary XF310 focuses an available operation on open
   await reloadSettled(page);
   await expect(close).toBeEnabled();
   await expect(close).toBeFocused();
-  await page.keyboard.press('Escape');
+  await pressFocused(page, 'Escape');
   await expect(editor).toHaveCount(0);
 });
 
@@ -1210,7 +1222,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       ? dialog.getByLabel('日本語の名前', { exact: true })
       : output;
     if (['XF200', 'XF310'].includes(type)) await focus.fill('current keyboard draft');
-    await focus.focus();
+    await focusOn(focus);
     let requests = 0;
     page.on('request', (r) => {
       if (r.url().endsWith('/output/excel')) requests++;
@@ -1222,7 +1234,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       'Meta+F6',
       ...(restricted ? ['F8'] : []),
     ])
-      await focus.press(key);
+      await pressKey(focus, key);
     await focus.evaluate((element) => {
       for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
         element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true, ...extra }));
@@ -1230,8 +1242,8 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
     expect(requests).toBe(0);
     if (['XF100', 'XF300'].includes(type)) {
       const opener = dialog.locator('table button').first();
-      await opener.focus();
-      await opener.press('Shift+F10');
+      await focusOn(opener);
+      await pressKey(opener, 'Shift+F10');
       const menu = dialog.getByRole('menu', { name: '出力メニュー', exact: true });
       await expect(menu).toBeVisible();
       if (restricted)
@@ -1244,11 +1256,11 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
         ),
       );
       await expect(menu).toBeVisible();
-      await page.keyboard.press('Escape');
+      await pressFocused(page, 'Escape');
       await expect(menu).toHaveCount(0);
       await expect(opener).toBeFocused();
       await expect(dialog).toBeVisible();
-      await focus.focus();
+      await focusOn(focus);
     }
     const before = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
     let release!: () => void;
@@ -1260,7 +1272,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       await route.continue();
     });
     const downloaded = page.waitForEvent('download');
-    await focus.press('F2'); // Earlier Number is an alias of final Position OUTPUT, not EXIT.
+    await pressKey(focus, 'F2'); // Earlier Number is an alias of final Position OUTPUT, not EXIT.
     await expect(output).toBeDisabled();
     await focus.evaluate((element) => {
       for (const key of ['F6', 'Escape'])
@@ -1332,6 +1344,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       await expect(checkButton).toBeDisabled();
       await expect(output).toBeDisabled();
       const prior = requests;
+      // raw-keys: the held CHECK keeps the app pending; these keys must be ignored meanwhile.
       for (const key of ['F2', 'F6', 'Escape']) await focus.press(key);
       expect(requests).toBe(prior);
       expect(replies).toHaveLength(1);
@@ -1350,7 +1363,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       await expect(checkButton).toBeEnabled();
       await expect(dialog.getByRole('alert')).toContainText('入力内容を確認しました');
       await expect(output).toBeDisabled();
-      for (const key of ['F2', 'F6']) await focus.press(key);
+      for (const key of ['F2', 'F6']) await pressKey(focus, key);
       expect(requests).toBe(prior);
       expect(replies).toHaveLength(1);
       await page.unrouteAll({ behavior: 'wait' });
@@ -1359,7 +1372,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
       (response) =>
         response.url().endsWith('/reply') && response.request().postDataJSON().cancel === true,
     );
-    await focus.press('Escape');
+    await pressKey(focus, 'Escape');
     const closed = await closing;
     expect(closed.ok()).toBe(true);
     if (type === 'XF310')
@@ -1410,12 +1423,12 @@ test('selected-menu F1 and click download only authorized relative help; unsafe/
   const help = dialog.locator('[data-runtime-help]');
   await expect(help).toHaveAttribute('download');
   const title = dialog.getByLabel('日本語の名前', { exact: true });
-  await title.focus();
+  await focusOn(title);
   const key = page.waitForEvent('download');
-  await title.press('F1');
+  await pressKey(title, 'F1');
   expect(await readFile((await (await key).path())!, 'utf8')).toBe(html);
   await expect(title).toBeFocused();
-  await title.press('Escape');
+  await pressKey(title, 'Escape');
   expect(
     (
       await page.request.delete(base + '/assets', {
@@ -1471,9 +1484,9 @@ test('XF290 rejects an unsupported button draft without inventing a screen; acti
   );
   const pdf = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
   await expect(pdf).toBeVisible();
-  await pdf.focus();
+  await focusOn(pdf);
   const downloaded = page.waitForEvent('download');
-  await page.keyboard.press('Enter');
+  await pressFocused(page, 'Enter');
   expect((await readFile((await (await downloaded).path())!)).subarray(0, 5).toString()).toBe(
     '%PDF-',
   );
@@ -1519,7 +1532,8 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     page.on('request', (request) => {
       if (request.url().endsWith('/reply')) replies.push(request.postDataJSON());
     });
-    for (const key of ['F8', 'Shift+F6', 'Control+F6', 'Alt+F6', 'Meta+F6']) await title.press(key);
+    for (const key of ['F8', 'Shift+F6', 'Control+F6', 'Alt+F6', 'Meta+F6'])
+      await pressKey(title, key);
     await title.evaluate((element) => {
       for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
         element.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true, ...extra }));
@@ -1536,16 +1550,16 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       ).toBe(422);
       expect((await snapshot()).pending.stepId).toBe(initial.pending.stepId);
     }
-    await launch.focus();
-    await page.keyboard.press('F3'); // Earlier Number aliases final Position's report CALL.
+    await focusOn(launch);
+    await pressFocused(page, 'F3'); // Earlier Number aliases final Position's report CALL.
     await expect(header).toBeVisible();
     await expect(page.getByRole('dialog', { name: f.report.name, exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Old report', exact: true })).toHaveCount(0);
     const headerState = await snapshot();
     const count = replies.length;
-    for (const key of ['F2', 'F3', 'F6', 'F8', 'F10']) await page.keyboard.press(key);
+    for (const key of ['F2', 'F3', 'F6', 'F8', 'F10']) await pressFocused(page, key);
     expect(replies).toHaveLength(count);
-    await page.keyboard.press('Escape'); // Source headless report cancellation belongs to the active wait.
+    await pressFocused(page, 'Escape'); // Source headless report cancellation belongs to the active wait.
     await expect(launch).toBeEnabled();
     await expect(launch).toBeFocused();
     await expect(title).toHaveValue('accepted caller draft');
@@ -1563,10 +1577,10 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     await expect(
       header.getByRole('button', { name: 'Continue header', exact: true }),
     ).toBeFocused();
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     await expect(child.getByRole('button', { name: 'Continue child', exact: true })).toBeFocused();
     const beforeCancel = replies.length;
-    for (const key of ['F3', 'F6', 'F10']) await page.keyboard.press(key);
+    for (const key of ['F3', 'F6', 'F10']) await pressFocused(page, key);
     expect(replies).toHaveLength(beforeCancel);
     await child.getByRole('button', { name: 'キャンセル', exact: true }).click();
     await expect(launch).toBeEnabled();
@@ -1583,7 +1597,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       await route.continue();
     });
     const beforePending = replies.length;
-    await page.keyboard.press('F6');
+    await pressFocused(page, 'F6');
     await expect(launch).toBeDisabled();
     await caller.evaluate((element) => {
       for (const key of ['F3', 'F6', 'Escape'])
@@ -1593,9 +1607,9 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     release();
     await expect(header).toBeVisible();
     await page.unrouteAll({ behavior: 'wait' });
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     await expect(child).toBeVisible();
-    await child.getByRole('button', { name: 'Other choice', exact: true }).focus();
+    await focusOn(child.getByRole('button', { name: 'Other choice', exact: true }));
 
     let recover!: () => void;
     const recovering = new Promise<void>((resolve) => {
@@ -1617,7 +1631,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     const choice = child.getByRole('button', { name: 'Continue child', exact: true });
     await expect(choice).toBeEnabled();
     await expect(choice).toBeFocused(); // Reload starts at a sensible active-child choice.
-    await choice.press('ArrowDown');
+    await pressKey(choice, 'ArrowDown');
     const other = child.getByRole('button', { name: 'Other choice', exact: true });
     await expect(other).toBeFocused();
     let resumeChild!: () => void;
@@ -1629,7 +1643,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       await route.continue();
     });
     const beforeChildReply = replies.length;
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     await expect(other).toBeDisabled();
     await child.evaluate((element) => {
       for (const key of ['Enter', 'Escape', 'F6'])
@@ -1640,9 +1654,9 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     await expect(detail.getByRole('button', { name: 'Finish report', exact: true })).toBeFocused();
     await page.unrouteAll({ behavior: 'wait' });
     const beforeFinish = replies.length;
-    for (const key of ['F3', 'F6', 'F10']) await page.keyboard.press(key);
+    for (const key of ['F3', 'F6', 'F10']) await pressFocused(page, key);
     expect(replies).toHaveLength(beforeFinish);
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     await expect(launch).toBeEnabled();
     // The in-memory opener cannot survive page reload: choose a sensible caller field.
     await expect(title).toBeFocused();
@@ -1670,7 +1684,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     expect(await caller.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
       true,
     );
-    await title.press('Escape');
+    await pressKey(title, 'Escape');
     await expect(caller).toHaveCount(0);
     const completed = await snapshot();
     expect(completed.status, completed.error).toBe('completed');
@@ -1690,9 +1704,9 @@ for (const form of ['web', 'modern', 'legacy'] as const)
     expect(firstPdf.text).toContain('Item 1');
     const pdf = page.getByRole('link', { name: 'PDFをダウンロード (1)', exact: true });
     await expect(pdf).toBeVisible();
-    await pdf.focus();
+    await focusOn(pdf);
     const downloaded = page.waitForEvent('download');
-    await page.keyboard.press('Enter');
+    await pressFocused(page, 'Enter');
     expect((await readFile((await (await downloaded).path())!)).equals(bytes)).toBe(true);
     await expect(pdf).toBeFocused();
   });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled, typeKeys } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -35,7 +35,7 @@ test('created definitions: text transactions, save/undo/redo, native text shortc
   await redo(page).click();
   await expect(name(page)).toHaveValue(initial);
   await name(page).fill('保存した');
-  await name(page).pressSequentially('名前');
+  await typeKeys(name(page), '名前');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
   await undo(page).click();
@@ -44,10 +44,10 @@ test('created definitions: text transactions, save/undo/redo, native text shortc
   await redo(page).click();
   await expect(name(page)).toHaveValue('保存した名前');
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await undo(page).focus();
-  await page.keyboard.press('Control+z');
+  await focusOn(undo(page));
+  await pressFocused(page, 'Control+z');
   await expect(name(page)).toHaveValue(initial);
-  await page.keyboard.press('Control+y');
+  await pressFocused(page, 'Control+y');
   await expect(name(page)).toHaveValue('保存した名前');
   // Native text-editing events must not be preventDefault'ed by document history.
   const intercepted = await name(page).evaluate((input) => {

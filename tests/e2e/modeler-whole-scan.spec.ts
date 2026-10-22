@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { modelerScanScopes, newDetail, newFunction, newTable } from '@xtea/model';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, pressFocused, pressKey, reloadSettled } from './support/settle';
 
 async function create(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -205,15 +205,15 @@ test('projected field/key bookmarks follow renames, show deletions and reset on 
   await page.getByText('ノード一覧・一時しおり').click();
   const picker = page.getByLabel('しおり対象ノード');
   await picker.selectOption({ label: 'keys / TABLE_1/1' });
-  await picker.press('Control+Shift+Digit4');
+  await pressKey(picker, 'Control+Shift+Digit4');
   await expect(page.getByRole('button', { name: '全体しおり4へジャンプ' })).toBeDisabled();
   await page.getByRole('heading', { name: '設計全体のスキャン・置換' }).click();
-  await page.keyboard.press('Control+f');
+  await pressFocused(page, 'Control+f');
   await expect(page.getByLabel('全体スキャンの検索文字列')).toBeFocused();
   await page.getByRole('heading', { name: '設計全体のスキャン・置換' }).click();
-  await page.keyboard.press('Control+Shift+Digit4');
+  await pressFocused(page, 'Control+Shift+Digit4');
   await expect(page.getByRole('button', { name: '全体しおり4へジャンプ' })).toBeEnabled();
-  await page.keyboard.press('Control+Digit4');
+  await pressFocused(page, 'Control+Digit4');
   await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
     'keys / TABLE_1/1',
   );

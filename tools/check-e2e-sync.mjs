@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Browser tests reload and choose files through tests/e2e/support/settle.ts. page.reload() resolves at the
-// document load event, before project bootstrap and run recovery, and it races pending debounced queries;
-// locator.setInputFiles() fires change on a disabled input while its panel is still loading. Under parallel
-// full-gate load both races fail intermittently. Use reloadSettled()/reloadHeld() and chooseFiles(); any
-// other raw call marks the line, or the line above, with `raw-reload: <reason>` or `raw-files: <reason>`.
+// Browser tests reload, choose files and send keys through tests/e2e/support/settle.ts. page.reload()
+// resolves at the document load event, before project bootstrap and run recovery, and it races pending
+// debounced queries; locator.setInputFiles() fires change on a disabled input while its panel is still
+// loading; locator.press()/focus() silently fail to focus a disabled control, so the key reaches whatever
+// had focus. Under parallel full-gate load these races fail intermittently. A fixed waitForTimeout() before
+// a negative check passes vacuously when the deferred work runs late. Use reloadSettled()/reloadHeld(),
+// chooseFiles(), pressKey()/typeKeys()/focusOn()/pressFocused() and settled(); any other raw call marks the
+// line, or the line above, with `raw-reload:`, `raw-files:`, `raw-keys:` or `raw-sleep: <reason>`.
 // Run by `npm run check`.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -23,6 +26,19 @@ const rules = [
     use: 'reloadSettled(page) or reloadHeld(page)',
   },
   { call: /\.setInputFiles\s*\(/, marker: /raw-files:\s*\S/, use: 'chooseFiles(locator, files)' },
+  {
+    call: /\.press\s*\(/,
+    marker: /raw-keys:\s*\S/,
+    use: 'pressKey(locator, key) or pressFocused(page, key)',
+  },
+  { call: /\.pressSequentially\s*\(/, marker: /raw-keys:\s*\S/, use: 'typeKeys(locator, text)' },
+  { call: /\.focus\s*\(\s*\)/, marker: /raw-keys:\s*\S/, use: 'focusOn(locator)' },
+  {
+    call: /\.keyboard\.(insertText|type|down|up)\s*\(/,
+    marker: /raw-keys:\s*\S/,
+    use: 'settled(page) first, and mark the call',
+  },
+  { call: /\.waitForTimeout\s*\(/, marker: /raw-sleep:\s*\S/, use: 'settled(page)' },
 ];
 const problems = files(join(root, 'tests', 'e2e')).flatMap((file) => {
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
@@ -43,7 +59,7 @@ const problems = files(join(root, 'tests', 'e2e')).flatMap((file) => {
 if (problems.length) {
   console.error(
     'Use the helpers from tests/e2e/support/settle.ts, or mark a deliberate raw call with a ' +
-      '`raw-reload: <reason>` or `raw-files: <reason>` comment:\n' +
+      '`raw-reload:`, `raw-files:`, `raw-keys:` or `raw-sleep: <reason>` comment:\n' +
       problems.join('\n'),
   );
   process.exit(1);

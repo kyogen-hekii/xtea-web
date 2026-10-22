@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles } from './support/settle';
+import { chooseFiles, settled, typeKeys } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -74,10 +74,10 @@ test('editor navigation is one-shot: continued typing in another attribute does 
   await clickMatch(page, 'name');
   await selection(page, '機能名', '探す');
   await where.fill('');
-  await page.waitForTimeout(120); // A rerender used to schedule another focus on the old hit.
+  await settled(page); // A rerender used to schedule another focus on the old hit.
   await expect(where).toBeFocused();
-  await where.pressSequentially('条件abc', { delay: 100 });
-  await page.waitForTimeout(120);
+  await typeKeys(where, '条件abc', { delay: 100 });
+  await settled(page);
   await expect(where).toBeFocused();
   await expect(where).toHaveValue('条件abc');
   await expect(name).toHaveValue('探す機能');
@@ -149,6 +149,7 @@ test('search clicks during a delayed save neither navigate nor drop the pending 
     await observed;
     await expect(page.getByRole('button', { name: '設計を保存' })).toBeDisabled();
     await clickMatch(page, 'name', true);
+    // raw-sleep: the held save keeps the app pending, so settling would wait for it.
     await page.waitForTimeout(120);
     await expect(name).not.toBeFocused();
     await expect(name).toHaveValue('待機中の検索');
@@ -157,7 +158,7 @@ test('search clicks during a delayed save neither navigate nor drop the pending 
     release();
   }
   await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(name).not.toBeFocused();
   await expect(name).toHaveValue('待機中の検索');
   await expect(where).toHaveValue('保存前の条件');
@@ -194,7 +195,7 @@ test('pending search requests cannot cross runtime document or project boundarie
   });
   await expect(page.getByLabel('編集中の定義')).toHaveValue('other-runtime-document');
   const secondName = page.getByLabel('機能名', { exact: true });
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(secondName).toHaveValue('同じ検索値');
   await expect(secondName).not.toBeFocused();
   expect(
@@ -221,7 +222,7 @@ test('pending search requests cannot cross runtime document or project boundarie
   });
   const nextName = page.getByLabel('機能名', { exact: true });
   await expect(nextName).toHaveValue('同じ検索値');
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(nextName).not.toBeFocused();
   expect(
     await nextName.evaluate(
@@ -263,10 +264,10 @@ test('runtime table rule is searchable in its existing Modeler editor', async ({
   await selection(page, 'スクリプト', '東京');
   const event = page.getByLabel('ルールのイベント', { exact: true });
   await event.fill('');
-  await page.waitForTimeout(120);
+  await settled(page);
   await expect(event).toBeFocused();
-  await event.pressSequentially('BC;BU', { delay: 100 });
-  await page.waitForTimeout(120);
+  await typeKeys(event, 'BC;BU', { delay: 100 });
+  await settled(page);
   await expect(event).toBeFocused();
   await expect(event).toHaveValue('BC;BU');
   await expect(page.getByLabel('スクリプト', { exact: true })).toHaveValue('テーブルの東京');

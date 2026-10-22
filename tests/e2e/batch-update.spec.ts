@@ -1,6 +1,6 @@
 import { test, expect } from './support/runtime-test';
 import { batchFixture } from '../fixtures/batch-list';
-import { reloadSettled, settled } from './support/settle';
+import { focusOn, pressKey, reloadSettled, settled } from './support/settle';
 
 for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
   test(`${prefix}: all-row errors, CHECK/retry/restore, UPDATE and exact selected set`, async ({
@@ -74,7 +74,7 @@ for (const prefix of ['BatchUpdateBrowser', 'DifferentUpdateBrowser'])
     });
     // Native Enter invokes CHECK without writing. The explicit button is also accessible.
     await settled(page);
-    await dialog.getByRole('textbox', { name: '2行 数量', exact: true }).press('Enter');
+    await pressKey(dialog.getByRole('textbox', { name: '2行 数量', exact: true }), 'Enter');
     try {
       await expect(dialog).toHaveAttribute('aria-busy', 'true');
       await expect(dialog.getByRole('status')).toHaveCount(2);
@@ -173,7 +173,7 @@ for (const child of [false, true])
           ).toBeVisible();
         }
         const headingClose = dialog.getByRole('button', { name: '閉じる', exact: true });
-        await headingClose.focus();
+        await focusOn(headingClose);
         await expect(headingClose).toBeFocused();
         const reply = page.waitForResponse(
           (response) =>
@@ -181,7 +181,7 @@ for (const child of [false, true])
             response.url().endsWith('/reply') &&
             response.request().method() === 'POST',
         );
-        if (escape) await headingClose.press('Escape');
+        if (escape) await pressKey(headingClose, 'Escape');
         else await headingClose.click();
         const response = await reply;
         expect(response.ok()).toBe(true);

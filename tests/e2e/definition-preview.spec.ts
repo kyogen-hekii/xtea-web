@@ -9,7 +9,7 @@ import { newFunction } from '@xtea/model';
 import { nativePreviewFixture } from '../fixtures/definition-preview-native';
 import { batchGroupingFixture } from '../fixtures/batch-grouping';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled } from './support/settle';
 
 const preview = (page: Page) => page.getByRole('dialog', { name: /^起動前プレビュー:/ });
 async function openPreview(page: Page) {
@@ -153,9 +153,9 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   await expect(preview(page).locator('[data-preview-source$=".SECRET"]')).toContainText(
     '非表示（検査用）',
   );
-  await preview(page).press('F12');
+  await pressKey(preview(page), 'F12');
   await expect(preview(page).getByRole('status')).toContainText(`CALL(${f.list.id})`);
-  await preview(page).getByRole('tab', { name: '第一タブ' }).press('End');
+  await pressKey(preview(page).getByRole('tab', { name: '第一タブ' }), 'End');
   await expect(preview(page).getByRole('tab', { name: '第二タブ' })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -187,7 +187,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   await expect(preview(page)).toContainText('未対応のオプション: FUTURE_INPUT');
   await expect(preview(page)).toContainText('ボタン位置が重複しています');
   await expect(preview(page)).toContainText('機能キーが重複しています');
-  await preview(page).press('F12');
+  await pressKey(preview(page), 'F12');
   await expect(preview(page).getByRole('status')).toContainText('EXIT');
   await expect(preview(page)).toContainText('未解釈の配置属性（保持）: FutureLayout=keep-unknown');
   await preview(page)
@@ -211,7 +211,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   await openPreview(page);
   await preview(page).getByRole('tab', { name: '明細二' }).click();
   await expect(preview(page).locator('[data-function-button="0"]')).toContainText('F8');
-  await preview(page).press('F8');
+  await pressKey(preview(page), 'F8');
   await expect(preview(page).getByRole('status')).toContainText('HEADER');
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
@@ -226,7 +226,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
       .locator('[data-preview-source]')
       .evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.previewSource));
   expect(await sources()).toEqual([f.table.id + '.TITLE', f.table.id + '.ID']);
-  await preview(page).press('F2');
+  await pressKey(preview(page), 'F2');
   await expect(preview(page).getByRole('status')).toContainText('EXIT');
   await preview(page).getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
@@ -546,9 +546,9 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
     await expect(
       preview(page).getByRole('button', { name: '動作の説明: 旧候補操作', exact: true }),
     ).toHaveCount(0);
-    await preview(page).press('F8');
+    await pressKey(preview(page), 'F8');
     await expect(preview(page).getByRole('status')).toContainText('ADD_SELECTED');
-    await preview(page).press('F2');
+    await pressKey(preview(page), 'F2');
     await expect(preview(page).getByRole('status')).toContainText('EXIT');
     await expect(previewCells).toHaveCount(2);
     await expect(previewCells.locator(':scope > button > span')).toHaveText(captions);
@@ -640,7 +640,7 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   await expect(
     runtime.getByRole('button', { name: '選択した行を追加', exact: true }),
   ).toBeDisabled();
-  await runtime.press('F8');
+  await pressKey(runtime, 'F8');
   await expect(runtime).toBeVisible();
   await expect(runtime.getByRole('status')).toContainText('0行を選択');
   const runtimeCells = runtime
@@ -685,19 +685,19 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await runtime.getByRole('checkbox').first().check();
   await expect(runtime.getByRole('status')).toContainText('1行を選択');
-  await runtime.press('F2');
+  await pressKey(runtime, 'F2');
   await expect(runtime).toHaveCount(0);
   await expect(page.getByLabel('見出し名', { exact: true })).toHaveValue('取り消しても保持');
   await expect(opener).toBeFocused();
   await opener.click();
   await runtime.getByRole('checkbox').first().check();
-  await runtime.press('F8');
+  await pressKey(runtime, 'F8');
   await expect(runtime).toHaveCount(0);
   await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toBeVisible();
   // The overwritten definition's F6 remains an alias for the final Position-4 ADD_SELECTED.
   await opener.click();
   await runtime.getByRole('checkbox').nth(1).check();
-  await runtime.press('F6');
+  await pressKey(runtime, 'F6');
   await expect(runtime).toHaveCount(0);
   await expect(page.getByRole('region', { name: '明細行 2', exact: true })).toBeVisible();
 });

@@ -17,7 +17,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadHeld, reloadSettled } from './support/settle';
+import { pressKey, reloadHeld, reloadSettled } from './support/settle';
 
 async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixture>) {
   const { project } = await (
@@ -137,7 +137,7 @@ for (const prefix of ['TypedBrowser', 'Other_Definitions_39']) {
     await repeat.getByLabel('Candidate', { exact: true }).selectOption('3');
     await repeat.getByLabel('Code', { exact: true }).fill('exit');
     const final = page.waitForResponse((response) => response.url().endsWith('/reply'));
-    await repeat.getByLabel('Code', { exact: true }).press('Escape');
+    await pressKey(repeat.getByLabel('Code', { exact: true }), 'Escape');
     expect(await (await final).json()).toMatchObject({
       status: 'completed',
       commits: 1,
@@ -178,14 +178,14 @@ test('keyboard Enter accepts a request, while Escape can close an unfinished num
   `;
   await prepare(page, f.definition);
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
-  await page
-    .getByRole('dialog', { name: 'Keyboard input' })
-    .getByLabel('Keyboard field')
-    .press('Enter');
+  await pressKey(
+    page.getByRole('dialog', { name: 'Keyboard input' }).getByLabel('Keyboard field'),
+    'Enter',
+  );
   const dialog = page.getByRole('dialog', { name: 'Cancel draft' });
   await dialog.getByLabel('Number draft').fill('-');
   const final = page.waitForResponse((response) => response.url().endsWith('/reply'));
-  await dialog.getByLabel('Number draft').press('Escape');
+  await pressKey(dialog.getByLabel('Number draft'), 'Escape');
   expect(await (await final).json()).toMatchObject({
     status: 'completed',
     result: { REQUEST: -1 },
@@ -338,7 +338,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         await expect(nested.getByLabel('Nested value')).toHaveValue('nested draft');
         await reloadSettled(page);
         await expect(nested.getByLabel('Nested value')).toBeEnabled();
-        await nested.getByLabel('Nested value').press('Escape');
+        await pressKey(nested.getByLabel('Nested value'), 'Escape');
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
           'nested draft',
         );
@@ -869,7 +869,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
       await reloadSettled(page);
       await expect(nested.getByLabel('Nested value')).toBeEnabled();
-      await nested.getByLabel('Nested value').press('Escape');
+      await pressKey(nested.getByLabel('Nested value'), 'Escape');
       await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue('nested draft');
       await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
       await nested.getByLabel('Nested value').fill('chosen');
@@ -953,7 +953,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
           }
           await expect(caller).toBeEnabled();
           const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
-          await caller.press('Enter');
+          await pressKey(caller, 'Enter');
           expect(await (await final).json()).toMatchObject({
             status: 'completed',
             commits: 2,
@@ -1011,7 +1011,7 @@ for (const index of [0, 4])
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
       await expect(dialog.getByLabel('Report code', { exact: true })).toBeEnabled();
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
-      await dialog.getByLabel('Report code', { exact: true }).press('Escape');
+      await pressKey(dialog.getByLabel('Report code', { exact: true }), 'Escape');
       const done = await (await response).json();
       expect(done.status).toBe('failed');
       expect(done.error).toContain('Report input declined');
@@ -1071,7 +1071,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
         await prompt.getByRole('button', { name: 'Prompt valueを検索して選択' }).click();
         await reloadSettled(page);
         await expect(nested.getByLabel('Nested value')).toBeEnabled();
-        await nested.getByLabel('Nested value').press('Escape');
+        await pressKey(nested.getByLabel('Nested value'), 'Escape');
         await expect(prompt.getByLabel('Prompt value', { exact: true })).toHaveValue(
           'nested draft',
         );
@@ -1122,7 +1122,7 @@ for (const design of ['Web', 'Modern', 'Legacy'] as const)
           .getByLabel('Caller value');
         await expect(caller).toBeEnabled();
         const final = page.waitForResponse((res) => res.url().endsWith('/reply'));
-        await caller.press('Enter');
+        await pressKey(caller, 'Enter');
         const done = await (await final).json();
         expect(done.status, done.error).toBe('completed');
         expect(done.commits).toBe(2);
@@ -1186,7 +1186,7 @@ for (const index of [0, 5, 15])
       await expect(dialog.getByLabel('Report code', { exact: true })).toHaveValue(operation);
       await expect(dialog.getByLabel('Report code', { exact: true })).toBeEnabled();
       const response = page.waitForResponse((res) => res.url().endsWith('/reply'));
-      await dialog.getByLabel('Report code', { exact: true }).press('Escape');
+      await pressKey(dialog.getByLabel('Report code', { exact: true }), 'Escape');
       const done = await (await response).json();
       expect(done.status).toBe('failed');
       expect(done.error).toContain('Input390 declined');

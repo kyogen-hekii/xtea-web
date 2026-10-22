@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
-import { reloadHeld, reloadSettled, settled } from './support/settle';
+import { pressKey, reloadHeld, reloadSettled, settled } from './support/settle';
 
 test('common XF300 retains search and tab through child save, browser recovery and mobile layout', async ({
   page,
@@ -91,7 +91,7 @@ test('common XF300 retains search and tab through child save, browser recovery a
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: '.scratch/header-execution-mobile.png', fullPage: true });
-  await header.getByRole('textbox', { name: '明細を検索', exact: true }).press('Escape');
+  await pressKey(header.getByRole('textbox', { name: '明細を検索', exact: true }), 'Escape');
   await expect(header).toHaveCount(0);
   await page.goto('/#/projects/' + project.id + '/editor');
   await page.getByRole('button', { name: new RegExp(m.header.id) }).click();

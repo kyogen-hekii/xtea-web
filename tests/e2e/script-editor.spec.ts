@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   const fixture = scriptSyntaxFixture('Aid');
@@ -89,7 +89,7 @@ test('function and detail: local editing aids, read-only names, check and save/r
   await panel.getByRole('combobox', { name: '項目を挿入' }).selectOption('Aid_LOG_ID.value');
   await panel.getByRole('combobox', { name: 'APIを挿入' }).selectOption('session.');
   await code.fill('session.getTo');
-  await code.press('Control+Space');
+  await pressKey(code, 'Control+Space');
   await panel
     .getByRole('listbox', { name: '補完候補' })
     .getByRole('option', { name: 'session.getToday()' })
@@ -149,8 +149,9 @@ test('toolbar caret restoration cannot overwrite a newer select-all before paste
     expect(
       await code.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]),
     ).toEqual([0, (await code.inputValue()).length]);
+    // raw-keys: replaces the selection asserted above, while the test holds animation frames.
     await page.keyboard.insertText('session.getTo');
-    await code.press('Control+Space');
+    await pressKey(code, 'Control+Space');
     await panel
       .getByRole('listbox', { name: '補完候補' })
       .getByRole('option', { name: 'session.getToday()' })
@@ -404,7 +405,7 @@ test('discards completion across same-ID reimport and accepts only fresh choices
   await panel.locator('summary').click();
   const code = panel.getByRole('textbox', { name: 'スクリプト', exact: true });
   await code.fill('session.getTo');
-  await code.press('Control+Space');
+  await pressKey(code, 'Control+Space');
   await expect(
     panel
       .getByRole('listbox', { name: '補完候補' })
@@ -425,7 +426,7 @@ test('discards completion across same-ID reimport and accepts only fresh choices
       .scripts[0].text,
   ).toBe('var imported = 7;');
   await code.fill('session.getTo');
-  await code.press('Control+Space');
+  await pressKey(code, 'Control+Space');
   await panel
     .getByRole('listbox', { name: '補完候補' })
     .getByRole('option', { name: 'session.getToday()' })

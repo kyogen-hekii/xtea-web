@@ -1,6 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { buttonsFixture } from '../fixtures/buttons';
-import { reloadSettled } from './support/settle';
+import { pressKey, reloadSettled } from './support/settle';
 
 test('numbered buttons survive editor save and reload; restrictions follow number through copy and slot changes', async ({
   page,
@@ -40,7 +40,7 @@ test('numbered buttons survive editor save and reload; restrictions follow numbe
   const checkedResponse = page.waitForResponse(
     (response) => response.url().endsWith('/reply') && response.request().method() === 'POST',
   );
-  await dialog.getByLabel('番号', { exact: true }).press('Enter');
+  await pressKey(dialog.getByLabel('番号', { exact: true }), 'Enter');
   expect((await checkedResponse).request().postDataJSON().action).toBe('check');
   await expect(dialog.getByLabel('番号', { exact: true })).toHaveValue('2');
   await page.setViewportSize({ width: 390, height: 844 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles } from './support/settle';
+import { chooseFiles, settled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -33,7 +33,7 @@ test('Modeler unsaved tables: rename/filter, toggle, deleted target, narrow layo
   await expect(tableName).toBeFocused();
   await expect(tableName).toHaveValue('改名された表');
   await page.getByLabel('モデルを検索').fill('別の入力');
-  await page.waitForTimeout(100);
+  await settled(page);
   await expect(page.getByLabel('モデルを検索')).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

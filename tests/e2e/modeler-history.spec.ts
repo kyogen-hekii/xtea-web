@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ApplicationDefinition } from '@xtea/model';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled, typeKeys } from './support/settle';
 
 const undo = (page: Page) => page.getByRole('button', { name: '定義を元に戻す', exact: true });
 const redo = (page: Page) => page.getByRole('button', { name: '定義をやり直す', exact: true });
@@ -138,7 +138,7 @@ test('new narrow-screen model: table/field/key operations restore exact content,
   // Reselect by the stable owner picker, not the graph's viewport position.
   await page.getByLabel('テーブル定義を選ぶ').selectOption({ index: 1 });
   await page.getByLabel('テーブル名', { exact: true }).fill('Typed');
-  await page.getByLabel('テーブル名', { exact: true }).pressSequentially(' name');
+  await typeKeys(page.getByLabel('テーブル名', { exact: true }), ' name');
   const intercepted = await page.getByLabel('テーブル名', { exact: true }).evaluate((input) => {
     const event = new KeyboardEvent('keydown', {
       key: 'z',
@@ -150,10 +150,10 @@ test('new narrow-screen model: table/field/key operations restore exact content,
     return event.defaultPrevented;
   });
   expect(intercepted).toBe(false);
-  await undo(page).focus();
-  await page.keyboard.press('Control+z');
+  await focusOn(undo(page));
+  await pressFocused(page, 'Control+z');
   expect(await snapshot(page)).toEqual(key);
-  await page.keyboard.press('Control+Shift+z');
+  await pressFocused(page, 'Control+Shift+z');
   await expect(page.getByLabel('テーブル名', { exact: true })).toHaveValue('Typed name');
   await undo(page).click();
   await page.getByRole('button', { name: 'テーブルをコピー', exact: true }).click();

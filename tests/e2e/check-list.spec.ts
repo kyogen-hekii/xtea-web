@@ -26,7 +26,7 @@ import { deleteCheckListFixture, deleteCheckListTitles } from '../fixtures/check
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
-import { reloadSettled, settled } from './support/settle';
+import { focusOn, pressFocused, reloadSettled, settled } from './support/settle';
 
 test('checklist restores initial choices after reload, keeps filtered choices and saves once', async ({
   page,
@@ -60,8 +60,8 @@ test('checklist restores initial choices after reload, keeps filtered choices an
   dialog = page.getByRole('dialog', { name: '対象をまとめて選択' });
   await expect(dialog.getByRole('checkbox', { name: '製造', exact: true })).toBeChecked();
   await dialog.getByRole('checkbox', { name: '営業', exact: true }).uncheck();
-  await dialog.getByRole('checkbox', { name: '設計', exact: true }).focus();
-  await page.keyboard.press('Space');
+  await focusOn(dialog.getByRole('checkbox', { name: '設計', exact: true }));
+  await pressFocused(page, 'Space');
   await reloadSettled(page);
   dialog = page.getByRole('dialog', { name: '対象をまとめて選択' });
   await expect(dialog.getByRole('checkbox', { name: '営業', exact: true })).not.toBeChecked();
@@ -297,8 +297,8 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     await expect
       .poll(() => dialog.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
       .toBe(720);
-    await dialog.getByRole('checkbox', { name: 'Alpha' }).focus();
-    await page.keyboard.press('Space');
+    await focusOn(dialog.getByRole('checkbox', { name: 'Alpha' }));
+    await pressFocused(page, 'Space');
     await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
     dialog = page.getByRole('dialog', { name: 'Large descending' });
     await expect(dialog.getByRole('checkbox')).toHaveCount(260);
@@ -340,7 +340,7 @@ for (const prefix of ['ManyChecks', 'AlternateChecks']) {
     dialog = page.getByRole('dialog', { name: 'Repeated descending' });
     await expect(dialog.getByRole('status')).toContainText('0件を選択');
     const cancelling = page.waitForResponse((response) => response.url().endsWith('/reply'));
-    await page.keyboard.press('Escape');
+    await pressFocused(page, 'Escape');
     const cancelled = await cancelling;
     expect(cancelled.ok()).toBe(true);
     // Checklist Escape is a plain -1 reply, never the screen-specific MENU route.
@@ -653,8 +653,8 @@ for (const type of ['XF110', 'XF310'] as const) {
     const answer = async (title: string) => {
       let checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
-      await checklist.getByRole('checkbox', { name: 'Alpha' }).focus();
-      await page.keyboard.press('Space');
+      await focusOn(checklist.getByRole('checkbox', { name: 'Alpha' }));
+      await pressFocused(page, 'Space');
       await reloadSettled(page);
       checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('status')).toContainText('2件を選択');
@@ -813,8 +813,8 @@ for (const alternate of [false, true])
           dialog.getByRole('checkbox', { name: 'Alpha', exact: true }),
         ).not.toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
-        await dialog.getByRole('checkbox', { name: 'Alpha', exact: true }).focus();
-        await page.keyboard.press('Space');
+        await focusOn(dialog.getByRole('checkbox', { name: 'Alpha', exact: true }));
+        await pressFocused(page, 'Space');
         await reloadSettled(page);
         await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
@@ -857,7 +857,7 @@ for (const alternate of [false, true])
         if (stage === stop && outcome === 'decline')
           await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
         else if (stage.endsWith(':BR()') && outcome === 'finish')
-          await page.keyboard.press('Escape');
+          await pressFocused(page, 'Escape');
         else await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
         const response = await responded;
         expect(response.ok()).toBe(true);
@@ -1094,8 +1094,8 @@ for (const alternate of [false, true])
         await expect(
           dialog.getByRole('checkbox', { name: 'Alpha', exact: true }),
         ).not.toBeChecked();
-        await dialog.getByRole('checkbox', { name: 'Alpha', exact: true }).focus();
-        await page.keyboard.press('Space');
+        await focusOn(dialog.getByRole('checkbox', { name: 'Alpha', exact: true }));
+        await pressFocused(page, 'Space');
         await reloadSettled(page);
         await expect(dialog.getByRole('checkbox', { name: 'Alpha', exact: true })).toBeChecked();
         await expect(dialog.getByRole('checkbox', { name: 'Beta', exact: true })).toBeChecked();
@@ -1141,7 +1141,7 @@ for (const alternate of [false, true])
         );
         if (stage === stop && outcome === 'decline')
           await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
-        else if (stage === 'BR()' && outcome === 'finish') await page.keyboard.press('Escape');
+        else if (stage === 'BR()' && outcome === 'finish') await pressFocused(page, 'Escape');
         else await dialog.getByRole('button', { name: '選択を確定', exact: true }).click();
         const response = await responded;
         expect(response.ok()).toBe(true);

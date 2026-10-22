@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { headerExecutionFixture } from '../fixtures/header-execution';
+import { settled } from './support/settle';
 
 test('unsearched XF300 filter drafts survive prompt cancel and child error without re-listing', async ({
   page,
@@ -91,7 +92,7 @@ test('unsearched XF300 filter drafts survive prompt cancel and child error witho
   ).toBeVisible();
   await expect(input).toHaveValue('unsent before error');
   await expect(header.getByRole('cell', { name: 'offered row' })).toBeVisible();
-  await page.waitForTimeout(240); // Prove no debounced parent read was scheduled on failure.
+  await settled(page); // Prove no debounced parent read was scheduled on failure.
   expect(queries).toBe(0);
 });
 

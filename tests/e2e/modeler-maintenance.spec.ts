@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, reloadSettled, typeKeys } from './support/settle';
 
 const open = async (page: Page) => {
   await page.getByRole('button', { name: 'システム定義', exact: true }).click();
@@ -146,7 +146,7 @@ test('Web field reorder and ordinary reversals remain in the operation summary t
   await page.getByRole('button', { name: 'FIELD_2 を上へ移動' }).click();
   const tableName = page.getByRole('textbox', { name: 'テーブル名', exact: true });
   await tableName.fill('');
-  await tableName.pressSequentially('Customer');
+  await typeKeys(tableName, 'Customer');
   await open(page);
   const system = page.getByLabel('システム名');
   const original = await system.inputValue();

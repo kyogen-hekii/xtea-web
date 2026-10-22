@@ -28,7 +28,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { pressKey, reloadSettled } from './support/settle';
 
 for (const [prefix, distinct] of [
   ['BrowserOptions', false],
@@ -65,12 +65,12 @@ for (const [prefix, distinct] of [
       await expect(options).toHaveText(['Same', 'Same', 'Tail']);
       await expect(options.nth(0)).toHaveAttribute('aria-pressed', 'true');
       await expect(options.nth(0)).toBeFocused();
-      await options.nth(0).press('ArrowDown');
+      await pressKey(options.nth(0), 'ArrowDown');
       await expect(options.nth(1)).toBeFocused();
       await expect(options.nth(1)).toHaveAttribute('aria-pressed', 'true');
-      await options.nth(1).press('ArrowUp');
+      await pressKey(options.nth(1), 'ArrowUp');
       await expect(options.nth(0)).toBeFocused();
-      await options.nth(0).press('ArrowDown');
+      await pressKey(options.nth(0), 'ArrowDown');
       // Reload restores the authoritative pending request, without replaying the script/write.
       await reloadSettled(page);
       await expect(options.nth(0)).toBeFocused();
@@ -90,8 +90,8 @@ for (const [prefix, distinct] of [
         });
         expect(response.ok()).toBe(false);
       }
-      await options.nth(0).press('ArrowDown');
-      await options.nth(1).press('Enter');
+      await pressKey(options.nth(0), 'ArrowDown');
+      await pressKey(options.nth(1), 'Enter');
       await expect(options).toHaveCount(4);
       // Same object/options, new request and first selection; even the title is unchanged.
       await expect(options.nth(0)).toHaveAttribute('aria-pressed', 'true');
@@ -105,12 +105,12 @@ for (const [prefix, distinct] of [
       });
       expect(stale.status()).toBe(409);
       const narrowWidth = await dialog.evaluate((el) => el.getBoundingClientRect().width);
-      await options.nth(0).press('End');
+      await pressKey(options.nth(0), 'End');
       await expect(options.nth(3)).toBeFocused();
-      await options.nth(3).press('Home');
+      await pressKey(options.nth(3), 'Home');
       await expect(options.nth(0)).toBeFocused();
-      await options.nth(0).press('End');
-      await options.nth(3).press('Enter');
+      await pressKey(options.nth(0), 'End');
+      await pressKey(options.nth(3), 'Enter');
       dialog = page.getByRole('dialog', { name: 'Wide options', exact: true });
       options = dialog.getByRole('group', { name: '選択肢' }).getByRole('button');
       await expect(dialog).toBeVisible();
@@ -132,7 +132,7 @@ for (const [prefix, distinct] of [
       await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
       dialog = page.getByRole('dialog', { name: 'Empty options', exact: true });
       await expect(dialog.getByText('選択肢がありません。')).toBeVisible();
-      await dialog.press('Escape');
+      await pressKey(dialog, 'Escape');
       await expect(page.getByRole('status')).toContainText('Option flow completed');
       const finished = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
       expect(finished.result).toMatchObject({
@@ -181,7 +181,7 @@ test('mouse choice and cancel button return numeric values; leaving the run disc
   await dialog.getByRole('button', { name: 'Same', exact: true }).nth(0).click();
   dialog = page.getByRole('dialog', { name: 'Empty options', exact: true });
   await expect(dialog.getByRole('button', { name: 'キャンセル', exact: true })).toBeFocused();
-  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).press('Enter');
+  await pressKey(dialog.getByRole('button', { name: 'キャンセル', exact: true }), 'Enter');
   await expect(page.getByRole('status')).toContainText('Option flow completed');
   const done = await (await page.request.get(base + '/execute/runs/' + active.execution.id)).json();
   expect(done.result).toMatchObject({ FIRST: 2, SECOND: -1, THIRD: 0, EMPTY: -1 });
@@ -341,8 +341,8 @@ for (const type of ['XF110', 'XF310'] as const)
           if (title === 'After write' && outcome === 'decline')
             await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
           else {
-            await options.nth(0).press('ArrowDown');
-            await options.nth(1).press('Enter');
+            await pressKey(options.nth(0), 'ArrowDown');
+            await pressKey(options.nth(1), 'Enter');
           }
           const response = await responsePromise;
           expect(response.ok()).toBe(true);
@@ -556,8 +556,8 @@ for (const alternate of [false, true])
         if (title === stop && outcome === 'decline')
           await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
         else {
-          await options.nth(0).press('ArrowDown');
-          await options.nth(1).press('Enter');
+          await pressKey(options.nth(0), 'ArrowDown');
+          await pressKey(options.nth(1), 'Enter');
         }
         const response = await responsePromise;
         expect(response.ok()).toBe(true);
@@ -789,11 +789,11 @@ for (const alternate of [false, true])
         );
         if (stage === stop && outcome === 'decline')
           await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
-        else if (stage === 'second' && outcome === 'finish') await dialog.press('Escape'); // -1 resumes this same report, not run cancellation.
+        else if (stage === 'second' && outcome === 'finish') await pressKey(dialog, 'Escape'); // -1 resumes this same report, not run cancellation.
         else {
-          await options.nth(0).press('ArrowDown');
-          if (stage === 'third') await options.nth(1).press('ArrowDown');
-          await options.nth(stage === 'third' ? 2 : 1).press('Enter');
+          await pressKey(options.nth(0), 'ArrowDown');
+          if (stage === 'third') await pressKey(options.nth(1), 'ArrowDown');
+          await pressKey(options.nth(stage === 'third' ? 2 : 1), 'Enter');
         }
         const response = await responded;
         expect(response.ok()).toBe(true);
@@ -1054,11 +1054,12 @@ for (const alternate of [false, true])
         );
         if (stage === stop && outcome === 'decline')
           await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
-        else if (stage.endsWith(':second') && outcome === 'finish') await dialog.press('Escape');
+        else if (stage.endsWith(':second') && outcome === 'finish')
+          await pressKey(dialog, 'Escape');
         else {
-          await options.nth(0).press('ArrowDown');
-          if (stage.endsWith(':third')) await options.nth(1).press('ArrowDown');
-          await options.nth(stage.endsWith(':third') ? 2 : 1).press('Enter');
+          await pressKey(options.nth(0), 'ArrowDown');
+          if (stage.endsWith(':third')) await pressKey(options.nth(1), 'ArrowDown');
+          await pressKey(options.nth(stage.endsWith(':third') ? 2 : 1), 'Enter');
         }
         const response = await responded;
         expect(response.ok()).toBe(true);

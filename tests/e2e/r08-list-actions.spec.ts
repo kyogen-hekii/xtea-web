@@ -5,7 +5,7 @@ import { isRetainedQuery } from './retained-query';
 import { newFunction, newField } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { r08ReviewFixture } from '../fixtures/r08-review';
-import { reloadSettled } from './support/settle';
+import { focusOn, pressFocused, pressKey, reloadSettled } from './support/settle';
 
 test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout', async ({
   page,
@@ -129,8 +129,8 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect(listing.getByRole('button', { name: '新規詳細' })).toBeEnabled();
   await expect(listing.getByRole('button', { name: '未定義操作' })).toBeDisabled();
   const initialReads = reads;
-  await listing.getByRole('button', { name: '新規詳細' }).focus();
-  await page.keyboard.press('F6');
+  await focusOn(listing.getByRole('button', { name: '新規詳細' }));
+  await pressFocused(page, 'F6');
   let detail = page.getByRole('dialog', { name: edit.name, exact: true });
   await expect(detail.getByLabel('年度', { exact: true })).toHaveValue('');
   await expect(detail.getByLabel('コード', { exact: true })).toHaveValue('');
@@ -162,10 +162,11 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
     }
     await route.continue();
   });
-  await listing.getByRole('button', { name: '指定呼出' }).focus();
-  await page.keyboard.press('F8');
+  await focusOn(listing.getByRole('button', { name: '指定呼出' }));
+  await pressFocused(page, 'F8');
   await expect(listing.getByRole('button', { name: '新規詳細' })).toBeDisabled();
   await expect(listing.getByLabel('候補を検索', { exact: true })).toBeDisabled();
+  // raw-keys: the held CALL keeps the app pending; the second key must not send another.
   await page.keyboard.press('F6');
   await expect.poll(() => heldCalls).toBe(1);
   release();
@@ -180,10 +181,10 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
   await expect(listing.getByRole('button', { name: 'この行を選択' })).toHaveCount(3);
   const preLinkReads = reads;
   await page.setViewportSize({ width: 390, height: 844 });
-  await listing
-    .getByRole('button', { name: 'リンク プロジェクト名 2026 / A', exact: true })
-    .focus();
-  await page.keyboard.press('Enter');
+  await focusOn(
+    listing.getByRole('button', { name: 'リンク プロジェクト名 2026 / A', exact: true }),
+  );
+  await pressFocused(page, 'Enter');
   const linkDialog = page.getByRole('dialog', { name: '列リンク', exact: true });
   await expect(linkDialog.getByLabel('送信値', { exact: true })).toHaveAttribute('maxlength', '64');
   await expect(linkDialog.getByLabel('送信値', { exact: true })).toHaveValue('9007199254740993:A');
@@ -248,11 +249,13 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
     response.url().endsWith('/output/excel'),
   );
   const download = page.waitForEvent('download');
-  await listing.getByRole('button', { name: 'Excel出力', exact: true }).press('F5');
+  await pressKey(listing.getByRole('button', { name: 'Excel出力', exact: true }), 'F5');
   await expect(listing.getByRole('button', { name: 'Excel出力', exact: true })).toBeDisabled();
   await expect(listing.getByRole('button', { name: '新規詳細' })).toBeDisabled();
   await expect(listing.getByLabel('候補を検索', { exact: true })).toBeDisabled();
+  // raw-keys: the held output keeps the app pending; repeated keys must not send another.
   await page.keyboard.press('F5');
+  // raw-keys: the held output keeps the app pending; F6 must not start a duplicate output.
   await page.keyboard.press('F6');
   expect(outputCalls).toBe(1);
   releaseOutput();
@@ -424,12 +427,12 @@ test('configured RETURN_ROWS and NULL retain authoritative source return semanti
   await expect(listing.getByRole('button', { name: 'チェックを返信', exact: true })).toBeDisabled();
   await listing.getByRole('checkbox', { name: '行を選択 2026 / B', exact: true }).check();
   await listing.getByRole('checkbox', { name: '行を選択 2026 / A', exact: true }).check();
-  await listing.getByRole('button', { name: 'チェックを返信', exact: true }).press('F4');
+  await pressKey(listing.getByRole('button', { name: 'チェックを返信', exact: true }), 'F4');
   await expect(listing.getByRole('button', { name: '空値を返信', exact: true })).toBeEnabled();
   await expect(
     listing.getByRole('checkbox', { name: '行を選択 2026 / B', exact: true }),
   ).toBeChecked();
-  await listing.getByRole('button', { name: '空値を返信', exact: true }).press('F3');
+  await pressKey(listing.getByRole('button', { name: '空値を返信', exact: true }), 'F3');
   await expect(listing).toHaveCount(0);
   const done = await (await page.request.get(base + '/execute/runs/' + run.id)).json();
   expect(done.status).toBe('completed');
@@ -580,8 +583,8 @@ for (const keys of ['position', 'number'] as const) {
         listing.getByRole('button', { name: 'チェックを保持CALL', exact: true }),
       ).toHaveAttribute('aria-keyshortcuts', keys === 'position' ? 'F6 F8' : 'F6');
       for (const key of ['F6', 'F8']) {
-        await listing.getByRole('button', { name: 'チェックを保持CALL', exact: true }).focus();
-        await page.keyboard.press(key);
+        await focusOn(listing.getByRole('button', { name: 'チェックを保持CALL', exact: true }));
+        await pressFocused(page, key);
         await expect(call.getByLabel('結果コード', { exact: true })).toHaveValue(
           keys === 'number' && key === 'F8' ? '20' : '00',
         );

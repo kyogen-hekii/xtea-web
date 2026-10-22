@@ -55,6 +55,74 @@ export async function chooseFiles(target: Locator, files: Parameters<Locator['se
   );
 }
 
+/** locator.press(), pressSequentially() and focus() never wait for an enabled target:
+ * focus() on a disabled or still-loading control is silently ignored, so the keys reach
+ * whatever had focus. A key handler may also ignore input while a reply is pending.
+ * Settle, require an enabled target, then act. */
+async function ready(target: Locator) {
+  await poll(target.page(), true);
+  await expect(target).toBeEnabled();
+}
+
+export async function pressKey(
+  target: Locator,
+  key: string,
+  options?: Parameters<Locator['press']>[1],
+) {
+  await test.step(
+    `press ${key} once settled`,
+    async () => {
+      await ready(target);
+      await target.press(key, options);
+    },
+    { box: true },
+  );
+}
+
+export async function typeKeys(
+  target: Locator,
+  text: string,
+  options?: Parameters<Locator['pressSequentially']>[1],
+) {
+  await test.step(
+    'type once settled',
+    async () => {
+      await ready(target);
+      await target.pressSequentially(text, options);
+    },
+    { box: true },
+  );
+}
+
+export async function focusOn(target: Locator) {
+  await test.step(
+    'focus once settled',
+    async () => {
+      await ready(target);
+      await target.focus();
+      await expect(target).toBeFocused();
+    },
+    { box: true },
+  );
+}
+
+/** page.keyboard sends keys to whatever has focus now; deferred focus restoration and
+ * pending replies can still move or disable it. */
+export async function pressFocused(
+  page: Page,
+  key: string,
+  options?: Parameters<Page['keyboard']['press']>[1],
+) {
+  await test.step(
+    `press ${key} on the focused element once settled`,
+    async () => {
+      await poll(page, true);
+      await page.keyboard.press(key, options);
+    },
+    { box: true },
+  );
+}
+
 /** For a test that itself holds a bootstrap/recovery request to observe the
  * pre-recovery state: settle before navigating, then return at the load event.
  * The test releases its hold and waits for the recovered state explicitly. */

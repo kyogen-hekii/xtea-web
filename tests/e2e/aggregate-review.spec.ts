@@ -7,7 +7,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, typeKeys } from './support/settle';
 
 async function setup(page: Page, disabled = false, rowAwareDelete = false) {
   const definition = headerDetailFixture('UX');
@@ -188,7 +188,7 @@ for (const child of [false, true]) {
       await expect(label).toHaveValue('BC:draft header');
       await added.getByLabel('作業番号', { exact: true }).fill('2');
       await label.fill('');
-      await label.pressSequentially('continuously typed text', { delay: 25 });
+      await typeKeys(label, 'continuously typed text', { delay: 25 });
       await expect(label).toHaveValue('continuously typed text');
       await expect(label).toBeFocused();
       await added.getByLabel('費用', { exact: true }).selectOption('1.25');

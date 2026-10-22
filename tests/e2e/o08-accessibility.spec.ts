@@ -12,7 +12,14 @@ import {
   importLegacyFiles,
   applicationFromLegacy,
 } from '@xtea/legacy-import';
-import { reloadHeld, reloadSettled, settled } from './support/settle';
+import {
+  focusOn,
+  pressFocused,
+  pressKey,
+  reloadHeld,
+  reloadSettled,
+  settled,
+} from './support/settle';
 import { fits, installO08, longLabel, operate } from './support/o08';
 
 for (const width of [1440, 390]) {
@@ -53,12 +60,12 @@ for (const width of [1440, 390]) {
       await amount.dispatchEvent('keydown', { key: 'Enter', bubbles: true, ...properties });
     const note = dialog.getByLabel(longLabel, { exact: true });
     await note.fill('first line');
-    await note.press('Enter');
+    await pressKey(note, 'Enter');
     await expect(note).toHaveValue('first line\n');
     expect(replies).toBe(0);
     // Native Tab stays inside the modal; no accidental submission.
-    await amount.focus();
-    await page.keyboard.press('Tab');
+    await focusOn(amount);
+    await pressFocused(page, 'Tab');
     await expect(note).toBeFocused();
     await amount.fill('1.234');
     await operate(dialog.getByRole('button', { name: '確定', exact: true }));
@@ -102,7 +109,10 @@ for (const width of [1440, 390]) {
     await expect(options).toBeVisible();
     await settled(page);
     await page.unroute('**/reply');
-    await options.getByRole('button', { name: 'Option 0 ' + longLabel, exact: true }).press('End');
+    await pressKey(
+      options.getByRole('button', { name: 'Option 0 ' + longLabel, exact: true }),
+      'End',
+    );
     const last = options.getByRole('button', { name: 'Option 39 ' + longLabel, exact: true });
     await expect(last).toBeFocused();
     await fits(page);
@@ -144,8 +154,8 @@ for (const width of [1440, 390]) {
     const record = page.getByRole('dialog', { name: edit.name, exact: true });
     await operate(record.getByRole('button', { name: '編集する', exact: true }));
     await settled(page);
-    await record.getByRole('tab').first().focus();
-    await record.getByRole('tab').first().press('End');
+    await focusOn(record.getByRole('tab').first());
+    await pressKey(record.getByRole('tab').first(), 'End');
     await expect(record.getByRole('tab').last()).toHaveAttribute('aria-selected', 'true');
     await record.getByLabel('説明', { exact: true }).fill('Accessible edit');
     await fits(page);
@@ -191,8 +201,8 @@ for (const width of [1440, 390]) {
     await operate(page.getByRole('button', { name: '処理を開始', exact: true }));
     const dialog = page.getByRole('dialog', { name: f.header.name, exact: true });
     await settled(page);
-    await dialog.getByRole('tab').first().focus();
-    await dialog.getByRole('tab').first().press('End');
+    await focusOn(dialog.getByRole('tab').first());
+    await pressKey(dialog.getByRole('tab').first(), 'End');
     await expect(dialog.getByRole('tab').last()).toHaveAttribute('aria-selected', 'true');
     await expect(dialog.getByText('Last row', { exact: true })).toBeVisible();
     await fits(page);
@@ -577,7 +587,7 @@ for (const inline of [true, false])
     // A subsequent successful CHECK restores the bottom opener without jumping
     // back to the header. Read scroll geometry only; assertions cannot auto-scroll.
     await check.scrollIntoViewIfNeeded();
-    await check.focus();
+    await focusOn(check);
     const scrollPosition = () => editor.evaluate((el) => el.getBoundingClientRect().top);
     const before = await scrollPosition();
     await check.click();

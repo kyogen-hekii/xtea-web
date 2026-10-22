@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test, expect, type Page } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
-import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled, settled } from './support/settle';
 
 async function startedSelection(page: Page, name: string) {
   const f = initialListingFixture(name, 3);
@@ -128,4 +128,31 @@ test('chooseFiles waits for a file input that its loading panel keeps disabled',
   await reloaded;
   await page.unrouteAll({ behavior: 'wait' });
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('pressKey waits for a text input that its loading panel keeps disabled', async ({ page }) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'キー待機' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  await page.route(
+    (url) => url.pathname === base + '/assets',
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const response = await route.fetch();
+      await delay(1_000);
+      if (page.isClosed()) return;
+      await route.fulfill({ response });
+    },
+  );
+  await page.goto('/#/projects/' + project.id);
+  await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
+  const input = page.getByLabel('ファイル相対パス');
+  // Immediate probe: the inventory is still loading, so the fieldset is disabled and
+  // a raw locator press would focus nothing and send the key to the panel's summary.
+  expect(await input.isEnabled()).toBe(false);
+  await pressKey(input, 'a');
+  await expect(input).toHaveValue('a');
+  await expect(input).toBeFocused();
+  await page.unrouteAll({ behavior: 'wait' });
 });

@@ -11,14 +11,14 @@ import {
   headerDetailReferenceEditorFixture,
   referenceReportTrace,
 } from '../fixtures/header-detail-reference-editor';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, typeKeys } from './support/settle';
 
 async function typeComposite(control: Locator, text: string) {
   const separator = text.indexOf(';');
   await control.fill('');
-  await control.pressSequentially(text.slice(0, separator + 1));
+  await typeKeys(control, text.slice(0, separator + 1));
   await expect(control).toHaveValue(text.slice(0, separator + 1)); // trailing delimiter survives
-  await control.pressSequentially(text.slice(separator + 1));
+  await typeKeys(control, text.slice(separator + 1));
   await expect(control).toHaveValue(text);
 }
 

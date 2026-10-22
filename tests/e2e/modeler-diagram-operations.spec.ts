@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled } from './support/settle';
 
 const xml = `<?xml version="1.0"?><System Name="Operations">
 <Table ID="T" Name="First"><TableField ID="1" Name="ID"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table>
@@ -99,8 +99,8 @@ test('diagram-local multi-move, undo, endpoints, hidden-edge restore and automat
     /translate\(42px, 68px\)/,
   );
   await page.locator('.react-flow__edge').first().click({ force: true });
-  await page.getByRole('slider', { name: '始点をドラッグして移動' }).focus();
-  await page.keyboard.press('End');
+  await focusOn(page.getByRole('slider', { name: '始点をドラッグして移動' }));
+  await pressFocused(page, 'End');
   await expect(page.getByRole('combobox', { name: '関連の始点位置' })).toHaveValue('40');
   await page.getByRole('combobox', { name: '関連の始点位置' }).selectOption('40');
   await page.getByRole('combobox', { name: '関連の終点位置' }).selectOption('0');
