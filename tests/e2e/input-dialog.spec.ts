@@ -17,7 +17,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled, settled } from './support/settle';
+import { reloadHeld, reloadSettled } from './support/settle';
 
 async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixture>) {
   const { project } = await (
@@ -935,9 +935,7 @@ for (const design of ['Web', 'ImportedDate', 'Preview'] as const)
           }
           try {
             if (restoreRequested) {
-              await settled(page);
-              // raw-reload: the restore GET is held to observe the pre-restore disabled field.
-              await page.reload();
+              await reloadHeld(page);
               await restoreRequested;
               await expect(caller).toBeDisabled();
               // Observe the exact trace state without sending a key to a disabled

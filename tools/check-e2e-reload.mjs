@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Browser tests reload through reloadSettled() in tests/e2e/support/settle.ts. page.reload() resolves at
 // the document load event, before project bootstrap and run recovery, and it races pending debounced
-// queries; under parallel full-gate load that race fails intermittently. A test that deliberately
-// reloads mid-request (holding the request itself) marks the line, or the line above, with
+// queries; under parallel full-gate load that race fails intermittently. A test holding the recovery
+// request itself uses reloadHeld(); any other raw reload marks the line, or the line above, with
 // `raw-reload: <reason>`. Run by `npm run check`.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -26,8 +26,8 @@ const problems = files(join(root, 'tests', 'e2e')).flatMap((file) => {
 });
 if (problems.length) {
   console.error(
-    'Use reloadSettled(page) from tests/e2e/support/settle.ts, or mark a deliberate mid-request ' +
-      'reload with a `raw-reload: <reason>` comment:\n' +
+    'Use reloadSettled(page) or reloadHeld(page) from tests/e2e/support/settle.ts, or mark a ' +
+      'deliberate raw reload with a `raw-reload: <reason>` comment:\n' +
       problems.join('\n'),
   );
   process.exit(1);

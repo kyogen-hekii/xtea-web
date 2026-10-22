@@ -19,7 +19,7 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
-import { reloadSettled } from './support/settle';
+import { reloadHeld, reloadSettled } from './support/settle';
 
 async function install(page: Page, definition: ApplicationDefinition) {
   const { project } = await (
@@ -84,7 +84,7 @@ test('XF200 exact definition keys, disabled operations, modifier/repeat/IME guar
     await route.continue();
   });
   const beforeReloadReplies = replies;
-  await reloadSettled(page);
+  await reloadHeld(page);
   await expect(number).toBeDisabled();
   await dialog.evaluate((element) => {
     for (const key of ['F10', 'Escape'])
@@ -459,7 +459,7 @@ for (const nested of [false, true])
       await route.continue();
     });
     const beforeReload = requests;
-    await reloadSettled(page);
+    await reloadHeld(page);
     await expect(title).toBeDisabled();
     await editor.evaluate((element) => {
       for (const key of ['F5', 'Escape'])
@@ -1600,7 +1600,7 @@ for (const form of ['web', 'modern', 'legacy'] as const)
       await route.continue();
     });
     const beforeRecovery = replies.length;
-    await reloadSettled(page);
+    await reloadHeld(page);
     await expect(child.getByRole('button', { name: 'Continue child', exact: true })).toBeDisabled();
     await child.evaluate((element) => {
       for (const key of ['F6', 'Enter', 'Escape'])
