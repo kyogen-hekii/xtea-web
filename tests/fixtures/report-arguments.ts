@@ -1,14 +1,15 @@
 import { newFunction } from '@xtea/model';
-import { reportTransactionFixture } from './report-transactions';
+import { reportTransactionFixture, type TransactionReportKind } from './report-transactions';
 import { reportRule } from './report-pdf';
 
-/** R30 content-only XF290 Map contracts; no runtime dispatch depends on these IDs. */
+/** R30 content-only report Map contracts; no runtime dispatch depends on these IDs. */
 export function reportArgumentsFixture(
   invocation: 'instance' | 'session' = 'instance',
   outcome = 'zero',
   prefix = 'ReportArguments',
+  kind: TransactionReportKind = 'XF290',
 ) {
-  const f = reportTransactionFixture(prefix);
+  const f = reportTransactionFixture(prefix, false, kind);
   const child = newFunction(prefix + '_MapChild', f.table, 'XF000');
   child.table = '';
   child.scripts = [
@@ -96,6 +97,40 @@ export function reportArgumentsFixture(
     ),
   ];
   return { ...f, child };
+}
+
+/** Move the nested Map exercise into a real detail row, after native FILE_NAME
+ * assignment. Both source-shaped legacy and modern definitions use this model. */
+export function configureReportDetailArguments(
+  f: ReturnType<typeof reportArgumentsFixture>,
+  outcome = 'zero',
+) {
+  if (!f.detailTable) throw Error('XF390 detail table required');
+  const after = f.table.scripts.pop()!;
+  f.detailTable.scripts = [
+    reportRule(
+      'detailBefore',
+      'BR',
+      '',
+      `
+      var p=instance.parmMap, r=instance.returnMap, keys=r.keySet();
+      if(!/^report-.*\\.pdf$/.test(r.get('FILE_NAME')))throw Error('XF390 name timing');
+      instance.setVariant('detailReturn',r);instance.setVariant('detailKeys',keys);
+      ${f.wait('Report detail BR Map wait')}
+      if(p!==instance.parmMap || r!==instance.returnMap || !keys.contains('FILE_NAME'))throw Error('detail BR held Maps');
+    `,
+    ),
+    {
+      ...after,
+      text:
+        after.text +
+        `
+      var before=instance.getVariant('detailReturn'), beforeKeys=instance.getVariant('detailKeys');
+      if(!beforeKeys.contains('FILE_NAME') || !before.containsKey('FILE_NAME'))throw Error('detached old return view');
+      ${outcome === 'removeFileName' ? "instance.returnMap.remove('FILE_NAME');" : outcome === 'nullFileName' ? "instance.returnMap.put('FILE_NAME',null);" : outcome === 'zeroFileName' ? "instance.returnMap.put('FILE_NAME',0);" : outcome === 'emptyFileName' ? "instance.returnMap.put('FILE_NAME','');" : ''}
+    `,
+    },
+  ];
 }
 
 export function configureNestedReportFailure(

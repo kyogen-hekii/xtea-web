@@ -2,7 +2,7 @@
 
 ## Checked source matrix
 
-[driver-argument-contract-reference.json](inventory/driver-argument-contract-reference.json) records all eight function types, reserved keys, starting/closing codes, consumption timing, copy/sharing and type-specific keys. Basis: public Driver 1.3.34 at `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; distribution target 1.3.36. Instance help positions are retained in [manual-coverage.json](inventory/manual-coverage.json) and [details.md](inventory/details.md). The supplied read-only source copies include the Java implementation, not the full distribution HTML; the matrix explicitly cites indexed help positions rather than claiming a fresh HTML comparison.
+[driver-argument-contract-reference.json](inventory/driver-argument-contract-reference.json) records all eight function types, reserved keys, starting/closing codes, consumption timing, copy/sharing and type-specific keys. Basis: public Driver 1.3.34 at `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; distribution target 1.3.36. Instance help positions are retained in [manual-coverage.json](inventory/manual-coverage.json) and [details.md](inventory/details.md). The supplied read-only copies include the Java implementation and Function390 help, not Instance.HTML or the full distribution HTML; the matrix distinguishes the freshly inspected Function390 help from indexed Instance help positions rather than claiming a fresh full-manual comparison.
 
 Existing comparisons: [header execution](inventory/driver-header-execution-reference.md), [return routing](inventory/driver-return-routing-reference.md), [column values](inventory/driver-column-value-reference.md), [buttons](inventory/driver-button-reference.md). In particular, the three header action probes distinguish mutation of the **argument** Map from the child's **returned** Map. The public HashMap type itself exposes live collection views; the previous Web keySet snapshot did not.
 
@@ -24,11 +24,11 @@ R28 owns prompt exchange/mapping; R29 owns frame routing/lifetime; R31 owns keyb
 | --- | --- | --- |
 | 1. Script Map inventory and coherent adapter | Implemented | Shared Map/transfer adapters; storage Map/view/reference/serialization tests |
 | 2. Type-specific reserved-key matrix | Implemented | Checked JSON above, covering all eight types, no assumption of uniform consumption |
-| 3. Missing contracts on available types | Implemented for ordinary XF000 and XF100/XF110/XF200/XF290/XF300/retained XF310; blocked only for absent operations below | Shared script calls, XF200 button CALL, header HEADER/CALL/ADD, type-specific consumption, return replacement/deletion and messages |
+| 3. Missing contracts on available types | Implemented for ordinary XF000 and XF100/XF110/XF200/XF290/XF300/retained XF310/XF390 legacy and modern; blocked only for absent operations below | Shared script calls, XF200 button CALL, header HEADER/CALL/ADD, type-specific consumption, return replacement/deletion and messages |
 | 4. Storage/browser tests and invariants | Implemented for available types; blocked for absent owning runtimes | `packages/storage/src/application-argument-contracts.test.ts`, `packages/storage/src/application-argument-review.test.ts`, `packages/storage/src/application-retained-argument-contracts.test.ts`, `packages/storage/src/application-report-argument-contracts.test.ts`, existing execution/header/record/batch/aggregate/routing/Long/transaction suites, `tests/e2e/argument-contracts.spec.ts` |
 | 5. Concrete dependency enumeration | Implemented | Below |
 
-Verification artifact: after committing, run `npm run gate -- --spec tests/e2e/argument-contracts.spec.ts` on a clean tree. Authoritative verdict: `.scratch/gate/<commit-sha>.json`. This is implementation self-check evidence, not independent review or distribution verification.
+Current batch verification: after committing, run `npm run gate -- --focused --spec tests/e2e/argument-contracts.spec.ts --spec tests/e2e/header-detail-report.spec.ts --reason "R30 XF390 Map contracts and shared caller regressions"` on a clean tree. Authoritative limited verdict: `.scratch/gate/<12-char-sha>.focused.json`, `scope.integrationEligible=false`. This is implementation self-check evidence, not independent review, broad integration acceptance or distribution verification.
 
 ## R30-RV-01/02/03 repair self-check
 
@@ -46,7 +46,7 @@ Regressions: `packages/storage/src/application-argument-review.test.ts` asserts 
 
 1. **R22 — resolved by integration `f7d5850`.** Header DELETE is now available; the resumption below covers its Map/code/message contracts. Retained detail deletion through REMOVE_ROW followed by SAVE remains available and returns20. Neither is an owning-runtime blocker.
 2. **R21 native ADD_SELECTED evidence absent.** Web candidate additions exist, but `rowAdditionProblems` still exposes the missing native exchange-attribute evidence. This does not block mapped CALL_TO_ADD, which is tested on the retained frame. No new owner dependencies are invented.
-3. **R15/R16 resolved; R23/R24 — XF390 invocation runtime absent.** XF290 is covered by batch 1018b3 below. XF390 still cannot exercise its real output FILE_NAME, cancellation/error or nested argument/return changes.
+3. **R15/R16 and R23/R24 resolved.** XF290 is covered by batch 1018b3; XF390 legacy/modern Map contracts, real output FILE_NAME, cancellation/error and nested argument/return changes are covered by batch 1022b2 below. These are no longer owning-runtime dependencies.
 4. **R02 — XF000 timer/console runtime absent.** Ordinary XF000 is complete here. The visible-console-only runScript branch that consumes nonempty RETURN_MESSAGE and its repeated-execution/reinitialization contract require that owning runtime.
 
 ## Batch 4/4 retained-owner resumption
@@ -114,7 +114,7 @@ Evidence: `application-report-argument-contracts.test.ts`, shared content fixtur
 | 4 | Implemented for available paths: storage plus dedicated browser reload/replay, PDF and transaction evidence |
 | 5 | Dependency inventory complete; R15/R16 and R22 are no longer blocked |
 
-Only implementation dependencies remaining: **XF390 R23/R24**, **XF000 timer/console R02**, and **R21 native ADD_SELECTED exchange-attribute evidence**. Original 1.3.36 comparison, Windows/Mac recovery and full-product compatibility remain unverified evidence, not implementation blockers. No ledger edit/promotion, delegation, original-source change, deployment or push.
+At batch 1018b3, implementation dependencies remaining were **XF390 R23/R24**, **XF000 timer/console R02**, and **R21 native ADD_SELECTED exchange-attribute evidence**. XF390 is subsequently resolved by batch 1022b2 below. Original 1.3.36 comparison, Windows/Mac recovery and full-product compatibility remain unverified evidence, not implementation blockers. No ledger edit/promotion, delegation, original-source change, deployment or push.
 
 ## R30-1018-RV01 repair self-check
 
@@ -125,3 +125,24 @@ XF290 now snapshots the incoming failed-child flag and restores that exact value
 Storage/browser regressions exercise all four combinations of `instance.callFunction` and `Session.executeFunction` at the report and throwing-function boundaries. They verify ordinary close and explicit continuation commit, no checkpoint, a parent checkpoint, and a nested PDF checkpoint which commits ancestor work. Assertions include Map alias/code/message, reload/reply replay, unchanged unrelated rows, exact durable rows/audit/version prefixes, Session attributes, commit counts, prior checkpoint preservation and decoded PDFs. Separate prior-failure, later parent-error and invalid-Map controls remain failed with no continuation commit/output while keeping the earlier checkpoint.
 
 Evidence: `application-report-argument-contracts.test.ts`, `tests/fixtures/report-arguments.ts`, `tests/e2e/argument-contracts.spec.ts`. Final evidence is the prescribed clean-tree gate artifact returned with the repair SHA. This is implementation self-check, not a new independent-review verdict; no ledger/source/deployment/delegation changes.
+
+## Batch 1022b2 — integrated XF390 legacy/modern Map resumption
+
+Read prior R30 reports, the checked source matrix and the shared Map/transfer/report adapters. Read-only Driver source is pinned at `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; the matrix records XF390.java and distribution Function390.HTML SHA256 plus exact execute/callFunction/close/getter/missing-row/output positions. Instance.HTML remains absent from the supplied copies: its indexed public API evidence and earlier comparisons are retained, not represented as a fresh read. E08 separately owns field/reference behavior; no new reference rules or business-specific dispatch were added.
+
+The integrated shared runtime already implements the now-available report Map contracts. This resumption adds content fixtures, exhaustive XF390 storage evidence and selected browser evidence rather than changing that production behavior:
+
+- Both Web-created modern Detail and source-shaped imported legacy root-detail definitions keep shared arguments, a shallow initial return copy and native00. Mode/message/disabled keys are ordinary echoed values, not screen-mode setup; null, absent, empty and numeric0 remain distinct. Both call APIs preserve nested Maps/held objects and live views through header BR, real detail BR/AR, child and parent waits. Instance calls return void/adopt the child Map; Session calls return a Map without adoption. Returned aliases and removal/replacement survive recovery and reply replay.
+- XF390 assigns FILE_NAME **after header reading and before detail rules** (`:179–185,592–596,835–1017`). Unlike XF290, replacing/deleting the return Map later (including during terminal accessor materialization) must not restore FILE_NAME. Dedicated detail tests retain the old Map/view while replacing the current one and cover deletion plus explicit null/empty/numeric0 names. OUTPUT_ID still refers to the authorized generated PDF, whose download name is independent of script-mutated FILE_NAME. The initial generalized test incorrectly assumed XF290's name-stamping timing; four XF390 late-replacement expectations failed, then were corrected from the pinned XF390 source, without changing production to satisfy the wrong expectation.
+- Header cancellation/missing header stamp01 without rendering or manufacturing RETURN_MESSAGE; detail cancellation stamps01 but still finishes the PDF. Rendering does not force00. String99 suppresses the automatic checkpoint; Long99, empty and numeric0 do not. Missing/null/object codes, non-Map results and late accessor changes diagnose before output publication/checkpoint. Actual rule/output failures preserve the current error99 Map for report callers with the established diagnostic policy for direct/XF000/screen callers. That existing corrective-recovery policy is preserved, not a claim of identical native Java exception continuation.
+- The same complete report storage suite now runs for XF290 and both XF390 definitions, retaining XF290 regression coverage. It includes null/omitted Session arguments, missing primary row and live getters, message variants, invalid/replaced/deleted Maps, all nested API combinations, failure→continuation and genuine-failure controls, explicit/nested checkpoints and prior checkpoint survival. Assertions inspect independent SQLite business rows/history/versions, session attributes, commit counts, real decoded PDF text, in-memory execution-state recovery and duplicate replies. Browser tests reload header/detail/child/parent dialogs, replay replies, download actual PDFs and check parent records/session effects; the focused gate also retains `header-detail-report.spec.ts` caller coverage.
+
+| Criterion | Batch 1022b2 disposition |
+| --- | --- |
+| 1 | Implemented for available paths; existing shared Map inventory/adapter preserved; XF390 live views/aliases/serialization exercised |
+| 2 | Implemented; eight-type matrix extended with exact pinned XF390 source and inspected Function390 help; Instance help availability explicit |
+| 3 | Implemented for all available owners, including XF390 legacy/modern; existing failure/recovery safety policies explicitly retained |
+| 4 | Implemented for available paths; storage + browser reload/replay/PDF/transaction evidence, retaining XF290 and caller regressions |
+| 5 | Dependency inventory complete; XF390 R23/R24, XF290 R15/R16 and header DELETE R22 no longer blocked |
+
+Only concrete implementation dependencies remaining: **R02 XF000 timer/console runtime** and **R21 native ADD_SELECTED exchange-attribute evidence**. Original distribution comparison and Windows/Mac recovery remain verification work, not an owning-runtime blocker. No ledger edit, delegation, source-copy change, deployment or push. Gate evidence is the clean committed `.scratch/gate/<12-char-sha>.focused.json` returned in the handoff; no independent-review claim.
