@@ -1,0 +1,4515 @@
+{
+  "format": "xtea-o01-evidence",
+  "version": 2,
+  "ledgerCount": 142,
+  "meaning": {
+    "genericity": "partial-exercise = only explicitly named cases; not-exercised = no dedicated O01 case. ownerTestLocations are discovery pointers, never passing evidence.",
+    "compatibility": "All rows unverified. Source comparisons and Web execution are separate. A refusal is safety evidence only, not implementation of the refused capability.",
+    "verdict": "Use the committed revision focused gate JSON cited in docs/tasks/O01.md; absence/failure leaves every selected case pending. No full regression/integration claim.",
+    "freshness": "origin distinguishes new O01, extended owner assertions and existing owner cases. execution names the required fresh focused-browser or explicit owner-unit run, never a historic pass. Actual verdicts are external gate/owner-unit JSON for the fixed SHA."
+  },
+  "sourceComparisons": [
+    "docs/inventory/driver-db-reference.json",
+    "docs/inventory/driver-header-execution-reference.json",
+    "docs/inventory/driver-record-reference.json"
+  ],
+  "evidence": {
+    "shared": {
+      "file": "tests/e2e/o01-generic-execution.spec.ts",
+      "case": "shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts",
+      "scope": "Two cases: authored single-key calendar and native imported composite-key loans with borrower alias. UI definition edit/duplicate-ID validation/save/reload/apply; UI create/update; business rejection/cancel; stale draft/record rejection; committed business/audit/version snapshots; unsupported Session API is a failure, not a feature pass.",
+      "origin": "new-o01",
+      "execution": "focused-browser",
+      "supports": [
+        "E01",
+        "E08",
+        "E11",
+        "R12",
+        "S01",
+        "S04",
+        "I01",
+        "O01",
+        "O02",
+        "O05",
+        "O07"
+      ]
+    },
+    "journey": {
+      "file": "tests/e2e/o01-generic-execution.spec.ts",
+      "case": "numbered registration → batch/header-detail/call → PDF/Excel → whole restore",
+      "scope": "Two composed applications in one unchanged build: authored workshop and imported expedition (different key type plus extra date-key table). UI saved definition, AUTO_NUMBER registration, XF110 selected rows, XF310 header/detail update, XF000→XF290→XF100 calls, actual PDF text/XLSX cells from updated header, whole backup/new-project restore, full business/audit/version equality and regenerated outputs. Module seeding uses APIs; this is not proof that every definition attribute is UI-authored. O01 now takes immediate full business/audit/revision snapshots after XF110 business rejection, selected-set AU conflict, CHECK and cancellation; XF310 late AU rejection, CHECK, draft cancellation and concurrent-child conflict (baseline taken after the other commit).",
+      "origin": "new-o01",
+      "execution": "focused-browser",
+      "supports": [
+        "E01",
+        "E11",
+        "R01",
+        "R09",
+        "R10",
+        "R15",
+        "R20",
+        "R29",
+        "R32",
+        "S07",
+        "S09",
+        "S16",
+        "I01",
+        "O01",
+        "O02",
+        "O03"
+      ]
+    },
+    "design": {
+      "file": "tests/e2e/o01-generic-execution.spec.ts",
+      "case": "O01 design-only: UI editing/save/reload retains a model without DB application",
+      "scope": "Design-only table edit/save/reload, disabled application and no physical app tables.",
+      "origin": "new-o01",
+      "execution": "focused-browser",
+      "supports": [
+        "M01",
+        "O01"
+      ]
+    },
+    "workspace": {
+      "file": "tests/e2e/workspace.spec.ts",
+      "case": "creates a model, designs screens, applies it and edits real data through the shared runtime @gate-preflight",
+      "scope": "From-empty UI model and function creation, apply, real CRUD and reload; authored path.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "M01",
+        "M08",
+        "E01",
+        "E02",
+        "R12",
+        "O01",
+        "O08"
+      ]
+    },
+    "renamed": {
+      "file": "packages/storage/src/application.test.ts",
+      "case": "the same runtime executes renamed definitions, composite keys, precision and references",
+      "scope": "Preserved two renamed definitions, compound keys, exact decimal, references and reopen; not the whole capability.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "E08",
+        "O01",
+        "O07"
+      ]
+    },
+    "calendar": {
+      "file": "packages/storage/src/application.test.ts",
+      "case": "a structurally different one-table calendar application runs without any application-specific code",
+      "scope": "Preserved date key/boolean/Unicode and invalid date rejection.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "O01",
+        "O07"
+      ]
+    },
+    "evaluator": {
+      "file": "packages/storage/src/application-table-evaluator.test.ts",
+      "case": "Evaluator matches the captured original CRUD counts/events/counters and corrects delete checkOnly",
+      "scope": "Preserved captured Driver comparison. Intentional delete-checkOnly correction remains a native difference; no live original run here.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "R03",
+        "S02",
+        "S06",
+        "S08",
+        "S09",
+        "O09"
+      ]
+    },
+    "callProbe": {
+      "file": "packages/storage/src/application-record-rule-call.test.ts",
+      "case": "screen call return-map replacement and field retention agree with the original method probe",
+      "scope": "Preserved captured method probe, not original GUI execution.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "R29",
+        "R30",
+        "S05",
+        "O09"
+      ]
+    },
+    "recordCall": {
+      "file": "tests/e2e/record-rule-call.spec.ts",
+      "case": "a form rule waits for input and a child screen, survives reload and resumes the parent once",
+      "scope": "Shared caller regression: input/child save, parent precision/variant, recovery and data effects.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R01",
+        "R03",
+        "R12",
+        "R29",
+        "R30",
+        "S01",
+        "S04",
+        "S05",
+        "S23"
+      ]
+    },
+    "header": {
+      "file": "tests/e2e/header-detail.spec.ts",
+      "case": "native definitions open header tabs from a list, edit a child and retain parent context @gate-preflight",
+      "scope": "Native list→XF300 tabs→XF200 child save/navigation in the same binary.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R04",
+        "R17",
+        "R18"
+      ]
+    },
+    "aggregate": {
+      "file": "tests/e2e/header-detail.spec.ts",
+      "case": "batch editor saves header/detail changes atomically and retains every input on a concurrent child edit",
+      "scope": "XF310 atomic CHECK/save and child conflict with retained drafts. O01 extends the existing case with full committed business/audit/version equality immediately after CHECK and stale-child rejection; the latter baseline includes the other writer commit.",
+      "origin": "extended-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R20",
+        "O05"
+      ]
+    },
+    "aggregateFailure": {
+      "file": "tests/e2e/header-detail.spec.ts",
+      "case": "common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update",
+      "scope": "Late rule failure, recovery, CHECK and atomic retry. O01 extends the existing case with full committed business/audit/version equality immediately after preview rejection, late post-write failure, reload and CHECK, before retry can mask a leak.",
+      "origin": "extended-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R20",
+        "S09"
+      ]
+    },
+    "batch": {
+      "file": "tests/e2e/batch-update.spec.ts",
+      "case": ": all-row errors, CHECK/retry/restore, UPDATE and exact selected set",
+      "scope": "Two renamed batch apps; all-row business/type errors, CHECK, cancellation/recovery, selected-only update.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R09",
+        "R10"
+      ]
+    },
+    "numbering": {
+      "file": "tests/e2e/numbering.spec.ts",
+      "case": "numbering settings persist and a form assigns numbers only when saved, including copy and failure",
+      "scope": "UI control-table/AUTO_NUMBER authoring, cancel, copy rejection, allocation and reload. Independent journal contract comes from ADR 0004 and Driver DB reference, not guessed from this UI.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "S16"
+      ]
+    },
+    "pdf": {
+      "file": "tests/e2e/report-pdf.spec.ts",
+      "case": ": common caller generates downloadable PDF from uncommitted record and references, including narrow browser",
+      "scope": "Dispatch single key and structurally different Certificate composite key: actual PDF text/page dimensions, caller effects and missing-key outcomes.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R15",
+        "O08"
+      ]
+    },
+    "pdfFailure": {
+      "file": "tests/e2e/report-pdf.spec.ts",
+      "case": "missing report fonts and unconnected graphics fail explicitly without output or committed caller rows",
+      "scope": "Missing font is platform failure, not a successful report or business rejection.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R15"
+      ]
+    },
+    "excel": {
+      "file": "tests/e2e/excel-output.spec.ts",
+      "case": ": authenticated real XLSX download preserves visible screen, current draft, repeat and parent frame on narrow UI",
+      "scope": "Five supported function types: actual XLSX values/order/precision and retained caller draft; current session ownership is NOT authenticated S12 grants.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R31",
+        "R32",
+        "O07",
+        "O08"
+      ]
+    },
+    "nativeExcel": {
+      "file": "tests/e2e/excel-output.spec.ts",
+      "case": "a structurally unrelated imported catalog exports visible column order, current sort/filter and survives repeat downloads",
+      "scope": "Native imported catalog, visible columns, sort/filter and repeat actual output.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R32"
+      ]
+    },
+    "excelFailure": {
+      "file": "tests/e2e/excel-output.spec.ts",
+      "case": "unrelated definition/API: foreign cookie, project, stale step, replay, invalid files, failed download recovery and no database writes",
+      "scope": "Output refusal/recovery and unchanged stored data; not S19 arbitrary filesystem capability.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R32"
+      ]
+    },
+    "backup": {
+      "file": "tests/e2e/project-backup.spec.ts",
+      "case": "whole authored project UI download → validation/cancel → new-project restore preserves full DB/revisions/assets; editing and real XF390 font/image consumption after reload",
+      "scope": "Full authored DB/revisions/assets, cancelled preview, restore/reload/editor and output; source remains unchanged.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "I07",
+        "O03"
+      ]
+    },
+    "importedBackup": {
+      "file": "tests/e2e/project-backup.spec.ts",
+      "case": "RV-O03-02 actual imported business data restores through UI with original/report intact; corrupt management JSON never previews",
+      "scope": "Imported business DB and original source restored; malformed management SQLite rejects without catalog changes.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "O03"
+      ]
+    },
+    "dormantBackup": {
+      "file": "tests/e2e/project-backup.spec.ts",
+      "case": "backups restore via the same validation UI without business DB application",
+      "scope": "Imported and design-only inactive definitions remain unapplied after restore.",
+      "origin": "existing-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "O03"
+      ]
+    },
+    "r22Browser": {
+      "file": "tests/e2e/aggregate-numbering-delete.spec.ts",
+      "case": ": author/save/reload numbering, CHECK, save and header confirmation/cancel/delete",
+      "scope": "Existing owner cases, freshly selected and extended by O01: Web composite-key invoices and native date-key schedule. Existing DetailRowNumberAuto, pre-BC numbering, mapped number and parent confirmation/cancel/veto/delete remain. New AS numeric total assertions cover kept/new 3, persisted mapped-row 13, mixed delete 3 and empty kept-set 0. Full committed rows/audit/revision snapshots stay equal after valid/rejected CHECK and cancellation. Exact deletion-event order is asserted separately by the owner unit.",
+      "origin": "extended-owner",
+      "execution": "focused-browser",
+      "supports": [
+        "R22"
+      ]
+    },
+    "r22DeleteOrder": {
+      "file": "packages/storage/src/application-aggregate-numbering-delete.test.ts",
+      "case": "DELETE confirms/cancels before rules; removed detail BD/header AS then detail AD precede wildcard header BD/AD, async wait/replay and parent return 30",
+      "scope": "Existing owner unit, executed freshly for both unrelated definitions: exact dBD1|hAS1|dBD2|hAS2|dAD1|dAD2|hAS2|hBD|hAD event log, cancel snapshot, async/replay/return 30 and deletion effects. AS lifecycle order is asserted; numeric AS totals are NOT asserted.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "R22",
+        "S02"
+      ]
+    },
+    "fieldNulls": {
+      "file": "packages/storage/src/application.test.ts",
+      "case": "script text/date null views preserve stored nulls and reference values across reads and updates",
+      "scope": "Existing owner unit, freshly executed: script value/oldValue empty text/date views retain physical NULL, aliased reference values, virtual value and exact decimal across read/update. Does not prove binary handle lifetimes or numeric boxing provenance.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "S03"
+      ]
+    },
+    "fieldDraft": {
+      "file": "packages/storage/src/application-record-rule-call.test.ts",
+      "case": "dialogs during validation retain the submitted draft and resume the same phase without repeating writes",
+      "scope": "Existing owner unit, freshly executed: submitted value versus oldValue during a retained validation dialog and single write after continuation. This is a field old/new-value case, not just object identity or unchanged precision.",
+      "origin": "existing-owner",
+      "execution": "fresh-owner-unit",
+      "supports": [
+        "S03"
+      ]
+    }
+  },
+  "blockers": {
+    "R21-native": {
+      "owner": "R21",
+      "affected": [
+        "E11",
+        "R21",
+        "R20",
+        "R29",
+        "R30",
+        "O01",
+        "R31"
+      ],
+      "reference": "docs/tasks/R21.md",
+      "required": "Native AddRowList/external row exchange mapping, keys, no-selection/cancel/conflict and parent lifetime contract. Web-owned row-add success/refusal does not prove native exchange.",
+      "rowRequirements": {
+        "E11": "Native AddRowList/external-exchange attributes and target mapping must remain editable and validated, not only preserved.",
+        "R21": "Native external/list row key mapping, no selection and cancellation/conflict lifetimes.",
+        "R20": "Aggregate addition via native exchange must join the same atomic header/detail boundary.",
+        "R29": "Native exchange child wait/resume and parent frame lifetime.",
+        "R30": "Native external row-exchange parameter/return types and null/cancel contract.",
+        "O01": "Genericity of all native row-add/external exchange journeys.",
+        "R31": "Native ADD_SELECTED keyboard/button dispatch depends on the R21 exchange contract, not generic OUTPUT success."
+      }
+    },
+    "U17": {
+      "owner": "R17",
+      "affected": [
+        "E08",
+        "R06",
+        "R07",
+        "R17",
+        "R18",
+        "R21",
+        "R29",
+        "R30",
+        "S01",
+        "S03",
+        "S05",
+        "S06",
+        "S08",
+        "S09",
+        "O07",
+        "O01"
+      ],
+      "reference": "docs/handoff/r17-key-boxing-blocker.md",
+      "required": "Preserve Integer versus Double origin through native callers, QuickJS and JSON without value/literal heuristics; rerun source-backed zero/NULL/transaction key-input comparisons. U16 does not waive U17.",
+      "rowRequirements": {
+        "E08": "Typed numeric reference/key provenance at native caller boundaries.",
+        "R06": "Native numeric key/column return boxing provenance rather than number-only JSON.",
+        "R07": "Multirow native numeric key/column boxing provenance including null.",
+        "R17": "XF300 key-input decision distinguishes Integer(0) from Double(0).",
+        "R18": "Header/detail calls must preserve native numeric key origin.",
+        "R21": "Native numeric keys returned by addition callers must not lose origin.",
+        "R29": "Common caller bridge preserves numeric origin between frames.",
+        "R30": "All-type native numeric parameter/return boxing contract.",
+        "S01": "Shared script/native bridge retains numeric boxing origin without literal or value heuristics.",
+        "S03": "Numeric value/oldValue views preserve native Integer versus Double provenance.",
+        "S05": "Held field/map/variant values do not lose numeric origin across frames.",
+        "S06": "Operator numeric read/return provenance at script/native boundaries.",
+        "S08": "Evaluator field numeric views preserve native boxing origin.",
+        "S09": "Caller/transaction/checkpoint bridges do not erase numeric provenance.",
+        "O07": "Full native numeric input/output provenance, not only decimal storage precision.",
+        "O01": "All-function native numeric key/call genericity."
+      }
+    },
+    "S19-lifetimes": {
+      "owner": "S19",
+      "affected": [
+        "E07",
+        "S03",
+        "S05",
+        "S09",
+        "S19",
+        "S20",
+        "S21",
+        "S26",
+        "S28",
+        "I07",
+        "I09",
+        "R21",
+        "R30",
+        "O07",
+        "O01",
+        "R14",
+        "S23",
+        "R31"
+      ],
+      "reference": "docs/inventory/capabilities.json",
+      "required": "Shared binary/file handle scope, grants, persistence, cancellation, cleanup/recovery and portable file adapters; current project asset/output tokens are not arbitrary filesystem APIs.",
+      "rowRequirements": {
+        "E07": "Native binary/byte-field editing requires scoped handles and lifetimes.",
+        "S03": "Binary value/oldValue objects and old-byte lifetime cannot be reduced to text.",
+        "S05": "Held field/variant objects containing binary handles need defined lifetimes.",
+        "S09": "Binary/file side effects need explicit commit/cancel/recovery lifetimes distinct from SQLite rollback.",
+        "S19": "Portable file selection/copy/move/delete adapter and grant/cleanup contract.",
+        "S20": "Workbook file handles and save/cancel lifetime.",
+        "S21": "Text-file stream/cursor lifetime and cleanup.",
+        "S26": "External program file grants and persistent temporary-file lifetime.",
+        "S28": "Byte-array/Base64/XML binary conversion ownership and lifetimes.",
+        "I07": "General native file-backed asset references need portable lifetime/grant semantics; existing registered assets are only a subset.",
+        "I09": "Output/log temporary retention, deletion and restart cleanup.",
+        "R21": "Native file-backed external row additions must retain bytes through parent lifetime.",
+        "R30": "Binary/file-valued parameter and return objects require lifetime/ownership semantics.",
+        "O07": "Full binary input/output boundaries, not only JSON/text precision.",
+        "O01": "Applications using arbitrary native binary/file APIs.",
+        "R14": "R14 C1.12/13: S19/S03/I02 native BYTEA/BINARY/BLOB representation, type-field objects and file lifetime; I07 IMAGE is already available.",
+        "S23": "File/directory chooser lifetime and cleanup via shared adapter, not fabricated browser local paths.",
+        "R31": "Native help/external-viewer file reference lifetime; registered help downloads are only a supported subset."
+      }
+    },
+    "I04-I05-external": {
+      "owner": "I04/I05",
+      "affected": [
+        "I04",
+        "I05",
+        "E16",
+        "E17",
+        "E18",
+        "E19",
+        "E20",
+        "I03",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S18",
+        "S30",
+        "R03",
+        "R30",
+        "O07",
+        "O01",
+        "E08",
+        "R14",
+        "R27",
+        "O02"
+      ],
+      "reference": "docs/inventory/open-questions.md",
+      "required": "U08 main/read-only sub-DB routing, credentials, vendor SQL adapters, connections and rollback/conflict environment. SQLite fixture success is not external DB compatibility.",
+      "rowRequirements": {
+        "I04": "Route main versus read-only sub-DB and refuse sub-DB writes.",
+        "I05": "Connection reuse, shutdown and transaction failure for external databases.",
+        "E16": "Compare definitions against main/sub-DB vendor metadata.",
+        "E17": "Module migration rollback across configured external connections.",
+        "E18": "External SQL console/DDL importer and transaction/adapter environment.",
+        "E19": "Editor data maintenance commit/cancel against the configured connection.",
+        "E20": "Reorder/renumber/compact selected external database data safely.",
+        "I03": "Source external DB connection/typing and full-value migration comparison.",
+        "S06": "Operator reads/counts/cursors across vendor/sub-DB adapters.",
+        "S07": "Operator writes/rollback against routed writable connection.",
+        "S08": "Evaluator CRUD/checkOnly on routed connection.",
+        "S09": "Nested/shared transaction and rollback semantics across external connections.",
+        "S18": "DB metadata/table copy/compaction on vendor connections.",
+        "S30": "Vendor SQL and fixed predicates with main/sub-DB routing.",
+        "R03": "External entry transaction boundary/connection shutdown.",
+        "R30": "External invocation/database result typing and failure propagation.",
+        "O07": "Full vendor-specific type/byte/time import/export boundaries.",
+        "O01": "Applications with external main/read-only sub-databases.",
+        "E08": "Explicit E08 remaining contract: external/subDB reference resolution and typed composite reference keys require I04/I05.",
+        "R14": "R14 C1.1: external DB adapter for record controls/typed candidates.",
+        "R27": "External/read-only subDB PROMPT_LIST candidates require I04 routing and typed result adapter.",
+        "O02": "External DB connection/DDL migration/apply contract explicitly awaits I04/I05."
+      }
+    },
+    "S12-grants": {
+      "owner": "S12",
+      "affected": [
+        "S12",
+        "S13",
+        "E05",
+        "E22",
+        "R26",
+        "S10",
+        "S11",
+        "I06",
+        "O04",
+        "O05",
+        "O01"
+      ],
+      "reference": "docs/inventory/capabilities.json",
+      "required": "Authenticated identity, menu/API authorization and credential/session migration contract. Runtime cookie/tab ownership and output isolation do not implement authenticated grants.",
+      "rowRequirements": {
+        "S12": "Authenticated user registration/login/attributes/menu/API grants.",
+        "S13": "Password change/recovery/disabled login for authenticated accounts.",
+        "E05": "Menu permission filtering under authenticated grants, not cookie ownership.",
+        "E22": "Driver launch under authenticated identity and allowed menu.",
+        "R26": "USER_ATTRIBUTE defaults require authenticated identity/attribute contract.",
+        "S10": "Per-user session ID/attributes/name separation requires authenticated principal.",
+        "S11": "Login/normal/abnormal termination scripts under authenticated principal.",
+        "I06": "Published service caller authentication and function authorization.",
+        "O04": "Who-executed/error history must identify authenticated actor.",
+        "O05": "Multi-user isolation/authorization beyond tab and cookie owner tokens.",
+        "O01": "Cross-application authenticated menu and API grants."
+      }
+    },
+    "R02-timer": {
+      "owner": "R02",
+      "affected": [
+        "R01",
+        "R02",
+        "R03",
+        "R29",
+        "R30",
+        "S11",
+        "S25",
+        "I06",
+        "O01"
+      ],
+      "reference": "docs/inventory/capabilities.json",
+      "required": "Timer scheduling/console lifecycle, cancellation, re-entry, restart and external service execution contract.",
+      "rowRequirements": {
+        "R01": "XF000 code started by scheduled/repeated entry, not only manual callers.",
+        "R02": "Timer/console schedule, repeat, cancel, restart and errors.",
+        "R03": "Timer/external entry transaction and shutdown boundaries.",
+        "R29": "Scheduled invocation suspension/cancellation and common call lifetime.",
+        "R30": "Timer/console launch modes and parameter/return/error contract.",
+        "S11": "Scheduled runtime session start/termination behavior.",
+        "S25": "Timer console/progress/error log lifetime.",
+        "I06": "External service scheduling and server invocation lifecycle.",
+        "O01": "Applications using timer/console functions."
+      }
+    },
+    "native-grammar-SQL": {
+      "owner": "I01/S01/S30",
+      "affected": [
+        "I01",
+        "I02",
+        "I03",
+        "E02",
+        "E03",
+        "E08",
+        "E14",
+        "E18",
+        "M36",
+        "M37",
+        "M38",
+        "R21",
+        "R29",
+        "R30",
+        "S01",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S18",
+        "S30",
+        "O01",
+        "O09",
+        "R14",
+        "R27",
+        "O02"
+      ],
+      "reference": "docs/inventory/contracts.md",
+      "required": "General native JavaImporter/Java-object/grammar and SQL-dialect adapters with source-backed transformations; no per-script rewrite or known-ID dispatch. Limited supported native fixtures do not prove the original CONCEPTWARE copy.",
+      "rowRequirements": {
+        "I01": "General native element and Java-script projection/diagnostics, not only dedicated fixtures.",
+        "I02": "Roundtrip full native grammar and edited meaning into original reader.",
+        "I03": "Native source schema/type/SQL transformations for migration.",
+        "E02": "General Modeler→runtime structure conversion without per-app rewrite.",
+        "E03": "General native selection/merge keys and schema grammar.",
+        "E08": "General native key/reference condition and SQL expression grammar.",
+        "E14": "E14 criterion 3 requires complete native script grammar and the E18 parse-only SQL predicate adapter; QuickJS-only checks do not validate those dialects.",
+        "E18": "SQL importer/console dialect grammar and diagnostics.",
+        "M36": "SQL→model type/domain mapping and unknown statements.",
+        "M37": "Selected native import/merge structures beyond supported subset.",
+        "M38": "External native model synchronization grammar and dependencies.",
+        "R21": "Native external-row exchange and embedded expression/SQL adapter.",
+        "R29": "Native JavaImporter/Java-object caller code, no script fingerprint rewrites.",
+        "R30": "Native Java/map/SQL-valued argument and return adapters.",
+        "S01": "General native JavaImporter/Java-object/script syntax bridge.",
+        "S06": "General SQL projection/read/cursor dialect adapter.",
+        "S07": "General native/raw SQL mutation adapter.",
+        "S08": "Native Evaluator expression/SQL and Java-value adapter.",
+        "S09": "Native script/SQL transaction semantics shared by all callers.",
+        "S18": "Vendor metadata/copy/compact native SQL transformations.",
+        "S30": "General FixedWhere and vendor SQL predicate grammar.",
+        "O01": "Unmodified original applications using native grammar and SQL outside supported fixtures.",
+        "O09": "Fresh original comparisons of grammar/SQL rather than fixture self-roundtrip.",
+        "R14": "R14 C1.12/13 native binary definition/type-field representation depends on I02/S03/S19; scalar JSON is not native binary.",
+        "R27": "Executable virtual SQL-candidate expression contract is unresolved; refusal is not candidate support.",
+        "O02": "SQL defaults/predicates and physical type migration need general validated adapters, not sample-specific rewrites."
+      }
+    },
+    "original-environment": {
+      "owner": "O09",
+      "affected": [
+        "O01",
+        "O09",
+        "I03"
+      ],
+      "reference": "docs/handoff/issues/G08.2.md",
+      "required": "This worktree has no %LOCALAPPDATA%/XTeaLab distribution or .scratch/legacy-baseline source/database copy. Supply manifest-verified Driver 1.3.36/help and immutable copy (58 tables/744 rows/definition v2) for fresh full-value update/cancel/output comparison. Committed historical probes are separate limited evidence.",
+      "rowRequirements": {
+        "O01": "Original-content update/cancel/output acceptance needs immutable source/DB copy.",
+        "O09": "Manifest-verified distribution/help and isolated original execution inputs unavailable in this worktree.",
+        "I03": "Full source-DB copy/hash/58-table/744-row/v2 migration comparison inputs unavailable."
+      }
+    },
+    "Mac-recovery": {
+      "owner": "O06",
+      "affected": [
+        "O06",
+        "O03",
+        "O07",
+        "O10",
+        "O01"
+      ],
+      "reference": "docs/inventory/open-questions.md",
+      "required": "U12 actual Mac installation/update/restore/output evidence and Windows↔Mac transfer; Windows browser tests are not a Mac result.",
+      "rowRequirements": {
+        "O06": "Actual Mac installation/launch/update/save verification.",
+        "O03": "Actual Windows↔Mac restore/recovery and regenerated outputs.",
+        "O07": "Actual Mac type/time/Unicode/path/byte transfer boundaries.",
+        "O10": "Actual Mac distribution/update provenance and licenses.",
+        "O01": "Actual Mac cross-application launch/save/output/recovery."
+      }
+    },
+    "U04-range-keys": {
+      "owner": "E08/O02",
+      "reference": "docs/inventory/open-questions.md",
+      "required": "U04 source/Readme/distribution resolution for RangeKey/ActiveWhere and allowed migration semantics; present refusal or preservation does not resolve meaning.",
+      "rowRequirements": {
+        "E08": "E08 criterion 4 RangeKey is explicitly awaiting U04 source-backed semantics.",
+        "S08": "S08 criterion 3 requires the U04 RangeKey application/expiry/reference-order contract; preservation or refusal does not resolve Evaluator semantics.",
+        "O02": "O02 apply planning of RangeKey/ActiveWhere requires U04 meaning and safe schema mapping.",
+        "O01": "Generic applications using RangeKey/ActiveWhere must not be silently rewritten or dropped."
+      },
+      "affected": [
+        "E08",
+        "S08",
+        "O02",
+        "O01"
+      ]
+    },
+    "S26-host-path": {
+      "owner": "S26",
+      "reference": "docs/tasks/S23.md",
+      "required": "Approved host-path/file/directory chooser, external viewer and relative-link authorization/lifetime policy plus shared adapter; project assets alone do not grant filesystem access.",
+      "rowRequirements": {
+        "S19": "Host-path authorization and lifetime for arbitrary native file operations.",
+        "S23": "Criterion 4 authorized file/directory chooser policy is the exact remaining InputDialog dependency.",
+        "S26": "Authorized external execution/viewer/relative-link host filesystem adapter.",
+        "R31": "R31 active-help viewer/relative-link/host-file policy explicitly awaits S26.",
+        "O01": "Native chooser/external-viewer applications require an authorized shared host adapter."
+      },
+      "affected": [
+        "S19",
+        "S23",
+        "S26",
+        "R31",
+        "O01"
+      ]
+    },
+    "S27-http-provider": {
+      "owner": "S27",
+      "reference": "docs/tasks/R14.md",
+      "required": "Approved ZIP-address HTTP/provider policy and shared request adapter with response/encoding/error semantics; no application-specific external calls or fabricated address results.",
+      "rowRequirements": {
+        "R14": "R14 C1.14 ZIPADRS explicitly awaits approved S27 provider/HTTP policy.",
+        "S27": "General approved outbound HTTP/header/parameter/encoding/failure adapter.",
+        "O01": "Applications using ZIPADRS or outbound HTTP remain outside available generic execution."
+      },
+      "affected": [
+        "R14",
+        "S27",
+        "O01"
+      ]
+    },
+    "O02-schema-ownership": {
+      "owner": "O02",
+      "reference": "docs/tasks/O02.md",
+      "required": "Product decision for ownership and mapping of unmanaged CHECK/generated/FK/schema objects during destructive rebuilds; preserve objects until a validated transformation contract exists.",
+      "rowRequirements": {
+        "E17": "Schema module rebuild cannot safely reinterpret unmanaged constraints without ownership/mapping policy.",
+        "O02": "Unmanaged CHECK/generated/FK rebuild policy is an explicit O02 remaining implementation decision.",
+        "O01": "Generic migrations of applications with unmanaged schema objects remain blocked."
+      },
+      "affected": [
+        "E17",
+        "O02",
+        "O01"
+      ]
+    }
+  },
+  "rows": [
+    {
+      "id": "M01",
+      "title": "設計プロジェクトの新規・保存・別名保存",
+      "acceptance": "空の設計から保存・再読込して全要素を維持する",
+      "sources": [
+        "modeler/help/MainMenu.HTML",
+        "modeler/help/System.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "workspace",
+        "design"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 旧形式への再出力と全モデル要素の編集",
+      "dependencies": [],
+      "ownerContract": "docs/handoff/issues/M01.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "workspace": "Empty UI model/table/field and generated screens save/apply/reload; not Save As or every model element.",
+        "design": "Design-only table save/reload; no DB application."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M02",
+      "title": "システム説明・版・用語とルール・外部資料",
+      "acceptance": "名称・版・改行・URLと資料リンクを編集して再表示する",
+      "sources": [
+        "modeler/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 名称・版・改行・URLと資料リンクを編集して再表示する. Candidate owner test locations are not passes. 用語・外部資料の編集とリンク解決",
+      "dependencies": [],
+      "ownerContract": "docs/handoff/issues/M02.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M03",
+      "title": "部門・業務種別・テーブル種別・機能種別",
+      "acceptance": "分類を追加変更し参照元へ反映、使用中削除を検査する",
+      "sources": [
+        "modeler/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-classifications.test.ts",
+        "packages/storage/src/application-classifications.test.ts",
+        "tests/e2e/modeler-classifications.spec.ts",
+        "tests/e2e/modeler-classifications-identity.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 分類を追加変更し参照元へ反映、使用中削除を検査する. Candidate owner test locations are not passes. 配布原版の4辞書編集・参照伝播・説明改行・所有者移動の正常/失敗系とWindows/Mac比較は未検証。重複Table IDの移動は安全に拒否する。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M03.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M04",
+      "title": "ドメイン型・桁・小数・DDL型",
+      "acceptance": "共通ドメインの変更を全フィールドへ反映し関係を再検査する",
+      "sources": [
+        "modeler/help/System.HTML",
+        "modeler/help/TableField.HTML",
+        "modeler/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-domains.test.ts",
+        "packages/storage/src/application-modeler-domains.test.ts",
+        "tests/e2e/modeler-domains.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 共通ドメインの変更を全フィールドへ反映し関係を再検査する. Candidate owner test locations are not passes. 配布版での全境界・失敗系とMac実機の比較。空辞書の許容差を含む原版互換性は未検証。DDL出力は別項目M35。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M04.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M05",
+      "title": "保守履歴の記録",
+      "acceptance": "変更対象・記録文を保存し履歴として再読込する",
+      "sources": [
+        "modeler/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/maintenance-summary.test.ts",
+        "packages/storage/src/application-modeler-maintenance.test.ts",
+        "tests/e2e/modeler-maintenance.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 変更対象・記録文を保存し履歴として再読込する. Candidate owner test locations are not passes. 配布版の操作履歴・生成文と失敗系の実測比較、Mac実機比較。M16のUndo実装との接続は同項目の将来回帰対象。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M05.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M06",
+      "title": "アプリケーション・DBの構成",
+      "acceptance": "サブシステムを追加編集しテーブル・機能を所属させる",
+      "sources": [
+        "modeler/help/Subsystem.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-subsystems.test.ts",
+        "packages/legacy-import/src/modeler-subsystems.test.ts",
+        "packages/storage/src/application-modeler-subsystems.test.ts",
+        "tests/e2e/modeler-subsystems.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: サブシステムを追加編集しテーブル・機能を所属させる. Candidate owner test locations are not passes. 配布原版との正常・失敗系、保存復旧とWindows/Mac比較は未検証。重複SubsystemTableの計数はヘルプに基づくdistinct契約と固定Javaとの差をdocs/tasks/M06.mdに記録。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M06.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M07",
+      "title": "テーブルの追加・複写・削除・分類",
+      "acceptance": "依存要素のある削除を検査し、複写後の内部IDを分離する",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-tables.test.ts",
+        "packages/legacy-import/src/modeler-tables-review.test.ts",
+        "packages/storage/src/application-modeler-tables.test.ts",
+        "packages/storage/src/application-modeler-table-io.test.ts",
+        "tests/e2e/modeler-tables.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 依存要素のある削除を検査し、複写後の内部IDを分離する. Candidate owner test locations are not passes. 配布原版の全属性・複写・参照拒否・保存復旧とWindows/Mac比較は未検証。外部同期実行はM38、詳細な項目/キー編集の残件はM08/M09。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M07.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M08",
+      "title": "フィールドの追加・並替・属性編集",
+      "acceptance": "ID・別名・型・必須・更新不可・説明・表示を編集する",
+      "sources": [
+        "modeler/help/TableField.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "workspace"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/model/src/modeler-field-order.test.ts",
+        "packages/legacy-import/src/field-order.test.ts",
+        "packages/storage/src/application-modeler-field-order.test.ts",
+        "tests/e2e/modeler-field-order.spec.ts",
+        "docs/inventory/m08-field-order-verification.json",
+        "docs/review/reports/M08-776d76c.md",
+        "packages/model/src/modeler-fields.test.ts",
+        "packages/legacy-import/src/modeler-fields.test.ts",
+        "packages/storage/src/application-modeler-fields.test.ts",
+        "tests/e2e/modeler-fields.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版GUI・配布版の全属性/失敗系・native roundtripとWindows/Mac比較は未検証。全実装条件と独立レビューはdocs/review/reports/M08-ffe5fe73.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M08.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "workspace": "Add a field and edit its name; not every ID/type/NoUpdate/display attribute."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M09",
+      "title": "PK・SK・FK・XKと昇降順",
+      "acceptance": "複合キーを編集し関係使用中の構成変更を検査する",
+      "sources": [
+        "modeler/help/TableKey.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-keys.test.ts",
+        "packages/storage/src/application-modeler-keys.test.ts",
+        "packages/legacy-import/src/key-projection.test.ts",
+        "tests/e2e/modeler-keys.spec.ts",
+        "tests/e2e/modeler-key-review.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 複合キーを編集し関係使用中の構成変更を検査する. Candidate owner test locations are not passes. 原版GUI・配布版での全キー操作/関係制約/異常系とWindows/Mac比較は未検証。全実装条件と独立レビューはdocs/review/reports/M09-e167e2a0.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M09.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M10",
+      "title": "渡辺式：親子・派生・参照関係",
+      "acceptance": "名前や並びでなくキーとドメインの対応で関係を判定・描画する",
+      "sources": [
+        "modeler/help/Table.HTML",
+        "modeler/help/TableKey.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/model-relations.test.ts",
+        "packages/storage/src/model-relations.test.ts",
+        "packages/legacy-import/src/model-relations.test.ts",
+        "tests/e2e/modeler-relations.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 名前や並びでなくキーとドメインの対応で関係を判定・描画する. Candidate owner test locations are not passes. 原版1.4.50との分類・方向・複合キー・異常系・描画の実測比較、Windows/Mac比較は未検証。全実装基準は統合済み。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M10.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M11",
+      "title": "条件付き存在・関係の型整合検査",
+      "acceptance": "任意の参照・派生を表現し不一致を警告、DDLへ正しく反映する",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-relationship-conditions.test.ts",
+        "packages/model/src/modeler-ddl.test.ts",
+        "packages/storage/src/application-modeler-conditions.test.ts",
+        "tests/e2e/modeler-conditions.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 任意の参照・派生を表現し不一致を警告、DDLへ正しく反映する. Candidate owner test locations are not passes. 両端点の存在条件・NULL可・段階的修復・DDL除外の原版比較とWindows/Mac検証は未完了。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M11.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M12",
+      "title": "ER図の配置・幅・線端点・複数移動",
+      "acceptance": "図を操作してアプリケーション別の位置と幅を保存する",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/diagram-operations.test.ts",
+        "packages/legacy-import/src/diagram-width.test.ts",
+        "tests/e2e/modeler-diagram-operations.spec.ts",
+        "tests/e2e/modeler-width.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 図を操作してアプリケーション別の位置と幅を保存する. Candidate owner test locations are not passes. 原版GUIとの位置/幅/端点/一括移動/取消/非表示・復元/自動調整の正常・異常系比較、native XML export roundtrip、Windows/Mac操作比較は未検証。実装・試験はdocs/review/reports/M12-94ceaa7.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M12.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M13",
+      "title": "ER図のデータ例・スライド",
+      "acceptance": "複数テーブルの例を関連づけて順に表示し中断できる",
+      "sources": [
+        "modeler/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 複数テーブルの例を関連づけて順に表示し中断できる. Candidate owner test locations are not passes. 例データ編集と再生",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M14",
+      "title": "テーブル・項目の内部外部CRUD追跡",
+      "acceptance": "IOTableの利用から使途を集計し元の機能へ移動する",
+      "sources": [
+        "modeler/help/Table.HTML",
+        "modeler/help/TableField.HTML",
+        "modeler/help/Subsystem.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: IOTableの利用から使途を集計し元の機能へ移動する. Candidate owner test locations are not passes. CRUD派生計算と双方向追跡",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M15",
+      "title": "設計要素の一覧追加・TXT追加更新",
+      "acceptance": "ID優先・名前照合で追加更新し空欄と衝突を処理する",
+      "sources": [
+        "modeler/help/AddList.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: ID優先・名前照合で追加更新し空欄と衝突を処理する. Candidate owner test locations are not passes. 一括追加・TSV照合規則",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M16",
+      "title": "ノード単位のUndo・Redo・復帰",
+      "acceptance": "複数要素の編集と取消を一貫した単位で往復する",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/definition-history.test.ts",
+        "tests/e2e/modeler-history.spec.ts",
+        "tests/e2e/modeler-whole-scan.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 複数要素の編集と取消を一貫した単位で往復する. Candidate owner test locations are not passes. 原版GUIの全ノード/複合操作/保存復旧とWindows/Mac比較は未検証。保存中コントロール表示の不統一は非阻害追跡事項。実装・独立レビューはdocs/review/reports/M16-1e8b9117.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M16.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M17",
+      "title": "全文走査・置換・しおり",
+      "acceptance": "全要素の本文を検索置換し参照位置へ移動できる",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-whole-scan.test.ts",
+        "tests/e2e/modeler-whole-scan.spec.ts",
+        "tests/e2e/modeler-search.spec.ts",
+        "tests/e2e/modeler-name-replace.spec.ts",
+        "tests/e2e/definition-bookmarks.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 全要素の本文を検索置換し参照位置へ移動できる. Candidate owner test locations are not passes. 未投影native要素の型付きcanonical定義と往復変換がブロック: M03辞書、M18–M20 SubjectArea/Dataflow、M22–M24 Role/Task/Action、M26 FunctionUsedByThis、M06/M25/M27–M30 Subsystem/Function/IO階層、M07–M11の欠落属性・IDなしキー/重複instanceの安定識別、M01往復契約。これらの全文走査/置換/移動/しおりは未実装。属性別境界はdocs/tasks/M17.md、投影済み範囲の統合証拠はdocs/review/reports/M17-0d9e2bd.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M17.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M18",
+      "title": "業務フローの境界・説明",
+      "acceptance": "境界位置と大きさ、表題を編集し保存再表示する",
+      "sources": [
+        "modeler/help/SubjectArea.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 境界位置と大きさ、表題を編集し保存再表示する. Candidate owner test locations are not passes. 業務フローキャンバス",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M19",
+      "title": "業務フローのプロセス・保管場所",
+      "acceptance": "業務リンクと各保管場所記号を区別して編集する",
+      "sources": [
+        "modeler/help/SubjectArea.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 業務リンクと各保管場所記号を区別して編集する. Candidate owner test locations are not passes. 全ノード種と参照整合",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M20",
+      "title": "業務フローの矢印・物の種類",
+      "acceptance": "流れの方向・端点・名称・図記号を保存する",
+      "sources": [
+        "modeler/help/SubjectArea.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 流れの方向・端点・名称・図記号を保存する. Candidate owner test locations are not passes. フロー編集と図記号",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M21",
+      "title": "業務フローのスライド・印刷",
+      "acceptance": "表示順を指定して再生・中断・印刷する",
+      "sources": [
+        "modeler/help/SubjectArea.HTML",
+        "modeler/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 表示順を指定して再生・中断・印刷する. Candidate owner test locations are not passes. 再生とページ設定・印刷",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M22",
+      "title": "職種・担当業務・イベント",
+      "acceptance": "部門・権限・業務種別・開始条件を関連づける",
+      "sources": [
+        "modeler/help/Role.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-roles.test.ts",
+        "tests/e2e/modeler-roles.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 部門・権限・業務種別・開始条件を関連づける. Candidate owner test locations are not passes. 配布原版のRole/Task編集・参照拒否・順序・説明・イベント保存との比較、版差とWindows/Mac復旧確認は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M22.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M23",
+      "title": "業務手順の条件・アクション階層",
+      "acceptance": "条件分岐・順序・部分木複写を保持し手順を表示する",
+      "sources": [
+        "modeler/help/Role.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-protocol.test.ts",
+        "packages/storage/src/application-modeler-protocol.test.ts",
+        "tests/e2e/modeler-protocol.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 条件分岐・順序・部分木複写を保持し手順を表示する. Candidate owner test locations are not passes. 配布原版の階層・移動・取消・複写・復旧とWindows/Mac比較は未検証。旧9アクション複写上限の撤廃は明記したWeb差分。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M23.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M24",
+      "title": "業務手順から機能・入出力を参照",
+      "acceptance": "手順の操作説明と使用画面を結びつけ追跡する",
+      "sources": [
+        "modeler/help/Role.HTML",
+        "modeler/help/Function.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-procedure-links.test.ts",
+        "packages/legacy-import/src/modeler-io-integration.test.ts",
+        "packages/storage/src/application-modeler-procedure-links.test.ts",
+        "tests/e2e/modeler-procedure-links.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 手順の操作説明と使用画面を結びつけ追跡する. Candidate owner test locations are not passes. 配布原版の関連追加・置換・順序・操作説明・双方向追跡の正常/失敗系とWindows/Mac比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M24.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M25",
+      "title": "設計機能の追加・分類・資料",
+      "acceptance": "機能ID・型・説明・外部資料を保存する",
+      "sources": [
+        "modeler/help/Function.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-design-functions.test.ts",
+        "tests/e2e/modeler-design-functions.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 機能ID・型・説明・外部資料を保存する. Candidate owner test locations are not passes. 条件3のcontent-relative/<CURRENT>資料閲覧はscoped attachment/content resolver未実装でblocked。apps/server/src/app.tsの原XML/node APIには添付解決がない。認可・パストラバーサル保護付き共通APIが必要。metadata保存・分類・CRUD・安全な複数HTTP(S)資料は統合済み。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M25.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M26",
+      "title": "機能呼出・呼出元・利用業務の階層",
+      "acceptance": "トリガー付き呼出を登録し逆参照と階層を導く",
+      "sources": [
+        "modeler/help/Function.HTML",
+        "modeler/help/Subsystem.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-function-links.test.ts",
+        "packages/model/src/modeler-subsystems.test.ts",
+        "tests/e2e/modeler-function-links.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: トリガー付き呼出を登録し逆参照と階層を導く. Candidate owner test locations are not passes. 配布原版の呼出編集・逆参照・循環/欠落・外部機能集計・保存復旧とWindows/Mac比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M26.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M27",
+      "title": "IOPanelの画面設計",
+      "acceptance": "入力・必須・表示・GUI項目と文字配置を保存する",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 入力・必須・表示・GUI項目と文字配置を保存する. Candidate owner test locations are not passes. パネルの設計キャンバス",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M28",
+      "title": "IOSpoolの帳票設計",
+      "acceptance": "矩形選択・書式・罫線・配置・順序を保存する",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 矩形選択・書式・罫線・配置・順序を保存する. Candidate owner test locations are not passes. 帳票の設計キャンバス",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M29",
+      "title": "IOWebPageのHTML参照",
+      "acceptance": "相対パス・URLを解決し設計に関連づけて表示する",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-webpage-io.test.ts",
+        "packages/legacy-import/src/modeler-webpage-io.test.ts",
+        "packages/legacy-import/src/modeler-io-integration.test.ts",
+        "apps/server/src/project-content.test.ts",
+        "tests/e2e/modeler-webpage-io.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 相対パス・URLを解決し設計に関連づけて表示する. Candidate owner test locations are not passes. 配布原版のHTML表示・項目編集・再読込とWindows/Mac比較は未検証。安全な読取専用sandboxの意図的制限、外部サイト側の埋込み拒否は可視化する。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M29.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M30",
+      "title": "IOTableのCRUD・項目操作",
+      "acceptance": "テーブルとの項目連動と各操作を定義し使途へ反映する",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/modeler-table-io.test.ts",
+        "packages/legacy-import/src/modeler-io-integration.test.ts",
+        "packages/storage/src/application-modeler-table-io.test.ts",
+        "tests/e2e/modeler-table-io.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: テーブルとの項目連動と各操作を定義し使途へ反映する. Candidate owner test locations are not passes. 配布原版のCRUD・位置づけ・項目操作・内部外部利用表示の正常/失敗系とWindows/Mac比較は未検証。全体の追跡/マトリックスは別項目M14/M32。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M30.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M31",
+      "title": "入出力画像と技術説明の扱い",
+      "acceptance": "画像命名規則・優先順位・説明境界を解釈する",
+      "sources": [
+        "modeler/help/FunctionIO.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 画像命名規則・優先順位・説明境界を解釈する. Candidate owner test locations are not passes. 画像関連付けと説明表示",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M32",
+      "title": "業務・機能・テーブルの5種マトリックス",
+      "acceptance": "定義から対応表とCRUD表を算出する",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 定義から対応表とCRUD表を算出する. Candidate owner test locations are not passes. 対応表表示・出力",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M33",
+      "title": "一覧CSV・設計書Excel",
+      "acceptance": "業務・テーブル・項目・機能を注記と画像付きで出力する",
+      "sources": [
+        "modeler/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 業務・テーブル・項目・機能を注記と画像付きで出力する. Candidate owner test locations are not passes. CSV・設計書の全出力",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M34",
+      "title": "図・パネル・帳票の印刷",
+      "acceptance": "用紙・縮尺を設定し欠落なく複数ページ出力する",
+      "sources": [
+        "modeler/help/MainMenu.HTML",
+        "modeler/help/FunctionIO.HTML",
+        "modeler/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 用紙・縮尺を設定し欠落なく複数ページ出力する. Candidate owner test locations are not passes. 印刷レイアウトと確認",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M35",
+      "title": "DDL生成",
+      "acceptance": "型・別名・キー・参照制約と設定をCREATE文へ変換する",
+      "sources": [
+        "modeler/help/MainMenu.HTML",
+        "modeler/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/modeler-ddl.test.ts",
+        "packages/storage/src/application-modeler-ddl.test.ts",
+        "tests/e2e/modeler-ddl.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 型・別名・キー・参照制約と設定をCREATE文へ変換する. Candidate owner test locations are not passes. 原版1.4.50の全設定・型・キー・条件付き参照・異常系の出力比較とWindows/Mac検証は未完了。X-TEA SQLテンプレートとして出力し、SQLite実行を意味しない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/M35.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "M36",
+      "title": "SQLから設計定義を生成",
+      "acceptance": "型変換・ドメイン生成・監査項目非表示と不明行診断を行う",
+      "sources": [
+        "modeler/help/ImportSQL.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 型変換・ドメイン生成・監査項目非表示と不明行診断を行う. Candidate owner test locations are not passes. SQLインポート",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "native-grammar-SQL": "SQL→model type/domain mapping and unknown statements."
+      }
+    },
+    {
+      "id": "M37",
+      "title": "モデル間の選択インポート・マージ",
+      "acceptance": "可視IDで照合し内部IDを再割当、宛先固有要素を保持する",
+      "sources": [
+        "modeler/help/ImportXead.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 可視IDで照合し内部IDを再割当、宛先固有要素を保持する. Candidate owner test locations are not passes. 現状は新規取込。要素別マージ・ログ・取消は未対応",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/handoff/issues/M37.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "native-grammar-SQL": "Selected native import/merge structures beyond supported subset."
+      }
+    },
+    {
+      "id": "M38",
+      "title": "外部モデル参照・テーブル同期",
+      "acceptance": "変更を検出し宛先追加要素と関係を守って同期する",
+      "sources": [
+        "modeler/help/System.HTML",
+        "modeler/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 変更を検出し宛先追加要素と関係を守って同期する. Candidate owner test locations are not passes. RefFiles・SynchFileの同期",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "native-grammar-SQL": "External native model synchronization grammar and dependencies."
+      }
+    },
+    {
+      "id": "M39",
+      "title": "業務マニュアルのブラウザ公開",
+      "acceptance": "職種から業務・手順・画面画像を閲覧する",
+      "sources": [
+        "modeler/help/Index.html",
+        "modeler/help/Role.HTML",
+        "modeler/manualServer/README.txt"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 職種から業務・手順・画面画像を閲覧する. Candidate owner test locations are not passes. 同梱manualServer相当の生成・公開",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E01",
+      "title": "実行定義の新規・保存・起動",
+      "acceptance": "空定義から作成し有効版を選択して実行する",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/System.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "journey",
+        "workspace"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全属性を編集可能にし再出力する",
+      "dependencies": [],
+      "ownerContract": "docs/handoff/issues/E01.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Both definition origins edit a function name, diagnose duplicate IDs, save/reload/apply and run.",
+        "journey": "Both origins save/apply the composed executable definition and execute unchanged binary.",
+        "workspace": "From-empty generated list/record functions; not every native definition attribute."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E02",
+      "title": "Modeler定義から実行定義へ変換",
+      "acceptance": "機能型とPrimary/Header/Detail指定から実行構造を作る",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "workspace"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 取込保持だけでなく意味変換・検査",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/handoff/issues/E02.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "workspace": "Generate list/record functions from model tables; no general Modeler conversion/merge claim."
+      },
+      "dependencyNotes": {
+        "native-grammar-SQL": "General Modeler→runtime structure conversion without per-app rewrite."
+      }
+    },
+    {
+      "id": "E03",
+      "title": "xeafの選択マージ・置換",
+      "acceptance": "表は規則に従いマージし機能を置換、PK衝突等を診断する",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 表は規則に従いマージし機能を置換、PK衝突等を診断する. Candidate owner test locations are not passes. 新規取込以外の結合・差分確認・取消",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/handoff/issues/E03.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "native-grammar-SQL": "General native selection/merge keys and schema grammar."
+      }
+    },
+    {
+      "id": "E04",
+      "title": "システム・サブシステムの編集",
+      "acceptance": "名前・説明・所属・関係と定義順を保存する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Subsystem.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/editor-system.test.ts",
+        "packages/legacy-import/src/editor-system.test.ts",
+        "tests/e2e/editor-system.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 名前・説明・所属・関係と定義順を保存する. Candidate owner test locations are not passes. 配布原版の全設定・構成編集・拒否・保存復旧との比較、完全なxeaf再構成出力とWindows/Mac確認は未検証。設定保存はJDBC/SMTP/VM等のruntime adapter完成を意味しない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/E04.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E05",
+      "title": "メニューの配置・名称・機能リンク",
+      "acceptance": "メニュー項目・表示順・表題・ヘルプを登録する",
+      "sources": [
+        "driver/help/Menu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/menu-overlay.test.ts",
+        "packages/storage/src/menu.test.ts",
+        "apps/web/src/editor-bookmark-targets.test.ts",
+        "packages/model/src/definition-scan.test.ts",
+        "tests/e2e/editor-menus.spec.ts",
+        "tests/e2e/menu-editor.spec.ts",
+        "tests/e2e/runtime-preload.spec.ts",
+        "packages/model/src/runtime-preparation-owners.test.ts",
+        "packages/storage/src/application-preparation-owners.test.ts",
+        "packages/storage/src/application-preparation-versions.test.ts",
+        "apps/server/src/runtime-preparation.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: メニュー項目・表示順・表題・ヘルプを登録する. Candidate owner test locations are not passes. 条件6の利用可能メニュー認可はS12の認証・利用者grantモデル待ち。共有8型の副作用なしruntime preload、SKIP_PRELOAD、版別再利用・失効、診断と通常起動fallbackは統合済み。残る実装条件は認証済みgrantを準備・起動・子呼出前の共通境界へ接続すること。原版GUI・Windows/Mac比較は未検証。証拠: docs/review/reports/E05-1dc3e4f9.md。",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/tasks/E05.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Menu permission filtering under authenticated grants, not cookie ownership."
+      }
+    },
+    {
+      "id": "E06",
+      "title": "テーブル・項目の型と制約編集",
+      "acceptance": "物理型・桁・小数・必須・更新不可をDBと照合する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-field-options.test.ts",
+        "tests/e2e/field-options.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 物理型・桁・小数・必須・更新不可をDBと照合する. Candidate owner test locations are not passes. 全データ型と拡張属性の編集",
+      "dependencies": [],
+      "ownerContract": "docs/handoff/issues/E06.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E07",
+      "title": "仮想項目・画像・バイナリの属性",
+      "acceptance": "非物理項目と画像・バイナリを適切な編集UIで扱う",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 非物理項目と画像・バイナリを適切な編集UIで扱う. Candidate owner test locations are not passes. 仮想値の一部以外の表示・入力・型規則",
+      "dependencies": [
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/handoff/issues/E07.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "Native binary/byte-field editing requires scoped handles and lifetimes."
+      }
+    },
+    {
+      "id": "E08",
+      "title": "キー・結合・別名・参照順序",
+      "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "renamed"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 条件4のRangeKeyはU04、外部/subDBはI04/I05依存。XF290とXF390旧新形式の複合・非表示依存キー、別名・順序・条件、編集→保存→再読込→適用→PDFおよび失敗時保持を統合済み。原版GUI/Mac比較とActiveWhereのWeb解釈は未検証。証拠: docs/review/reports/E08-0997435e.md。",
+      "dependencies": [
+        "U17",
+        "I04-I05-external",
+        "native-grammar-SQL",
+        "U04-range-keys"
+      ],
+      "ownerContract": "docs/tasks/E08.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Save/reload and resolve imported compound-key/aliased reference definitions; not UI reference editing or condition/order changes.",
+        "renamed": "Existing compound-key/reference runtime regression; not an editor relation or key-editing test."
+      },
+      "dependencyNotes": {
+        "U17": "Typed numeric reference/key provenance at native caller boundaries.",
+        "I04-I05-external": "Explicit E08 remaining contract: external/subDB reference resolution and typed composite reference keys require I04/I05.",
+        "native-grammar-SQL": "General native key/reference condition and SQL expression grammar.",
+        "U04-range-keys": "E08 criterion 4 RangeKey is explicitly awaiting U04 source-backed semantics."
+      }
+    },
+    {
+      "id": "E09",
+      "title": "スクリプト編集・検査・名称表示",
+      "acceptance": "コードを編集して位置付き構文エラーを表示する",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "apps/web/src/script-editing.test.ts",
+        "apps/web/src/script-completion.test.ts",
+        "tests/e2e/script-editor.spec.ts",
+        "tests/e2e/script-syntax.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: コードを編集して位置付き構文エラーを表示する. Candidate owner test locations are not passes. 配布版GUI・Mac実機での全境界・失敗系比較と実行方言互換性は未検証。不確かなslash以降の整形・名称翻訳は内容保護のため保守的に中断する。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/E09.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E10",
+      "title": "スクリプト順序・イベント・保留",
+      "acceptance": "イベント順と保留を設定して実行対象を確認する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: イベント順と保留を設定して実行対象を確認する. Candidate owner test locations are not passes. 原版GUI/Macでのイベント編集・順序・Hold・失敗系比較は未検証。R15/R16・R23/R24の未実装帳票ownerは編集・診断上で明示され、実行比較は各ownerで追跡。全編集受入: docs/review/reports/E10-406adbb1.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/E10.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E11",
+      "title": "8機能タイプの全定義編集",
+      "acceptance": "各型の属性と子要素を追加編集し不正組合せを検査する",
+      "sources": [
+        "driver/help/FunctionList.HTML",
+        "driver/help/Function000.HTML",
+        "driver/help/Function100.HTML",
+        "driver/help/Function110.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function290.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Function310.HTML",
+        "driver/help/Function390.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "journey"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-buttons.test.ts",
+        "packages/legacy-import/src/import.test.ts",
+        "tests/e2e/buttons.spec.ts",
+        "apps/web/src/detail-call.test.ts",
+        "tests/e2e/detail-call-editor.spec.ts",
+        "tests/e2e/header-execution.spec.ts",
+        "tests/e2e/function-definition-editor.spec.ts",
+        "tests/e2e/definition-integration.spec.ts",
+        "packages/legacy-import/src/function-definitions.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全8型編集条件は統合済み。原版GUI・Mac・失敗系の全互換比較は未検証。帳票実行・タイマー等のruntime能力は別ownerで追跡。docs/review/reports/E11-59adfcbe.md。",
+      "dependencies": [
+        "R21-native"
+      ],
+      "ownerContract": "docs/tasks/E11.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Function-name attribute editing and duplicate-ID validation only.",
+        "journey": "Function-name edit/save/reload and preservation/execution of composed type definitions; not UI authoring of every child element."
+      },
+      "dependencyNotes": {
+        "R21-native": "Native AddRowList/external-exchange attributes and target mapping must remain editable and validated, not only preserved."
+      }
+    },
+    {
+      "id": "E12",
+      "title": "画面配置・タブ・機能キーのプレビュー",
+      "acceptance": "配置・サイズ・非表示・ボタン動作を起動前に確認する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/screen-layout.test.ts",
+        "tests/e2e/definition-preview.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 配置・サイズ・非表示・ボタン動作を起動前に確認する. Candidate owner test locations are not passes. 原版GUI・Macでの配置・機能キー・失敗系比較は未検証。静的プレビューは実装済み、実データの構成探索はR19で別追跡。docs/review/reports/E12-cec6dd78.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/E12.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E13",
+      "title": "定義のUndo・Redo・複写・一括編集",
+      "acceptance": "変更の取消・復帰と依存参照を伴う複写を行う",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "tests/e2e/definition-history.spec.ts",
+        "tests/e2e/definition-integration.spec.ts",
+        "packages/model/src/definition-nodes-review.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 変更の取消・復帰と依存参照を伴う複写を行う. Candidate owner test locations are not passes. 原版GUI・配布版1.3.36・Macでのコピー/履歴/依存保護と失敗系の比較は未検証。削除記録のない旧保存は保守的な依存保護を維持。docs/review/reports/E13-e5082280.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/E13.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E14",
+      "title": "走査・置換・項目検索・しおり",
+      "acceptance": "不変IDを守りながら検索置換し該当箇所へ移動する",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/definition-scan.test.ts",
+        "packages/model/src/definition-scan-regression.test.ts",
+        "packages/legacy-import/src/definition-scan-integration.test.ts",
+        "apps/web/src/editor-bookmark-targets.test.ts",
+        "tests/e2e/definition-scan.spec.ts",
+        "tests/e2e/definition-scan-review.spec.ts",
+        "tests/e2e/definition-scan-roundtrip.spec.ts",
+        "packages/model/src/definition-scan-identities.test.ts",
+        "packages/legacy-import/src/definition-scan-nodes.test.ts",
+        "tests/e2e/definition-scan-nodes.spec.ts",
+        "tests/e2e/definition-scan-web-identities.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 不変IDを守りながら検索置換し該当箇所へ移動する. Candidate owner test locations are not passes. 条件3: native script方言の完全grammar・E18 SQL parse-only互換adapter待ち。E04/E11投影とWeb重複項目identityの条件1/2/4/5は統合済み。原版GUI/Mac比較は未検証。identityのみで保守概要に変更が混入する非阻害RV-03は追跡。docs/review/reports/E14-38fa21cc.md参照。",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/E14.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "native-grammar-SQL": "E14 criterion 3 requires complete native script grammar and the E18 parse-only SQL predicate adapter; QuickJS-only checks do not validate those dialects."
+      }
+    },
+    {
+      "id": "E15",
+      "title": "未使用・壊れた呼出・使途の検査",
+      "acceptance": "参照されない機能や不明IDを一覧し定義へ移動する",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/FunctionList.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/definition-diagnostics.test.ts",
+        "packages/legacy-import/src/import.test.ts",
+        "tests/e2e/definition-diagnostics.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 参照されない機能や不明IDを一覧し定義へ移動する. Candidate owner test locations are not passes. 原版GUIの全静的検査カテゴリ/失敗入力/移動結果およびWindows/Macの互換比較は未検証。計算ID/任意SQLなど静的に確定できない使用は未確定診断として残す。実装証拠docs/review/reports/E15-1d3956a.md（最終2指摘は調整担当修正・gate済み、独立再レビューなし）。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/E15.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E16",
+      "title": "DB接続・定義と実体の照合",
+      "acceptance": "不足表・型・桁・キーの差を一覧して適用可否を判断する",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 不足表・型・桁・キーの差を一覧して適用可否を判断する. Candidate owner test locations are not passes. 旧DB群の照合と対話的修正",
+      "dependencies": [
+        "I04-I05-external"
+      ],
+      "ownerContract": "docs/handoff/issues/E16.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Compare definitions against main/sub-DB vendor metadata."
+      }
+    },
+    {
+      "id": "E17",
+      "title": "DBモジュールの作成・変更・削除",
+      "acceptance": "変更前差分を示し失敗時にデータを維持する",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 変更前差分を示し失敗時にデータを維持する. Candidate owner test locations are not passes. SQLite追加変更以外のスキーマ移行",
+      "dependencies": [
+        "I04-I05-external",
+        "O02-schema-ownership"
+      ],
+      "ownerContract": "docs/handoff/issues/E17.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Module migration rollback across configured external connections.",
+        "O02-schema-ownership": "Schema module rebuild cannot safely reinterpret unmanaged constraints without ownership/mapping policy."
+      }
+    },
+    {
+      "id": "E18",
+      "title": "SQLコンソール・SQL定義インポート",
+      "acceptance": "問い合わせ結果・更新件数を示しDDLから表定義を作る",
+      "sources": [
+        "driver/help/MainMenu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 問い合わせ結果・更新件数を示しDDLから表定義を作る. Candidate owner test locations are not passes. コンソールと型変換",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "External SQL console/DDL importer and transaction/adapter environment.",
+        "native-grammar-SQL": "SQL importer/console dialect grammar and diagnostics."
+      }
+    },
+    {
+      "id": "E19",
+      "title": "データ保守の閲覧・追加・更新・削除",
+      "acceptance": "型・キーを守りデータを編集してコミット・取消する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 型・キーを守りデータを編集してコミット・取消する. Candidate owner test locations are not passes. DB保守の全操作と操作ログ",
+      "dependencies": [
+        "I04-I05-external"
+      ],
+      "ownerContract": "docs/handoff/issues/E19.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Editor data maintenance commit/cancel against the configured connection."
+      }
+    },
+    {
+      "id": "E20",
+      "title": "データ保守の並替・再採番・圧縮",
+      "acceptance": "選択範囲と採番を確認し失敗時に元データを守る",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 選択範囲と採番を確認し失敗時に元データを守る. Candidate owner test locations are not passes. 再採番・圧縮等の保守ツール",
+      "dependencies": [
+        "I04-I05-external"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Reorder/renumber/compact selected external database data safely."
+      }
+    },
+    {
+      "id": "E21",
+      "title": "データ保守のTSV入出力・Excel",
+      "acceptance": "文字コード・NULL・改行・型を維持して交換する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 文字コード・NULL・改行・型を維持して交換する. Candidate owner test locations are not passes. 全入出力モードと原版比較",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "E22",
+      "title": "Editor設定・Driver起動・関連設計を開く",
+      "acceptance": "有効定義をプレビューし対応する設計へ移動する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/MainMenu.HTML",
+        "driver/help/Index.html"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "tests/e2e/editor-launch.spec.ts",
+        "tests/e2e/keyboard-controls.spec.ts",
+        "apps/web/src/editor-preferences.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 有効定義をプレビューし対応する設計へ移動する. Candidate owner test locations are not passes. 原版GUI・指定HTMLとの全比較・Mac動作は未検証。既存XF300キー入力runtime依存と外部プロセス設定差を明示。非阻害RV-E22-05（保持遷移で不要な破棄確認）は追補。docs/review/reports/E22-58fb68dc.md。",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/tasks/E22.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Driver launch under authenticated identity and allowed menu."
+      }
+    },
+    {
+      "id": "R01",
+      "title": "XF000の汎用スクリプト実行",
+      "acceptance": "機能定義のコードを引数付きで開始し結果を返す",
+      "sources": [
+        "driver/help/Function000.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "recordCall"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-execution.test.ts",
+        "tests/e2e/execution.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: executeスクリプト・引数・戻り値、子XF000とXF100候補選択を実装。タイマー/コンソール・全API・原版全比較は未完了",
+      "dependencies": [
+        "R02-timer"
+      ],
+      "ownerContract": "docs/handoff/issues/R01.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "XF000 output caller passes the header keys and invokes PDF/list children.",
+        "recordCall": "Nested scripts run through the same common caller."
+      },
+      "dependencyNotes": {
+        "R02-timer": "XF000 code started by scheduled/repeated entry, not only manual callers."
+      }
+    },
+    {
+      "id": "R02",
+      "title": "XF000のタイマー・コンソール",
+      "acceptance": "予約・反復実行を開始中断し結果とエラーを記録する",
+      "sources": [
+        "driver/help/Function000.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 予約・反復実行を開始中断し結果とエラーを記録する. Candidate owner test locations are not passes. スケジューラと出力",
+      "dependencies": [
+        "R02-timer"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "R02-timer": "Timer/console schedule, repeat, cancel, restart and errors."
+      }
+    },
+    {
+      "id": "R03",
+      "title": "XF000の取引・取消・外部提供",
+      "acceptance": "内外呼出の取引境界と終了コードを再現する",
+      "sources": [
+        "driver/help/Function000.HTML",
+        "driver/help/WebService.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "recordCall",
+        "evaluator"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-execution.test.ts",
+        "tests/e2e/execution.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 明示commit/rollback・子呼出の取引共有を実装。未確定変更の終了時扱いは旧版と差があり、Webサービスは未対応",
+      "dependencies": [
+        "I04-I05-external",
+        "R02-timer"
+      ],
+      "ownerContract": "docs/handoff/issues/R03.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "recordCall": "Child save and resumed parent have observable committed records; external/timer boundaries remain gaps.",
+        "evaluator": "Captured CRUD/checkOnly and rollback expectations; not full external entry contracts."
+      },
+      "dependencyNotes": {
+        "I04-I05-external": "External entry transaction boundary/connection shutdown.",
+        "R02-timer": "Timer/external entry transaction and shutdown boundaries."
+      }
+    },
+    {
+      "id": "R04",
+      "title": "XF100の読込・検索・並替",
+      "acceptance": "物理・結合・導出値の検索順序と件数を一貫させる",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "header"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-query.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全フィルタ・大量件数・旧版照合",
+      "dependencies": [],
+      "ownerContract": "docs/handoff/issues/R04.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "header": "Native list/header/detail searches and tab-local results; no all-derived-value/pagination claim."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R05",
+      "title": "XF100の初期読込・単独行・追加読込",
+      "acceptance": "初期抑制と読み増し・単独行処理を定義どおりに行う",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-initial-listing.test.ts",
+        "packages/storage/src/application-list-continuation.test.ts",
+        "packages/legacy-import/src/initial-listing.test.ts",
+        "tests/e2e/initial-listing.spec.ts",
+        "tests/e2e/initial-listing-recovery.spec.ts",
+        "tests/e2e/initial-read-count.spec.ts",
+        "tests/e2e/initial-single-row.spec.ts",
+        "tests/e2e/initial-continuation-review.spec.ts",
+        "packages/storage/src/application-multi-row.test.ts",
+        "tests/e2e/multi-row.spec.ts",
+        "packages/storage/src/application-return-routing.test.ts",
+        "tests/e2e/return-routing.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 初期抑制と読み増し・単独行処理を定義どおりに行う. Candidate owner test locations are not passes. 配布版GUI・Macで初期抑制、全件/追加読取、単行CALL/RETURN、取消・再送・障害時の全境界比較は未検証。公開ソースと配布版の差、ブラウザー復元時の副作用抑止差を比較する。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R05.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R06",
+      "title": "XF100の単一選択とKEYS/COLUMNS",
+      "acceptance": "選択項目を呼出元へ型とNULLを保持して返す",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-selection-exit.test.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/execution.spec.ts",
+        "packages/storage/src/application-single-selection.test.ts",
+        "packages/storage/src/application-column-values.test.ts",
+        "packages/storage/src/application-long-transfer.test.ts",
+        "packages/storage/src/application-filter-prompt.test.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/single-selection.spec.ts",
+        "tests/e2e/single-selection-interactive.spec.ts",
+        "tests/e2e/header-prompt.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 選択項目を呼出元へ型とNULLを保持して返す. Candidate owner test locations are not passes. 未提供help本文、配布版GUIの全イベント/モード/失敗/メッセージとWindows/Macの原版比較。実装受入はdocs/review/reports/R06-a1bee642.md。未対応子型は各所有runtime項目で追跡する。",
+      "dependencies": [
+        "U17"
+      ],
+      "ownerContract": "docs/tasks/R06.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "U17": "Native numeric key/column return boxing provenance rather than number-only JSON."
+      }
+    },
+    {
+      "id": "R07",
+      "title": "XF100の複数選択・NULL戻り",
+      "acceptance": "RETURN_ROWSとNULLの返却規則を処理する",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-filter-prompt.test.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "packages/storage/src/application-long-transfer.test.ts",
+        "packages/storage/src/application-prompt.test.ts",
+        "tests/e2e/prompt.spec.ts",
+        "tests/e2e/header-prompt.spec.ts",
+        "packages/storage/src/application-column-values.test.ts",
+        "packages/storage/src/application-multi-row.test.ts",
+        "tests/e2e/multi-row.spec.ts",
+        "packages/storage/src/application-return-routing.test.ts",
+        "tests/e2e/return-routing.spec.ts",
+        "packages/storage/src/application-selection-exit.test.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/execution.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: RETURN_ROWSとNULLの返却規則を処理する. Candidate owner test locations are not passes. 未提供help本文、配布版GUIの全型/NULL/数値/多段/失敗系およびWindows/Mac比較。実装受入はdocs/review/reports/R07-3cb543df.md。ADR0006は同値Java8浮動小数点文字差のみ許容。未対応所有runtimeは別項目で追跡する。",
+      "dependencies": [
+        "U17"
+      ],
+      "ownerContract": "docs/tasks/R07.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "U17": "Multirow native numeric key/column boxing provenance including null."
+      }
+    },
+    {
+      "id": "R08",
+      "title": "XF100のボタン・明細機能呼出",
+      "acceptance": "EXIT・ADD・CALL等で状態と引数を引き継ぐ",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-list-actions.test.ts",
+        "packages/storage/src/application-list-actions-extra.test.ts",
+        "packages/model/src/list-actions.test.ts",
+        "tests/e2e/r08-list-actions.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: EXIT・ADD・CALL等で状態と引数を引き継ぐ. Candidate owner test locations are not passes. 全実装条件を統合。原版GUI・配布版の異常系・native Excel読戻し・Macの全条件比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R08.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R09",
+      "title": "XF110の選択・確認・編集",
+      "acceptance": "対象抽出から編集へ進み戻って条件を変更できる",
+      "sources": [
+        "driver/help/Function110.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "batch"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-batch-navigation.test.ts",
+        "packages/legacy-import/src/batch-navigation.test.ts",
+        "apps/web/src/components-focus.test.tsx",
+        "tests/e2e/batch-list.spec.ts",
+        "tests/e2e/buttons.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 配布版GUI・Macで抽出/選択/NEXT/編集/PREV、参照イベントと旧値、取消・障害・復旧の比較は未検証。R10 CHECK/UPDATE、R11バッチ項目、R32 OUTPUTは別台帳項目であり本項目の実装完了に含めない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R09.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Select filtered XF110 rows, enter edit and cancel/reenter.",
+        "batch": "Two prefixes traverse selection/edit/CHECK/recovery/cancel and update."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R10",
+      "title": "XF110の検査・一括更新",
+      "acceptance": "全行検査後に更新し一件失敗なら取消する",
+      "sources": [
+        "driver/help/Function110.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "batch"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-batch-update.test.ts",
+        "packages/storage/src/application-integration-review.test.ts",
+        "apps/server/src/batch-grouped-update.test.ts",
+        "tests/e2e/batch-update.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 配布版GUI・固定ソースとの全行検査/更新・イベント・取消/競合/障害時DB結果、Windows/Macと再起動復旧の実測比較。実装済みは原版互換検証済みを意味しない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R10.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Immediate full snapshots at business rejection, post-write selected-set conflict, CHECK and cancellation before retry; selected-only success.",
+        "batch": "Existing all-row validation/recovery and selected set regression."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R11",
+      "title": "XF110のバッチ集約・後続機能",
+      "acceptance": "グループ単位でバッチ表を生成し後続機能を呼ぶ",
+      "sources": [
+        "driver/help/Function110.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-batch-grouping.test.ts",
+        "packages/storage/src/application-grouped-lifetime.test.ts",
+        "packages/legacy-import/src/batch-grouping.test.ts",
+        "apps/server/src/batch-grouped-update.test.ts",
+        "tests/e2e/batch-grouping.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: グループ単位でバッチ表を生成し後続機能を呼ぶ. Candidate owner test locations are not passes. 配布版GUI・固定ソースとの全グループ/生成キー/BC-AU-AC/後続呼出・正常99/例外/確定取消の実測比較、Windows/Macと再起動復旧の比較。原版互換は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R11.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R12",
+      "title": "XF200の照会・追加・変更・削除",
+      "acceptance": "必須・重複・参照・競合を検査してCRUDする",
+      "sources": [
+        "driver/help/Function200.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "workspace",
+        "recordCall"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-r12-crud.test.ts",
+        "tests/e2e/r12-record-crud.spec.ts",
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 配布版GUI・固定ソースとの全CRUD型境界・イベント・取消/競合/障害時DB結果の実測比較、Windows/Mac比較。実装済みは原版互換検証済みを意味しない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R12.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "UI create/update, rejection/cancel/stale writes with full persistent snapshots in two origins; DELETE not covered here.",
+        "workspace": "Basic UI create/update/save/reload.",
+        "recordCall": "Record child/parent save and retained validation paths."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R13",
+      "title": "XF200の複写・連続追加・後続処理",
+      "acceptance": "COPY・連続作成・作成後機能を引数付きで実行する",
+      "sources": [
+        "driver/help/Function200.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: COPY・連続作成・作成後機能を引数付きで実行する. Candidate owner test locations are not passes. XF390を含む後続呼出・段階別取消・PDF・親10保持は統合済み。原版GUI・配布版差・Windows/Mac比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R13.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R14",
+      "title": "XF200のタブ・入力制御",
+      "acceptance": "表示順・編集不可・警告・選択肢を定義とルールに従って描く",
+      "sources": [
+        "driver/help/Function200.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 表示順・編集不可・警告・選択肢を定義とルールに従って描く. Candidate owner test locations are not passes. C1.12/13: S19/S03/I02 native BYTEA/BINARY/BLOB representation and object/file lifetime; C1.14: S27 approved ZIP-provider/HTTP policy; C1.1: I04/I05 external DB adapter. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md.",
+      "dependencies": [
+        "S19-lifetimes",
+        "I04-I05-external",
+        "native-grammar-SQL",
+        "S27-http-provider"
+      ],
+      "ownerContract": "docs/tasks/R14.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "R14 C1.12/13: S19/S03/I02 native BYTEA/BINARY/BLOB representation, type-field objects and file lifetime; I07 IMAGE is already available.",
+        "I04-I05-external": "R14 C1.1: external DB adapter for record controls/typed candidates.",
+        "native-grammar-SQL": "R14 C1.12/13 native binary definition/type-field representation depends on I02/S03/S19; scalar JSON is not native binary.",
+        "S27-http-provider": "R14 C1.14 ZIPADRS explicitly awaits approved S27 provider/HTTP policy."
+      }
+    },
+    {
+      "id": "R15",
+      "title": "XF290の単票PDF帳票",
+      "acceptance": "データと句を用紙へ組み版してPDFを生成する",
+      "sources": [
+        "driver/help/Function290.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "pdf",
+        "pdfFailure"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-report-pdf.test.ts",
+        "packages/storage/src/application-report-review.test.ts",
+        "packages/legacy-import/src/report-pdf.test.ts",
+        "apps/server/src/report-pdf.test.ts",
+        "tests/e2e/report-pdf.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版配布版のレイアウト・フォント・異常系出力とWindows/Mac動作・回復の比較は未検証。安全性差・描画差はdocs/report-pdf-runtime.mdに明示。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R15.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Download actual PDF text from header updated earlier, then regenerate after restore.",
+        "pdf": "Two unrelated key/page layouts, uncommitted data/references and missing-record outcomes.",
+        "pdfFailure": "Explicit no-output missing-font failure; safety evidence only for that failure."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R16",
+      "title": "XF290の図形・画像・バーコード",
+      "acceptance": "文字書式と図形・画像・バーコードを正しい位置へ出力する",
+      "sources": [
+        "driver/help/Function290.HTML",
+        "driver/help/EditCodes.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-report-graphics.test.ts",
+        "packages/storage/src/application-report-graphics-review.test.ts",
+        "packages/legacy-import/src/report-graphics.test.ts",
+        "tests/e2e/report-graphics.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 文字書式と図形・画像・バーコードを正しい位置へ出力する. Candidate owner test locations are not passes. 原版配布版の配置・スタイル・画像・バーコード異常系とWindows/Mac印刷・回復の比較は未検証。旧PDF417非ASCII互換も未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R16.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R17",
+      "title": "XF300の見出し・複数明細表示",
+      "acceptance": "親キーで複数明細を検索しタブ毎の条件を保持する",
+      "sources": [
+        "driver/help/Function300.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "header"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-header-tabs.test.ts",
+        "packages/storage/src/driver-tabs-verifier.test.ts",
+        "tests/e2e/header-tabs.spec.ts",
+        "packages/storage/src/header-detail.test.ts",
+        "tests/e2e/header-detail.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 条件6: missing-key入力とnative numeric boxingはU17依存で保留。条件1–5の読取継続・通常起動統合は実装済み (docs/review/reports/R17-be99dd95.md)。全原版GUI/Mac比較は未検証。",
+      "dependencies": [
+        "U17"
+      ],
+      "ownerContract": "docs/tasks/R17.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "header": "Header-key-scoped detail tabs and retained conditions; U17 native numeric keys still blocked."
+      },
+      "dependencyNotes": {
+        "U17": "XF300 key-input decision distinguishes Integer(0) from Double(0)."
+      }
+    },
+    {
+      "id": "R18",
+      "title": "XF300の見出し・明細機能呼出",
+      "acceptance": "親子キーと列値を正しく渡し復帰時に再表示する",
+      "sources": [
+        "driver/help/Function300.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "header"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-header-calls.test.ts",
+        "tests/e2e/r18-header-calls.spec.ts",
+        "packages/storage/src/header-detail.test.ts",
+        "tests/e2e/header-detail.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 配布版GUIとの全20タブ・リンク/親子呼出・取消/障害・DB効果の実測比較、Windows/Mac比較。R17-keys/U17は別項目の未解決依存。ADR0006は同じ浮動小数点値のJava8文字列表現差だけを許容し、計算/保存精度差は許容しない。",
+      "dependencies": [
+        "U17"
+      ],
+      "ownerContract": "docs/tasks/R18.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "header": "Native list→XF300→XF200 key propagation, save and parent refresh; no XF200-only proxy."
+      },
+      "dependencyNotes": {
+        "U17": "Header/detail calls must preserve native numeric key origin."
+      }
+    },
+    {
+      "id": "R19",
+      "title": "XF300の構成ツリー・逆展開",
+      "acceptance": "再帰関係を正逆展開し選択ノードの見出しへ切り替える",
+      "sources": [
+        "driver/help/Function300.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 再帰関係を正逆展開し選択ノードの見出しへ切り替える. Candidate owner test locations are not passes. 構成ツリー全体と循環処理",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R20",
+      "title": "XF310の見出し明細同時更新",
+      "acceptance": "追加変更削除を一取引にまとめ集合の競合で取消する",
+      "sources": [
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "aggregate",
+        "aggregateFailure"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/header-detail.test.ts",
+        "packages/storage/src/application-aggregate-execution.test.ts",
+        "packages/storage/src/application-aggregate-review.test.ts",
+        "packages/storage/src/application-controls-boundary.test.ts",
+        "packages/storage/src/application-async-reconciliation-numbering.test.ts",
+        "tests/e2e/header-detail.spec.ts",
+        "tests/e2e/aggregate-review.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 配布版GUI・固定ソースとの混在更新/全制約/イベント/集合競合/取消/障害時DB結果の実測比較、Windows/Macと再起動復旧の比較。R22所有の採番・全AS・親削除完了は別項目。原版互換は未検証。",
+      "dependencies": [
+        "R21-native"
+      ],
+      "ownerContract": "docs/tasks/R20.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Both origins: aggregate late AU rollback, CHECK, draft cancellation and stale child; full persistence snapshots before retry.",
+        "aggregate": "Existing atomic add/update and child conflict extended with immediate CHECK/conflict persistence equality.",
+        "aggregateFailure": "Retained child mixed removal/create/update late failure extended with immediate persistence equality."
+      },
+      "dependencyNotes": {
+        "R21-native": "Aggregate addition via native exchange must join the same atomic header/detail boundary."
+      }
+    },
+    {
+      "id": "R21",
+      "title": "XF310の行追加リスト・外部追加",
+      "acceptance": "条件付き候補から複数行を対応付けて追加する",
+      "sources": [
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/detail-row-add.test.ts",
+        "packages/legacy-import/src/detail-row-add.test.ts",
+        "packages/storage/src/application-row-addition.test.ts",
+        "packages/storage/src/application-addition-integration.test.ts",
+        "packages/storage/src/application-preview-discard-review.test.ts",
+        "tests/e2e/detail-row-add.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 条件付き候補から複数行を対応付けて追加する. Candidate owner test locations are not passes. 外部原典待ち: 提供Driver 1.3.34にはnative AddRowList読取/ADD_SELECTED実装がなくFunction310.HTML本文もない。条件1/2/6のnative候補source/filter/key交換意味とnative fixture/round-trip受入が未確定。対応版の実装とヘルプを取得して完了する。Web候補定義と原典のあるCALL_TO_ADD、共通取引/復元は統合済み。配布版/Mac/再起動比較は未検証。",
+      "dependencies": [
+        "R21-native",
+        "U17",
+        "S19-lifetimes",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/R21.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "R21-native": "Native external/list row key mapping, no selection and cancellation/conflict lifetimes.",
+        "U17": "Native numeric keys returned by addition callers must not lose origin.",
+        "S19-lifetimes": "Native file-backed external row additions must retain bytes through parent lifetime.",
+        "native-grammar-SQL": "Native external-row exchange and embedded expression/SQL adapter."
+      }
+    },
+    {
+      "id": "R22",
+      "title": "XF310の採番・集計・親削除",
+      "acceptance": "明細処理後の集計・行番号・削除順を再現する",
+      "sources": [
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "r22Browser",
+        "r22DeleteOrder"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/header-detail.test.ts",
+        "tests/e2e/header-detail.spec.ts"
+      ],
+      "gap": "Numeric AS totals over kept/new/mapped/mixed-delete/empty sets now have new O01 assertions in extended owner browser cases. Direct DetailRowNumberAuto and parent deletion plus exact deletion/AS event-order owner-unit assertions are freshly executed. This is still not every AS/async/native input combination or original all-combination comparison; AUTO_NUMBER remains distinct from DetailRowNumberAuto.",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R22.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "r22Browser": "Existing direct owner browser cases freshly executed; O01 adds actual AS numeric totals 3/13/3/0 for new/mapped/mixed-delete/empty sets, failure-immediate rows/audit/revision CHECK invariants, and cancellation equality. Existing DetailRowNumberAuto and parent confirmation/veto/delete assertions remain.",
+        "r22DeleteOrder": "Direct exact detail BD/header AS/detail AD/wildcard header BD/AD ordering with async wait/replay and return 30. No numeric AS-total assertion."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R23",
+      "title": "XF390の見出し明細PDF帳票",
+      "acceptance": "複数明細ブロック・集計・改ページを出力する",
+      "sources": [
+        "driver/help/Function390.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/header-detail-report.test.ts",
+        "packages/legacy-import/src/header-detail-report.test.ts",
+        "packages/storage/src/application-header-detail-report.test.ts",
+        "apps/server/src/header-detail-report.test.ts",
+        "tests/e2e/header-detail-report.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 複数明細ブロック・集計・改ページを出力する. Candidate owner test locations are not passes. 原版DriverとのPDFレイアウト・全境界・失敗系およびWindows/Mac比較は未検証。旧形式・網羅的な出力イベント互換性は別項目R24で追跡。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R23.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R24",
+      "title": "XF390の旧形式・出力イベント",
+      "acceptance": "旧単一明細と新複数明細を同じ出力モデルへ変換する",
+      "sources": [
+        "driver/help/Function390.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/script-bindings.test.ts",
+        "packages/model/src/report-definition.test.ts",
+        "packages/legacy-import/src/header-detail-report.test.ts",
+        "packages/storage/src/application-header-detail-report-r24.test.ts",
+        "packages/storage/src/application-header-detail-report-review.test.ts",
+        "apps/server/src/header-detail-report.test.ts",
+        "tests/e2e/header-detail-report.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 旧単一明細と新複数明細を同じ出力モデルへ変換する. Candidate owner test locations are not passes. 原版Driverとの旧新定義・イベント・PDF・失敗系およびWindows/Mac復旧比較は未検証。明示的な原版差はdocs/header-detail-report-events.mdで追跡。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R24.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R25",
+      "title": "共通フィルタの条件・グループ",
+      "acceptance": "比較・前方一致・部分一致・連続OR・グループANDを評価する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function300.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-query.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 比較・前方一致・部分一致・連続OR・グループANDを評価する. Candidate owner test locations are not passes. XF390に対話Filter ownerがないことを原典確認し、実際の帳票条件を検証。仮想FLOAT比較/REFLECTを含む全実装条件は統合済み。配布版1.3.36・原版Windows/Mac比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R25.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R26",
+      "title": "検索初期値・ユーザ値・履歴",
+      "acceptance": "固定値・セッション・ユーザ属性と保存検索値を復元する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 固定値・セッション・ユーザ属性と保存検索値を復元する. Candidate owner test locations are not passes. 初期値・USER_ATTRIBUTE trusted resolver・ユーザ別SQLite履歴・スクリプトAPI・既存画面接続は統合済み。残る実装条件: 本番の認証済み利用者の結合とブラウザー利用者別履歴はS12認証モデル待ち。配布版・Mac比較は未検証。",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/tasks/R26.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "USER_ATTRIBUTE defaults require authenticated identity/attribute contract."
+      }
+    },
+    {
+      "id": "R27",
+      "title": "PROMPT_LIST0/1/2候補選択",
+      "acceptance": "前方一致・省略可・強制選択を区別する",
+      "sources": [
+        "driver/help/Function100.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-prompt-list.test.ts",
+        "packages/storage/src/application-prompt-list-edge.test.ts",
+        "tests/e2e/prompt-list.spec.ts",
+        "tests/e2e/filter-boolean-integration.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 前方一致・省略可・強制選択を区別する. Candidate owner test locations are not passes. SQLiteのPROMPT_LIST0/1/2候補・入力補助・任意/必須選択とXF100/XF300画面接続は統合済み。残る条件: 外部/副DB候補はI04アダプター待ち。仮想SQL候補は実行可能な式の原典契約未確定で明示拒否。配布版/Mac比較は未検証。",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/R27.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "External/read-only subDB PROMPT_LIST candidates require I04 routing and typed result adapter.",
+        "native-grammar-SQL": "Executable virtual SQL-candidate expression contract is unresolved; refusal is not candidate support."
+      }
+    },
+    {
+      "id": "R28",
+      "title": "PROMPT_CALLの入力交換",
+      "acceptance": "渡す値・戻す値・取消・保護項目を一貫して処理する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-prompt.test.ts",
+        "tests/e2e/prompt.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 渡す値・戻す値・取消・保護項目を一貫して処理する. Candidate owner test locations are not passes. XF390を含む全入力交換条件・段階別取消・PDF公開境界は統合済み。配布版/GUI/失敗系/Windows・Mac比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R28.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "R29",
+      "title": "機能間の同期呼出・中断・再開",
+      "acceptance": "入れ子呼出で親の実行状態を保持し復帰する",
+      "sources": [
+        "driver/help/Instance.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "recordCall",
+        "callProbe"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-execution.test.ts",
+        "tests/e2e/execution.spec.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/storage/src/application-multi-row.test.ts",
+        "tests/e2e/multi-row.spec.ts",
+        "packages/storage/src/application-return-routing.test.ts",
+        "tests/e2e/return-routing.spec.ts",
+        "packages/storage/src/application-selection-exit.test.ts",
+        "packages/storage/src/application-buttons.test.ts",
+        "packages/legacy-import/src/import.test.ts",
+        "tests/e2e/buttons.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts",
+        "packages/storage/src/application-call-delete-lifetime.test.ts",
+        "tests/e2e/call-lifetime.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependency: R21 native ADD_SELECTED source evidence. XF390 legacy/modern retained invocation, block scopes, routing, checkpoints and restoration criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R29-9c057a65.md.",
+      "dependencies": [
+        "R21-native",
+        "U17",
+        "R02-timer",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/R29.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "XF000→XF290→XF100 caller returns and repeated output from restored state.",
+        "recordCall": "Input/child wait/recovery with parent state and once-only resume.",
+        "callProbe": "Captured return-map replacement/field identity method probe."
+      },
+      "dependencyNotes": {
+        "R21-native": "Native exchange child wait/resume and parent frame lifetime.",
+        "U17": "Common caller bridge preserves numeric origin between frames.",
+        "R02-timer": "Scheduled invocation suspension/cancellation and common call lifetime.",
+        "native-grammar-SQL": "Native JavaImporter/Java-object caller code, no script fingerprint rewrites."
+      }
+    },
+    {
+      "id": "R30",
+      "title": "引数・戻り値・実行モードの全契約",
+      "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "recordCall",
+        "callProbe"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/storage/src/application-multi-row.test.ts",
+        "tests/e2e/multi-row.spec.ts",
+        "packages/storage/src/application-return-routing.test.ts",
+        "tests/e2e/return-routing.spec.ts",
+        "packages/storage/src/application-selection-exit.test.ts",
+        "tests/e2e/execution.spec.ts",
+        "packages/storage/src/application-buttons.test.ts",
+        "packages/legacy-import/src/import.test.ts",
+        "tests/e2e/buttons.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts",
+        "packages/storage/src/application-delete-argument-contracts.test.ts",
+        "packages/storage/src/application-map-iteration-epoch.test.ts",
+        "packages/storage/src/application-return-map-identity.test.ts",
+        "tests/e2e/argument-contracts.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: R02 timer/console; R21 native ADD_SELECTED source evidence. XF290 and XF390 legacy/modern Map, reserved-key, continuation and output contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-2fd46883.md.",
+      "dependencies": [
+        "R21-native",
+        "U17",
+        "S19-lifetimes",
+        "I04-I05-external",
+        "R02-timer",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/R30.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "recordCall": "Parent input, child return code and retained parent state; not all function types.",
+        "callProbe": "Exact captured map replacement and parameter transfer; no timer/external payload claim."
+      },
+      "dependencyNotes": {
+        "R21-native": "Native external row-exchange parameter/return types and null/cancel contract.",
+        "U17": "All-type native numeric parameter/return boxing contract.",
+        "S19-lifetimes": "Binary/file-valued parameter and return objects require lifetime/ownership semantics.",
+        "I04-I05-external": "External invocation/database result typing and failure propagation.",
+        "R02-timer": "Timer/console launch modes and parameter/return/error contract.",
+        "native-grammar-SQL": "Native Java/map/SQL-valued argument and return adapters."
+      }
+    },
+    {
+      "id": "R31",
+      "title": "機能キー・タブ抑制・キーボード操作",
+      "acceptance": "定義したボタンと無効指定を全画面型で適用する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "excel"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/runtime.test.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: R21 native ADD_SELECTED source evidence; S26 active-help viewer/relative-link/host-file authorization policy. XF390 headless-control audit, active dialog keyboard/focus, caller restoration and disabled enforcement integrated; XF290/OUTPUT/help-download evidence retained. Original keyboard/GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R31-58ffc7d6.md.",
+      "dependencies": [
+        "R21-native",
+        "S19-lifetimes",
+        "S26-host-path"
+      ],
+      "ownerContract": "docs/tasks/R31.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "excel": "Definition-owned OUTPUT button and F6 dispatch across five supported types; no all-type disabled-tab claim."
+      },
+      "dependencyNotes": {
+        "R21-native": "Native ADD_SELECTED keyboard/button dispatch depends on the R21 exchange contract, not generic OUTPUT success.",
+        "S19-lifetimes": "Native help/external-viewer file reference lifetime; registered help downloads are only a supported subset.",
+        "S26-host-path": "R31 active-help viewer/relative-link/host-file policy explicitly awaits S26."
+      }
+    },
+    {
+      "id": "R32",
+      "title": "一覧・単票のExcel出力",
+      "acceptance": "表示対象・列順・書式をExcelへ出力する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function200.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "excel",
+        "nativeExcel",
+        "excelFailure"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-excel-output.test.ts",
+        "apps/web/src/runtime-download.test.ts",
+        "apps/web/src/RuntimeOutputMenu.test.tsx",
+        "tests/e2e/excel-output.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版配布版と実Excelアプリの出力・異常系、Windows/Mac操作・回復の全条件比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/R32.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Actual XLSX updated header before/after restore.",
+        "excel": "Visible fields/order/format/draft across supported output surfaces.",
+        "nativeExcel": "Unrelated native catalog filtered/sorted output.",
+        "excelFailure": "Foreign/stale/replay/download failure preserves state/data; not filesystem APIs."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S01",
+      "title": "汎用JavaScriptエンジンと例外",
+      "acceptance": "定義内コードを隔離実行し制限超過・例外で取消する",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "recordCall"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Java相互運用・互換構文・実行制限調整",
+      "dependencies": [
+        "U17",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/handoff/issues/S01.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Execute definition code and distinguish business error from unsupported API failure; no quota/isolation proof.",
+        "recordCall": "Retained script continuation; native Java grammar remains blocked."
+      },
+      "dependencyNotes": {
+        "U17": "Shared script/native bridge retains numeric boxing origin without literal or value heuristics.",
+        "native-grammar-SQL": "General native JavaImporter/Java-object/script syntax bridge."
+      }
+    },
+    {
+      "id": "S02",
+      "title": "全イベントの順序と対象",
+      "acceptance": "BR/AR/BC/AC/BU/AU/BD/ADと参照・ASを順に実行する",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/Function110.HTML",
+        "driver/help/Function310.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "evaluator",
+        "r22DeleteOrder"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-rule-execution.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts",
+        "packages/storage/src/application-header-delete-events.test.ts",
+        "packages/storage/src/application-reference-check-events.test.ts",
+        "packages/storage/src/application-rule-events-review.test.ts",
+        "tests/e2e/rule-events.spec.ts",
+        "packages/storage/src/application-header-detail-report-events.test.ts",
+        "packages/storage/src/application-record-phase-veto.test.ts",
+        "tests/e2e/header-detail-report-events.spec.ts",
+        "tests/e2e/record-phase-veto.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Original distribution/GUI, Windows/Mac and recovery comparison remains unverified, including documented Web event adaptations. All implementation criteria, XF390 event owners and XF200 phase veto accumulation integrated. Evidence: docs/review/reports/S02-85349fc4.md.",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S02.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "evaluator": "Captured CRUD/reference/event/Hold expectations in the exact owner case.",
+        "r22DeleteOrder": "Exact native aggregate BD/AS/AD event ordering; not a proxy from normal numbering."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S03",
+      "title": "フィールドのvalue・oldValue・変更判定",
+      "acceptance": "NULLと空文字・型・更新前後値を区別する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "fieldNulls",
+        "fieldDraft"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-rule-execution.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: native BYTEA/BINARY/BLOB representation and object/file lifetime S19; native numeric boxing/provenance U17. All available XF390 scalar/current-old, NULL, sorted-buffer, reference and retained lifetime criteria integrated; XF310 CLOB old-value regression corrected. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-609e9959.md.",
+      "dependencies": [
+        "U17",
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/tasks/S03.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "fieldNulls": "Actual value/oldValue/null physical storage and aliased null read/update assertions.",
+        "fieldDraft": "Actual submitted draft versus oldValue after dialog continuation, not field identity alone."
+      },
+      "dependencyNotes": {
+        "U17": "Numeric value/oldValue views preserve native Integer versus Double provenance.",
+        "S19-lifetimes": "Binary value/oldValue objects and old-byte lifetime cannot be reduced to text."
+      }
+    },
+    {
+      "id": "S04",
+      "title": "フィールドの色・有効・編集・警告・候補",
+      "acceptance": "ルール結果を表示入力と保存時検査へ反映する",
+      "sources": [
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "recordCall"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-field-options.test.ts",
+        "tests/e2e/field-options.spec.ts",
+        "packages/storage/src/application-rule-execution.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 実装受入は統合済み。原版GUI/配布版全組合せ・特殊部品・Mac・プロセス再起動復元・並行明細集合変更の比較は未検証。証拠: docs/review/reports/S04-1fb8c471.md、docs/review/reports/batch2-2b6d1a3f.md。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S04.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "setError blocks UI save, preserves input and clears on correction.",
+        "recordCall": "Dialog field inputs/retention and parent display; not every color/candidate API."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S05",
+      "title": "instanceの値・状態・動的スクリプト",
+      "acceptance": "フィールド取得・variantを機能の生存期間で保持する",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "recordCall",
+        "callProbe"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-rule-execution.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/storage/src/application-execution.test.ts",
+        "packages/storage/src/application-header-tabs.test.ts",
+        "packages/storage/src/header-detail.test.ts",
+        "packages/storage/src/application-filter-prompt.test.ts",
+        "tests/e2e/instance-state.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: XF110/XF310を含む実装受入は統合済み。Instance.HTML本文、配布Driver GUI・Mac・server再起動、native binding間のscript-global同等性の原版比較は未検証。証拠: docs/review/reports/S05-732ddcf1.md、docs/review/reports/batch2-2b6d1a3f.md。",
+      "dependencies": [
+        "U17",
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/tasks/S05.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "recordCall": "Variants and input/field values retain invocation lifetime through child/reload.",
+        "callProbe": "Actual held guest-field object identity after call and return map replacement."
+      },
+      "dependencyNotes": {
+        "U17": "Held field/map/variant values do not lose numeric origin across frames.",
+        "S19-lifetimes": "Held field/variant objects containing binary handles need defined lifetimes."
+      }
+    },
+    {
+      "id": "S06",
+      "title": "TableOperatorの読取・件数・カーソル",
+      "acceptance": "射影・重複除外・条件・順序とカーソルを再現する",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "evaluator"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-table-operator.test.ts",
+        "packages/storage/src/application-decimal.test.ts",
+        "packages/storage/src/application-table-evaluator.test.ts",
+        "tests/e2e/table-operator-reads.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版バイナリとの全SQL方言・境界・失敗系比較、Windows/Mac実機比較。明示したSQL制限と循環小数等の診断は完全互換を意味しない。実装条件と独立レビューはdocs/review/reports/S06-0d93aaa9.md。",
+      "dependencies": [
+        "U17",
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/S06.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "evaluator": "select/next and typed CRUD source comparison; not distinct/all projection/cursor overloads."
+      },
+      "dependencyNotes": {
+        "U17": "Operator numeric read/return provenance at script/native boundaries.",
+        "I04-I05-external": "Operator reads/counts/cursors across vendor/sub-DB adapters.",
+        "native-grammar-SQL": "General SQL projection/read/cursor dialect adapter."
+      }
+    },
+    {
+      "id": "S07",
+      "title": "TableOperatorの更新・追加・削除",
+      "acceptance": "キーと値から変更し親取引に参加する",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-table-operator.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: サブDB書込みはS08と共通の接続/共有取引/復旧設計決定待ち。ローカルSQL・式・件数・親取引参加・資源制限は統合済み。DB固有方言、原版バイナリ/Windows・Mac全比較は未検証。証拠: docs/review/reports/S07-0af349ac.md。",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/S07.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "TableOperator seed inserts and explicit commit feed later selected updates; not all operation-name/raw SQL modes."
+      },
+      "dependencyNotes": {
+        "I04-I05-external": "Operator writes/rollback against routed writable connection.",
+        "native-grammar-SQL": "General native/raw SQL mutation adapter."
+      }
+    },
+    {
+      "id": "S08",
+      "title": "TableEvaluatorの全CRUDと検査のみ",
+      "acceptance": "参照・イベント・入力検査込みで表を操作する",
+      "sources": [
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "evaluator"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-table-evaluator.test.ts",
+        "packages/storage/src/application-execution.test.ts",
+        "packages/storage/src/application-numbering.test.ts",
+        "packages/storage/src/application-rule-execution.test.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "packages/storage/src/header-detail.test.ts",
+        "tests/e2e/table-evaluator.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: U04 RangeKey application/expiry/reference-order contract; I04/I05 external subDB connection/shared transaction/crash-recovery design. XF390 legacy/multiple-detail Evaluator callers and independent retained bindings are integrated. Original failure-case and Windows/Mac comparison remains unverified; delete(checkOnly) correction remains intentional. Evidence: docs/review/reports/S08-c034b49a.md.",
+      "dependencies": [
+        "U17",
+        "I04-I05-external",
+        "native-grammar-SQL",
+        "U04-range-keys"
+      ],
+      "ownerContract": "docs/tasks/S08.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "evaluator": "Direct captured Evaluator CRUD/checkOnly/field/event expectations; delete-checkOnly correction explicit."
+      },
+      "dependencyNotes": {
+        "U17": "Evaluator field numeric views preserve native boxing origin.",
+        "I04-I05-external": "Evaluator CRUD/checkOnly on routed connection.",
+        "native-grammar-SQL": "Native Evaluator expression/SQL and Java-value adapter.",
+        "U04-range-keys": "S08 criterion 3 requires the U04 RangeKey application/expiry/reference-order contract; preservation or refusal does not resolve Evaluator semantics."
+      }
+    },
+    {
+      "id": "S09",
+      "title": "ネストした取引・commit・rollback",
+      "acceptance": "呼出元と呼出先の取引境界を維持し取消を伝播する",
+      "sources": [
+        "driver/help/Instance.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "evaluator",
+        "aggregateFailure"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-execution.test.ts",
+        "packages/storage/src/application-table-evaluator.test.ts",
+        "packages/storage/src/application-numbering.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/storage/src/application-multi-row.test.ts",
+        "tests/e2e/multi-row.spec.ts",
+        "packages/storage/src/application-return-routing.test.ts",
+        "tests/e2e/return-routing.spec.ts",
+        "packages/storage/src/application-selection-exit.test.ts",
+        "tests/e2e/execution.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts",
+        "packages/storage/src/application-nested-transactions.test.ts",
+        "packages/storage/src/application-execution-quota.test.ts",
+        "packages/storage/src/header-detail.test.ts",
+        "tests/e2e/nested-transactions.spec.ts",
+        "packages/storage/src/application-delete-transactions.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependency: I04/I05 external subDB connection/shared transaction/recovery design. XF290 and XF390 old/new report shared boundaries, missing-row01, normal99 versus error-close, committed/uncommitted recovery, ownership and separate-connection state criteria integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/S09-adc56d2b.md.",
+      "dependencies": [
+        "U17",
+        "S19-lifetimes",
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/tasks/S09.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Full persistent rows/audit/revision equality at late aggregate and selected-set failures, cancellation and CHECK.",
+        "evaluator": "Captured checkOnly/rollback semantics, not distributed DB transactions.",
+        "aggregateFailure": "Late retained aggregate failure/check/restore snapshots before retry."
+      },
+      "dependencyNotes": {
+        "U17": "Caller/transaction/checkpoint bridges do not erase numeric provenance.",
+        "S19-lifetimes": "Binary/file side effects need explicit commit/cancel/recovery lifetimes distinct from SQLite rollback.",
+        "I04-I05-external": "Nested/shared transaction and rollback semantics across external connections.",
+        "native-grammar-SQL": "Native script/SQL transaction semantics shared by all callers."
+      }
+    },
+    {
+      "id": "S10",
+      "title": "セッションID・属性・機能名",
+      "acceptance": "利用者と定義版毎の状態を分離し失敗時に復帰する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-session.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 利用者と定義版毎の状態を分離し失敗時に復帰する. Candidate owner test locations are not passes. 公開プロパティ・寿命・全属性",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/handoff/issues/S10.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Per-user session ID/attributes/name separation requires authenticated principal."
+      }
+    },
+    {
+      "id": "S11",
+      "title": "ログイン・終了スクリプト・共用関数",
+      "acceptance": "開始と正常終了・異常終了で指定処理を実行する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-session.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 開始と正常終了・異常終了で指定処理を実行する. Candidate owner test locations are not passes. END/ERR・getStatus・認証属性",
+      "dependencies": [
+        "S12-grants",
+        "R02-timer"
+      ],
+      "ownerContract": "docs/handoff/issues/S11.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Login/normal/abnormal termination scripts under authenticated principal.",
+        "R02-timer": "Scheduled runtime session start/termination behavior."
+      }
+    },
+    {
+      "id": "S12",
+      "title": "利用者・認証・許可メニュー",
+      "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Menu.HTML",
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: ユーザ登録・ログイン・属性・メニュー制限を処理する. Candidate owner test locations are not passes. ユーザ管理、許可とパスワード移行",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Authenticated user registration/login/attributes/menu/API grants."
+      }
+    },
+    {
+      "id": "S13",
+      "title": "パスワード変更・再発行・LOGIN制御",
+      "acceptance": "ログイン禁止・変更・回復を運用できる",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Menu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: ログイン禁止・変更・回復を運用できる. Candidate owner test locations are not passes. 安全なWeb対応と旧ハッシュ取込",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Password change/recovery/disabled login for authenticated accounts."
+      }
+    },
+    {
+      "id": "S14",
+      "title": "システム変数の読取・更新",
+      "acceptance": "型付き変数取得・更新と特殊値展開を再現する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-session.test.ts",
+        "packages/storage/src/application-system-variants.test.ts",
+        "tests/e2e/system-variants.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 型付き変数取得・更新と特殊値展開を再現する. Candidate owner test locations are not passes. 原版バイナリの全境界・異常系とWindows/Mac回復比較。CURRENTの仮想URI、短ID安全処理、非有限値拒否等の明示差は完全互換ではない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S14.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S15",
+      "title": "税額・通貨レート・区分値",
+      "acceptance": "日付と区分に応じた税額・レート・説明を返す",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-session.test.ts",
+        "packages/storage/src/application-field-options.test.ts",
+        "packages/storage/src/application-session-rates.test.ts",
+        "packages/storage/src/application-session-rates-review.test.ts",
+        "tests/e2e/session-rates.spec.ts",
+        "tests/e2e/field-options.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 日付と区分に応じた税額・レート・説明を返す. Candidate owner test locations are not passes. 配布版との全境界・失敗系比較、明記した安全な入力制限・診断の差の照合、Mac実機比較。実装済みは原版互換検証済みを意味しない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S15.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S16",
+      "title": "採番・再設定・同時要求",
+      "acceptance": "桁・接頭辞・周期を守り重複せず採番する",
+      "sources": [
+        "driver/help/Session.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "numbering"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-numbering.test.ts",
+        "tests/e2e/numbering.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版の異常系・不正定義・全型イベント/取引との比較、外部DB・Mac実機比較。未実装機能型の起動完成は関連項目で追跡。周期/再設定の意図的再使用、信頼確認付きlost-journal移行の新系統開始（番号再使用可能）と通常の競合重複を区別する。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S16.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "AUTO_NUMBER P9 registration and restored independent next-number P1, source unchanged.",
+        "numbering": "UI number-control authoring, cancellation, copy/failure and reload; distinct from DetailRowNumberAuto."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S17",
+      "title": "日付・時刻・休日・会計期間",
+      "acceptance": "境界・閏日・休日・会計月を原版と同じ規則で扱う",
+      "sources": [
+        "driver/help/Session.HTML",
+        "driver/help/EditCodes.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-session.test.ts",
+        "packages/storage/src/application-session-offset.test.ts",
+        "packages/storage/src/application-session-date-formats.test.ts",
+        "tests/e2e/session-date-formats.spec.ts",
+        "tests/e2e/session-offset.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 境界・閏日・休日・会計月を原版と同じ規則で扱う. Candidate owner test locations are not passes. 配布版の全境界・異常入力・歴史日付・暦設定との実測比較とMac実機比較。明記した入力制限や安全上の差は完全互換を意味しない。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S17.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S18",
+      "title": "DBメタデータ・表複写・圧縮",
+      "acceptance": "名前・型・桁を取得し複写モードと取引を適用する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 名前・型・桁を取得し複写モードと取引を適用する. Candidate owner test locations are not passes. メタデータAPIと複写・圧縮",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "DB metadata/table copy/compaction on vendor connections.",
+        "native-grammar-SQL": "Vendor metadata/copy/compact native SQL transformations."
+      }
+    },
+    {
+      "id": "S19",
+      "title": "ファイル選択・コピー・移動・削除",
+      "acceptance": "作業領域内のファイルをAPI経由で操作する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 作業領域内のファイルをAPI経由で操作する. Candidate owner test locations are not passes. Webファイル権限と全API",
+      "dependencies": [
+        "S19-lifetimes",
+        "S26-host-path"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "Portable file selection/copy/move/delete adapter and grant/cleanup contract.",
+        "S26-host-path": "Host-path authorization and lifetime for arbitrary native file operations."
+      }
+    },
+    {
+      "id": "S20",
+      "title": "ExcelFileOperator",
+      "acceptance": "シート複写・名前・セル・行を編集し保存する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: シート複写・名前・セル・行を編集し保存する. Candidate owner test locations are not passes. 全メソッドと型・書式維持",
+      "dependencies": [
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "Workbook file handles and save/cancel lifetime."
+      }
+    },
+    {
+      "id": "S21",
+      "title": "TextFileOperator",
+      "acceptance": "区切りと文字コードを指定し行・列・カーソルを操作する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 区切りと文字コードを指定し行・列・カーソルを操作する. Candidate owner test locations are not passes. 全メソッドと文字コード",
+      "dependencies": [
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "Text-file stream/cursor lifetime and cleanup."
+      }
+    },
+    {
+      "id": "S22",
+      "title": "選択肢ダイアログ",
+      "acceptance": "選択肢を組み立て同期的な結果と取消を返す",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-execution.test.ts",
+        "tests/e2e/execution.spec.ts",
+        "packages/storage/src/application-record-continuation.test.ts",
+        "tests/e2e/record-continuation.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/storage/src/application-option-dialog.test.ts",
+        "packages/storage/src/application-option-rule.test.ts",
+        "packages/storage/src/application-batch-navigation.test.ts",
+        "tests/e2e/option-dialog.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 選択肢を組み立て同期的な結果と取消を返す. Candidate owner test locations are not passes. XF390見出し/明細を含む全API/幅/取消/復元/replay/共有取引条件は統合済み。原版GUI・配布版・Windows/Mac復旧比較は未検証。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S22.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S23",
+      "title": "入力ダイアログと入力フィールド",
+      "acceptance": "型・桁・候補・プロンプト付き項目を要求する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "recordCall"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application-execution.test.ts",
+        "tests/e2e/execution.spec.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/record-rule-call.spec.ts",
+        "packages/model/src/input-field.test.ts",
+        "packages/storage/src/application-input-dialog.test.ts",
+        "packages/storage/src/application-batch-navigation.test.ts",
+        "tests/e2e/input-dialog.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Criterion 4 file/directory chooser remains blocked on S26 authorized host-path/lifetime policy and shared chooser adapter; I07 assets do not authorize filesystem selection. All available XF390 typed-input, nested-prompt, independent bindings, restore/replay, cancel/error and checkpoint criteria integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/S23-9e0f4b74.md.",
+      "dependencies": [
+        "S19-lifetimes",
+        "S26-host-path"
+      ],
+      "ownerContract": "docs/tasks/S23.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "recordCall": "Typed input field initial value/submitted answer through continuation; not every prompt/type/constraint."
+      },
+      "dependencyNotes": {
+        "S19-lifetimes": "File/directory chooser lifetime and cleanup via shared adapter, not fabricated browser local paths.",
+        "S26-host-path": "Criterion 4 authorized file/directory chooser policy is the exact remaining InputDialog dependency."
+      }
+    },
+    {
+      "id": "S24",
+      "title": "チェックリストダイアログ",
+      "acceptance": "複数選択・整列・初期選択と取消を扱う",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-check-list.test.ts",
+        "packages/storage/src/application-record-rule-call.test.ts",
+        "tests/e2e/check-list.spec.ts",
+        "packages/storage/src/application-check-list-callers.test.ts",
+        "packages/storage/src/application-batch-navigation.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 複数選択・整列・初期選択と取消を扱う. Candidate owner test locations are not passes. 原版GUI・配布版全呼出スタック・Windows/Mac比較は未検証。未ソート順など記録したWeb差の比較を継続する。全実装条件はXF390を含め統合済み。Evidence: docs/review/reports/S24-d9d7fa9f.md.",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S24.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S25",
+      "title": "進捗・状態メッセージ・処理ログ",
+      "acceptance": "実行中の進捗と追記置換・終了ログを表示する",
+      "sources": [
+        "driver/help/Session.HTML",
+        "driver/help/Instance.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-execution.test.ts",
+        "tests/e2e/execution.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 実行中の進捗と追記置換・終了ログを表示する. Candidate owner test locations are not passes. XF000の処理ログと状態メッセージを表示可能。進捗バー、全型とセッション永続ログは未完了",
+      "dependencies": [
+        "R02-timer"
+      ],
+      "ownerContract": "docs/handoff/issues/S25.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "R02-timer": "Timer console/progress/error log lifetime."
+      }
+    },
+    {
+      "id": "S26",
+      "title": "外部プログラム・閲覧・編集・メール",
+      "acceptance": "共通アダプター経由で外部処理を実行し結果を返す",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 共通アダプター経由で外部処理を実行し結果を返す. Candidate owner test locations are not passes. executeProgram・browse/edit・sendMail",
+      "dependencies": [
+        "S19-lifetimes",
+        "S26-host-path"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "External program file grants and persistent temporary-file lifetime.",
+        "S26-host-path": "Authorized external execution/viewer/relative-link host filesystem adapter."
+      }
+    },
+    {
+      "id": "S27",
+      "title": "HTTP要求・ヘッダ・パラメータ",
+      "acceptance": "文字コード指定の要求を送り失敗を通知する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 文字コード指定の要求を送り失敗を通知する. Candidate owner test locations are not passes. requestWebService・HttpRequest",
+      "dependencies": [
+        "S27-http-provider"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S27-http-provider": "General approved outbound HTTP/header/parameter/encoding/failure adapter."
+      }
+    },
+    {
+      "id": "S28",
+      "title": "XML・JSON・Base64",
+      "acceptance": "構築・解析・要素取得・バイト列変換を再現する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 構築・解析・要素取得・バイト列変換を再現する. Candidate owner test locations are not passes. APIオブジェクトの互換層",
+      "dependencies": [
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "Byte-array/Base64/XML binary conversion ownership and lifetimes."
+      }
+    },
+    {
+      "id": "S29",
+      "title": "ハッシュ・ランダム文字・システム情報",
+      "acceptance": "公開APIの入力と結果を互換化し秘密値の扱いを設計する",
+      "sources": [
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 公開APIの入力と結果を互換化し秘密値の扱いを設計する. Candidate owner test locations are not passes. digest・random・SystemProperty・DB設定値",
+      "dependencies": [],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "S30",
+      "title": "FixedWhereとSQL方言",
+      "acceptance": "定義の固定条件を型付きで評価し失敗を明示する",
+      "sources": [
+        "driver/help/Function100.HTML",
+        "driver/help/Function300.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application-fixed-where.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 定義の固定条件を型付きで評価し失敗を明示する. Candidate owner test locations are not passes. SQL関数・演算・副問い合わせ・参照先条件",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/handoff/issues/S30.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Vendor SQL and fixed predicates with main/sub-DB routing.",
+        "native-grammar-SQL": "General FixedWhere and vendor SQL predicate grammar."
+      }
+    },
+    {
+      "id": "I01",
+      "title": "xead/xeaf解析・文字コード・未知属性保持",
+      "acceptance": "原本の未知要素を失わず取込し不明項目を診断する",
+      "sources": [
+        "driver/help/Index.html",
+        "driver/help/MainMenu.HTML",
+        "modeler/help/XeadFileFormat.pdf",
+        "driver/help/XeafFileFormat.pdf"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "journey"
+      ],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/import.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全要素の意味対応と書戻し",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/handoff/issues/I01.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Independent native XML unknown/sourceTree retention and aliased projection after edit/save/reload.",
+        "journey": "Supported general native exporter/importer path; not every native grammar element."
+      },
+      "dependencyNotes": {
+        "native-grammar-SQL": "General native element and Java-script projection/diagnostics, not only dedicated fixtures."
+      }
+    },
+    {
+      "id": "I02",
+      "title": "旧形式へのエクスポートと往復",
+      "acceptance": "編集後の全要素を出力して旧版で読み意味を比較する",
+      "sources": [
+        "driver/help/Index.html",
+        "driver/help/MainMenu.HTML",
+        "modeler/help/XeadFileFormat.pdf",
+        "driver/help/XeafFileFormat.pdf"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 編集後の全要素を出力して旧版で読み意味を比較する. Candidate owner test locations are not passes. シリアライザと全要素の往復検証",
+      "dependencies": [
+        "native-grammar-SQL"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "native-grammar-SQL": "Roundtrip full native grammar and edited meaning into original reader."
+      }
+    },
+    {
+      "id": "I03",
+      "title": "旧DBからデータ移行",
+      "acceptance": "型・NULL・複合キー・行数・全値を照合する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/DataTypeTable.pdf"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/legacy-import/src/import.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 型・NULL・複合キー・行数・全値を照合する. Candidate owner test locations are not passes. JavaDB以外、添付・バイナリ・全型",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL",
+        "original-environment"
+      ],
+      "ownerContract": "docs/handoff/issues/I03.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Source external DB connection/typing and full-value migration comparison.",
+        "native-grammar-SQL": "Native source schema/type/SQL transformations for migration.",
+        "original-environment": "Full source-DB copy/hash/58-table/744-row/v2 migration comparison inputs unavailable."
+      }
+    },
+    {
+      "id": "I04",
+      "title": "主DB・読取専用サブDB",
+      "acceptance": "異なる表の接続先を解決し副DBへの書込を防ぐ",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 異なる表の接続先を解決し副DBへの書込を防ぐ. Candidate owner test locations are not passes. 外部DBアダプターと取引境界",
+      "dependencies": [
+        "I04-I05-external"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Route main versus read-only sub-DB and refuse sub-DB writes."
+      }
+    },
+    {
+      "id": "I05",
+      "title": "DBサーバ構成・接続管理",
+      "acceptance": "接続再利用・セッション終了・障害時の取引を管理する",
+      "sources": [
+        "driver/help/Server.HTML",
+        "driver/help/System.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 接続再利用・セッション終了・障害時の取引を管理する. Candidate owner test locations are not passes. 旧Serverの機能をJavaなしで置換",
+      "dependencies": [
+        "I04-I05-external"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "I04-I05-external": "Connection reuse, shutdown and transaction failure for external databases."
+      }
+    },
+    {
+      "id": "I06",
+      "title": "XF000 Webサービス公開",
+      "acceptance": "FUNCTIONと引数を受けRESULT・失敗を返す",
+      "sources": [
+        "driver/help/WebService.HTML",
+        "driver/help/Function000.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: FUNCTIONと引数を受けRESULT・失敗を返す. Candidate owner test locations are not passes. 認証・非対話実行・公開API",
+      "dependencies": [
+        "S12-grants",
+        "R02-timer"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Published service caller authentication and function authorization.",
+        "R02-timer": "External service scheduling and server invocation lifecycle."
+      }
+    },
+    {
+      "id": "I07",
+      "title": "画像・フォント・添付・相対パス",
+      "acceptance": "定義と共に資産を移動し参照を維持する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Function290.HTML",
+        "driver/help/Function390.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "backup"
+      ],
+      "ownerTestLocations": [
+        "packages/model/src/project-assets.test.ts",
+        "packages/storage/src/project-assets.test.ts",
+        "apps/server/src/project-assets-review.test.ts",
+        "apps/server/src/project-assets-relations.test.ts",
+        "tests/e2e/project-assets.spec.ts",
+        "packages/storage/src/project-assets-report.test.ts",
+        "tests/e2e/project-assets-report.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全5実装基準とXF290/XF390資産・PrintFont消費経路を統合済み。原版binary/GUI/PDF同等性、旧font encoding、macOS実機・復旧比較は未検証。非阻害RV-I07-06: 資産/印刷設定UIの旧未対応文言を追随する。",
+      "dependencies": [
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/tasks/I07.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "backup": "Full backup assets and actual restored XF390 font/image consumption; not arbitrary S19 file APIs."
+      },
+      "dependencyNotes": {
+        "S19-lifetimes": "General native file-backed asset references need portable lifetime/grant semantics; existing registered assets are only a subset."
+      }
+    },
+    {
+      "id": "I08",
+      "title": "日付16様式・数値6様式・バーコード6種",
+      "acceptance": "表示値と帳票出力を形式ごとに照合する",
+      "sources": [
+        "driver/help/EditCodes.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/model/src/edit-codes.test.ts",
+        "packages/model/src/edit-codes-review.test.ts",
+        "packages/model/src/barcode.test.ts",
+        "packages/model/src/report-edit-value.test.ts",
+        "tests/e2e/edit-codes.spec.ts",
+        "tests/e2e/report-graphics.spec.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 表示値と帳票出力を形式ごとに照合する. Candidate owner test locations are not passes. 原版配布版/JDK・歴史的和暦・旧PDF417非ASCII・Windows/Mac全条件比較は未検証。XF390消費側はR23/R24所有で未実装。原典差はdocs/compatibility/edit-codes.mdに明示。",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/I08.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {}
+    },
+    {
+      "id": "I09",
+      "title": "出力・ログファイルの寿命",
+      "acceptance": "出力先・保持・一時ファイル削除とログ分割を管理する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Session.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [],
+      "gap": "No O01 acceptance assertion for: 出力先・保持・一時ファイル削除とログ分割を管理する. Candidate owner test locations are not passes. output/log属性と終了時処理",
+      "dependencies": [
+        "S19-lifetimes"
+      ],
+      "ownerContract": "docs/inventory/capabilities.json",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S19-lifetimes": "Output/log temporary retention, deletion and restart cleanup."
+      }
+    },
+    {
+      "id": "O01",
+      "title": "新規定義とインポートの共通実行",
+      "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
+      "sources": [
+        "driver/help/Index.html"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "journey",
+        "design",
+        "renamed",
+        "calendar",
+        "workspace"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全機能に対する汎用性検証",
+      "dependencies": [
+        "R21-native",
+        "U17",
+        "S19-lifetimes",
+        "I04-I05-external",
+        "S12-grants",
+        "R02-timer",
+        "native-grammar-SQL",
+        "original-environment",
+        "Mac-recovery",
+        "U04-range-keys",
+        "S26-host-path",
+        "S27-http-provider",
+        "O02-schema-ownership"
+      ],
+      "ownerContract": "docs/tasks/O01.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Different structures/origins share definition and CRUD paths.",
+        "journey": "Different composed structures share continuous available M1 journeys.",
+        "design": "An unapplied design remains editable and persisted without creating physical application tables.",
+        "renamed": "Preserved renamed compound-key regression.",
+        "calendar": "Preserved unrelated one-table calendar regression.",
+        "workspace": "From-empty UI authoring regression."
+      },
+      "dependencyNotes": {
+        "R21-native": "Genericity of all native row-add/external exchange journeys.",
+        "U17": "All-function native numeric key/call genericity.",
+        "S19-lifetimes": "Applications using arbitrary native binary/file APIs.",
+        "I04-I05-external": "Applications with external main/read-only sub-databases.",
+        "S12-grants": "Cross-application authenticated menu and API grants.",
+        "R02-timer": "Applications using timer/console functions.",
+        "native-grammar-SQL": "Unmodified original applications using native grammar and SQL outside supported fixtures.",
+        "original-environment": "Original-content update/cancel/output acceptance needs immutable source/DB copy.",
+        "Mac-recovery": "Actual Mac cross-application launch/save/output/recovery.",
+        "U04-range-keys": "Generic applications using RangeKey/ActiveWhere must not be silently rewritten or dropped.",
+        "S26-host-path": "Native chooser/external-viewer applications require an authorized shared host adapter.",
+        "S27-http-provider": "Applications using ZIPADRS or outbound HTTP remain outside available generic execution.",
+        "O02-schema-ownership": "Generic migrations of applications with unmanaged schema objects remain blocked."
+      }
+    },
+    {
+      "id": "O02",
+      "title": "下書き・有効版・DB適用",
+      "acceptance": "有効版を固定し差分検査後にDBへ適用する",
+      "sources": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "journey"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-apply.test.ts",
+        "packages/storage/src/application-apply-review.test.ts",
+        "packages/storage/src/application-apply-review2.test.ts",
+        "apps/server/src/application-apply.test.ts",
+        "apps/server/src/application-apply-integration.test.ts",
+        "tests/e2e/application-apply.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 外部DB接続/DDLはI04/I05 adapter待ち。任意の管理外CHECK/generated/FK等を再構築時に改変する所有権・写像契約は製品判断待ち（保持したままの追加・桁拡張は実装済み）。RangeKey U04、未対応のSQL default/predicate・物理型は共有adapter待ち。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "dependencies": [
+        "I04-I05-external",
+        "native-grammar-SQL",
+        "U04-range-keys",
+        "O02-schema-ownership"
+      ],
+      "ownerContract": "docs/tasks/O02.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Save/apply split, stale draft refusal and cancelled inspection.",
+        "journey": "Both origins UI save/reload/apply then execute exact active revision."
+      },
+      "dependencyNotes": {
+        "I04-I05-external": "External DB connection/DDL migration/apply contract explicitly awaits I04/I05.",
+        "native-grammar-SQL": "SQL defaults/predicates and physical type migration need general validated adapters, not sample-specific rewrites.",
+        "U04-range-keys": "O02 apply planning of RangeKey/ActiveWhere requires U04 meaning and safe schema mapping.",
+        "O02-schema-ownership": "Unmanaged CHECK/generated/FK rebuild policy is an explicit O02 remaining implementation decision."
+      }
+    },
+    {
+      "id": "O03",
+      "title": "バックアップ・復元・保存形式移行",
+      "acceptance": "定義・業務データ・添付を復元し全値を照合する",
+      "sources": [
+        "driver/help/Index.html"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "journey",
+        "backup",
+        "importedBackup",
+        "dormantBackup"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/project-backup.test.ts",
+        "packages/storage/src/project-backup-review.test.ts",
+        "apps/server/src/project-backup.test.ts",
+        "tests/e2e/project-backup.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版GUIとの比較、macOS運用、実電源断・外部DB復旧の同等性は未検証。",
+      "dependencies": [
+        "Mac-recovery"
+      ],
+      "ownerContract": "docs/tasks/O03.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "journey": "Actual whole restore, data/audit/revision equality, regenerated output and next number.",
+        "backup": "Full SQLite/files/assets/revisions and cancelled preview.",
+        "importedBackup": "Imported DB/source/report restoration and corrupted management data refusal.",
+        "dormantBackup": "Inactive imported/design-only definitions stay unapplied."
+      },
+      "dependencyNotes": {
+        "Mac-recovery": "Actual Windows↔Mac restore/recovery and regenerated outputs."
+      }
+    },
+    {
+      "id": "O04",
+      "title": "セッション・機能履歴・エラーログ",
+      "acceptance": "誰が何を実行しどこで失敗したか追跡する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Menu.HTML"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 誰が何を実行しどこで失敗したか追跡する. Candidate owner test locations are not passes. 旧制御表との意味対応と管理画面",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/handoff/issues/O04.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "S12-grants": "Who-executed/error history must identify authenticated actor."
+      }
+    },
+    {
+      "id": "O05",
+      "title": "複数タブ・同時更新・中断復帰",
+      "acceptance": "他の利用者・定義版と混線せず競合を通知する",
+      "sources": [
+        "driver/help/Table.HTML",
+        "driver/help/Server.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "aggregate"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/concurrency-recovery.test.ts",
+        "apps/server/src/concurrency-recovery.test.ts",
+        "apps/server/src/shutdown-recovery.test.ts",
+        "apps/web/src/runtime-fetch.test.ts",
+        "tests/e2e/concurrency-recovery.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 原版GUI・全境界/失敗系、macOS、実電源断および外部DB互換性の比較は未検証。VMは再起動後に明示失効し自動再実行しない。docs/tasks/O05-evidence.md参照。",
+      "dependencies": [
+        "S12-grants"
+      ],
+      "ownerContract": "docs/tasks/O05.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Stale definition/record writer conflicts with complete persistence preservation.",
+        "aggregate": "Concurrent child commit is retained while stale parent save adds no rows/audit/revisions; not full user authentication."
+      },
+      "dependencyNotes": {
+        "S12-grants": "Multi-user isolation/authorization beyond tab and cookie owner tokens."
+      }
+    },
+    {
+      "id": "O06",
+      "title": "Windows/Macの導入・起動・更新",
+      "acceptance": "Javaと外部DBの導入なしに起動し保存を引き継ぐ",
+      "sources": [
+        "driver/help/Index.html",
+        "modeler/Readme.txt",
+        "driver/Readme.txt"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: Javaと外部DBの導入なしに起動し保存を引き継ぐ. Candidate owner test locations are not passes. Mac実機・配布・更新検証",
+      "dependencies": [
+        "Mac-recovery"
+      ],
+      "ownerContract": "docs/handoff/issues/O06.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "Mac-recovery": "Actual Mac installation/launch/update/save verification."
+      }
+    },
+    {
+      "id": "O07",
+      "title": "型・精度・時刻・日本語・大容量",
+      "acceptance": "全型の境界・文字・大量データを入出力して照合する",
+      "sources": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML",
+        "driver/help/EditCodes.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "shared",
+        "renamed",
+        "calendar",
+        "excel"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: U17 native numeric provenance and S19 binary-object/file lifetime dependencies; product decision on workload/hardware/performance targets. Unsupported physical types remain explicit owning-adapter implementation gaps, not accepted compatibility. Original comparison and Mac acceptance remain unverified. Available boundary/limit/recovery criteria integrated; docs/tasks/O07-evidence.md and docs/review/reports/O07-e18a75d9.md.",
+      "dependencies": [
+        "U17",
+        "S19-lifetimes",
+        "I04-I05-external",
+        "Mac-recovery"
+      ],
+      "ownerContract": "docs/tasks/O07.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "shared": "Unicode and single date/composite numeric key effects.",
+        "renamed": "Exact large decimal and compound keys.",
+        "calendar": "Leap-day/boolean/Unicode and invalid date.",
+        "excel": "Downloaded XLSX precision/formula-neutralization/date/null boundaries; not every type/volume."
+      },
+      "dependencyNotes": {
+        "U17": "Full native numeric input/output provenance, not only decimal storage precision.",
+        "S19-lifetimes": "Full binary input/output boundaries, not only JSON/text precision.",
+        "I04-I05-external": "Full vendor-specific type/byte/time import/export boundaries.",
+        "Mac-recovery": "Actual Mac type/time/Unicode/path/byte transfer boundaries."
+      }
+    },
+    {
+      "id": "O08",
+      "title": "現代的UI・キーボード・表示幅",
+      "acceptance": "狭幅とデスクトップで主要操作を完了し入力状態を守る",
+      "sources": [
+        "driver/help/Index.html",
+        "driver/help/Function100.HTML"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "workspace",
+        "pdf",
+        "excel"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: C4 real screen-reader execution is blocked: no speech/braille capture or listening operator in this harness. Resume with recorded AT/browser versions and actual dialog/error/status output. Available screen-family, narrow/stress and input-preservation criteria integrated; original compatibility remains unverified. See docs/review/reports/O08-1d5116a9.md.",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/O08.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "workspace": "From-empty main/narrow workspace cases.",
+        "pdf": "Real download and narrow PDF caller UI.",
+        "excel": "Narrow dialog/key/download behavior with retained inputs."
+      },
+      "dependencyNotes": {}
+    },
+    {
+      "id": "O09",
+      "title": "互換性テスト・原版比較",
+      "acceptance": "正常・失敗・取消・競合を機能別に原版と照合する",
+      "sources": [
+        "driver/help/Index.html"
+      ],
+      "genericity": "partial-exercise",
+      "evidence": [
+        "evaluator",
+        "callProbe"
+      ],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts",
+        "packages/storage/src/application-record-execution.test.ts",
+        "tests/e2e/record-execution.spec.ts",
+        "packages/storage/src/application-record-prompt.test.ts",
+        "tests/e2e/record-prompt.spec.ts",
+        "packages/storage/src/application-header-execution.test.ts",
+        "tests/e2e/header-execution.spec.ts"
+      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全台帳項目と未使用機能の専用定義",
+      "dependencies": [
+        "native-grammar-SQL",
+        "original-environment"
+      ],
+      "ownerContract": "docs/handoff/issues/O09.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {
+        "evaluator": "Compare Web with captured binary/pinned method result; no new live original run.",
+        "callProbe": "Compare Web call map/field identity with captured original method probe; no GUI claim."
+      },
+      "dependencyNotes": {
+        "native-grammar-SQL": "Fresh original comparisons of grammar/SQL rather than fixture self-roundtrip.",
+        "original-environment": "Manifest-verified distribution/help and isolated original execution inputs unavailable in this worktree."
+      }
+    },
+    {
+      "id": "O10",
+      "title": "配布物・ライセンス・出自",
+      "acceptance": "原本の版・ハッシュ・利用条件と改変履歴を追跡する",
+      "sources": [
+        "driver/help/Index.html",
+        "modeler/Licence.txt",
+        "driver/Licence.txt"
+      ],
+      "genericity": "not-exercised",
+      "evidence": [],
+      "ownerTestLocations": [
+        "packages/storage/src/application.test.ts"
+      ],
+      "gap": "No O01 acceptance assertion for: 原本の版・ハッシュ・利用条件と改変履歴を追跡する. Candidate owner test locations are not passes. Final distribution profile and owner licensing decisions; unavailable pinned Modeler distribution terms; unresolved component terms/notices, font provenance and native LGPL/MPL/patent obligations, target-platform acceptance. Local blocked-inspection artifact provenance/notices/checks integrated; docs/tasks/O10-evidence.md and docs/review/reports/O10-0aed674f.md. No distribution authorization or original compatibility claim.",
+      "dependencies": [
+        "Mac-recovery"
+      ],
+      "ownerContract": "docs/tasks/O10.md",
+      "compatibility": "unverified",
+      "evidenceNotes": {},
+      "dependencyNotes": {
+        "Mac-recovery": "Actual Mac distribution/update provenance and licenses."
+      }
+    }
+  ]
+}

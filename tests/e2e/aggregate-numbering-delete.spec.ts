@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { newFunction } from '@xtea/model';
+import { newField, newFunction } from '@xtea/model';
 import { aggregateCandidateDeleteFixture } from '../fixtures/aggregate-candidate-delete';
 import { join, resolve } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -11,7 +11,7 @@ import {
   aggregateNumberingDeleteFixture,
   aggregateNumberingDeleteXml,
 } from '../fixtures/aggregate-numbering-delete';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
 
 for (const alternate of [false, true])
   for (const nonempty of [false, true])
@@ -148,6 +148,37 @@ for (const imported of [false, true]) {
     line.attributes.DetailRowNumberAuto = 'F';
     line.references[0].enforce = true;
     const fn = document.functions.find((item: { id: string }) => item.id === 'Aggregate');
+    // O01 extends the existing R22 cases: actual AS numeric totals over the live
+    // kept/new/deleted set, not independent AUTO_NUMBER as a summary proxy.
+    document.tables
+      .find((table: { id: string }) => table.id === f.header.id)
+      .fields.push({
+        ...newField('TOTAL', 'AS合計'),
+        type: 'INTEGER',
+        size: 12,
+      });
+    fn.fields.push({
+      source: f.header.id + '.TOTAL',
+      caption: 'AS合計',
+      visible: true,
+      options: '',
+    });
+    fn.scripts.push({
+      id: 'o01-summary-reset',
+      name: '',
+      event: 'BU',
+      phase: 'BR()',
+      attributes: {},
+      text: `${f.header.id}_TOTAL.value=0;`,
+    });
+    fn.details[0].scripts.push({
+      id: 'o01-summary-add',
+      name: '',
+      event: 'BU;BC',
+      phase: 'AS()',
+      attributes: {},
+      text: `${f.header.id}_TOTAL.value=Number(${f.header.id}_TOTAL.value)+Number(${f.line.id}_${f.number}.value);`,
+    });
     fn.details[0].scripts.push({
       id: 'number-visible',
       name: 'number-visible',
@@ -280,8 +311,12 @@ for (const imported of [false, true]) {
       .getByLabel('見出し名', { exact: true })
       .fill('saved header');
     await added.getByLabel('明細名', { exact: true }).fill('saved line');
+    const beforeCheck = raw();
     await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
     await expect(editor.getByRole('alert')).toContainText('まだ保存');
+    await expect(editor.getByLabel('AS合計', { exact: true })).toHaveValue('3');
+    await settled(page);
+    expect(raw()).toEqual(beforeCheck);
     await reloadSettled(page);
     await expect(added.getByLabel('明細名', { exact: true })).toHaveValue('saved line');
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
@@ -289,21 +324,50 @@ for (const imported of [false, true]) {
       editor.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
     ).toHaveValue('saved header');
     await expect(editor.getByRole('region')).toHaveCount(2);
+    await settled(page);
+    expect(raw().header.find((row) => row.TITLE === 'saved header')?.TOTAL).toBe(3);
     await editor.getByRole('button', { name: '番号を外部追加', exact: true }).click();
     const external = editor.getByRole('region', { name: '明細行 3', exact: true });
     await expect(external.getByLabel('明細名', { exact: true })).toHaveValue('番号10');
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
     await expect(external.getByLabel('明細名', { exact: true })).toHaveValue('番号10');
     await expect.poll(() => raw().rows.some((row) => String(row[f.number]) === '10')).toBe(true);
+    await settled(page);
+    expect(raw().header.find((row) => row.TITLE === 'saved header')?.TOTAL).toBe(13);
+    const afterSaved = raw();
+    await external.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(editor.getByLabel('AS合計', { exact: true })).toHaveValue('3');
+    await settled(page);
+    expect(raw()).toEqual(afterSaved);
+    await external.getByRole('button', { name: '削除を取り消す', exact: true }).click();
     const first = editor.getByRole('region', { name: '明細行 1', exact: true });
     await first.getByLabel('明細名', { exact: true }).fill('protected');
     for (const region of await editor.getByRole('region').all())
       await region.getByRole('button', { name: '行を削除', exact: true }).click();
+    // BD protection blocks this CHECK until corrected; no leaked partial total.
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('edited row protected');
+    await settled(page);
+    expect(raw()).toEqual(afterSaved);
+    await first.getByRole('button', { name: '削除を取り消す', exact: true }).click();
+    await first.getByLabel('明細名', { exact: true }).fill('allowed');
+    await first.getByRole('button', { name: '行を削除', exact: true }).click();
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(editor.getByRole('alert')).toContainText('まだ保存');
+    await expect(editor.getByLabel('AS合計', { exact: true })).toHaveValue('0');
+    await settled(page);
+    expect(raw()).toEqual(afterSaved);
+    await first.getByRole('button', { name: '削除を取り消す', exact: true }).click();
+    await first.getByLabel('明細名', { exact: true }).fill('protected');
+    await first.getByRole('button', { name: '行を削除', exact: true }).click();
     await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
     const confirmation = page.getByRole('dialog', { name: '見出し削除の確認', exact: true });
     await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
     await expect(editor.getByRole('alert')).toContainText('取り消し');
     await expect(editor.getByRole('region')).toHaveCount(3);
+    await settled(page);
+    expect(raw()).toEqual(afterSaved);
     const beforeRefusal = raw();
     await editor.getByRole('button', { name: '見出しを削除（定義操作）', exact: true }).click();
     await confirmation.getByRole('button', { name: '削除する', exact: true }).click();

@@ -1,0 +1,20 @@
+import { resolve } from 'node:path';
+import { openDatabase } from '../../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as q,
+} from '../../../packages/storage/src/application-store';
+
+/** Committed business values, audit and record revisions; volatile VM logs are separate. */
+export function businessSnapshot(id: string, document: string, tables: string[]) {
+  const db = openDatabase(resolve('.scratch/e2e-projects', id, 'data.sqlite3'));
+  try {
+    return [
+      ...tables.map((table) => physicalTable(db, document, table)),
+      'xtea_app_history',
+      'xtea_app_versions',
+    ].map((table) => [table, db.prepare('SELECT * FROM ' + q(table) + ' ORDER BY rowid').all()]);
+  } finally {
+    db.close();
+  }
+}

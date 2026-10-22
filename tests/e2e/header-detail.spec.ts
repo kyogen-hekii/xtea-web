@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { newFunction } from '@xtea/model';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, settled } from './support/settle';
+import { businessSnapshot } from './support/business-snapshot';
 
 test('batch editor saves header/detail changes atomically and retains every input on a concurrent child edit', async ({
   page,
@@ -25,6 +26,9 @@ test('batch editor saves header/detail changes atomically and retains every inpu
       values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: '元の作業' },
     },
   });
+  const snapshot = () =>
+    businessSnapshot(project.id, 'WORK', ['WORK_PROJECT', 'WORK_TASK', 'WORK_NOTE']);
+  const beforeCheck = snapshot();
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: /プロジェクトと作業を一括編集.*WORK_BATCH/ }).click();
   await page.getByRole('button', { name: /2026 \/ A \/ 元の名前/ }).click();
@@ -42,6 +46,8 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   await added.getByLabel('費用', { exact: true }).fill('999999999999999999.12');
   await page.getByRole('button', { name: '入力を確認', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('まだ保存していません');
+  await settled(page);
+  expect(snapshot()).toEqual(beforeCheck);
   const checked = await (
     await page.request.post(base + '/execute/WORK_BATCH/aggregate', {
       data: { TENANT: '2026', CODE: 'A' },
@@ -61,7 +67,7 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   await page.getByLabel('プロジェクト名', { exact: true }).fill('競合しても残る見出し');
   await added.getByLabel('作業名', { exact: true }).fill('競合しても残る明細');
   const first = aggregate.rows[0];
-  await page.request.put(base + '/execute/WORK_TASK_EDIT/records', {
+  const concurrent = await page.request.put(base + '/execute/WORK_TASK_EDIT/records', {
     data: {
       definitionRevision: 1,
       key: first.key,
@@ -69,8 +75,12 @@ test('batch editor saves header/detail changes atomically and retains every inpu
       values: { LABEL: '他画面の変更' },
     },
   });
+  expect(concurrent.ok(), await concurrent.text()).toBe(true);
+  const afterConcurrentCommit = snapshot();
   await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('別の画面');
+  await settled(page);
+  expect(snapshot()).toEqual(afterConcurrentCommit);
   await expect(page.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
     '競合しても残る見出し',
   );
@@ -78,6 +88,8 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('button', { name: /プロジェクト一覧.*WORK_LIST/ }).click();
   await expect(added.getByLabel('作業名', { exact: true })).toHaveValue('競合しても残る明細');
+  await settled(page);
+  expect(snapshot()).toEqual(afterConcurrentCommit);
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
   await expect(
@@ -308,6 +320,13 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
         values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before ' + seq },
       },
     });
+  const snapshot = () =>
+    businessSnapshot(
+      project.id,
+      'CHILD',
+      document.tables.map((table) => table.id),
+    );
+  const beforeFailure = snapshot();
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: /共通の一括編集.*COMMON_ROOT/ }).click();
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
@@ -323,12 +342,17 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
     .fill('fail');
   await editor.getByRole('button', { name: '行を追加', exact: true }).click();
   await expect(editor.getByRole('alert')).toContainText('New preview rejected');
+  await settled(page);
+  expect(snapshot()).toEqual(beforeFailure);
   const third = editor.getByRole('region', { name: '明細行 3', exact: true });
   await third.getByLabel('作業番号', { exact: true }).fill('3');
   await third.getByLabel('作業名', { exact: true }).fill('new');
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(editor.getByRole('alert')).toContainText('Later row rejected');
+  await settled(page);
+  expect(snapshot()).toEqual(beforeFailure);
   await reloadSettled(page);
+  expect(snapshot()).toEqual(beforeFailure);
   await expect(editor.getByLabel('プロジェクト名', { exact: true })).toHaveValue('retained header');
   await expect(editor.getByRole('region', { name: '明細行 1', exact: true })).toContainText(
     '削除予定',
@@ -338,6 +362,8 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
   await second.getByLabel('作業名', { exact: true }).fill('corrected');
   await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
   await expect(editor.getByRole('alert')).toContainText('まだ保存していません');
+  await settled(page);
+  expect(snapshot()).toEqual(beforeFailure);
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(editor).toHaveCount(0);
   const saved = await (

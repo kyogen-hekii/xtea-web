@@ -1,0 +1,553 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { exportRuntimeFunctionsXml } from '@xtea/legacy-import';
+import { inspectPdf } from '../fixtures/pdf-inspection';
+import { readXlsx } from '../fixtures/read-xlsx';
+import { resolve } from 'node:path';
+import { newDocument } from '@xtea/model';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import { businessSnapshot } from './support/business-snapshot';
+import { test, expect } from './support/runtime-test';
+import { authoredCalendar, importedLoans, journeyApplication } from './support/o01-applications';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
+
+for (const imported of [false, true]) {
+  test(`O01 ${imported ? 'imported composite loans' : 'authored single-key calendar'}: shared edit/validate/save/reload/apply/execute with rejection, cancel and conflicts`, async ({
+    page,
+  }) => {
+    const response = imported
+      ? await page.request.post('/api/imports', {
+          data: {
+            name: 'Native loan input',
+            files: [{ name: 'loans.xeaf', base64: Buffer.from(importedLoans).toString('base64') }],
+          },
+        })
+      : await page.request.post('/api/projects', { data: { name: 'Authored calendar input' } });
+    expect(response.ok(), await response.text()).toBe(true);
+    const { project } = await response.json();
+    const base = '/api/projects/' + project.id;
+    await page.goto('/#/projects/' + project.id + '/editor');
+    if (!imported) {
+      await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
+        name: 'authored.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(authoredCalendar())),
+      });
+    }
+    const formId = imported ? 'LoanEdit' : 'AppointmentEdit';
+    const tableId = imported ? 'LOANS' : 'Appointments';
+    const textId = imported ? 'TITLE' : 'NOTE';
+    const textLabel = imported ? '書名' : '記録';
+    const selectForm = () =>
+      page
+        .locator('.function-browser')
+        .getByRole('button', { name: new RegExp(formId) })
+        .click();
+    await selectForm();
+    await page.getByLabel('機能名', { exact: true }).fill('O01 edited form');
+    const idInput = page.getByLabel('機能属性 ID', { exact: true });
+    await idInput.fill('ExternalProgram');
+    await expect(
+      page.locator('.definition-issues').filter({ hasText: '定義の確認事項' }),
+    ).toContainText('重複');
+    await idInput.fill(formId);
+    await expect(
+      page.locator('.definition-issues').filter({ hasText: '機能IDが重複' }),
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
+    const saved = await (await page.request.get(base + '/application')).json();
+    const document = saved.definition.documents[0];
+    expect(document.functions.find((fn: { id: string }) => fn.id === formId).name).toBe(
+      'O01 edited form',
+    );
+    if (imported) {
+      expect(document.sourceTree).toContain('retain-not-execute');
+      expect(
+        document.tables.find((table: { id: string }) => table.id === tableId).references[0],
+      ).toMatchObject({
+        alias: 'borrower',
+        fields: ['LOANS.BORROWER'],
+        targetFields: ['CODE'],
+      });
+    }
+    await reloadSettled(page);
+    await selectForm();
+    await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('O01 edited form');
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: {
+            revision: saved.revision - 1,
+            definition: saved.definition,
+          },
+        })
+      ).status(),
+    ).toBe(409);
+    expect(await (await page.request.get(base + '/application')).json()).toEqual(saved);
+    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+    const apply = page.getByRole('dialog', { name: '実行への適用内容', exact: true });
+    await expect(apply).toBeVisible();
+    await apply.locator('button.button.secondary').click();
+    expect(
+      (await (await page.request.get(base + '/application')).json()).activeRevision,
+    ).toBeNull();
+    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+    await apply.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+    await expect(apply).toBeHidden();
+    await expect(page.getByTestId('launch-identity')).toBeVisible();
+    const active = await (await page.request.get(base + '/application')).json();
+    expect(active.activeRevision).toBe(saved.revision);
+    const runtime = page.locator('.runner-layout');
+    if (imported) {
+      await runtime.getByRole('button', { name: /ReaderEdit/ }).click();
+      await page.getByRole('button', { name: '新規登録', exact: true }).click();
+      const reader = page.getByRole('dialog');
+      await reader.getByLabel('読者番号', { exact: true }).fill('R-01');
+      await reader.getByLabel('読者名', { exact: true }).fill('Aliased reader');
+      await reader.getByRole('button', { name: '保存する', exact: true }).click();
+      await expect(reader).toHaveCount(0);
+    }
+    await runtime.getByRole('button', { name: new RegExp(formId) }).click();
+    const snapshot = () =>
+      businessSnapshot(
+        project.id,
+        document.id,
+        document.tables.map((t: { id: string }) => t.id),
+      );
+    const before = snapshot();
+    const fillKey = async () => {
+      const form = page.getByRole('dialog');
+      if (imported) {
+        await form.getByLabel('借主', { exact: true }).fill('R-01');
+        await form.getByLabel('貸出番号', { exact: true }).fill('7');
+      } else await form.getByLabel('日付', { exact: true }).fill('2028-02-29');
+    };
+    await page.getByRole('button', { name: '新規登録', exact: true }).click();
+    await fillKey();
+    await page.getByRole('dialog').getByLabel(textLabel, { exact: true }).fill('discarded');
+    await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await settled(page);
+    expect(snapshot()).toEqual(before);
+    await page.getByRole('button', { name: '新規登録', exact: true }).click();
+    await fillKey();
+    const form = page.getByRole('dialog');
+    await form.getByLabel(textLabel, { exact: true }).fill('reject');
+    await form.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(form).toContainText('業務上の拒否: 記録を修正してください');
+    expect(snapshot()).toEqual(before);
+    await reloadSettled(page);
+    await expect(form.getByLabel(textLabel, { exact: true })).toHaveValue('reject');
+    await form.getByLabel(textLabel, { exact: true }).fill('日本語の保存 🫖');
+    await form.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(form).toHaveCount(0);
+    const records = async () =>
+      (await (await page.request.get(base + '/execute/' + formId + '/records')).json()).records;
+    const original = (await records())[0];
+    expect(original.key).toEqual(imported ? { BORROWER: 'R-01', SEQ: '7' } : { DAY: '2028-02-29' });
+    if (imported) {
+      const read = await (
+        await page.request.post(base + '/execute/' + formId + '/record', { data: original.key })
+      ).json();
+      expect(read.values['borrower.NAME']).toBe('Aliased reader');
+    }
+    // Recovery finishes in the retained launcher; reopen the ordinary form list.
+    await reloadSettled(page);
+    await runtime.getByRole('button', { name: new RegExp(formId) }).click();
+    await page
+      .getByRole('row')
+      .filter({ hasText: '日本語の保存 🫖' })
+      .getByRole('button', { name: '編集', exact: true })
+      .click();
+    await form.getByLabel(textLabel, { exact: true }).fill('Updated through UI');
+    await form.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(form).toHaveCount(0);
+    const committed = snapshot();
+    expect(
+      (
+        await page.request.put(base + '/execute/' + formId + '/records', {
+          data: {
+            definitionRevision: saved.revision,
+            key: original.key,
+            revision: original.revision,
+            values: { [textId]: 'stale writer' },
+          },
+        })
+      ).status(),
+    ).toBe(409);
+    expect(snapshot()).toEqual(committed);
+    const unsupported = await (
+      await page.request.post(base + '/execute/ExternalProgram/start', {
+        data: {
+          requestId: randomUUID(),
+          definitionRevision: saved.revision,
+          parameters: {},
+        },
+      })
+    ).json();
+    expect(unsupported.status).toBe('failed');
+    expect(unsupported.error).toContain('未対応のSession APIです: executeProgram');
+    expect(snapshot()).toEqual(committed);
+    expect(await (await page.request.get(base + '/application')).json()).toEqual(active);
+    await reloadSettled(page);
+    await runtime.getByRole('button', { name: new RegExp(formId) }).click();
+    expect((await records())[0].values[tableId + '.' + textId]).toBe('Updated through UI');
+    if (imported)
+      expect(
+        (await (await page.request.get(base + '/application')).json()).definition.documents[0]
+          .sourceTree,
+      ).toBe(document.sourceTree);
+  });
+}
+
+for (const imported of [false, true]) {
+  test(`O01 ${imported ? 'imported expedition' : 'authored workshop'}: numbered registration → batch/header-detail/call → PDF/Excel → whole restore`, async ({
+    page,
+  }) => {
+    const f = journeyApplication(imported);
+    const created = imported
+      ? await page.request.post('/api/imports', {
+          data: {
+            name: 'Expedition journey',
+            files: [
+              {
+                name: 'expedition.xeaf',
+                base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+              },
+            ],
+          },
+        })
+      : await page.request.post('/api/projects', { data: { name: 'Workshop journey' } });
+    expect(created.ok(), await created.text()).toBe(true);
+    const id = (await created.json()).project.id;
+    const base = '/api/projects/' + id;
+    await page.goto('/#/projects/' + id + '/editor');
+    if (!imported)
+      await chooseFiles(page.getByLabel('Web定義をインポート', { exact: true }), {
+        name: 'workshop.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(f.definition)),
+      });
+    await page
+      .locator('.function-browser')
+      .getByRole('button', { name: new RegExp(f.output.id) })
+      .click();
+    await page.getByLabel('機能名', { exact: true }).fill('Journey outputs');
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
+    await reloadSettled(page);
+    await page
+      .locator('.function-browser')
+      .getByRole('button', { name: new RegExp(f.output.id) })
+      .click();
+    await expect(page.getByLabel('機能名', { exact: true })).toHaveValue('Journey outputs');
+    await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+    await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+    await expect(page.getByTestId('launch-identity')).toBeVisible();
+    const state = await (await page.request.get(base + '/application')).json();
+    const doc = state.definition.documents[0];
+    const revision = state.activeRevision;
+    const create = async (fn: string, values: object) => {
+      const response = await page.request.post(base + '/execute/' + fn + '/records', {
+        data: { definitionRevision: revision, values },
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+    };
+    await create(f.control.id, {
+      IDNUMBER: 'PLAIN',
+      NRCURRENT: '9',
+      NRNUMDIGIT: '1',
+      TXPREFIX: 'P',
+      FGWITHCD: 'F',
+    });
+    const runtime = page.locator('.runner-layout');
+    await runtime
+      .getByRole('button', { name: new RegExp(f.numbers.document.id + '_Edit') })
+      .click();
+    await page.getByRole('button', { name: '新規登録', exact: true }).click();
+    await page.getByRole('dialog').getByLabel('名称', { exact: true }).fill('Journey ticket');
+    await page.getByRole('dialog').getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(page.getByRole('cell', { name: 'P9', exact: true })).toBeVisible();
+    await create(f.prefix + '_PROJECT_EDIT', {
+      TENANT: '2026',
+      CODE: 'P9',
+      TITLE: 'Initial journey',
+    });
+    await create(f.prefix + '_TASK_EDIT', {
+      YEAR: '2026',
+      OWNER: 'P9',
+      SEQ: '1',
+      LABEL: 'Initial line',
+      COST: '1.25',
+    });
+    const seed = await (
+      await page.request.post(base + '/execute/' + f.batch.seed.id + '/start', {
+        data: {
+          requestId: randomUUID(),
+          definitionRevision: revision,
+          parameters: {},
+        },
+      })
+    ).json();
+    expect(seed.status, seed.error).toBe('completed');
+    const snapshot = () =>
+      businessSnapshot(
+        id,
+        doc.id,
+        doc.tables.map((table: { id: string }) => table.id),
+      );
+    const batchBaseline = snapshot();
+    const batch = page.getByRole('dialog', { name: f.batch.batch.name, exact: true });
+    const enterBatch = async (restart = false) => {
+      if (restart) await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      else await runtime.getByRole('button', { name: new RegExp(f.batch.batch.id) }).click();
+      await batch.getByRole('textbox', { name: '検索条件 分類名' }).fill('Alpha');
+      await batch.getByRole('button', { name: '検索', exact: true }).click();
+      await expect(batch.getByRole('checkbox', { name: /\d行を選択/ })).toHaveCount(2);
+      await batch.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
+      await batch.getByRole('button', { name: '選択した対象を編集' }).click();
+    };
+    await enterBatch();
+    await batch.getByRole('textbox', { name: '1行 数量', exact: true }).fill('9');
+    await batch.getByRole('textbox', { name: '2行 数量', exact: true }).fill('11');
+    await batch.getByRole('button', { name: '更新', exact: true }).click();
+    await expect(batch.getByRole('alert').filter({ hasText: 'O01 batch rejected' })).toBeVisible();
+    await settled(page);
+    expect(snapshot()).toEqual(batchBaseline);
+    // An AU write races another member of the selected set after one row was written.
+    await batch.getByRole('textbox', { name: '1行 数量', exact: true }).fill('5');
+    await batch.getByRole('button', { name: '更新', exact: true }).click();
+    await expect(
+      batch.getByRole('status').filter({ hasText: '子の処理でレコードが変更されています' }),
+    ).toBeVisible();
+    await settled(page);
+    expect(snapshot()).toEqual(batchBaseline);
+    await batch.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
+    await batch.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
+    await settled(page);
+    await expect(batch.getByRole('status')).toContainText('業務データは未保存');
+    expect(snapshot()).toEqual(batchBaseline);
+    await batch.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    await expect(batch).toHaveCount(0);
+    await settled(page);
+    expect(snapshot()).toEqual(batchBaseline);
+    await enterBatch(true);
+    await batch.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
+    await batch.getByRole('textbox', { name: '2行 数量', exact: true }).fill('11');
+    await batch.getByRole('button', { name: '更新', exact: true }).click();
+    await expect(batch).toHaveCount(0);
+    const read = async (fn: string, key: object) => {
+      const response = await page.request.post(base + '/execute/' + fn + '/record', { data: key });
+      expect(response.ok(), await response.text()).toBe(true);
+      return (await response.json()).values;
+    };
+    expect(
+      (await read(f.batch.edit.id, { TENANT: '2026', ID: '1' }))[f.batch.table.id + '.COUNT'],
+    ).toBe('11');
+    expect(
+      (await read(f.batch.edit.id, { TENANT: '2026', ID: '3' }))[f.batch.table.id + '.COUNT'],
+    ).toBe('3');
+    const aggregateBaseline = snapshot();
+    const enterAggregate = async () => {
+      await runtime.getByRole('button', { name: new RegExp(f.prefix + '_BATCH') }).click();
+      await page.getByRole('button', { name: /2026 \/ P9 \/ Initial journey/ }).click();
+    };
+    await enterAggregate();
+    await page.getByLabel('プロジェクト名', { exact: true }).fill('Discarded aggregate header');
+    const line = page.getByRole('region', { name: '明細行 1', exact: true });
+    await line.getByLabel('作業名', { exact: true }).fill('Discarded aggregate line');
+    page.once('dialog', (dialog) => dialog.accept());
+    await runtime.getByRole('button', { name: new RegExp(f.list.id) }).click();
+    await settled(page);
+    expect(snapshot()).toEqual(aggregateBaseline);
+    await enterAggregate();
+    await page.getByLabel('プロジェクト名', { exact: true }).fill('late-reject');
+    await line.getByLabel('作業名', { exact: true }).fill('Journey saved line');
+    await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('O01 aggregate late rejection');
+    await settled(page);
+    expect(snapshot()).toEqual(aggregateBaseline);
+    await page.getByLabel('プロジェクト名', { exact: true }).fill('Journey saved header');
+    await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('まだ保存していません');
+    await settled(page);
+    expect(snapshot()).toEqual(aggregateBaseline);
+    const task = await (
+      await page.request.post(base + '/execute/' + f.prefix + '_TASK_EDIT/record', {
+        data: { YEAR: '2026', OWNER: 'P9', SEQ: '1' },
+      })
+    ).json();
+    const concurrent = await page.request.put(
+      base + '/execute/' + f.prefix + '_TASK_EDIT/records',
+      {
+        data: {
+          definitionRevision: revision,
+          key: task.key,
+          revision: task.revision,
+          values: { LABEL: 'Concurrent committed line' },
+        },
+      },
+    );
+    expect(concurrent.ok(), await concurrent.text()).toBe(true);
+    // The concurrent commit is the baseline, not the pre-race rows/revisions/audit.
+    const afterConcurrentCommit = snapshot();
+    await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('別の画面');
+    await settled(page);
+    expect(snapshot()).toEqual(afterConcurrentCommit);
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: '最新版を読み込む', exact: true }).click();
+    await expect(line.getByLabel('作業名', { exact: true })).toHaveValue(
+      'Concurrent committed line',
+    );
+    await page.getByLabel('プロジェクト名', { exact: true }).fill('Journey saved header');
+    await line.getByLabel('作業名', { exact: true }).fill('Journey saved line');
+    await page.getByRole('button', { name: 'まとめて保存', exact: true }).click();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
+    ).toBeVisible();
+    await settled(page);
+    expect(
+      (await read(f.prefix + '_TASK_EDIT', { YEAR: '2026', OWNER: 'P9', SEQ: '1' }))[
+        f.prefix + '_TASK.LABEL'
+      ],
+    ).toBe('Journey saved line');
+    const output = async () => {
+      await runtime.getByRole('button', { name: new RegExp(f.output.id) }).click();
+      await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
+      await expect(dialog.getByText('Journey saved header', { exact: true })).toBeVisible();
+      let pending = page.waitForEvent('download');
+      await dialog.getByRole('button', { name: 'Excelへ出力', exact: true }).click();
+      expect(
+        readXlsx(readFileSync((await (await pending).path())!))['xl/worksheets/sheet1.xml'],
+      ).toContain('Journey saved header');
+      await settled(page);
+      await dialog.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      // The caller publishes PDF outputs outside the child modal, after return.
+      const pdf = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+      await expect(pdf).toBeVisible();
+      pending = page.waitForEvent('download');
+      await pdf.click();
+      expect((await inspectPdf(readFileSync((await (await pending).path())!))).text).toContain(
+        'Journey saved header',
+      );
+    };
+    await output();
+    const before = businessSnapshot(
+      id,
+      doc.id,
+      doc.tables.map((table: { id: string }) => table.id),
+    );
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'プロジェクト全体をバックアップ', exact: true }).click();
+    const bytes = readFileSync((await (await download).path())!);
+    await page.goto('/#/');
+    await page.getByRole('button', { name: 'バックアップから復元', exact: true }).click();
+    await chooseFiles(page.getByLabel('プロジェクトバックアップ', { exact: true }), {
+      name: 'journey.json',
+      mimeType: 'application/json',
+      buffer: bytes,
+    });
+    await expect(page.getByRole('region', { name: '復元の検証結果' })).toBeVisible();
+    await page.getByLabel('新しいプロジェクトに復元することを確認しました').check();
+    await page.getByRole('button', { name: '新しいプロジェクトに復元', exact: true }).click();
+    await expect(page).toHaveURL(/#\/projects\/[a-f\d-]+$/);
+    const restored = page.url().split('/').at(-1)!;
+    expect(restored).not.toBe(id);
+    await reloadSettled(page);
+    expect(
+      await (await page.request.get('/api/projects/' + restored + '/application')).json(),
+    ).toEqual(state);
+    expect(
+      businessSnapshot(
+        restored,
+        doc.id,
+        doc.tables.map((table: { id: string }) => table.id),
+      ),
+    ).toEqual(before);
+    await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
+    await output();
+    // Both projects are unchanged by restored read-only output.
+    expect(
+      businessSnapshot(
+        restored,
+        doc.id,
+        doc.tables.map((table: { id: string }) => table.id),
+      ),
+    ).toEqual(before);
+    expect(
+      businessSnapshot(
+        id,
+        doc.id,
+        doc.tables.map((table: { id: string }) => table.id),
+      ),
+    ).toEqual(before);
+    // The restored independent reservation journal must not allocate P9 again.
+    const next = await (
+      await page.request.post(
+        '/api/projects/' + restored + '/execute/' + f.numbers.launch.id + '/start',
+        {
+          data: {
+            requestId: randomUUID(),
+            definitionRevision: revision,
+            parameters: {},
+          },
+        },
+      )
+    ).json();
+    expect(next.status, next.error).toBe('completed');
+    expect(next.result.Number).toBe('P1');
+    expect(
+      businessSnapshot(
+        id,
+        doc.id,
+        doc.tables.map((table: { id: string }) => table.id),
+      ),
+    ).toEqual(before);
+  });
+}
+
+test('O01 design-only: UI editing/save/reload retains a model without DB application', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'O01 design only' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: {
+          revision: 0,
+          definition: {
+            formatVersion: 2,
+            documents: [newDocument('design', 'UnappliedSketch', '設計だけ')],
+            mappings: [],
+          },
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id);
+  await page.getByRole('button', { name: 'テーブルを追加', exact: true }).click();
+  await page.getByLabel('テーブル名', { exact: true }).fill('設計専用テーブル');
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('未保存の変更あり')).toHaveCount(0);
+  await reloadSettled(page);
+  await expect(
+    page.locator('.model-table-name').getByText('設計専用テーブル', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: '実行に適用', exact: true })).toBeDisabled();
+  const state = await (await page.request.get(base + '/application')).json();
+  expect(state.activeRevision).toBeNull();
+  const db = openDatabase(resolve('.scratch/e2e-projects', project.id, 'data.sqlite3'));
+  try {
+    expect(
+      db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'app_%'").all(),
+    ).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
