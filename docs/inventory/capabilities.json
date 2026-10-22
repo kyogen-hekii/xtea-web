@@ -503,10 +503,7 @@
       "workPackage": "P11",
       "acceptance": "表示順を指定して再生・中断・印刷する",
       "remaining": "再生とページ設定・印刷",
-      "sources": [
-        "modeler/help/SubjectArea.HTML",
-        "modeler/help/MainMenu.HTML"
-      ],
+      "sources": ["modeler/help/SubjectArea.HTML", "modeler/help/MainMenu.HTML"],
       "implementationEvidence": [],
       "verification": {
         "status": "pending",
@@ -1332,11 +1329,7 @@
       "workPackage": "P02",
       "acceptance": "不足表・型・桁・キーの差を一覧して適用可否を判断する",
       "remaining": "旧DB群の照合と対話的修正",
-      "sources": [
-        "driver/help/MainMenu.HTML",
-        "driver/help/Table.HTML",
-        "driver/help/System.HTML"
-      ],
+      "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML", "driver/help/System.HTML"],
       "implementationEvidence": ["apps/web/src/DefinitionEditor.tsx"],
       "verification": {
         "status": "partial-tests",
@@ -1438,11 +1431,7 @@
       "workPackage": "P02",
       "acceptance": "有効定義をプレビューし対応する設計へ移動する",
       "remaining": "原版GUI・指定HTMLとの全比較・Mac動作は未検証。既存XF300キー入力runtime依存と外部プロセス設定差を明示。非阻害RV-E22-05（保持遷移で不要な破棄確認）は追補。docs/review/reports/E22-58fb68dc.md。",
-      "sources": [
-        "driver/help/System.HTML",
-        "driver/help/MainMenu.HTML",
-        "driver/help/Index.html"
-      ],
+      "sources": ["driver/help/System.HTML", "driver/help/MainMenu.HTML", "driver/help/Index.html"],
       "implementationEvidence": [
         "apps/web/src/EditorLaunchTools.tsx",
         "apps/web/src/editor-preferences.ts",
@@ -1510,10 +1499,7 @@
       "workPackage": "P06",
       "acceptance": "内外呼出の取引境界と終了コードを再現する",
       "remaining": "明示commit/rollback・子呼出の取引共有を実装。未確定変更の終了時扱いは旧版と差があり、Webサービスは未対応",
-      "sources": [
-        "driver/help/Function000.HTML",
-        "driver/help/WebService.HTML"
-      ],
+      "sources": ["driver/help/Function000.HTML", "driver/help/WebService.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-execution.ts",
         "packages/storage/src/application-script-environment.ts",
@@ -1909,9 +1895,9 @@
         "docs/review/reports/R14-75e11c4d.md",
         "docs/review/reports/R14-58e22f59.md",
         "docs/review/reports/R14-4c82fa53.md",
-      "docs/review/reports/R14-8b43aa7d.md",
-      "tests/fixtures/r14-record-report.ts",
-      "packages/storage/src/application-batch-grouping.test.ts",
+        "docs/review/reports/R14-8b43aa7d.md",
+        "tests/fixtures/r14-record-report.ts",
+        "packages/storage/src/application-batch-grouping.test.ts",
         "apps/web/src/RecordImageInput.tsx",
         "apps/web/src/RecordImageInput.test.tsx",
         "apps/server/src/record-images.test.ts",
@@ -2248,10 +2234,7 @@
       "workPackage": "P06",
       "acceptance": "比較・前方一致・部分一致・連続OR・グループANDを評価する",
       "remaining": "XF390に対話Filter ownerがないことを原典確認し、実際の帳票条件を検証。仮想FLOAT比較/REFLECTを含む全実装条件は統合済み。配布版1.3.36・原版Windows/Mac比較は未検証。",
-      "sources": [
-        "driver/help/Function100.HTML",
-        "driver/help/Function300.HTML"
-      ],
+      "sources": ["driver/help/Function100.HTML", "driver/help/Function300.HTML"],
       "implementationEvidence": [
         "packages/model/src/filter-operands.ts",
         "packages/model/src/filter-time.ts",
@@ -2384,8 +2367,8 @@
       "sources": ["driver/help/Instance.HTML", "driver/help/Function000.HTML"],
       "implementationEvidence": [
         "docs/review/reports/R29-21e3c2c7.md",
-      "docs/review/reports/R29-9c057a65.md",
-      "tests/e2e/support/report-lifetime.ts",
+        "docs/review/reports/R29-9c057a65.md",
+        "tests/e2e/support/report-lifetime.ts",
         "packages/storage/src/application-call-report-lifetime.test.ts",
         "tests/fixtures/report-call-lifetime.ts",
         "docs/review/reports/R29-163acd47.md",
@@ -2559,8 +2542,8 @@
       ],
       "implementationEvidence": [
         "docs/review/reports/R31-3e5d9656.md",
-      "docs/review/reports/R31-58ffc7d6.md",
-      "tests/e2e/support/report-keyboard.ts",
+        "docs/review/reports/R31-58ffc7d6.md",
+        "tests/e2e/support/report-keyboard.ts",
         "apps/web/src/RuntimeMenuHelp.tsx",
         "docs/review/reports/R31-7adffa90.md",
         "docs/review/reports/R31-476b56f8.md",
@@ -2927,9 +2910,7 @@
       ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": [
-          "packages/storage/src/application-table-operator.test.ts"
-        ],
+        "relatedTests": ["packages/storage/src/application-table-operator.test.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -3109,11 +3090,7 @@
       "workPackage": "P09",
       "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
       "remaining": "ユーザ管理、許可とパスワード移行",
-      "sources": [
-        "driver/help/System.HTML",
-        "driver/help/Menu.HTML",
-        "driver/help/Session.HTML"
-      ],
+      "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
       "implementationEvidence": [],
       "verification": {
         "status": "pending",
@@ -3390,10 +3367,10 @@
         "apps/web/src/ExecutionInputDialog.tsx",
         "docs/tasks/S23-evidence.md",
         "docs/review/reports/S23-de4ccdff.md",
-      "docs/review/reports/S23-9e0f4b74.md",
-      "packages/storage/src/application-input-dialog-header-detail-report.test.ts",
-      "tests/fixtures/input-dialog-header-detail-report.ts",
-      "tests/e2e/support/input390.ts",
+        "docs/review/reports/S23-9e0f4b74.md",
+        "packages/storage/src/application-input-dialog-header-detail-report.test.ts",
+        "tests/fixtures/input-dialog-header-detail-report.ts",
+        "tests/e2e/support/input390.ts",
         "packages/storage/src/application-input-dialog-report.test.ts",
         "tests/fixtures/input-dialog-report.ts",
         "docs/review/reports/S23-cc08eec4.md",
@@ -3587,9 +3564,7 @@
       ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": [
-          "packages/storage/src/application-fixed-where.test.ts"
-        ],
+        "relatedTests": ["packages/storage/src/application-fixed-where.test.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
@@ -3701,10 +3676,7 @@
       "workPackage": "P13",
       "acceptance": "FUNCTIONと引数を受けRESULT・失敗を返す",
       "remaining": "認証・非対話実行・公開API",
-      "sources": [
-        "driver/help/WebService.HTML",
-        "driver/help/Function000.HTML"
-      ],
+      "sources": ["driver/help/WebService.HTML", "driver/help/Function000.HTML"],
       "implementationEvidence": [],
       "verification": {
         "status": "pending",
@@ -3806,13 +3778,22 @@
       "status": "partial",
       "workPackage": "P15",
       "acceptance": "IDと構造の異なる定義を同一バイナリで編集実行する",
-      "remaining": "全機能に対する汎用性検証",
+      "remaining": "全機能汎用性はnative R21/U17/S19/I04-I05/S12/R02/native grammar-SQL/U04/S26-S27/O02 schema ownership契約・実装と原版/Mac環境依存。各条件と理由はdocs/inventory/o01-evidence.json。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入を統合済み。原版互換は未検証。",
       "sources": ["driver/help/Index.html"],
-      "implementationEvidence": ["packages/storage/src/application-store.ts"],
+      "implementationEvidence": [
+        "packages/storage/src/application-store.ts",
+        "docs/inventory/o01-evidence.json",
+        "docs/o01-generic-execution.md",
+        "docs/review/reports/O01-1cb93e42.md"
+      ],
       "verification": {
         "status": "partial-tests",
-        "relatedTests": ["packages/storage/src/application.test.ts"],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "relatedTests": [
+          "packages/storage/src/application.test.ts",
+          "packages/model/src/o01-evidence.test.ts",
+          "tests/e2e/o01-generic-execution.spec.ts"
+        ],
+        "note": "Available criteria independently reviewed and integrated; full gate f4d0a06f9e4e.json PASS. Whole-item gaps remain explicit in the matrix; original compatibility unverified."
       },
       "compatibility": "unverified"
     },
@@ -3934,11 +3915,7 @@
       "workPackage": "P14",
       "acceptance": "Javaと外部DBの導入なしに起動し保存を引き継ぐ",
       "remaining": "Mac実機・配布・更新検証",
-      "sources": [
-        "driver/help/Index.html",
-        "modeler/Readme.txt",
-        "driver/Readme.txt"
-      ],
+      "sources": ["driver/help/Index.html", "modeler/Readme.txt", "driver/Readme.txt"],
       "implementationEvidence": ["packages/storage/src/application-store.ts"],
       "verification": {
         "status": "partial-tests",
@@ -4045,11 +4022,7 @@
       "workPackage": "P01",
       "acceptance": "原本の版・ハッシュ・利用条件と改変履歴を追跡する",
       "remaining": "Final distribution profile and owner licensing decisions; unavailable pinned Modeler distribution terms; unresolved component terms/notices, font provenance and native LGPL/MPL/patent obligations, target-platform acceptance. Local blocked-inspection artifact provenance/notices/checks integrated; docs/tasks/O10-evidence.md and docs/review/reports/O10-0aed674f.md. No distribution authorization or original compatibility claim.",
-      "sources": [
-        "driver/help/Index.html",
-        "modeler/Licence.txt",
-        "driver/Licence.txt"
-      ],
+      "sources": ["driver/help/Index.html", "modeler/Licence.txt", "driver/Licence.txt"],
       "implementationEvidence": [
         "tools/distribution.mjs",
         "tools/distribution-css.mjs",
