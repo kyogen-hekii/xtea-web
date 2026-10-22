@@ -1,17 +1,19 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite-plus';
 import react from '@vitejs/plugin-react';
+import { distributionAssetGuardPlugin, distributionCssPlugin } from './tools/distribution-css.mjs';
 
 export default defineConfig({
   root: fileURLToPath(new URL('./apps/web', import.meta.url)),
-  plugins: [react()],
+  plugins: [distributionAssetGuardPlugin(), react(), distributionCssPlugin()],
   server: {
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     proxy: { '/api': 'http://127.0.0.1:' + (process.env.XTEA_PORT ?? '4317') },
   },
-  build: { outDir: '../../dist/web', emptyOutDir: true },
+  // Hidden maps are local provenance inputs, not shipped by the staging profile.
+  build: { outDir: '../../dist/web', emptyOutDir: true, sourcemap: 'hidden' },
   test: {
     root: fileURLToPath(new URL('.', import.meta.url)),
     include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
@@ -31,6 +33,7 @@ export default defineConfig({
     outDir: 'dist/server',
     format: 'esm',
     platform: 'node',
+    sourcemap: 'hidden',
     deps: {
       neverBundle: ['quickjs-emscripten', 'sharp'],
       onlyBundle: [

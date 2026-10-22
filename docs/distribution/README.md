@@ -1,0 +1,75 @@
+# Distribution profiles and provenance (O10)
+
+**Local inspection only. No project/owner license is selected, no final distribution is approved, and this tooling does not deploy anything.** Text inventory and mechanical consistency are not legal acceptance.
+
+## Inclusion boundaries
+
+| Profile | Included | External / excluded | Decision |
+| --- | --- | --- | --- |
+| `current-build-local` | Current `dist/server` JavaScript and `dist/web` HTML/CSS/JS/public assets; readable attribution, original and dependency texts, exact-file manifest | Node (including SQLite), browser, complete locked `quickjs-emscripten`/`sharp` trees and their native/WASM dependencies are external prerequisites. No `node_modules`, JVM, business projects/data/attachments, originals, source maps, original Java bodies, test fonts or other fixtures | Implemented **local staging**, not a standalone installer or permission to redistribute |
+| Source/test checkout | Project sources/tests and the Noto three-glyph font fixture with adjacent OFL | Not included in current-build ZIP. Original applications and customer content are not project-owned assets | No source-distribution permission is invented. Fixture OFL remains applicable to checkout/fixture redistribution |
+| Windows runtime-inclusive | Would include Node, native sharp/libvips and QuickJS WASM, launcher/install/recovery assets, perhaps browser integration | Must inventory the actual target binaries, source/relinking information and complete transitive terms, not just this host's npm metadata | **Blocked** on product profile/permission decision and unresolved component conditions |
+| Mac runtime-inclusive | Same principle, separately for arm64/x64, signing/notarization and recovery | Mac payloads in the lockfile are not installed or inspected here | **Blocked**; no Mac package or operation acceptance is asserted |
+
+The notice set is deliberately a superset: external/reference-only/fixture notices can appear in `licenses/` without the corresponding payload being shipped. The manifest distinguishes the payload's classification. Including a notice is not including its subject binary.
+
+## Use and artifacts
+
+Run with the repository-supported Node (`>=24.19.0 <25`):
+
+```sh
+npm run provenance:check
+npm run build
+node --test tools/gate-distribution.test.mjs
+```
+
+`npm run build` validates the reviewed inventory and snapshots source/config inputs, performs the existing fresh Vite build and server pack, then stages and verifies:
+
+- `.scratch/distribution/current/`: `server/`, `web/`, `ATTRIBUTIONS.txt`, `STAGING-ONLY.txt`, `licenses/`, `manifest.json`;
+- `.scratch/distribution/current.zip`: sorted ZIP32/store entries with fixed DOS date, no host timestamp/permissions;
+- `.scratch/distribution/extracted/`: verified extraction;
+- `.scratch/distribution/current.envelope.json`: archive and manifest SHA-256, exact entry count and extraction verdict.
+
+Repeat staging of the **same built bytes, input snapshot, inventory and runtime** gives identical ZIP bytes. This is not a claim of reproducible builds across host paths, different toolchains or platforms. Hidden source maps remain local provenance inputs. They are excluded from staging; their hashes are recorded, and the JavaScript does not reference them. No source map/source content is served in the staged profile.
+
+There is no `release` command. All manifests have `distributionApproved: false`, `ownerLicense: null`, and explicit blockers. A local build can succeed with **declared unresolved legal conditions**, but cannot silently drop a known text or accept an unreviewed input. This separation allows technical inspection while preventing it being mistaken for approval.
+
+## Traceability and checking
+
+- `originals.json` links all 82 audited original Java item IDs, pinned commits/versions and original file SHA-256 to 28 distinct preserved notice texts (including repository-license fallback for headerless source), plus the three repositories' full LICENSE texts. All 131 original registry items are classified; non-code documentation remains reference-only with an explicit distribution-terms reference. All 82 original bytes were hash-checked against `docs/inventory/sources.json` after recovery into scratch. Original source files were not edited. Conservative TypeScript reimplementation mappings are not a claim of verbatim copying or a legal determination that every platform file is derivative.
+- The Driver 1.3.36 distribution `Licence.txt` was recovered from the existing installer ZIP. Its original 1,634 bytes match `60b32bc236cf80d69574e5aa7e750fb67f147cb28e5604674b8438acde5d8a79`. Both raw CP932 bytes and readable UTF-8 text are retained. The 2016 X-TEA notice differs from the older public-source XEAD notices; neither is silently substituted for the other.
+- Modeler 1.4.50 distribution `Licence.txt` (expected 1,563 bytes, `e529907263500294ced0c65fe8e89bf6f750b8e8af21bd9c17b4fbe6844b692c`) was unavailable in the provided local recovery sources. Its public-source LICENSE does **not** establish the distribution terms. Only affected original-distribution inclusion is blocked; the original distribution is excluded from this staging profile.
+- `materials.json` classifies all 339 non-workspace lock entries (including dev-only/excluded entries), records versions/integrities and the lockfile hash, actual copied text hashes and installed production-package tree hashes. Native/WASM payload paths, lengths and hashes and the installed sharp payload's 28 embedded versions are explicit. Uninstalled optional platform packages remain unresolved/external, not auto-approved. Tree/DLL/version checks run only for installed packages: a Mac install need not contain the Windows payload. Archived notice hashes are still checked even when a payload is absent. `dependencyObservations` records installed/target-applicable/optional status; installed uninspected Mac/native alternatives remain external, never implicitly included. Bundled inputs must be installed with reviewed tree evidence. The optional nested tslib under the external emnapi runtime is external too, not an absent purported bundle.
+- Every production input has an explicit incorporation/modification mapping. Every font/image/WASM/PDF asset under apps/packages/tests/examples is inventoried; currently these are the public favicon and the test-only Noto font. A new source file or asset requires a reviewed record; changing source bytes is captured in the next build input snapshot.
+- JavaScript output contributors come from the **actual hidden source maps**, not a guessed dependency list. Unknown modules or excluded/external packages unexpectedly bundled are rejected. Sources must have mappings and match map source content. CSS is no longer classified by filename. The build-time plugin records exact emitted CSS names/bytes/hashes, referencing chunks and their real CSS module inputs, importers, and supported literal local/package `@import` graph in `.scratch/distribution/css-build.json`. Staging checks exact CSS output coverage, current input/chunk hashes, reviewed source owners and import edges, then embeds that evidence per CSS file. Unknown output/import sources fail closed (including `index-unreviewed.css`); remote, escaped, queried or otherwise unsupported imports are rejected instead of losing provenance. This is chunk/import-graph attribution, not byte-level origin analysis. HTML is the known entry; copied public assets must match reviewed bytes. Other shipped files fail closed.
+- CSS resource references are **unsupported, fail-closed** in `current-build-local` until they have explicit inclusion/hash/notice edges. Every participating source (including transitive/package imports) and the emitted CSS is checked at build and staging: declaration/at-rule `url()`, `src()`, `image()`, quoted/prefixed `image-set()`, nested/custom-property resources and escaped value syntax are rejected. This includes local, public, remote, fragment, data, `?inline` and `?no-inline` URLs; a reviewed CSS owner is not permission to embed an excluded/uninventoried asset. Literal local/package `@import url("./style.css")` remains supported and traced, as do non-resource strings, comments and gradients. There is intentionally no font/image inlining support or auto-approval of those URLs.
+- Equivalent Vite asset paths are bounded too: the pre-transform browser guard parses JS/TS/JSX and rejects source `import.meta.url` (including `new URL(..., import.meta.url)` asset transforms, which otherwise have no source-map asset contributor). Ordinary runtime URLs using `location.href` are unaffected. Direct inline asset imports still fail unknown/excluded source-map coverage. Inline HTML data payloads fail staging rather than being attributed only to the HTML entry; this is deliberately conservative, including a literal `data:` in HTML text. Emitted standalone assets must still pass the existing exact public-asset byte/classification check. These are bounded build-profile restrictions, not a sandbox against arbitrary authored/encoded bytes or a change to user-created project content.
+- `manifest.json` lists each shipped file's bytes/hash/classification/contributors, full source registry, mappings, dependency and asset inventory, input hashes, excluded maps and blockers. A manifest cannot hash itself recursively; the envelope hashes it and the complete ZIP. The verifier checks exact coverage, attribution mappings and all bytes, then checks extraction on disk. This is local integrity evidence, not a signed supply-chain attestation.
+
+The offline tooling tests cover both consistency and negative cases. A system ZIP extractor (Windows system `tar.exe`, Mac `tar`) independently checks the generated archive format on synthetic staged content; actual-build extraction is also mechanically verified by the build hook.
+
+## Actual texts and unresolved conditions
+
+| Material | Evidence / applicable meaning | Remaining condition |
+| --- | --- | --- |
+| Original Xead/X-TEA | Preserved headers and full BSD-style conditions/disclaimers, source/binary notice retention and no endorsement. Driver distribution recovered/hash-checked independently | Recover exact Modeler distribution terms before affected original material is included; do not infer equivalence |
+| QuickJS | Installed `@jitl`/QuickJS LICENSE includes wrapper copyright (Jake Teton-Landis) **and** engine copyright (Fabrice Bellard, Charlie Gordon), MIT permission/disclaimer | Preserve both when bundling WASM; current WASM trees are external, inventoried by actual payload hash |
+| sharp/libvips | Actual installed Windows README has a transitive licensing table, not only the Apache top-level LICENSE. It identifies LGPLv3/later for libvips, glib, fribidi, libexif, libheif, librsvg, pango, proxy-libintl; cairo MPL-1.1; aom BSD + patent; FreeType/fontconfig/libpng/TIFF/IJG/zlib and MIT/BSD components. `versions.json` identifies all 28 versions | Full transitive texts, corresponding source, LGPL replacement/relinking/install information and MPL/patent/other conditions are **unresolved**. Inspect actual Mac/native/WASM alternatives separately. Do not bundle payloads based on the Apache wrapper license |
+| bwip-js | Installed MIT text plus BWIPP/Terry Burton header, CanvasToBlob, FileSaver, Inconsolata OFL and stb public-domain/contributor evidence retained | Supplied Inconsolata OFL has placeholder copyright/RFN fields. Confirm embedded font's actual ownership/names and transitive provenance before final redistribution; no silent MIT-only approval |
+| Noto fixture | Adjacent actual OFL has Adobe 2014–2021 notice and RFN `Source`. Test subset from Google Fonts v57, not a production fallback | OFL notice/license retention, no separate font sale, derivative naming/RFN and font-license restrictions apply if redistributed. Excluded from current ZIP |
+| `@pdf-lib/standard-fonts` / afm | Original installed Andrew Dillon LICENSE plus installed README's **Copyright 2015–2018 Christopher Brown** afm-fork attribution and its linked full MIT terms are retained, with a readable combined upstream notice and exact retrieved HTML | Available afm code attribution is no longer omitted. Original standard-14 AFM metric-data provenance/terms are a separately named unresolved material, not cleared by the two code notices; no legal approval implied |
+| pako | Actual package MIT plus extracted zlib source notices (Gailly/Adler and Puzrin/Tupitsin) | Preserve declarations; do not misrepresent origin; mark altered source; retain zlib notice |
+| saxes | npm omits LICENSE. Recovered actual upstream text at npm version's `gitHead` `211fa0ebec9b628affc09219199639887174bfc3` includes saxes/sax ISC notices and historical Mathias Bynens MIT notice | Preserve full recovered text; upstream URL and SHA-256 are recorded |
+| `@hono/zod-validator@0.9.1`, `@pdf-lib/fontkit@1.1.1` | Installed archives omit full package LICENSE. README links are retained as **incomplete evidence**, not substituted license text. fontkit's embedded Joyent/Node notice is retained | Recover version-correlated copyright/terms (registry metadata provided no gitHead), audit fontkit's prebundled transitive materials/embedded tables and notices. **Distribution remains blocked** for affected bundled material |
+| Remaining npm materials | Actual supplied license/copyright/notice texts copied without rewriting, original source location + SHA-256 recorded; per-item obligations distinguish ISC/BSD/MIT/Apache/Unlicense and unknowns | SPDX fields are informational only; no automatic legal approval or clearance of undisclosed/prebundled materials |
+
+## Updating the inventory
+
+There is intentionally **no auto-approve/refresh-all command**. For a dependency/source/font update:
+
+1. Inspect the changed lock entry and actual installed package/asset bytes, full license texts, embedded/native/transitive conditions and inclusion profile.
+2. Preserve new notice text under `docs/distribution/licenses/`, recording source (and version-correlated upstream commit if recovered), SHA-256 and obligations. Record unresolved conditions in `blocker`, not a fabricated permission.
+3. Update only affected `materials.json` entries and modification mappings. Hash helpers `digest`, `treeDigest`, `checkoutInputs` are exported from `tools/distribution.mjs` for mechanical calculation after review. New fonts require an actual text record even when excluded as test content. Update `originals.json` only after pinned source/hash checks.
+4. Run provenance check, dedicated tooling tests, fresh build/staging and required gate. Inspect the generated manifest, readable notices and extracted archive. Product/legal decisions still cannot be supplied by this tooling.
+
+O07 concurrent type/data adapters are untouched. New production files from that integration need explicit conservative origin mappings added after source review; ordinary source edits are captured by build input hashes. A missing mapping intentionally blocks the next build rather than silently extending provenance scope.

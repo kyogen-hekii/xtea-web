@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# License evidence is byte-pinned (including CP932/CRLF originals); never normalize it.
+docs/distribution/licenses/** -text
