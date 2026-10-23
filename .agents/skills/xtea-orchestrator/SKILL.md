@@ -28,27 +28,27 @@ Split each `model:effort` at the last colon into the wrapper's `--model` and `--
 
 Work from `workspace/xtea-web` (main). Read `AGENTS.md`, inspect git/worktree state, the relevant issue documents and source references, and `../../worktrees/xtea-web/.orchestration/run-plan.json` when present. Treat the latest user message as the active scope.
 
-The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Apply the XF390 priority override in "Priority: M1 first" before ordinary M1 selection; within the active priority prefer unblocked items that others depend on and `partial` items whose remaining criteria can all be finished now; see "Unit of work". Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
+Gates require the Node range in `package.json` `engines` (24.19.x). On this machine the shell default is Node 26, pinned by the user's untracked main `mise.toml`, and the gate rejects it at the runtime step. Prepend the supported Node directory (`mise where node@24.19.0`) to `PATH` before running `npm run gate` or dispatching workers. Never edit, commit or delete that `mise.toml`.
+
+The user authorized the overall goal of reproducing the full X-TEA Modeler, Editor, and Driver. A fresh invocation without a narrower task means: select the next batch yourself from `docs/inventory/capabilities.json`, `docs/milestones/progress.json`, source audit evidence, and issue handoffs, state the selected scope, and dispatch. Select in the order given in "Priority: M1 first"; see "Unit of work". Samples such as CONCEPTWARE are importable content and compatibility fixtures, not product-specific branches. Ask the user only when a concrete product decision or unresolved dependency prevents safe progress, with evidence and a recommended option.
 
 A run plan is active only while not `state: completed`. Mark it completed when its batch reaches the boundary below; a completed plan is history and does not veto the next invocation. A direct user request to pause, stop, or limit scope overrides continuation.
 
 ## Priority: M1 first
 
-**User priority override (2026-10-19): finish XF390 first.** R23 (header/detail PDF reports) and R24 (legacy formats and output events) are shared dependencies of unfinished M1 items. Select unfinished R23/R24 before any ordinary M1 item, even though both are outside M1.
+**User priority override (2026-10-19): finish XF390 first.** R23 and R24 were shared dependencies of unfinished M1 items, so they were selected before any ordinary M1 item although both are outside M1. Both are now `implemented` on local main; the override is satisfied and is the precedent for rule 2 below.
 
-- During this override, batches contain only unfinished R23/R24; do not add dependent M1 items or other work to fill the four worker slots. If R24 needs R23's engine or changes the same behavior, implement it after that prerequisite is integrated rather than forcing parallel work.
-- Keep the override active until both items meet their whole-item criteria, pass the normal gate and independent review, and are `implemented` on local main. Do not promote dependent items merely because XF390 exists.
-- If a concrete external dependency or product decision blocks one item, park it with evidence and continue the other only if selectable. If neither is selectable, end the batch with a completed run plan and the blockers; do not fall through to other work while this override remains unresolved.
-- After both are implemented and integrated, resume the ordinary M1 selection below from the next batch. Other M1-external items keep their existing priority.
+Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list 69 capability items. Until every M1 item is `implemented` or parked on an external blocker, select in this order:
 
-Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list 69 capability items. Once the XF390 override is satisfied, until every M1 item is `implemented` or parked on an external blocker, select only those items:
+1. **M1 items that can close.** An M1 item whose remaining criteria can all be finished in this batch, so it reaches `implemented`.
+2. **Blocking dependencies of M1 items.** When a `partial` M1 item's `remaining` names another item as the reason a criterion is blocked (a ledger item such as I04/I05, S12, S19 or S26, or a recorded dependency such as U17 or U04 with its own task document), that dependency is selectable with M1 priority, even outside M1. Rank them first by how many M1 items they leave with no blocker, then by how many M1 items they unblock at all. A dependency that itself needs an external input or product decision is parked like any other item. After a dependency is integrated, the next batch resumes the M1 items it unblocked.
+3. **Other M1 items with available criteria.** Finish what is available and record the blocked criteria (see "Unit of work"); the item stays `partial`. An M1 item whose remaining criteria are all blocked is not selectable; select its dependencies under rule 2 or park it.
 
-1. Work through the groups in order: G01 DB API, numbering and rules → G02 calls, input, list and form → G03 batch list and header/detail updates → G04 Editor editing and diagnostics → G05 ER and model editing → G06 form PDF, Excel and assets → G07 backup and restore. G00 (original comparison definitions) and G08 (integrated acceptance) come last, because they verify the others.
-2. Fill a batch from the earliest unfinished group first; take items from the next group only when the earlier group has no unblocked, unassigned item left.
-3. Choose an item outside M1 only when no M1 item is selectable, and say so in the run plan.
-4. Report M1 progress (implemented of 69, and per group) in every batch report.
+Within each rule, work through the groups in order: G01 DB API, numbering and rules → G02 calls, input, list and form → G03 batch list and header/detail updates → G04 Editor editing and diagnostics → G05 ER and model editing → G06 form PDF, Excel and assets → G07 backup and restore. G00 (original comparison definitions) and G08 (integrated acceptance) come last, because they verify the others. A dependency belongs to the earliest group among the M1 items it unblocks. Fill a batch from the earliest rule and group first.
 
-Except for the explicitly prioritized R23/R24, the 73 items outside M1 wait until M1 is done; the user will decide later which of them to keep.
+Choose any other item outside M1 only when nothing above is selectable, and say so in the run plan. Report M1 progress (implemented of 69, and per group) in every batch report, with the M1 items each selected dependency is expected to unblock.
+
+The other items outside M1 wait until M1 is done; the user will decide later which of them to keep. Selecting an M1 dependency decides only that dependency.
 
 ## Unit of work: one whole ledger item
 
@@ -61,7 +61,7 @@ Each worker owns one item of `docs/inventory/capabilities.json` and takes it to 
 
 ## Batch boundary
 
-Default batch: `workers` different ledger items. Choose fewer when fewer items are eligible and unblocked under the active priority, including the R23/R24-only override; items may touch the same shared files, because integration is sequential. Avoid only two items that change the same behavior. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
+Default batch: `workers` different ledger items. Choose fewer when fewer items are eligible and unblocked under the active priority; items may touch the same shared files, because integration is sequential. Avoid only two items that change the same behavior. The boundary is **every issue in the batch integrated into local main, or parked with a stated reason**. A reviewed candidate left in a worktree is not a finished batch. Stop after the boundary and report the next candidates; start another batch in the same invocation only if the user asked for continuous work.
 
 ## The loop for each issue
 
@@ -98,4 +98,4 @@ Read `.agents/skills/delegate-pi/SKILL.md` before the first dispatch in a sessio
 
 ## Reporting
 
-Report each item as: worktree, worker/reviewer session, gate result, review verdict, integration commit (or park reason), and ledger status after the batch. End with the ledger totals (`implemented`/`partial`/`none` of 142) and the next candidates. Keep it short. Distinguish implemented from verified against the original.
+Report each item as: worktree, worker/reviewer session, gate result, review verdict, integration commit (or park reason), and ledger status after the batch. End with the ledger totals (`implemented`/`partial`/`none` of 142) and the next candidates. List once the product decisions, external materials and human-run environments that block M1 items, each with the items it would unblock and a recommended option. Keep it short. Distinguish implemented from verified against the original.
