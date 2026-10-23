@@ -3253,15 +3253,15 @@
       "id": "S19",
       "area": "スクリプト・共通API",
       "title": "ファイル選択・コピー・移動・削除",
-      "status": "none",
+      "status": "implemented",
       "workPackage": "P12",
       "acceptance": "作業領域内のファイルをAPI経由で操作する",
-      "remaining": "Webファイル権限と全API",
+      "remaining": "Workspace C1–C6 integrated. Original distribution and Windows/Mac comparison, native OS collision behavior and documented safety differences remain unverified. S23 host-file authorization and native binary-object adapters are separate dependencies, not satisfied by this workspace API. Evidence: docs/review/reports/S19-8fdda229.md.",
       "sources": ["driver/help/Session.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": ["packages/storage/src/workspace-files.ts", "apps/web/src/ExecutionWorkspaceFile.tsx", "apps/web/src/ProjectWorkspaceFiles.tsx", "docs/tasks/S19-evidence.md", "docs/review/reports/S19-8fdda229.md"],
       "verification": {
         "status": "pending",
-        "relatedTests": [],
+        "relatedTests": ["packages/storage/src/workspace-files.test.ts", "apps/server/src/workspace-files.test.ts", "tests/e2e/workspace-files.spec.ts", "tests/e2e/runtime-session-cleanup.spec.ts"],
         "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
       },
       "compatibility": "unverified"
