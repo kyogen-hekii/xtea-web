@@ -147,7 +147,7 @@ test('pressKey waits for a text input that its loading panel keeps disabled', as
   );
   await page.goto('/#/projects/' + project.id);
   await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
-  const input = page.getByLabel('ファイル相対パス');
+  const input = page.getByLabel('ファイル相対パス', { exact: true });
   // Immediate probe: the inventory is still loading, so the fieldset is disabled and
   // a raw locator press would focus nothing and send the key to the panel's summary.
   expect(await input.isEnabled()).toBe(false);
