@@ -36,19 +36,21 @@ A run plan is active only while not `state: completed`. Mark it completed when i
 
 ## Priority: M1 first
 
-**User priority override (2026-10-19): finish XF390 first.** R23 and R24 were shared dependencies of unfinished M1 items, so they were selected before any ordinary M1 item although both are outside M1. Both are now `implemented` on local main; the override is satisfied and is the precedent for rule 2 below.
+**User priority override (2026-10-19): finish XF390 first.** R23 and R24 were shared dependencies of unfinished M1 items, so they were selected before any ordinary M1 item although both are outside M1. Both are now `implemented` on local main; the override is satisfied. Its lesson is now part of M1 itself: what M1 items wait for belongs to M1.
 
-Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list 69 capability items. Until every M1 item is `implemented` or parked on an external blocker, select in this order:
+Milestone M1 (`docs/milestones/progress.json`) is the current goal. Its groups list the M1 capability items: the 69 of the 2026-09-19 plan plus, since 2026-10-23, the ledger items their blocked criteria depend on (78 in all). Until every M1 item is `implemented` or parked on an external blocker, select only M1 items, in this order:
 
-1. **M1 items that can close.** An M1 item whose remaining criteria can all be finished in this batch, so it reaches `implemented`.
-2. **Blocking dependencies of M1 items.** When a `partial` M1 item's `remaining` names another item as the reason a criterion is blocked (a ledger item such as I04/I05, S12, S19 or S26, or a recorded dependency such as U17 or U04 with its own task document), that dependency is selectable with M1 priority, even outside M1. Rank them first by how many M1 items they leave with no blocker, then by how many M1 items they unblock at all. A dependency that itself needs an external input or product decision is parked like any other item. After a dependency is integrated, the next batch resumes the M1 items it unblocked.
-3. **Other M1 items with available criteria.** Finish what is available and record the blocked criteria (see "Unit of work"); the item stays `partial`. An M1 item whose remaining criteria are all blocked is not selectable; select its dependencies under rule 2 or park it.
+1. **Items that can close.** An item whose remaining criteria can all be finished in this batch, so it reaches `implemented`.
+2. **Items other M1 items wait for.** An item that another M1 item's `remaining` names as the reason a criterion is blocked. Rank them first by how many M1 items they leave with no blocker, then by how many they unblock at all. Open questions in `docs/inventory/open-questions.md` that block M1 criteria (U04, U17) are resolved as investigation tasks at this priority. After such an item is integrated, the next batch resumes the items it unblocked.
+3. **Other items with available criteria.** Finish what is available and record the blocked criteria (see "Unit of work"); the item stays `partial`. An item whose remaining criteria are all blocked is not selectable; select what it waits for under rule 2, or park it for an external input or product decision.
 
-Within each rule, work through the groups in order: G01 DB API, numbering and rules → G02 calls, input, list and form → G03 batch list and header/detail updates → G04 Editor editing and diagnostics → G05 ER and model editing → G06 form PDF, Excel and assets → G07 backup and restore. G00 (original comparison definitions) and G08 (integrated acceptance) come last, because they verify the others. A dependency belongs to the earliest group among the M1 items it unblocks. Fill a batch from the earliest rule and group first.
+Within each rule, work through the groups in order: G01 DB API, numbering and rules → G02 calls, input, list and form → G03 batch list and header/detail updates → G04 Editor editing and diagnostics → G05 ER and model editing → G06 form PDF, Excel and assets → G07 backup and restore. G00 (original comparison definitions) and G08 (integrated acceptance) come last, because they verify the others. Fill a batch from the earliest rule and group first.
 
-Choose any other item outside M1 only when nothing above is selectable, and say so in the run plan. Report M1 progress (implemented of 69, and per group) in every batch report, with the M1 items each selected dependency is expected to unblock.
+Keep the M1 set current when recording an item (step 5). If a blocked criterion names a ledger item outside M1, add that item to the earliest group (in the order above) among the M1 items it blocks, in the same record commit, and say so in the batch report. When an item becomes `implemented`, update the `remaining` of every M1 item that named it, so those become selectable again.
 
-The other items outside M1 wait until M1 is done; the user will decide later which of them to keep. Selecting an M1 dependency decides only that dependency.
+Choose an item outside M1 only when nothing above is selectable, and say so in the run plan. Report M1 progress (implemented of all M1 items, and per group) in every batch report.
+
+The other items outside M1 wait until M1 is done; the user will decide later which of them to keep.
 
 ## Unit of work: one whole ledger item
 
