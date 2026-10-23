@@ -13,6 +13,9 @@ const header = (headers: Record<string, string>, name: string) =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
 const runtimeCookie = (text: string | undefined) =>
   /(?:^|[;,]\s*)xtea-runtime=([\da-f-]{36})(?:;|$)/i.exec(text ?? '')?.[1];
+const closedTarget = (error: unknown) =>
+  error instanceof Error &&
+  /^(?:request|response)\.\w+: Target page, context or browser has been closed/.test(error.message);
 const failures = (errors: unknown[]) => {
   if (errors.length)
     throw new AggregateError(errors, errors.map((error) => String(error)).join('\n'));
@@ -23,6 +26,7 @@ const failures = (errors: unknown[]) => {
 export class RuntimeSessionCleanup {
   private owners = new Map<string, Owner>();
   private pending = new Set<Promise<unknown>>();
+  private cookieInvalidators = new WeakMap<APIRequestContext, () => void>();
   constructor(
     private origin: string,
     private defaultTab: string,
@@ -98,6 +102,7 @@ export class RuntimeSessionCleanup {
         }
         throw error;
       }
+      if (runtimeCookie(response.headers()['set-cookie'])) this.cookieInvalidators.get(api)?.();
       if (this.runtimeURL(response.url())) {
         // runtimeState may publish a session BEFORE /start returns 409/422.
         const owner = (await this.acquire(
@@ -122,26 +127,75 @@ export class RuntimeSessionCleanup {
     // Know the exact credential before dispatch: a first route.fetch may create
     // a VM then lose its Set-Cookie along with the browser response. Do not guess
     // an owner from whichever cookie happens to be in storage during teardown.
-    if (!(await context.cookies(this.origin)).some((cookie) => cookie.name === 'xtea-runtime'))
+    const initialCookies = (await context.cookies()).filter(
+      (cookie) => cookie.name === 'xtea-runtime',
+    );
+    let cookie = (await context.cookies(this.origin)).find(
+      (cookie) => cookie.name === 'xtea-runtime',
+    )?.value;
+    if (!cookie) {
+      cookie = randomUUID();
       await context.addCookies([
         {
           name: 'xtea-runtime',
-          value: randomUUID(),
+          value: cookie,
           url: this.origin,
           httpOnly: true,
           sameSite: 'Strict',
           secure: this.origin.startsWith('https:'),
         },
       ]);
-    const requests = new WeakMap<Request, Promise<{ owner: Owner; token: symbol }>>();
+    }
+    // The server keeps a valid runtime cookie unchanged. Capture that credential
+    // and synchronous per-request tab headers BEFORE any page-bound protocol call.
+    // Fail closed if a caller changes the cookie jar: a later snapshot is not
+    // evidence of which cookie a now-closed request actually dispatched.
+    let stableCookie =
+      /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(cookie) &&
+      (initialCookies.length === 0 ||
+        (initialCookies.length === 1 && initialCookies[0]!.path === '/'));
+    const invalidateCookie = () => {
+      stableCookie = false;
+    };
+    this.cookieInvalidators.set(context.request, invalidateCookie);
+    const restoreWriters = (['addCookies', 'clearCookies', 'setStorageState'] as const).map(
+      (name) => {
+        const original = context[name];
+        if (typeof original !== 'function') return () => {};
+        Reflect.set(context, name, (...args: unknown[]) => {
+          invalidateCookie();
+          return Reflect.apply(original, context, args);
+        });
+        return () => {
+          Reflect.set(context, name, original);
+        };
+      },
+    );
+    const requests = new WeakMap<
+      Request,
+      Promise<{ owner: Owner; token: symbol; completeHeaders: boolean }>
+    >();
     const begin = (request: Request) => {
       if (!this.runtimeURL(request.url())) return;
+      const snapshot = request.headers();
+      const explicitCookie = runtimeCookie(header(snapshot, 'cookie'));
+      const dispatchedCookie = explicitCookie ?? (stableCookie ? cookie : undefined);
       const work = this.track(
         (async () => {
-          const owner = (await this.acquire(request.url(), await request.allHeaders()))!;
+          let headers: Record<string, string>;
+          let completeHeaders = true;
+          try {
+            headers = await request.allHeaders();
+          } catch (error) {
+            if (!closedTarget(error) || !dispatchedCookie || (!explicitCookie && !stableCookie))
+              throw error;
+            headers = { ...snapshot, cookie: 'xtea-runtime=' + dispatchedCookie };
+            completeHeaders = false;
+          }
+          const owner = (await this.acquire(request.url(), headers))!;
           const token = Symbol('browser request');
           owner.unresolved.add(token);
-          return { owner, token };
+          return { owner, token, completeHeaders };
         })(),
       );
       requests.set(request, work);
@@ -151,11 +205,18 @@ export class RuntimeSessionCleanup {
       if (!acquisition) return;
       this.track(
         (async () => {
-          const { owner, token } = await acquisition;
-          const headers = await response.allHeaders();
-          if (response.ok() && headers['content-type']?.includes('application/json'))
-            this.remember(owner, await response.json());
-          owner.unresolved.delete(token);
+          const { owner, token, completeHeaders } = await acquisition;
+          try {
+            // Content-Type is non-sensitive and already in the response snapshot;
+            // another asynchronous allHeaders call only adds a target-close race.
+            if (response.ok() && response.headers()['content-type']?.includes('application/json'))
+              this.remember(owner, await response.json());
+            if (completeHeaders) owner.unresolved.delete(token);
+          } catch (error) {
+            // An exact owner was acquired. Keep its token so finish MUST recover
+            // the retained run; only successful server recovery/cancel/end passes.
+            if (!closedTarget(error)) throw error;
+          }
         })(),
       );
     };
@@ -164,6 +225,8 @@ export class RuntimeSessionCleanup {
     return () => {
       context.off('request', begin);
       context.off('response', observe);
+      for (const restore of restoreWriters) restore();
+      this.cookieInvalidators.delete(context.request);
     };
   }
   async drain() {

@@ -47,6 +47,7 @@ Reviewer session `01a16683-37c4-7343-82c1-8b5a63071723`:
 
 - **RV-01:** chooser listing and server validation now share the basename-extension classifier. Browser regression excludes `bin` and `.bin` from the `bin` listing, selects the exact valid `bin.bin`, and preserves typed suffix lookup for `bin` and `.bin` across reload. Unit cases also cover dotted directories and uppercase extensions.
 - **RV-02:** absolute native roots are rejected before directory trailing-separator trimming. Directory and chooser negatives cover `/` and `\\`, with drive/UNC negatives and positive logical-root/default-directory cases retained.
+- **RV-03 integration follow-up:** shared test-session ownership now includes rejected starts and dispatched browser requests with lost replies; retained cancellation precedes Session End and rolls back pending SQL. Teardown failure paths remain failures rather than ignoring 409. Reproduction, exact-owner boundaries and regressions: [session lifecycle evidence](S19-session-lifecycle.md). No production limit/runtime changes; accepted C1–C6 behavior is unchanged.
 
 ## Verification
 
