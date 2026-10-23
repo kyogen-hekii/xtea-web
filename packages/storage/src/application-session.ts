@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ModelDocument, RecordValues } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -348,6 +349,11 @@ export function sessionApi(
     getNextNumber: (id) => getNextNumber(db, document, id),
     setNextNumber: (id, value) => setNextNumber(db, document, id, value),
     getSessionID: () => state.id,
+    getFileFolder: () => webProjectRoot,
+    existsFile: (path) => workspaceOperation(db, 'exists', path),
+    copyFile: (from, to) => workspaceOperation(db, 'copy', from, to),
+    renameFile: (from, to) => workspaceOperation(db, 'rename', from, to),
+    deleteFile: (path) => workspaceOperation(db, 'delete', path),
     getFilterValueMap: (functionId) => getFilterValueMap(db, document, functionId),
     getFilterValue: (functionId, source) =>
       getFilterValueMap(db, document, functionId)[String(source)] ?? '',

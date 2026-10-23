@@ -115,6 +115,7 @@ class InputDialog {
     } finally { this.visible=false; }
   }
 }
+session.showDialogToChooseFile=(...args)=>__xteaControl('workspaceFile',...args);
 session.getOptionDialog=()=>new OptionDialog();
 const __xteaInputDialog=new InputDialog();
 session.getInputDialog=()=>{

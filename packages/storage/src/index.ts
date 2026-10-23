@@ -1,4 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import {
+  workspaceInventory,
+  putWorkspaceFile,
+  readWorkspaceFile,
+  removeWorkspaceFile,
+} from './workspace-files';
 import { claimExecutionRequest } from './execution-requests';
 import {
   existsSync,
@@ -307,6 +313,23 @@ export class ProjectStore {
     } finally {
       db.close();
     }
+  }
+
+  workspaceFiles(id: string) {
+    this.get(id);
+    return workspaceInventory(join(this.directory(id), 'data.sqlite3'));
+  }
+  putWorkspaceFile(id: string, revision: number, path: string, base64: string) {
+    this.get(id);
+    return putWorkspaceFile(join(this.directory(id), 'data.sqlite3'), revision, path, base64);
+  }
+  readWorkspaceFile(id: string, path: string) {
+    this.get(id);
+    return readWorkspaceFile(join(this.directory(id), 'data.sqlite3'), path);
+  }
+  deleteWorkspaceFile(id: string, revision: number, path: string) {
+    this.get(id);
+    return removeWorkspaceFile(join(this.directory(id), 'data.sqlite3'), revision, path);
   }
 
   private readProjectAssets(id: string) {

@@ -1,5 +1,6 @@
 import { TableEvaluators, type EvaluatorRequest } from './application-table-evaluator';
 import { randomUUID } from 'node:crypto';
+import { workspaceChooser, acceptWorkspaceChoice } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { newAsyncContext } from 'quickjs-emscripten';
@@ -731,6 +732,15 @@ export class ScriptExecution {
         422,
       );
     const values: ScriptParameters = {};
+    if (dialog.kind === 'workspaceFile') {
+      if (
+        Object.keys(input).some((key) => !['stepId', 'cancel', 'values'].includes(key)) ||
+        Object.keys(input.values).some((key) => key !== 'path') ||
+        (input.cancel && Object.keys(input.values).length)
+      )
+        throw new StorageError('ファイル選択の返信が不正です。', 422);
+      if (!input.cancel) values.path = acceptWorkspaceChoice(this.db, dialog, input.values.path);
+    }
     if (dialog.kind === 'headerRead') {
       if (
         input.action ||
@@ -3142,6 +3152,12 @@ export class ScriptExecution {
             this.checkList.clear();
           }
         } else result = this.checkList.operation(method, args);
+        break;
+      }
+      case 'workspaceFile': {
+        const dialog = workspaceChooser(this.db, input.args);
+        const reply = await this.dialog(dialog, true);
+        result = reply.cancel ? '' : reply.values.path;
         break;
       }
       case 'dialog': {

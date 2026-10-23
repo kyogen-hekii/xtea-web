@@ -21,6 +21,7 @@ import { ExecutionHeaderRead } from './ExecutionHeaderRead';
 import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionOption } from './ExecutionOption';
+import { ExecutionWorkspaceFile } from './ExecutionWorkspaceFile';
 import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
 import { ExecutionBatch } from './ExecutionBatch';
 import { AggregateEditor } from './AggregateEditor';
@@ -907,6 +908,21 @@ export function ScriptLauncher({
               cancel,
               checked,
               values: {},
+            })
+          }
+        />
+      )}
+      {pending?.dialog.kind === 'workspaceFile' && (
+        <ExecutionWorkspaceFile
+          key={pending.stepId}
+          dialog={pending.dialog}
+          busy={busy}
+          error={error}
+          onReply={(cancel, path) =>
+            void act('/runs/' + state!.id + '/reply', 'POST', {
+              stepId: pending.stepId,
+              cancel,
+              values: cancel ? {} : { path },
             })
           }
         />

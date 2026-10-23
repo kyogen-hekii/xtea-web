@@ -26,9 +26,10 @@ import {
   type ProjectBackup,
   type Project,
 } from '@xtea/model';
-import { backupCheckpointSync, openDatabase } from './sqlite';
+import { backupCheckpointSync, copySQLiteSnapshotSync, openDatabase } from './sqlite';
 import { readAssets, validateAssets } from './project-assets';
 import { StorageError } from './errors';
+import { validateWorkspaceDatabase } from './workspace-files';
 import { validateProjectManagement, validateJournalManagement } from './project-backup-validation';
 import { validateBackupLegacyData } from './project-backup-legacy';
 
@@ -43,6 +44,7 @@ const safePath = (path: string) =>
   required.includes(path) ||
   path === 'legacy.json' ||
   path === 'data.sqlite3.numbers' ||
+  path === 'data.sqlite3.workspace' ||
   /^sources\/[a-f0-9-]{36}\.(json|xead|xeaf)$/.test(path);
 const entry = (path: string, bytes: Buffer) => ({
   path,
@@ -162,6 +164,21 @@ export function captureProjectBackup(
     for (const path of ['data.sqlite3', 'data.sqlite3.numbers'])
       if (existsSync(join(checkpoint, path)))
         files.push(entry(path, readFileSync(join(checkpoint, path))));
+    if (existsSync(join(directory, 'data.sqlite3.workspace'))) {
+      const workspace = new DatabaseSync(join(directory, 'data.sqlite3.workspace'), {
+        timeout: 5000,
+      });
+      try {
+        workspace.exec('BEGIN IMMEDIATE');
+        validateWorkspaceDatabase(workspace);
+        const snapshot = join(temporary, 'workspace.sqlite3');
+        copySQLiteSnapshotSync(join(directory, 'data.sqlite3.workspace'), snapshot);
+        files.push(entry('data.sqlite3.workspace', readFileSync(snapshot)));
+      } finally {
+        if (workspace.isTransaction) workspace.exec('ROLLBACK');
+        workspace.close();
+      }
+    }
     const db = openDatabase(join(checkpoint, 'data.sqlite3'));
     try {
       return {
@@ -247,9 +264,18 @@ export class ProjectRestores {
         ...required,
         ...sources(directory),
         ...(paths.has('data.sqlite3.numbers') ? ['data.sqlite3.numbers'] : []),
+        ...(paths.has('data.sqlite3.workspace') ? ['data.sqlite3.workspace'] : []),
       ];
       if (expected.length !== paths.size || expected.some((path) => !paths.has(path)))
         fail('不足または余分な原本ファイルです');
+      if (paths.has('data.sqlite3.workspace')) {
+        const workspace = validateSQLite(join(directory, 'data.sqlite3.workspace'));
+        try {
+          validateWorkspaceDatabase(workspace);
+        } finally {
+          workspace.close();
+        }
+      }
       const file = join(directory, 'data.sqlite3');
       const inspected = validateSQLite(file);
       const migrations: string[] = [];

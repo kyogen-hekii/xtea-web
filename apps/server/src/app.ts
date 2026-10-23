@@ -145,7 +145,8 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
       /^\/api\/restores\/uploads\/[^/]+$/.test(c.req.path)) &&
     c.req.method === 'PUT'
       ? portableChunkLimit(c, next)
-      : /^\/api\/projects\/[^/]+\/assets(?:\/portable)?$/.test(c.req.path) && c.req.method === 'PUT'
+      : /^\/api\/projects\/[^/]+\/(?:assets(?:\/portable)?|workspace)$/.test(c.req.path) &&
+          c.req.method === 'PUT'
         ? assetLimit(c, next)
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||

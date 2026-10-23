@@ -211,7 +211,26 @@ export type AggregateDialog = {
   previewIntent?: { rowId: string; version: number };
   choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };
 };
+/** Session.getExtention: only a non-leading basename dot starts an extension.
+ * Shared by chooser listings and reply validation; suffix lookup is separate. */
+export function workspaceFileExtension(path: string): string | undefined {
+  const name = path.replaceAll('\\', '/').split('/').at(-1)!,
+    dot = name.lastIndexOf('.');
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : undefined;
+}
+export type WorkspaceFileDialog = {
+  kind: 'workspaceFile';
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  directory: string;
+  extensions: string[];
+  initial: string;
+  files: { path: string; size: number; sha256: string }[];
+};
 export type ScriptDialog =
+  | WorkspaceFileDialog
   | AggregateDialog
   | BatchDialog
   | CheckListDialog

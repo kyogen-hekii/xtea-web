@@ -6692,6 +6692,21 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ExecutionWorkspaceFile.tsx": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Project React workspace chooser reimplementation of Session.showDialogToChooseFile overloads and cancellation/extension semantics; retained VM continuation and logical project paths replace native dialogs. No verbatim Java or host permission adapter. Portable safety differences documented in S19-evidence.md."
+    },
+    "apps/web/src/ProjectWorkspaceFiles.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Project-authored upload/list/download/delete management UI for the logical workspace backing Session file operations. Conservative original API relationship, not a claim of verbatim or legally derivative implementation. No new third-party assets or dependencies."
+    },
+    "packages/storage/src/workspace-files.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Project TypeScript reimplementation of Session file existence/copy/rename/delete and chooser selection semantics. Versioned independent SQLite byte store, project namespace validation, atomic mutations and recovery replace native files; no-clobber rename and non-destructive same-file copy are documented portable safety differences. No verbatim Java."
+    },
     "packages/storage/src/sqlite.ts": {
       "classification": "ported",
       "originals": [

@@ -61,6 +61,28 @@ export function transaction<T>(db: DatabaseSync, operation: () => T): T {
   }
 }
 
+/** Copy committed SQLite pages while the caller retains its source writer lock.
+ * node:sqlite's online backup is async; a child in the same Node runtime lets a
+ * synchronous owner retain that lock. Unlike VACUUM INTO this preserves schema
+ * counters and rowids, so unchanged restore/export round trips remain identical. */
+export function copySQLiteSnapshotSync(from: string, to: string) {
+  execFileSync(
+    process.execPath,
+    [
+      '--no-warnings',
+      '--input-type=module',
+      '--eval',
+      `import { DatabaseSync, backup } from 'node:sqlite';
+     const reader = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 5000 });
+     try { await backup(reader, process.argv[2]); } finally { reader.close(); }`,
+      '--',
+      from,
+      to,
+    ],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+}
+
 /** Synchronous pre-mutation checkpoint. The caller holds BEGIN IMMEDIATE on the
  * main DB and validates the copied committed snapshot against its inspected state.
  * Keep main-before-journal lock ordering, as in backupDatabase/reserveNumber.
@@ -90,29 +112,8 @@ export function backupCheckpointSync(
       throw new Error(
         'Numbering recovery occurred during checkpoint; retry after recovery commits.',
       );
-    const copy = (from: string, to: string) => {
-      // node:sqlite exposes online backup only asynchronously. Run that primitive
-      // in the same Node runtime while this synchronous caller retains BOTH locks.
-      // Unlike VACUUM INTO, it copies pages, including every implicit rowid, rather
-      // than reconstructing tables. Never copy a live DB file without SQLite.
-      execFileSync(
-        process.execPath,
-        [
-          '--no-warnings',
-          '--input-type=module',
-          '--eval',
-          `import { DatabaseSync, backup } from 'node:sqlite';
-           const reader = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 5000 });
-           try { await backup(reader, process.argv[2]); } finally { reader.close(); }`,
-          '--',
-          from,
-          to,
-        ],
-        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
-      );
-    };
-    copy(source, main);
-    if (journal) copy(source + '.numbers', main + '.numbers');
+    copySQLiteSnapshotSync(source, main);
+    if (journal) copySQLiteSnapshotSync(source + '.numbers', main + '.numbers');
     const checkpoint = openDatabase(main, true);
     try {
       validate(checkpoint);

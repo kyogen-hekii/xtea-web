@@ -46,6 +46,47 @@ export function projectAssetRoutes(store: ProjectStore) {
       body(z.object({}).strict()),
       (c) => c.json(transfers.cancel(c.req.param('id'), c.req.param('transfer'))),
     )
+    .get('/api/projects/:id/workspace', (c) => c.json(store.workspaceFiles(c.req.param('id'))))
+    .put(
+      '/api/projects/:id/workspace',
+      body(
+        z
+          .object({
+            revision: z.number().int().nonnegative(),
+            path: z.string().max(1024),
+            base64: z.string().max(11184812),
+          })
+          .strict(),
+      ),
+      (c) => {
+        const input = c.req.valid('json');
+        return c.json(
+          store.putWorkspaceFile(c.req.param('id'), input.revision, input.path, input.base64),
+        );
+      },
+    )
+    .delete(
+      '/api/projects/:id/workspace',
+      body(
+        z.object({ revision: z.number().int().nonnegative(), path: z.string().max(1024) }).strict(),
+      ),
+      (c) =>
+        c.json({
+          deleted: store.deleteWorkspaceFile(
+            c.req.param('id'),
+            c.req.valid('json').revision,
+            c.req.valid('json').path,
+          ),
+        }),
+    )
+    .get('/api/projects/:id/workspace/download', (c) => {
+      const file = store.readWorkspaceFile(c.req.param('id'), c.req.query('path') ?? '');
+      c.header('Content-Type', 'application/octet-stream');
+      c.header('Content-Disposition', 'attachment; filename="workspace-file"');
+      c.header('Content-Security-Policy', "default-src 'none'; sandbox");
+      c.header('X-Content-Type-Options', 'nosniff');
+      return c.body(file.bytes);
+    })
     .get('/api/projects/:id/assets', (c) => c.json(store.assets(c.req.param('id'))))
     .put('/api/projects/:id/assets', body(assetWriteSchema), (c) => {
       const input = c.req.valid('json');
