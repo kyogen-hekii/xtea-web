@@ -1,11 +1,38 @@
 import { test as base } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { RuntimeSessionCleanup } from './runtime-session-cleanup';
 
 export * from '@playwright/test';
 /** Legacy browser scenarios use page.request to prepare/replay the primary tab's VM.
  * Make that ownership explicit. Additional tabs still acquire independent Web Locks identities;
  * tests targeting them must send their own tab header (see concurrency-recovery.spec.ts). */
-export const test = base.extend<{ runtimeTab: string }>({
+export const test = base.extend<{
+  runtimeTab: string;
+  runtimeSessionCleanup: RuntimeSessionCleanup;
+}>({
+  runtimeSessionCleanup: [
+    async ({ playwright, baseURL, runtimeTab }, use) => {
+      if (!baseURL) throw Error('Runtime tests require their allocated server baseURL.');
+      const cleanup = new RuntimeSessionCleanup(new URL(baseURL).origin, runtimeTab);
+      try {
+        await use(cleanup);
+      } finally {
+        await cleanup.finish(playwright);
+      }
+    },
+    { auto: true },
+  ],
+  context: async ({ context, runtimeSessionCleanup }, use) => {
+    await runtimeSessionCleanup.withBrowser(context, use);
+  },
+  request: async ({ request, runtimeSessionCleanup }, use) => {
+    const unwatch = runtimeSessionCleanup.watchAPI(request);
+    try {
+      await use(request);
+    } finally {
+      unwatch();
+    }
+  },
   // eslint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture arguments.
   runtimeTab: async ({}, use) => {
     await use(randomUUID());
