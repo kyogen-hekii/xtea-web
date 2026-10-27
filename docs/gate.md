@@ -16,6 +16,20 @@ Focused order is runtime/tooling/check, fresh build, the fixed two-case prefligh
 
 Evidence is .scratch/gate/<sha>.focused.json with tier=focused, purpose=review and scope.integrationEligible=false. Its logs have the same .focused prefix and do not replace a same-SHA canonical full verdict. A clean focused pass permits independent code review; it does not establish broad regression acceptance. Reviewers check changed criteria and selected shared risks, while omitted regressions remain pending. The coordinator still runs a fresh --full gate on the reviewed integration tip before main. Only a clean passing full verdict is integration-eligible.
 
+### Focused scope and existing consumers
+
+Before dispatch, the coordinator records this table in `docs/tasks/<ID>.md`; the worker updates it for the final diff before committing and running focused verification:
+
+| Changed surface or shared behavior | Affected existing consumers/operations | Exact spec/case or unit evidence | Exclusion reason, if any |
+| --- | --- | --- | --- |
+| Concrete panel, label/role, control, binding, recovery or helper | Direct callers and existing operations found by search | Selected command/case and later its gate JSON | Why a discovered consumer is unaffected, or what concrete blocker prevents verification |
+
+Search production callers and existing tests using the changed symbols, imports, panel names, labels/roles and affected lifecycle. UI additions must consider existing controls on the same page/panel, including partial-match selectors. Shared control, status, keyboard, recovery or teardown changes must consider their existing direct consumers. Merely selecting a new feature spec plus an unrelated existing caller is insufficient. For example, the S19 workspace panel introduced a label also matched by the existing asset-input regression in `settle.spec.ts`; the affected old operation belonged in focused selection before the expensive full run.
+
+Select tests for every identified affected direct risk, or explain with evidence why a discovered path is unaffected. A narrow `--grep` is acceptable when it still covers those risks and every named spec executes passing cases. Unit-only or documentation changes record applicable inventory/contract checks or a reason that no browser behavior changes. A list of test files without a connection to the changed behavior is not an impact table.
+
+The reviewer checks the table against the actual diff, direct callers and focused evidence before accepting the revision. A missing test for an identified changed behavior or affected direct consumer is a coverage finding, not an unspecified future broad regression. Unrelated or undiscovered broad regressions remain pending for integration full; this rule does not require all E2E before review, change focused expansion, or replace fresh full authorization. If integration finds a missed direct consumer, update the impact table and search analogous consumers before rerunning focused verification.
+
 ### Browser-only unit input boundary
 
 Committed browser helpers belong under tests/e2e/support. Browser support/specs may be omitted from unit hashes and changed-unit coverage only under the input contract enforced by tools/gate-browser-inputs.mjs. Shared tests/fixtures are still hashed: many actual unit tests import them. Production/unit/shared-fixture/config dependencies on omitted browser code disable reuse/evidence. The conservative guard checks literal module/filesystem paths and tracked dependencies after metadata/secret/link validation. Dynamic/custom source discovery outside that supported contract requires fresh execution and an updated input model; the guard is not a JavaScript sandbox or proof about arbitrary computed filesystem access. Untracked/ignored/linked or otherwise unsupported support inputs fail closed. Schema changes invalidate older cache sources.

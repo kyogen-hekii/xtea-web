@@ -403,49 +403,41 @@
       }
     },
     "S19-lifetimes": {
-      "owner": "S19",
+      "owner": "S03",
       "affected": [
         "E07",
         "S03",
         "S05",
         "S09",
-        "S19",
-        "S20",
-        "S21",
-        "S26",
         "S28",
-        "I07",
-        "I09",
         "R21",
         "R30",
         "O07",
         "O01",
-        "R14",
-        "S23",
-        "R31"
+        "R14"
       ],
-      "reference": "docs/inventory/capabilities.json",
-      "required": "Shared binary/file handle scope, grants, persistence, cancellation, cleanup/recovery and portable file adapters; current project asset/output tokens are not arbitrary filesystem APIs.",
+      "reference": "docs/tasks/S19-dependency-reconciliation.md",
+      "required": "S03 native binary field value/oldValue identity and snapshots, S28 conversion, owning S01/S05 binding and I02 definition adapters remain implementation work. S19 workspace bytes and durable file operations are integrated. Host grants, workbook/text operators and output/temp services retain their separate owners; none is evidence that S19 C1-C6 are unfinished.",
       "rowRequirements": {
         "E07": "Native binary/byte-field editing requires scoped handles and lifetimes.",
         "S03": "Binary value/oldValue objects and old-byte lifetime cannot be reduced to text.",
         "S05": "Held field/variant objects containing binary handles need defined lifetimes.",
         "S09": "Binary/file side effects need explicit commit/cancel/recovery lifetimes distinct from SQLite rollback.",
-        "S19": "Portable file selection/copy/move/delete adapter and grant/cleanup contract.",
-        "S20": "Workbook file handles and save/cancel lifetime.",
-        "S21": "Text-file stream/cursor lifetime and cleanup.",
-        "S26": "External program file grants and persistent temporary-file lifetime.",
         "S28": "Byte-array/Base64/XML binary conversion ownership and lifetimes.",
-        "I07": "General native file-backed asset references need portable lifetime/grant semantics; existing registered assets are only a subset.",
-        "I09": "Output/log temporary retention, deletion and restart cleanup.",
         "R21": "Native file-backed external row additions must retain bytes through parent lifetime.",
         "R30": "Binary/file-valued parameter and return objects require lifetime/ownership semantics.",
-        "O07": "Full binary input/output boundaries, not only JSON/text precision.",
-        "O01": "Applications using arbitrary native binary/file APIs.",
-        "R14": "R14 C1.12/13: S19/S03/I02 native BYTEA/BINARY/BLOB representation, type-field objects and file lifetime; I07 IMAGE is already available.",
-        "S23": "File/directory chooser lifetime and cleanup via shared adapter, not fabricated browser local paths.",
-        "R31": "Native help/external-viewer file reference lifetime; registered help downloads are only a supported subset."
-      }
+        "O07": "Native binary field/object and conversion boundaries remain S03/S28 implementation work, separate from completed S19 workspace byte operations and durable files.",
+        "O01": "Applications using native binary field/object APIs require the owning S03/S28/S01/S05/I02 adapters; completed S19 workspace file APIs do not prove native object compatibility.",
+        "R14": "R14 C1.12/13 require S03 native binary field objects and I02 native definition/type-field round-trip; R14 owns editing integration. S19 workspace C1-C6 and I07 registered IMAGE assets are already integrated."
+      },
+      "relatedOwners": [
+        "S01",
+        "S05",
+        "S28",
+        "I02"
+      ],
+      "kind": "implementation",
+      "legacyKey": "Stable evidence ID only; this is not a dependency on completed S19. Resolve the owner and row requirement, not the key prefix."
     },
     "I04-I05-external": {
       "owner": "I04/I05",
@@ -614,7 +606,7 @@
         "S30": "General FixedWhere and vendor SQL predicate grammar.",
         "O01": "Unmodified original applications using native grammar and SQL outside supported fixtures.",
         "O09": "Fresh original comparisons of grammar/SQL rather than fixture self-roundtrip.",
-        "R14": "R14 C1.12/13 native binary definition/type-field representation depends on I02/S03/S19; scalar JSON is not native binary.",
+        "R14": "R14 C1.12/13 native binary definition/type-field representation depends on I02/S03; scalar JSON is not native binary.",
         "R27": "Executable virtual SQL-candidate expression contract is unresolved; refusal is not candidate support.",
         "O02": "SQL defaults/predicates and physical type migration need general validated adapters, not sample-specific rewrites."
       }
@@ -675,14 +667,12 @@
       "reference": "docs/tasks/S23.md",
       "required": "Approved host-path/file/directory chooser, external viewer and relative-link authorization/lifetime policy plus shared adapter; project assets alone do not grant filesystem access.",
       "rowRequirements": {
-        "S19": "Host-path authorization and lifetime for arbitrary native file operations.",
         "S23": "Criterion 4 authorized file/directory chooser policy is the exact remaining InputDialog dependency.",
         "S26": "Authorized external execution/viewer/relative-link host filesystem adapter.",
         "R31": "R31 active-help viewer/relative-link/host-file policy explicitly awaits S26.",
         "O01": "Native chooser/external-viewer applications require an authorized shared host adapter."
       },
       "affected": [
-        "S19",
         "S23",
         "S26",
         "R31",
@@ -2485,7 +2475,7 @@
         "packages/storage/src/application-record-continuation.test.ts",
         "tests/e2e/record-continuation.spec.ts"
       ],
-      "gap": "No O01 acceptance assertion for: 表示順・編集不可・警告・選択肢を定義とルールに従って描く. Candidate owner test locations are not passes. C1.12/13: S19/S03/I02 native BYTEA/BINARY/BLOB representation and object/file lifetime; C1.14: S27 approved ZIP-provider/HTTP policy; C1.1: I04/I05 external DB adapter. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md.",
+      "gap": "No O01 acceptance assertion for: 表示順・編集不可・警告・選択肢を定義とルールに従って描く. Candidate owner test locations are not passes. C1.12/13: S03 native BYTEA/BINARY/BLOB field objects, I02 native definition/type-field round-trip and R14 binary editing/view integration remain implementation work. S19 workspace file C1-C6 are integrated and do not implement those field adapters. C1.14: S27 approved ZIP-provider/HTTP policy; C1.1: I04/I05 external DB adapter. All available XF390 control/prompt criteria and hidden function-key/batch-key corrections remain integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R14-8b43aa7d.md; docs/tasks/S19-dependency-reconciliation.md.",
       "dependencies": [
         "S19-lifetimes",
         "I04-I05-external",
@@ -2496,9 +2486,9 @@
       "compatibility": "unverified",
       "evidenceNotes": {},
       "dependencyNotes": {
-        "S19-lifetimes": "R14 C1.12/13: S19/S03/I02 native BYTEA/BINARY/BLOB representation, type-field objects and file lifetime; I07 IMAGE is already available.",
+        "S19-lifetimes": "R14 C1.12/13 require S03 native binary field objects and I02 native definition/type-field round-trip; R14 owns editing integration. S19 workspace C1-C6 and I07 registered IMAGE assets are already integrated.",
         "I04-I05-external": "R14 C1.1: external DB adapter for record controls/typed candidates.",
-        "native-grammar-SQL": "R14 C1.12/13 native binary definition/type-field representation depends on I02/S03/S19; scalar JSON is not native binary.",
+        "native-grammar-SQL": "R14 C1.12/13 native binary definition/type-field representation depends on I02/S03; scalar JSON is not native binary.",
         "S27-http-provider": "R14 C1.14 ZIPADRS explicitly awaits approved S27 provider/HTTP policy."
       }
     },
@@ -3014,10 +3004,9 @@
         "packages/storage/src/application-header-execution.test.ts",
         "tests/e2e/header-execution.spec.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: R21 native ADD_SELECTED source evidence; S26 active-help viewer/relative-link/host-file authorization policy. XF390 headless-control audit, active dialog keyboard/focus, caller restoration and disabled enforcement integrated; XF290/OUTPUT/help-download evidence retained. Original keyboard/GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R31-58ffc7d6.md.",
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: R21 native ADD_SELECTED source evidence; S26 active-help viewer/relative-link/host-file authorization policy. XF390 headless-control audit, active dialog keyboard/focus, caller restoration and disabled enforcement integrated; XF290/OUTPUT/help-download evidence retained. Original keyboard/GUI/Mac comparison remains unverified. Evidence: docs/review/reports/R31-58ffc7d6.md. Current owner disposition: Host help/viewer file grants and lifetime remain S26 work under S26-host-path, distinct from completed workspace file APIs.",
       "dependencies": [
         "R21-native",
-        "S19-lifetimes",
         "S26-host-path"
       ],
       "ownerContract": "docs/tasks/R31.md",
@@ -3027,7 +3016,6 @@
       },
       "dependencyNotes": {
         "R21-native": "Native ADD_SELECTED keyboard/button dispatch depends on the R21 exchange contract, not generic OUTPUT success.",
-        "S19-lifetimes": "Native help/external-viewer file reference lifetime; registered help downloads are only a supported subset.",
         "S26-host-path": "R31 active-help viewer/relative-link/host-file policy explicitly awaits S26."
       }
     },
@@ -3168,7 +3156,7 @@
         "packages/storage/src/application-record-rule-call.test.ts",
         "tests/e2e/record-rule-call.spec.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation dependencies: native BYTEA/BINARY/BLOB representation and object/file lifetime S19; native numeric boxing/provenance U17. All available XF390 scalar/current-old, NULL, sorted-buffer, reference and retained lifetime criteria integrated; XF310 CLOB old-value regression corrected. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-609e9959.md.",
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation work: S03 owns native BYTEA/BINARY/BLOB field value/oldValue representation, mutable object identity, conversion and retained snapshots, with I02 definition round-trip integration where required. U17 numeric boxing/provenance remains a separate shared investigation. S19 workspace file C1-C6 are integrated; native field objects are not part of that completed contract. All available XF390 scalar/current-old, NULL, sorted-buffer, reference and retained lifetime criteria remain integrated; XF310 CLOB old-value regression is corrected. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
       "dependencies": [
         "U17",
         "S19-lifetimes"
@@ -3647,19 +3635,17 @@
       ],
       "genericity": "not-exercised",
       "evidence": [],
-      "ownerTestLocations": [],
-      "gap": "No O01 acceptance assertion for: 作業領域内のファイルをAPI経由で操作する. Candidate owner test locations are not passes. Webファイル権限と全API",
-      "dependencies": [
-        "S19-lifetimes",
-        "S26-host-path"
+      "ownerTestLocations": [
+        "packages/storage/src/workspace-files.test.ts",
+        "apps/server/src/workspace-files.test.ts",
+        "tests/e2e/workspace-files.spec.ts"
       ],
-      "ownerContract": "docs/inventory/capabilities.json",
+      "gap": "S19 workspace C1-C6 are implemented at 5e9d146b8940 with independent review and clean fresh full evidence recorded in docs/review/reports/S19-8fdda229.md. No dedicated O01 acceptance assertion is added here: owner tests remain discovery pointers, genericity stays not-exercised and compatibility stays unverified. Host permissions and native binary field identity belong to separate owning items, not this completed workspace contract.",
+      "dependencies": [],
+      "ownerContract": "docs/tasks/S19.md",
       "compatibility": "unverified",
       "evidenceNotes": {},
-      "dependencyNotes": {
-        "S19-lifetimes": "Portable file selection/copy/move/delete adapter and grant/cleanup contract.",
-        "S26-host-path": "Host-path authorization and lifetime for arbitrary native file operations."
-      }
+      "dependencyNotes": {}
     },
     {
       "id": "S20",
@@ -3671,16 +3657,12 @@
       "genericity": "not-exercised",
       "evidence": [],
       "ownerTestLocations": [],
-      "gap": "No O01 acceptance assertion for: シート複写・名前・セル・行を編集し保存する. Candidate owner test locations are not passes. 全メソッドと型・書式維持",
-      "dependencies": [
-        "S19-lifetimes"
-      ],
+      "gap": "No O01 acceptance assertion for: シート複写・名前・セル・行を編集し保存する. Candidate owner test locations are not passes. 全メソッドと型・書式維持 Current owner disposition: S19 workspace file operations are available. Workbook object handles, sheet/cell/style methods and save/cancel lifetime remain S20 implementation work, not an unresolved S19 dependency.",
+      "dependencies": [],
       "ownerContract": "docs/inventory/capabilities.json",
       "compatibility": "unverified",
       "evidenceNotes": {},
-      "dependencyNotes": {
-        "S19-lifetimes": "Workbook file handles and save/cancel lifetime."
-      }
+      "dependencyNotes": {}
     },
     {
       "id": "S21",
@@ -3692,16 +3674,12 @@
       "genericity": "not-exercised",
       "evidence": [],
       "ownerTestLocations": [],
-      "gap": "No O01 acceptance assertion for: 区切りと文字コードを指定し行・列・カーソルを操作する. Candidate owner test locations are not passes. 全メソッドと文字コード",
-      "dependencies": [
-        "S19-lifetimes"
-      ],
+      "gap": "No O01 acceptance assertion for: 区切りと文字コードを指定し行・列・カーソルを操作する. Candidate owner test locations are not passes. 全メソッドと文字コード Current owner disposition: S19 workspace file operations are available. Text codecs, stream/cursor methods and close/cleanup lifetime remain S21 implementation work, not an unresolved S19 dependency.",
+      "dependencies": [],
       "ownerContract": "docs/inventory/capabilities.json",
       "compatibility": "unverified",
       "evidenceNotes": {},
-      "dependencyNotes": {
-        "S19-lifetimes": "Text-file stream/cursor lifetime and cleanup."
-      }
+      "dependencyNotes": {}
     },
     {
       "id": "S22",
@@ -3752,9 +3730,8 @@
         "packages/storage/src/application-batch-navigation.test.ts",
         "tests/e2e/input-dialog.spec.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Criterion 4 file/directory chooser remains blocked on S26 authorized host-path/lifetime policy and shared chooser adapter; I07 assets do not authorize filesystem selection. All available XF390 typed-input, nested-prompt, independent bindings, restore/replay, cancel/error and checkpoint criteria integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/S23-9e0f4b74.md.",
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Criterion 4 file/directory chooser remains blocked on S26 authorized host-path/lifetime policy and shared chooser adapter; I07 assets do not authorize filesystem selection. All available XF390 typed-input, nested-prompt, independent bindings, restore/replay, cancel/error and checkpoint criteria integrated. Original GUI/Mac comparison remains unverified. Evidence: docs/review/reports/S23-9e0f4b74.md. Current owner disposition: InputDialog host file/directory authorization and chooser remain S23/S26 work under S26-host-path, distinct from the completed workspace chooser.",
       "dependencies": [
-        "S19-lifetimes",
         "S26-host-path"
       ],
       "ownerContract": "docs/tasks/S23.md",
@@ -3763,7 +3740,6 @@
         "recordCall": "Typed input field initial value/submitted answer through continuation; not every prompt/type/constraint."
       },
       "dependencyNotes": {
-        "S19-lifetimes": "File/directory chooser lifetime and cleanup via shared adapter, not fabricated browser local paths.",
         "S26-host-path": "Criterion 4 authorized file/directory chooser policy is the exact remaining InputDialog dependency."
       }
     },
@@ -3825,16 +3801,14 @@
       "genericity": "not-exercised",
       "evidence": [],
       "ownerTestLocations": [],
-      "gap": "No O01 acceptance assertion for: 共通アダプター経由で外部処理を実行し結果を返す. Candidate owner test locations are not passes. executeProgram・browse/edit・sendMail",
+      "gap": "No O01 acceptance assertion for: 共通アダプター経由で外部処理を実行し結果を返す. Candidate owner test locations are not passes. executeProgram・browse/edit・sendMail Current owner disposition: Host-path authorization, external execution/viewer grants and host file lifetime remain S26 work under S26-host-path; S19 does not grant host access.",
       "dependencies": [
-        "S19-lifetimes",
         "S26-host-path"
       ],
       "ownerContract": "docs/inventory/capabilities.json",
       "compatibility": "unverified",
       "evidenceNotes": {},
       "dependencyNotes": {
-        "S19-lifetimes": "External program file grants and persistent temporary-file lifetime.",
         "S26-host-path": "Authorized external execution/viewer/relative-link host filesystem adapter."
       }
     },
@@ -4099,18 +4073,14 @@
         "packages/storage/src/project-assets-report.test.ts",
         "tests/e2e/project-assets-report.spec.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全5実装基準とXF290/XF390資産・PrintFont消費経路を統合済み。原版binary/GUI/PDF同等性、旧font encoding、macOS実機・復旧比較は未検証。非阻害RV-I07-06: 資産/印刷設定UIの旧未対応文言を追随する。",
-      "dependencies": [
-        "S19-lifetimes"
-      ],
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全5実装基準とXF290/XF390資産・PrintFont消費経路を統合済み。原版binary/GUI/PDF同等性、旧font encoding、macOS実機・復旧比較は未検証。非阻害RV-I07-06: 資産/印刷設定UIの旧未対応文言を追随する。 Current owner disposition: I07 registered project assets remain implemented. General native file-reference compatibility is unverified; host access and native object adapters retain their separate owners, not an unresolved S19 implementation blocker.",
+      "dependencies": [],
       "ownerContract": "docs/tasks/I07.md",
       "compatibility": "unverified",
       "evidenceNotes": {
         "backup": "Full backup assets and actual restored XF390 font/image consumption; not arbitrary S19 file APIs."
       },
-      "dependencyNotes": {
-        "S19-lifetimes": "General native file-backed asset references need portable lifetime/grant semantics; existing registered assets are only a subset."
-      }
+      "dependencyNotes": {}
     },
     {
       "id": "I08",
@@ -4147,16 +4117,12 @@
       "genericity": "not-exercised",
       "evidence": [],
       "ownerTestLocations": [],
-      "gap": "No O01 acceptance assertion for: 出力先・保持・一時ファイル削除とログ分割を管理する. Candidate owner test locations are not passes. output/log属性と終了時処理",
-      "dependencies": [
-        "S19-lifetimes"
-      ],
+      "gap": "No O01 acceptance assertion for: 出力先・保持・一時ファイル削除とログ分割を管理する. Candidate owner test locations are not passes. output/log属性と終了時処理 Current owner disposition: S19 durable workspace bytes are available. Output/log retention, temporary-file cleanup and restart policy remain I09 work with S10 temporary-file helpers, not an unresolved S19 dependency.",
+      "dependencies": [],
       "ownerContract": "docs/inventory/capabilities.json",
       "compatibility": "unverified",
       "evidenceNotes": {},
-      "dependencyNotes": {
-        "S19-lifetimes": "Output/log temporary retention, deletion and restart cleanup."
-      }
+      "dependencyNotes": {}
     },
     {
       "id": "O01",
@@ -4177,7 +4143,7 @@
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全機能に対する汎用性検証",
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: 全機能に対する汎用性検証 Current owner disposition: 全機能汎用性の残件はnative R21/U17、S03のnativeバイナリadapter、I04-I05/S12/R02/native grammar-SQL/U04、S23/S26のhost権限とS27、O02 schema ownership、原版/Mac環境。S19のworkspace C1-C6は実装済みで未解決の依存ではない。各APIの未実装・未検証範囲、担当と理由はdocs/inventory/o01-evidence.jsonとdocs/tasks/S19-dependency-reconciliation.md。利用可能な異構造の新規/取込編集・実行・出力・復元と失敗時永続状態の受入は統合済み。原版互換と未実行のO01ケースは未検証。",
       "dependencies": [
         "R21-native",
         "U17",
@@ -4206,7 +4172,7 @@
       "dependencyNotes": {
         "R21-native": "Genericity of all native row-add/external exchange journeys.",
         "U17": "All-function native numeric key/call genericity.",
-        "S19-lifetimes": "Applications using arbitrary native binary/file APIs.",
+        "S19-lifetimes": "Applications using native binary field/object APIs require the owning S03/S28/S01/S05/I02 adapters; completed S19 workspace file APIs do not prove native object compatibility.",
         "I04-I05-external": "Applications with external main/read-only sub-databases.",
         "S12-grants": "Cross-application authenticated menu and API grants.",
         "R02-timer": "Applications using timer/console functions.",
@@ -4399,7 +4365,7 @@
       "ownerTestLocations": [
         "packages/storage/src/application.test.ts"
       ],
-      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: U17 native numeric provenance and S19 binary-object/file lifetime dependencies; product decision on workload/hardware/performance targets. Unsupported physical types remain explicit owning-adapter implementation gaps, not accepted compatibility. Original comparison and Mac acceptance remain unverified. Available boundary/limit/recovery criteria integrated; docs/tasks/O07-evidence.md and docs/review/reports/O07-e18a75d9.md.",
+      "gap": "Evidence covers only the named behavior, not every acceptance combination. Owning remaining work: Remaining implementation work: S03 native binary field/object and conversion boundaries; U17 numeric provenance. Product workload/hardware/performance targets still require a decision. S19 workspace byte operations and durable file lifetime are integrated; they do not implement native binary field identity. Unsupported physical types remain explicit owning-adapter gaps. Original comparison and Mac acceptance remain unverified. Available boundary/limit/recovery criteria remain integrated. Evidence: docs/tasks/O07-evidence.md; docs/review/reports/O07-e18a75d9.md; docs/tasks/S19-dependency-reconciliation.md.",
       "dependencies": [
         "U17",
         "S19-lifetimes",
@@ -4416,7 +4382,7 @@
       },
       "dependencyNotes": {
         "U17": "Full native numeric input/output provenance, not only decimal storage precision.",
-        "S19-lifetimes": "Full binary input/output boundaries, not only JSON/text precision.",
+        "S19-lifetimes": "Native binary field/object and conversion boundaries remain S03/S28 implementation work, separate from completed S19 workspace byte operations and durable files.",
         "I04-I05-external": "Full vendor-specific type/byte/time import/export boundaries.",
         "Mac-recovery": "Actual Mac type/time/Unicode/path/byte transfer boundaries."
       }

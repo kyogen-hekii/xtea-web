@@ -1,5 +1,10 @@
 # Field value and old-value contract (S03)
 
+## Current dependency disposition (2026-10-27)
+
+Current ownership: completed S19 workspace file APIs do not implement native field-object identity. S03 owns the native field/current-old adapter; U17 remains separate. Dated S19 dependency statements below describe the earlier state. See [dependency reconciliation](tasks/S19-dependency-reconciliation.md).
+
+
 Pinned read-only source: `XeadDriver` commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` (`docs/inventory/sources.json`); distribution Driver 1.3.36. Public API: `XFFieldScriptable.java:45-49`, `XFColumnScriptable.java:53-63`; definition of script lifecycle: `driver/help/Table.HTML` (`docs/inventory/details.md`). This is a source-backed implementation matrix, **not** a claim that every screen in the distribution has been compared live.
 
 | Object / original source | `getValue` / `setValue` | `getOldValue` / `setOldValue` / `isValueChanged` | Web path |

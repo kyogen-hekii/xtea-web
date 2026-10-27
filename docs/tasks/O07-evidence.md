@@ -1,5 +1,10 @@
 # O07 — type, text, temporal and capacity evidence
 
+## Current dependency disposition (2026-10-27)
+
+Current ownership: S19 workspace byte/lifetime C1-C6 are integrated. Native binary field/object adapters and the U17 numeric investigation remain distinct; performance-target approval is unchanged. The previous S19 blocker wording below is historical. See [dependency reconciliation](S19-dependency-reconciliation.md).
+
+
 Scope: [whole-item criteria](O07.md), not just the migration screen. Implementation/self-check record; **not independent review, native comparison, approved sizing, or full integration acceptance**. No ledger changes. O10 owns packaging/provenance tooling; no such tools or original sources were edited here.
 
 ## Source-backed contract

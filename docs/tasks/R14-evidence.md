@@ -1,5 +1,10 @@
 # R14 — XF200 tabs / controls criteria evidence
 
+## Current dependency disposition (2026-10-27)
+
+Current ownership: S19 workspace C1-C6 are integrated. Native binary field/definition/editing work remains S03/I02/R14; host authorization remains S23/S26. Historical S19 blocker descriptions below do not reopen S19. See [dependency reconciliation](S19-dependency-reconciliation.md).
+
+
 Implementation self-check, not independent review. Original GUI/distribution comparison remains **unverified**. No ledger edits.
 
 **Current resumption: batch 1022b1.** XF390 R23/R24 and R28 are integrated and no longer block C1.2. The numbered 1022b1 evidence below supersedes historical owner-dependency statements. Only external DB C1.1, native binary C1.12/13 and approved ZIP lookup C1.14 remain blocked.
