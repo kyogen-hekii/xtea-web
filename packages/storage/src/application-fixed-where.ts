@@ -107,7 +107,12 @@ export function compileFixedWhere(
     const token = tokens[at++];
     if (!token || !['string', 'number', 'attribute'].includes(token.kind))
       fail('定数または属性値を指定してください。');
-    return resolveSessionValue(db, token.value);
+    // XFUtility.getFixedWhereValue resolves both prefixes through getAttribute,
+    // unlike VALUE(USER_ATTRIBUTE:...), which uses the three login properties.
+    const value = token.value.startsWith('USER_ATTRIBUTE:')
+      ? 'SESSION_ATTRIBUTE:' + token.value.slice('USER_ATTRIBUTE:'.length)
+      : token.value;
+    return resolveSessionValue(db, value);
   }
   function bound(field: ModelField) {
     let value = literal();

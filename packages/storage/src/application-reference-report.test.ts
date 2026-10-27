@@ -214,6 +214,32 @@ for (const imported of [false, true])
     });
 
 for (const imported of [false, true])
+  test(`session-dependent reference predicates currently fail publication without mutating ${imported ? 'imported' : 'Web'} data`, async () => {
+    const f = setup('ReferenceScope', imported);
+    f.entry.references[1]!.attributes.FixedWhere = "STATE = 'USER_ATTRIBUTE:Scope'";
+    f.document.scripts.push({
+      id: 'login-scope',
+      name: '',
+      event: 'LoginScript',
+      phase: '',
+      attributes: {},
+      text: "session.setAttribute('Scope','active');",
+    });
+    const before = f.raw();
+    f.store.saveApplication(f.id, 1, f.definition);
+    // Publication validates the full stored reference graph with no runtime
+    // session. Do not guess a principal or weaken that migration validation.
+    expect(() => f.store.applyApplication(f.id, 2, f.document.id)).toThrow(
+      '実行セッションが開始されていません',
+    );
+    expect(f.store.application(f.id).activeRevision).toBe(1);
+    expect(f.raw().tables).toEqual(before.tables);
+    const visible = await f.run();
+    expect(visible.status, visible.error).toBe('completed');
+    expect(visible.result?.NAME).toBe('arrived');
+  });
+
+for (const imported of [false, true])
   for (const implicitKey of [false, true])
     test(`E08-RV-03 ${imported ? 'imported' : 'Web'}/PK fallback=${implicitKey}: target-key-only phrase dispatches no reference events or writes; declared Fields does`, async () => {
       const f = setup('KeyOnly', imported);

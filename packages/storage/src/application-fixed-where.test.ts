@@ -44,7 +44,7 @@ function expressionFixture() {
       .all(...compiled.params)
       .map((row) => row.ID);
   };
-  return { db, table, run };
+  return { db, table, run, session };
 }
 
 test('fixed predicates preserve SQL precedence, null logic, CHAR padding, exact decimals and typed field comparisons', () => {
@@ -89,7 +89,24 @@ test('LIKE wildcards/escape and session attributes remain bound values even when
       2, 3,
     ]);
     expect(() => run("DAY >= 'SESSION_ATTRIBUTE:Missing'")).toThrow('初期化');
-    expect(() => run('ID = USER_ATTRIBUTE:EmployeeNo')).toThrow('認証');
+    expect(() => run('ID = USER_ATTRIBUTE:EmployeeNo')).toThrow('初期化');
+  } finally {
+    db.close();
+  }
+});
+
+test('fixed USER_ATTRIBUTE uses named session attributes, not login properties, and stays parameterized', () => {
+  const { db, run, session } = expressionFixture();
+  try {
+    session.user = { ID: '1', EmployeeNo: '1' };
+    session.attributes.EmployeeNo = '2';
+    session.attributes.Scope = "x' OR ID > 0 --";
+    expect(run('ID = USER_ATTRIBUTE:EmployeeNo')).toEqual([2]);
+    expect(run("TEXT = 'USER_ATTRIBUTE:Scope'")).toEqual([3]);
+    expect(run('ID = SESSION_ATTRIBUTE:EmployeeNo')).toEqual([2]);
+    delete session.attributes.EmployeeNo;
+    expect(() => run('ID = USER_ATTRIBUTE:EmployeeNo')).toThrow('初期化');
+    // A trusted identity is not a fallback for an absent fixed-where attribute.
   } finally {
     db.close();
   }

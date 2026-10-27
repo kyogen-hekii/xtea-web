@@ -17,6 +17,7 @@ import {
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { exhaustQuickJSHeap } from '../../../tests/fixtures/quickjs-exhaustion';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -296,7 +297,7 @@ for (const outcome of ['readOnly', 'write', 'throw'] as const)
 const exhaustion = {
   quota: (calls: number) => `for(var i=0;i<${calls};i++) session.getToday();`,
   interrupt: () => 'while(true) {}',
-  memory: () => 'var heap=[]; while(true) heap.push(new Array(65536).fill(123));',
+  memory: () => exhaustQuickJSHeap,
   stack: () => 'function recurse(){return 1+recurse();} recurse();',
 };
 const exhaustionError = {

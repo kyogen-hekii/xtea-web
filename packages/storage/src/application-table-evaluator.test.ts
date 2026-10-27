@@ -16,7 +16,7 @@ import {
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { bindSession, newRuntimeSession } from './application-session';
+import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 
 function setup(
@@ -1458,6 +1458,10 @@ test('Evaluator validates active/reference predicates and comparison keys withou
     );
     db.prepare('INSERT INTO ' + catalog + ' (ID,NAME) VALUES (?,?)').run('B       ', 'blocked');
     db.exec('BEGIN IMMEDIATE');
+    runtimeSession(db).attributes.Minimum = '2';
+    runtimeSession(db).attributes.Excluded = 'blocked';
+    table.attributes.ActiveWhere = 'QUANTITY >= USER_ATTRIBUTE:Minimum';
+    table.references[0]!.attributes.FixedWhere = "NAME <> 'USER_ATTRIBUTE:Excluded'";
     expect(
       run(`ev.addKeyValue('','QUANTITY>=',2,''); ev.setOrderBy('ID(D)');
       const count=ev.select(); ev.next(); session.setAttribute('Result',JSON.stringify([count,ev.getValueOf('Ranged_ID'),ev.getValueOf('cat_NAME')]));`),

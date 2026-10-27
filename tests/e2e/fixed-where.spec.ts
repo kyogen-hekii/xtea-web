@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
+import { filterHistoryFixture } from '../fixtures/filter-history';
 import { reloadSettled } from './support/settle';
 
 test('the editor saves fixed header/detail conditions; applying them scopes the runtime and clearing restores rows', async ({
@@ -105,4 +106,56 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
   await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   await expect(header).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a named USER_ATTRIBUTE fixed condition reads the login-script session attribute without treating it as authentication', async ({
+  page,
+}) => {
+  const f = filterHistoryFixture('FixedUserAttribute');
+  f.document.scripts = [
+    {
+      id: 'login',
+      name: 'login',
+      event: 'LoginScript',
+      phase: '',
+      attributes: {},
+      text: "session.setAttribute('Scope', 'A');",
+    },
+  ];
+  f.list.attributes.FixedWhere = "NOTE = 'USER_ATTRIBUTE:Scope'";
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: '固定条件の属性' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const note of ['A', 'B'])
+    expect(
+      (
+        await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+          data: { definitionRevision: 1, values: { ID: note, NOTE: note, N: '0', FLAG: 'N' } },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.getByRole('button', { name: new RegExp(f.list.id) }).click();
+  const dialog = page.getByRole('dialog', { name: f.list.name });
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(dialog.getByRole('cell', { name: 'A', exact: true }).first()).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: 'B', exact: true })).toHaveCount(0);
+  await reloadSettled(page);
+  await expect(dialog.getByRole('cell', { name: 'A', exact: true }).first()).toBeVisible();
+  await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
 });

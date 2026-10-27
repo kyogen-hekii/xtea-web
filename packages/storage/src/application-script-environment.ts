@@ -165,6 +165,10 @@ export function scriptHostEnvironment(
       thisMonth: { get: () => session.getThisMonth() },
       timeStamp: { get: () => session.getTimeStamp() },
       sessionID: { get: () => session.getSessionID() },
+      userID: { get: () => session.getUserID() },
+      userName: { get: () => session.getUserName() },
+      userEmployeeNo: { get: () => session.getUserEmployeeNo() },
+      userEmailAddress: { get: () => session.getUserEmailAddress() },
     });
   `;
 }

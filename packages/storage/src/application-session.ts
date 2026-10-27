@@ -136,6 +136,13 @@ export function sessionApi(
   onWrite: () => void = () => {},
 ) {
   const state = runtimeSession(db);
+  const userAttribute = (name: keyof RuntimeUser) => {
+    if (!state.user)
+      throw new StorageError('この操作には利用者の選択・認証が必要です（S12未接続）。', 422);
+    const value = state.user[name];
+    if (value == null) throw new StorageError('利用者属性が初期化されていません: ' + name, 422);
+    return value;
+  };
   const holidays = new Set(state.offDates);
   const variant = (id: unknown) => systemVariant(db, document, id);
   const numericVariant = (id: unknown, integer: boolean) => {
@@ -349,6 +356,10 @@ export function sessionApi(
     getNextNumber: (id) => getNextNumber(db, document, id),
     setNextNumber: (id, value) => setNextNumber(db, document, id, value),
     getSessionID: () => state.id,
+    getUserID: () => userAttribute('ID'),
+    getUserName: () => userAttribute('Name'),
+    getUserEmployeeNo: () => userAttribute('EmployeeNo'),
+    getUserEmailAddress: () => userAttribute('EmailAddress'),
     getFileFolder: () => webProjectRoot,
     existsFile: (path) => workspaceOperation(db, 'exists', path),
     copyFile: (from, to) => workspaceOperation(db, 'copy', from, to),

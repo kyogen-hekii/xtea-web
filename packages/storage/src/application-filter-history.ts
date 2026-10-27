@@ -20,6 +20,7 @@ export type RuntimeUser = {
   ID: string;
   Name?: string | null;
   EmployeeNo?: string | null;
+  EmailAddress?: string | null;
 };
 
 function historyContext(db: DatabaseSync, document: ModelDocument) {

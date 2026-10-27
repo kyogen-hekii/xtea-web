@@ -266,10 +266,21 @@ export class ProjectStore {
       (typeof user.ID !== 'string' ||
         !user.ID.trim() ||
         user.ID.length > 256 ||
-        [user.Name, user.EmployeeNo].some((value) => value != null && typeof value !== 'string'))
+        [user.Name, user.EmployeeNo, user.EmailAddress].some(
+          (value) => value != null && typeof value !== 'string',
+        ))
     )
       throw new StorageError('認証済み利用者の属性を確認してください。', 422);
-    return user ? structuredClone(user) : undefined;
+    // The adapter may carry credentials or other host-only fields. Never retain them
+    // in a runtime session, checkpoint or execution snapshot.
+    return user
+      ? {
+          ID: user.ID,
+          Name: user.Name,
+          EmployeeNo: user.EmployeeNo,
+          EmailAddress: user.EmailAddress,
+        }
+      : undefined;
   }
 
   /** Explicitly imported project assets only; no access to arbitrary host paths. */
