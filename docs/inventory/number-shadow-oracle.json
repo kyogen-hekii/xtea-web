@@ -1,0 +1,578 @@
+{
+  "format": "xtea-number-shadow-reference",
+  "version": 1,
+  "nashornJarSha256": "6cd59867860324c890ce0c3af4ed352be9987597068fdd87b9408c03a3c23d03",
+  "jdkReleaseSha256": "e6cae76bfbad3be459eb5d730446d8e76b5d531f81a3d2dc14ebea6bc4e79fde",
+  "sourceCommit": "adoptium/jdk8u@1358e1b273e2",
+  "inputSha256": {
+    "tools/reference-probe/NumberShadowOracle.java": "e8ffb955fb94a55f52faefa43f1e379dbe37ef2579d4985d759e3481e41e2847",
+    "tools/reference-probe/number-shadow-cases.es5": "daae48df557ba821f282d193fdfa2c6e29cb011ef8f80cc53ac067350026f8cc",
+    "tools/reference-probe/number-shadow-variant.es5": "bfe2f402c6ecb4ada0c0d1808385058b0f122cd73107264140a2644f610f9cb1",
+    "tools/reference-probe/number-shadow-extended.es5": "be6cea7e6a2f53cf7484afa8d346ee43c1615d0c84c411d91081bd336e54d704",
+    "tools/reference-probe/number-shadow-later.es5": "ccd66326ab8e0d3e067473df67ebf3db60d14d7a3f7e70ce2070cd1f22c00c54"
+  },
+  "nativeObservations": 79,
+  "independentFixedAssertions": 28,
+  "isolatedExtendedCasesMatched": 28,
+  "native": {
+    "format": "xtea-number-shadow-oracle",
+    "version": 1,
+    "java": "1.8.0_504",
+    "caseCount": 79,
+    "cases": [
+      {
+        "id": "literal-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "literal-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "direct-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "direct-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "direct-subtract",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "negative-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "-0.0",
+        "scriptType": "number",
+        "doubleBits": "8000000000000000"
+      },
+      {
+        "id": "conversion-number",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "global-before",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "global-after",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "global-branch-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "global-branch-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "function-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "function-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "identity-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "identity-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "mixed-return-true",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "mixed-return-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "mixed-local-true",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "mixed-local-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "parameter-subtract",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "object-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "object-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "array-first",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "array-second",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "typeof-number",
+        "javaClass": "java.lang.String",
+        "javaText": "number",
+        "scriptType": "string",
+        "doubleBits": ""
+      },
+      {
+        "id": "arithmetic-value",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "strict-comparison",
+        "javaClass": "java.lang.Boolean",
+        "javaText": "true",
+        "scriptType": "boolean",
+        "doubleBits": ""
+      },
+      {
+        "id": "numeric-stringification",
+        "javaClass": "java.lang.String",
+        "javaText": "0",
+        "scriptType": "string",
+        "doubleBits": ""
+      },
+      {
+        "id": "object-identity",
+        "javaClass": "java.lang.Boolean",
+        "javaText": "true",
+        "scriptType": "boolean",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-whole",
+        "javaClass": "java.lang.Integer",
+        "javaText": "12",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-fraction",
+        "javaClass": "java.lang.Double",
+        "javaText": "2.5",
+        "scriptType": "number",
+        "doubleBits": "4004000000000000"
+      },
+      {
+        "id": "variant-negative",
+        "javaClass": "java.lang.Integer",
+        "javaText": "-7",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-different",
+        "javaClass": "java.lang.Boolean",
+        "javaText": "true",
+        "scriptType": "boolean",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-null",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "object",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-plus-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "14.5",
+        "scriptType": "number",
+        "doubleBits": "402d000000000000"
+      },
+      {
+        "id": "variant-return-true",
+        "javaClass": "java.lang.Double",
+        "javaText": "3.0",
+        "scriptType": "number",
+        "doubleBits": "4008000000000000"
+      },
+      {
+        "id": "variant-return-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "5.5",
+        "scriptType": "number",
+        "doubleBits": "4016000000000000"
+      },
+      {
+        "id": "variant-local-true",
+        "javaClass": "java.lang.Double",
+        "javaText": "13.0",
+        "scriptType": "number",
+        "doubleBits": "402a000000000000"
+      },
+      {
+        "id": "variant-local-false",
+        "javaClass": "java.lang.Double",
+        "javaText": "1.25",
+        "scriptType": "number",
+        "doubleBits": "3ff4000000000000"
+      },
+      {
+        "id": "variant-subtract",
+        "javaClass": "java.lang.Double",
+        "javaText": "13.0",
+        "scriptType": "number",
+        "doubleBits": "402a000000000000"
+      },
+      {
+        "id": "variant-identity-int",
+        "javaClass": "java.lang.Integer",
+        "javaText": "23",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-identity-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "3.5",
+        "scriptType": "number",
+        "doubleBits": "400c000000000000"
+      },
+      {
+        "id": "variant-array-integer",
+        "javaClass": "java.lang.Double",
+        "javaText": "3.0",
+        "scriptType": "number",
+        "doubleBits": "4008000000000000"
+      },
+      {
+        "id": "variant-array-fraction",
+        "javaClass": "java.lang.Double",
+        "javaText": "2.5",
+        "scriptType": "number",
+        "doubleBits": "4004000000000000"
+      },
+      {
+        "id": "variant-object-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "4",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "variant-object-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "6.5",
+        "scriptType": "number",
+        "doubleBits": "401a000000000000"
+      },
+      {
+        "id": "variant-subtract-literals",
+        "javaClass": "java.lang.Integer",
+        "javaText": "7",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "shared-initial",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "direct-eval-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "direct-eval-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "indirect-eval-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "indirect-eval-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "host-eval-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "host-eval-function",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "host-eval-retained",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "array-before-widen",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "array-after-widen",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "array-new-double",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "array-after-fraction",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "array-fraction",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.5",
+        "scriptType": "number",
+        "doubleBits": "3fe0000000000000"
+      },
+      {
+        "id": "scalar-signed-reciprocal",
+        "javaClass": "java.lang.Double",
+        "javaText": "-Infinity",
+        "scriptType": "number",
+        "doubleBits": "fff0000000000000"
+      },
+      {
+        "id": "array-signed-zero",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "array-signed-reciprocal",
+        "javaClass": "java.lang.Double",
+        "javaText": "Infinity",
+        "scriptType": "number",
+        "doubleBits": "7ff0000000000000"
+      },
+      {
+        "id": "java-numeric-keys-size",
+        "javaClass": "java.lang.Integer",
+        "javaText": "2",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "java-numeric-keys-integer",
+        "javaClass": "java.lang.String",
+        "javaText": "integer",
+        "scriptType": "string",
+        "doubleBits": ""
+      },
+      {
+        "id": "java-numeric-keys-double",
+        "javaClass": "java.lang.String",
+        "javaText": "double",
+        "scriptType": "string",
+        "doubleBits": ""
+      },
+      {
+        "id": "map-copy-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "map-copy-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "map-copy-null",
+        "javaClass": "null",
+        "javaText": "null",
+        "scriptType": "object",
+        "doubleBits": ""
+      },
+      {
+        "id": "map-copy-long",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "object",
+        "doubleBits": ""
+      },
+      {
+        "id": "long-plus-zero",
+        "javaClass": "java.lang.Double",
+        "javaText": "9.007199254740992E15",
+        "scriptType": "number",
+        "doubleBits": "4340000000000000"
+      },
+      {
+        "id": "host-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "json-parse-integer",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "json-parse-double",
+        "javaClass": "java.lang.Integer",
+        "javaText": "0",
+        "scriptType": "number",
+        "doubleBits": ""
+      },
+      {
+        "id": "catch-retained",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "later-script-variable",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "later-script-function",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "later-script-map-double",
+        "javaClass": "java.lang.Double",
+        "javaText": "0.0",
+        "scriptType": "number",
+        "doubleBits": "0000000000000000"
+      },
+      {
+        "id": "later-script-map-long",
+        "javaClass": "java.lang.Long",
+        "javaText": "9007199254740993",
+        "scriptType": "object",
+        "doubleBits": ""
+      }
+    ]
+  }
+}

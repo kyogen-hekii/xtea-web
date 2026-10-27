@@ -1,0 +1,70 @@
+var first = 0;
+var second = 0.0;
+capture('literal-integer', first);
+capture('literal-double', second);
+capture('direct-integer', 0);
+capture('direct-double', 0.0);
+capture('direct-subtract', 1 - 1);
+capture('negative-zero', -0);
+capture('conversion-number', Number(0));
+var globalValue = 0;
+capture('global-before', globalValue);
+globalValue = 0.0;
+capture('global-after', globalValue);
+if (true) {
+  globalValue = 0;
+} else {
+  globalValue = 0.0;
+}
+capture('global-branch-integer', globalValue);
+if (false) {
+  globalValue = 0;
+} else {
+  globalValue = 0.0;
+}
+capture('global-branch-double', globalValue);
+function intReturn() {
+  return 0;
+}
+function doubleReturn() {
+  return 0.0;
+}
+function identity(value) {
+  return value;
+}
+function mixedReturn(flag) {
+  if (flag) return 0;
+  return 0.0;
+}
+function mixedLocal(flag) {
+  var result;
+  if (flag) {
+    result = 0;
+  } else {
+    result = 0.0;
+  }
+  return result;
+}
+function subtract(left, right) {
+  return left - right;
+}
+capture('function-integer', intReturn());
+capture('function-double', doubleReturn());
+capture('identity-integer', identity(0));
+capture('identity-double', identity(0.0));
+capture('mixed-return-true', mixedReturn(true));
+capture('mixed-return-false', mixedReturn(false));
+capture('mixed-local-true', mixedLocal(true));
+capture('mixed-local-false', mixedLocal(false));
+capture('parameter-subtract', subtract(1, 1));
+var object = { integer: 0, decimal: 0.0 };
+capture('object-integer', object.integer);
+capture('object-double', object.decimal);
+var array = [0, 0.0];
+capture('array-first', array[0]);
+capture('array-second', array[1]);
+capture('typeof-number', typeof second);
+capture('arithmetic-value', first + second);
+capture('strict-comparison', first === second);
+capture('numeric-stringification', String(second));
+capture('object-identity', object === object);

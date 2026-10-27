@@ -1,0 +1,4 @@
+capture('later-script-variable', sharedValue);
+capture('later-script-function', sharedNumber());
+capture('later-script-map-double', hostMap.get('double'));
+capture('later-script-map-long', hostMap.get('long'));
