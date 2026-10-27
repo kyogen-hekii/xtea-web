@@ -11,6 +11,8 @@ Choose `read` for review/investigation or `write` for implementation. Read mode 
 
 New sessions require exact `--model provider/model` (or exact model ID) and `--effort off|minimal|low|medium|high|xhigh|max`. Follow project role assignments. For xtea-web, use the `worker`, `reviewer`, and `escalation` run settings of the xtea-orchestrator skill (defaults GPT-6.1-sol `high` workers, GPT-6.1-sol `x-high` review, GPT-6.1-sol `x-high` escalation). Do not invent provider prefixes or silently substitute models. These roles do not authorize additional workers or recursive delegation.
 
+The user-requested xtea-web trial from 2026-10-27 overrides those normal defaults: worker/escalation use `openai-codex/gpt-6.1-terra` with `--effort max`, while independent review stays Sol xhigh. The active xtea-orchestrator table wins; see `docs/orchestration/terra-max-trial.md` for the local model definition, verification and rollback. Preserve the existing mismatch/clamp checks.
+
 PowerShell example, from the assigned worktree (replace the model ID with its configured exact ID):
 
 ```powershell
