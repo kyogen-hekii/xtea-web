@@ -436,7 +436,11 @@ export function DetailTable({
                           label={
                             <FieldDisplay
                               field={sourceField(document, table, column.source)?.field}
-                              value={record.values[column.source] ?? null}
+                              value={
+                                record.displayValues?.[column.source] ??
+                                record.values[column.source] ??
+                                null
+                              }
                               choices={page.fieldChoices?.[column.source]}
                               dateFormat={document.attributes.DateFormat}
                             />
@@ -464,7 +468,14 @@ export function DetailTable({
                           data-row-control
                           aria-label={
                             '行を選択: ' +
-                            columns.map((column) => record.values[column.source] ?? '').join(' ')
+                            columns
+                              .map(
+                                (column) =>
+                                  record.displayValues?.[column.source] ??
+                                  record.values[column.source] ??
+                                  '',
+                              )
+                              .join(' ')
                           }
                           checked={checked?.has(rowMark(record)) ?? false}
                           onChange={() => onToggle?.(record)}

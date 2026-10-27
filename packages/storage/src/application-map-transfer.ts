@@ -9,6 +9,10 @@ export type MapTransfer = {
       /** Monotonic structural mutation history for this shared Map identity. */
       mapEpoch?: number;
       long?: string;
+      bytes?: string;
+      byteArray?: boolean;
+      blob?: boolean;
+      field?: boolean;
       values: Record<string, unknown>;
     }
   >;
@@ -40,11 +44,19 @@ export const mapTransferEnvironment = `
     const __restoreGraph=graph=> {
       if(!graph) return;
       for(const [id,node] of Object.entries(graph.nodes)) if(!__objects.has(id)) {
-        const value=node.long!==undefined?new LongBox(node.long):node.map?new ScriptMap():node.array?[]:{}; __objects.set(id,value); __objectIds.set(value,id);
+        const value=node.long!==undefined?new LongBox(node.long):node.bytes!==undefined?__bytesFromWire(node.bytes):node.byteArray?new XFByteArray(null):node.blob?Object.create(NativeBlob.prototype):node.field?Object.create(ScriptField.prototype):node.map?new ScriptMap():node.array?[]:{};
+        __objects.set(id,value); __objectIds.set(value,id);
       }
       const deref=value=>value && typeof value==='object' && Object.hasOwn(value,'$ref') ? __objects.get(value.$ref) : value;
       for(const [id,node] of Object.entries(graph.nodes)) {
         const object=__objects.get(id), value=object instanceof ScriptMap?object.data:object;
+        if(node.bytes!==undefined) {
+          if(!(object instanceof NativeByteArray)) throw Error('Transferred byte-array identity is invalid');
+          const bytes=__bytesFromWire(node.bytes);
+          if(object.length!==bytes.length) throw Error('Transferred byte-array length changed');
+          object.set(bytes);continue;
+        }
+        if(node.byteArray && !(object instanceof XFByteArray) || node.blob && !(object instanceof NativeBlob) || node.field && !(object instanceof ScriptField)) throw Error('Transferred native field identity is invalid');
         if(object instanceof LongBox) { object.text=node.long; continue; }
         if(object instanceof ScriptMap) { __replaceMapData(object,Object.fromEntries(Object.entries(node.values).map(([key,item])=>[key,deref(item)])),node.mapEpoch); continue; }
         for(const key of Object.keys(value)) delete value[key];
@@ -89,6 +101,7 @@ export const mapTransferEnvironment = `
         return prior.value;
       };
       const entries=(value,materialize)=> {
+        if(value instanceof NativeByteArray) return [];
         if(value instanceof ScriptMap && value.extra.size) throw Error('Map key cannot be serialized: runtime arguments/returns require string keys');
         const object=body(value), descriptors=Object.getOwnPropertyDescriptors(object);
         return Object.entries(descriptors).filter(([,d])=>d.enumerable).map(([key,d])=> {
@@ -118,12 +131,16 @@ export const mapTransferEnvironment = `
         const values=Object.fromEntries(entries(value,false));
         const long=value instanceof LongBox?values.text:undefined;
         if(value instanceof LongBox && typeof long!=='string') throw Error('Map Long value cannot be serialized');
-        graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,mapEpoch:value instanceof ScriptMap?value.version:undefined,long,values:value instanceof LongBox?{}:values};
+        graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,mapEpoch:value instanceof ScriptMap?value.version:undefined,long,bytes:value instanceof NativeByteArray?__bytesToWire(value):undefined,byteArray:value instanceof XFByteArray,blob:value instanceof NativeBlob,field:value instanceof ScriptField,values:value instanceof LongBox?{}:values};
       }
       const project=(value,path,seen)=> {
         if(value===null || typeof value!=='object') return value;
         const id=value.$ref, node=graph.nodes[id];
         if(node.long!==undefined) return {$xteaLong:node.long};
+        if(node.bytes!==undefined) return {$xteaBytes:node.bytes};
+        if(node.byteArray) return {$xteaByteArray:true};
+        if(node.blob) return {$xteaBlob:true};
+        if(node.field) return {$xteaField:true};
         if(seen.has(id)) throw Error('Map value cannot be serialized (cycle): '+path);
         seen.add(id);
         const result=node.array?new Array(node.length):Object.create(null);
@@ -138,7 +155,7 @@ export const mapTransferEnvironment = `
       const graph={nodes:Object.create(null),parameters:roots(parameters),returned:roots(returned),parametersMapId:parameters instanceof ScriptMap ? __reference(parameters).$ref : undefined,returnedMapId:returned instanceof ScriptMap ? __reference(returned).$ref : undefined};
       // Map iteration sees newly discovered nested objects too. Keep removed input objects:
       // their mutations still affect references retained in the calling VM.
-      for(const [id,value] of __objects) graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,long:value instanceof LongBox?value.text:undefined,values:Object.fromEntries(Object.entries(value instanceof LongBox?{}:value instanceof ScriptMap?value.data:value).map(([key,item])=>[key,__reference(item)]))};
+      for(const [id,value] of __objects) graph.nodes[id]={array:Array.isArray(value),length:Array.isArray(value)?value.length:undefined,map:value instanceof ScriptMap,long:value instanceof LongBox?value.text:undefined,bytes:value instanceof NativeByteArray?__bytesToWire(value):undefined,byteArray:value instanceof XFByteArray,blob:value instanceof NativeBlob,field:value instanceof ScriptField,values:Object.fromEntries(Object.entries(value instanceof LongBox || value instanceof NativeByteArray?{}:value instanceof ScriptMap?value.data:value).map(([key,item])=>[key,__reference(item)]))};
       // A later object's getter can mutate an already visited Map. Capture epochs
       // after all guest callbacks, not alongside each node's earlier entry scan.
       for(const [id,value] of __objects) if(value instanceof ScriptMap) graph.nodes[id].mapEpoch=value.version;

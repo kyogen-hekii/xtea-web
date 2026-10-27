@@ -9,11 +9,11 @@ async function save(page: Page) {
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
 }
-async function imported(page: Page, xml: string) {
+async function imported(page: Page, xml: string, name = 'fields.xead') {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
   await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
-    name: 'fields.xead',
+    name,
     mimeType: 'application/xml',
     buffer: Buffer.from(xml),
   });
@@ -25,6 +25,78 @@ async function selectTable(page: Page, name: string) {
   const value = await picker.locator('option').filter({ hasText: name }).getAttribute('value');
   await picker.selectOption(value!);
 }
+
+test('runtime Web BYTEA companion survives type switching, save and reload alongside scalar field edits', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '新規プロジェクト', exact: true }).click();
+  await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('Binary definition');
+  await page.getByRole('button', { name: '作成する' }).click();
+  await page.getByRole('button', { name: 'テーブルを追加' }).click();
+  await page.getByRole('button', { name: '項目を追加', exact: true }).click();
+  const field = page.locator('.table-editor .field-definition').nth(1);
+  await field.locator('summary').click();
+  await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('Attachment');
+  await page.getByLabel('FIELD_2 の型', { exact: true }).selectOption('BYTEA');
+  await page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true }).fill('ID');
+  await page.getByLabel('FIELD_2 の型', { exact: true }).selectOption('BLOB');
+  await expect(page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true })).toHaveValue('ID');
+  await page.getByLabel('FIELD_2 の型', { exact: true }).selectOption('BYTEA');
+  await expect(field).toContainText('未対応');
+  await expect(field).toContainText('ファイル選択で入出力できます');
+  await expect(field).toContainText('JDBC互換は未検証');
+  await expect(field).toContainText('外部編集の自動反映は未対応');
+  await save(page);
+  let saved = await state(page);
+  expect(
+    saved.definition.documents.find((doc: { kind: string }) => doc.kind === 'runtime').tables[0]
+      .fields[1],
+  ).toMatchObject({
+    name: 'Attachment',
+    type: 'BYTEA',
+    attributes: { ByteaTypeField: 'ID' },
+  });
+  expect(saved.activeRevision).toBeNull();
+  await reloadSettled(page);
+  await selectTable(page, '新しいテーブル');
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await expect(page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true })).toHaveValue('ID');
+  await page.getByLabel('FIELD_2 の長さ', { exact: true }).fill('48');
+  await save(page);
+  saved = await state(page);
+  expect(
+    saved.definition.documents.find((doc: { kind: string }) => doc.kind === 'runtime').tables[0]
+      .fields[1],
+  ).toMatchObject({
+    size: 48,
+    attributes: { ByteaTypeField: 'ID' },
+  });
+});
+
+test('imported BYTEA companion is editable and retained without replacing native source metadata', async ({
+  page,
+}) => {
+  const xml =
+    '<System Name="Attachments"><Table ID="T" Name="Documents"><Field ID="ID" Name="Key" Type="CHAR" Size="8"/><Field ID="DATA" Name="Attachment" Type="BYTEA" ByteaTypeField="ID" Future="retain"/><Field ID="EXT" Name="Extension" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="F" Name="List" Type="XF100" PrimaryTable="T"><Column DataSource="T.ID"/></Function></System>';
+  await imported(page, xml, 'binary.xeaf');
+  await selectTable(page, 'Documents');
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await expect(page.getByLabel('DATA のBYTEA型項目', { exact: true })).toHaveValue('ID');
+  await page.getByLabel('DATA のBYTEA型項目', { exact: true }).fill('EXT');
+  await save(page);
+  const saved = await state(page);
+  expect(
+    saved.definition.documents[0].tables[0].fields.find((f: { id: string }) => f.id === 'DATA'),
+  ).toMatchObject({
+    attributes: { ByteaTypeField: 'EXT', Future: 'retain' },
+  });
+  expect(saved.definition.documents[0].sourceTree).toContain('ByteaTypeField');
+  await reloadSettled(page);
+  await selectTable(page, 'Documents');
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await expect(page.getByLabel('DATA のBYTEA型項目', { exact: true })).toHaveValue('EXT');
+});
 
 test('whole Web field editing at narrow width: attributes confirm/cancel, type/required, add/remove/reorder and pending-save guards survive reload without apply', async ({
   page,

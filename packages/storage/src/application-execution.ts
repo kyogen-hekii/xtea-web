@@ -51,6 +51,7 @@ import {
 import { scriptHostEnvironment } from './application-script-environment';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import { missingReferenceValue } from './application-record-values';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
@@ -147,6 +148,8 @@ export class ScriptExecution {
   private checkpoint: RuntimeSession;
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
+  /** Private VM references never cross the browser boundary with an offered row. */
+  private offeredNativeColumns = new WeakMap<AppRecord, MapTransfer['returned']>();
   private offeredOrder = new Map<string, number>();
   private selectionQuery = '';
   private selectionPage?: ReturnType<typeof applicationList>;
@@ -389,7 +392,12 @@ export class ScriptExecution {
       }
       for (const [index, row] of page.records.entries()) {
         const key = this.rowKey(row.key);
-        this.offered.set(key, structuredClone(row));
+        const offer = structuredClone(row);
+        this.offeredNativeColumns.set(
+          offer,
+          this.selectionRules?.nativeColumnObjects(row.values) ?? {},
+        );
+        this.offered.set(key, offer);
         this.offeredOrder.set(key, offset + index);
       }
       selectionDialog.page = page;
@@ -486,7 +494,12 @@ export class ScriptExecution {
           currentApplicationRevision(this.db, selectionDialog.functionId, row.key) !== row.revision
         )
           continue;
-        this.offered.set(key, structuredClone(row));
+        const offer = structuredClone(row);
+        this.offeredNativeColumns.set(
+          offer,
+          this.selectionRules?.nativeColumnObjects(row.values) ?? {},
+        );
+        this.offered.set(key, offer);
         this.offeredOrder.set(key, combined.offset + index);
       }
       const rules = this.selectionRules ?? freshRules;
@@ -807,6 +820,8 @@ export class ScriptExecution {
       if (input.cancel && input.choice !== undefined)
         throw new StorageError('取消には選択番号を送信できません。', 422);
     }
+    if (input.binaryInputs?.length && (dialog.kind !== 'record' || input.cancel))
+      throw new StorageError('この画面ではバイナリ項目を変更できません。', 422);
     if (
       input.aggregatePromptRow !== undefined &&
       (dialog.kind !== 'aggregate' || input.action !== 'prompt')
@@ -1101,7 +1116,7 @@ export class ScriptExecution {
         else if (input.action === 'call') this.recordFrame!.callTarget(input.source ?? '');
         else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
           throw new StorageError('この単票では実行できない操作です。', 422);
-        this.recordFrame!.accept(input.values);
+        this.recordFrame!.accept(input.values, input.binaryInputs);
         Object.assign(values, input.values);
       }
       if (dialog.kind === 'header') {
@@ -1895,10 +1910,12 @@ export class ScriptExecution {
       const key: RecordValues = {};
       for (const id of keys) {
         const value = parameters[id] ?? parameters[table.id + '.' + id];
-        if (value == null || value === '') continue;
+        if (value == null) continue;
         if (!isLongTransfer(value) && !['string', 'number', 'boolean'].includes(typeof value))
           throw new StorageError('見出しキーを指定してください: ' + id, 422);
-        key[id] = isLongTransfer(value) ? value.$xteaLong : String(value);
+        const text = isLongTransfer(value) ? value.$xteaLong : String(value);
+        const field = table.fields.find((item) => item.id === id)!;
+        if (!missingReferenceValue(field, text)) key[id] = text;
       }
       const keyInputRequired = keys.some((id) => key[id] == null);
       let keyMessage = '編集する見出しのキーを指定してください。';
@@ -1943,7 +1960,12 @@ export class ScriptExecution {
           for (const id of keys) key[id] = String(supplied.values[id] ?? '');
           rules.replaceParameters({ ...rules.parameterMap(), ...key });
         }
-        const emptyKey = keys.some((id) => key[id] == null || key[id] === '');
+        const emptyKey = keys.some((id) =>
+          missingReferenceValue(
+            table.fields.find((field) => field.id === id)!,
+            key[id],
+          ),
+        );
         try {
           if (emptyKey) throw new StorageError('見出しのキーを入力してください。', 422);
           snapshot = await loadAggregateAsync(this.db, rules, functionId, key);
@@ -3860,6 +3882,35 @@ export class ScriptExecution {
               if (missing.length)
                 actionError = '送信できない列: ' + missing.map((pair) => pair.from).join(', ');
             }
+            // Preserve BYTEA column objects when processRow or LINKED copies a
+            // row map into a child; row keys and mappings remain server-owned.
+            const ownerRules = this.selectionRules;
+            const rowRefs = row ? (this.offeredNativeColumns.get(row) ?? {}) : {};
+            const childRefs: MapTransfer['parameters'] = {};
+            if (linked) {
+              for (const pair of listLinkedCall(column!.options)!.put) {
+                const ref = rowRefs[pair.from];
+                if (!ref) continue;
+                childRefs[pair.to] = ref;
+                const dot = pair.to.indexOf('.');
+                if (dot >= 0) childRefs[pair.to.slice(dot)] = ref;
+              }
+            } else if (!buttonCall && fn.attributes.ParmType === 'COLUMNS') {
+              for (const [source, ref] of Object.entries(rowRefs))
+                if (!Object.hasOwn(parameters, source) && Object.hasOwn(target.parameters, source))
+                  childRefs[source] = ref;
+            }
+            for (const key of Object.keys(childRefs))
+              target.parameters[key] = { $xteaByteArray: true };
+            const graph =
+              ownerRules && Object.keys(childRefs).length ? ownerRules.mapGraph() : undefined;
+            const transfer = graph
+              ? {
+                  ...graph,
+                  parameters: { ...graph.parameters, ...childRefs },
+                  parametersMapId: undefined,
+                }
+              : undefined;
             const parentOffers = this.offered;
             const parentOrder = this.offeredOrder;
             const parentQuery = this.selectionQuery;
@@ -3867,7 +3918,8 @@ export class ScriptExecution {
             this.offeredOrder = new Map();
             let child;
             try {
-              child = await this.invoke(target.functionId, target.parameters, depth + 1);
+              child = await this.invoke(target.functionId, target.parameters, depth + 1, transfer);
+              if (transfer) ownerRules?.applyGraph(child.graph);
               this.guard();
               if (this.failedChild !== failedBefore)
                 throw new Error(
@@ -3972,6 +4024,28 @@ export class ScriptExecution {
             continue;
           }
           returned = { ...returned, ...reply.values };
+          // XF100 row column maps retain their actual XFByteArray objects. The
+          // browser sends only a row key; resolve trusted VM references from the
+          // offered snapshot and merge them into the graph, never from client data.
+          if (
+            !multiple &&
+            reply.selection &&
+            fn.attributes.ParmType === 'COLUMNS' &&
+            this.selectionRules
+          ) {
+            const row = this.offered.get(this.rowKey(reply.selection.key));
+            const refs = row ? (this.offeredNativeColumns.get(row) ?? {}) : {};
+            const selected = Object.fromEntries(
+              Object.entries(refs).filter(([source]) => Object.hasOwn(reply.values, source)),
+            );
+            const objects = Object.fromEntries(
+              Object.keys(selected).map((source) => [source, { $xteaByteArray: true }]),
+            );
+            if (Object.keys(objects).length) {
+              this.selectionRules.mergeReturnMap(objects, selected);
+              Object.assign(returned, objects);
+            }
+          }
           if (!multiple || reply.action === 'returnNull') {
             this.commitReturn(returned, functionId);
             return { parameters, returnMap: returned, normalErrorReturn };

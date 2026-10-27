@@ -7,16 +7,19 @@ import {
   screenItemLayout,
   screenItemRows,
   optionTokens,
+  byteaCompanionSource,
   recordFieldVisible,
   sourceField,
   type BatchDialog,
   type ExecutionReply,
   type ModelDocument,
+  type ModelField,
   type RecordValues,
 } from '@xtea/model';
 import { Modal, Notice } from './components';
 import { MetadataFilters } from './MetadataFilters';
 import { RecordInput } from './RecordInput';
+import { useBinaryReadTracker } from './RecordBinaryInput';
 import { ScreenTable } from './ScreenLayout';
 import { FieldDisplay, fieldColor, FieldStateMessages } from './FieldPresentation';
 import { acceptsRuntimeKey, runtimeRowKeyDown, RuntimeHelp } from './runtime-controls';
@@ -43,6 +46,7 @@ export function ExecutionBatch({
 }) {
   const fn = document.functions.find((fn) => fn.id === dialog.functionId)!;
   const table = document.tables.find((table) => table.id === fn.table)!;
+  const binaryReads = useBinaryReadTracker();
   const [filters, setFilters] = useState<RecordValues>({
     ...dialog.metadata.filterDefaults,
     ...JSON.parse(dialog.query?.filters ?? '{}'),
@@ -51,23 +55,55 @@ export function ExecutionBatch({
   const [selected, setSelected] = useState(dialog.selected);
   const [drafts, setDrafts] = useState(dialog.rows.map((row) => ({ ...row.values })));
   const [batchValues, setBatchValues] = useState<RecordValues>({ ...dialog.batch?.values });
+  const [batchBinaryInputs, setBatchBinaryInputs] = useState<string[]>([]);
+  const [rowBinaryInputs, setRowBinaryInputs] = useState<Record<string, string[]>>({});
   const [followUp, setFollowUp] = useState(dialog.batch?.followUp?.selected ?? true);
   const batchTable = document.tables.find((table) => table.id === fn.attributes.BatchTable);
-  const onReply = (reply: Omit<ExecutionReply, 'stepId'>) =>
+  const batchPatch = (): RecordValues => {
+    const patch = Object.fromEntries(
+      Object.entries(batchValues).filter(
+        ([source, value]) =>
+          dialog.batch?.editable[source] && value !== dialog.batch.values[source],
+      ),
+    );
+    for (const source of batchBinaryInputs) patch[source] = batchValues[source] ?? null;
+    if (batchTable && dialog.batch)
+      for (const item of batchFields(document, fn)) {
+        const field: ModelField | undefined = sourceField(document, batchTable, item.source)?.field;
+        const companion =
+          field?.type === 'BYTEA' && field.attributes.ByteaTypeField
+            ? byteaCompanionSource(
+                Object.keys(dialog.batch.values),
+                field.attributes.ByteaTypeField,
+              )
+            : undefined;
+        if (
+          companion &&
+          dialog.batch.editable[item.source] &&
+          batchValues[companion] !== dialog.batch.values[companion]
+        ) {
+          patch[item.source] = batchValues[item.source] ?? null;
+          patch[companion] = batchValues[companion] ?? null;
+        }
+      }
+    return patch;
+  };
+  const onReply = (reply: Omit<ExecutionReply, 'stepId'>) => {
+    if (binaryReads.isPending()) {
+      if (!reply.cancel) return;
+      binaryReads.cancel();
+    }
     rawReply({
       ...reply,
       ...(dialog.stage === 'edit' && dialog.batch && !reply.cancel
         ? {
-            batchValues: Object.fromEntries(
-              Object.entries(batchValues).filter(
-                ([source, value]) =>
-                  dialog.batch!.editable[source] && value !== dialog.batch!.values[source],
-              ),
-            ),
+            batchValues: batchPatch(),
+            ...(batchBinaryInputs.length ? { batchBinaryInputs } : {}),
             ...(dialog.batch.followUp ? { batchFollowUp: followUp } : {}),
           }
         : {}),
     });
+  };
   const columns = fn.columns.filter(recordFieldVisible);
   const edit = dialog.stage === 'edit';
   const editOffset = dialog.editOffset;
@@ -75,18 +111,37 @@ export function ExecutionBatch({
   const edits = () =>
     dialog.rows
       .slice(editOffset, editOffset + 50)
-      .map((row, index) => ({
-        key: row.key,
-        revision: row.revision,
-        values: Object.fromEntries(
+      .map((row, index) => {
+        const draft = drafts[editOffset + index]!;
+        const binaryInputs = rowBinaryInputs[rowKey(row.key)] ?? [];
+        const patch = Object.fromEntries(
           fn.columns
-            .map(
-              (column) =>
-                [column.source, drafts[editOffset + index]![column.source] ?? null] as const,
-            )
-            .filter(([source, value]) => value !== (row.values[source] ?? null)),
-        ),
-      }))
+            .map((column) => [column.source, draft[column.source] ?? null])
+            .filter(([source, value]) => value !== (row.values[source!] ?? null)),
+        );
+        for (const source of binaryInputs) patch[source] = draft[source] ?? null;
+        for (const column of fn.columns) {
+          const field = sourceField(document, table, column.source)?.field;
+          const companion =
+            field?.type === 'BYTEA' && field.attributes.ByteaTypeField
+              ? byteaCompanionSource(Object.keys(row.values), field.attributes.ByteaTypeField)
+              : undefined;
+          if (
+            companion &&
+            dialog.editable[editOffset + index]?.[column.source] &&
+            draft[companion] !== row.values[companion]
+          ) {
+            patch[column.source] = draft[column.source] ?? null;
+            patch[companion] = draft[companion] ?? null;
+          }
+        }
+        return {
+          key: row.key,
+          revision: row.revision,
+          values: patch,
+          ...(binaryInputs.length ? { binaryInputs } : {}),
+        };
+      })
       .filter((edit) => Object.keys(edit.values).length);
   const send = (action: ExecutionReply['action'], source?: string) =>
     onReply({
@@ -225,6 +280,13 @@ export function ExecutionBatch({
               <div className="record-row" key={rowIndex} style={{ width: '100%' }}>
                 {row.map((item) => {
                   const field = sourceField(document, batchTable, item.source)!.field;
+                  const companion =
+                    field.type === 'BYTEA' && field.attributes.ByteaTypeField
+                      ? byteaCompanionSource(
+                          Object.keys(dialog.batch!.values),
+                          field.attributes.ByteaTypeField,
+                        )
+                      : undefined;
                   const layout = screenItemLayout(document, batchTable.id, item);
                   return (
                     <label
@@ -241,7 +303,9 @@ export function ExecutionBatch({
                       {dialog.batch!.lists?.[item.source] ? (
                         <select
                           aria-label={'バッチ ' + dialog.batch!.captions[item.source]}
-                          disabled={busy || !dialog.batch!.editable[item.source]}
+                          disabled={
+                            busy || binaryReads.pending || !dialog.batch!.editable[item.source]
+                          }
                           aria-invalid={!!dialog.batch!.fieldStates?.[item.source]?.invalid}
                           style={{
                             color: fieldColor(dialog.batch!.fieldStates?.[item.source]?.color),
@@ -271,6 +335,8 @@ export function ExecutionBatch({
                           field={field}
                           item={item}
                           value={batchValues[item.source] ?? null}
+                          binaryTypeValue={companion ? batchValues[companion] : undefined}
+                          binaryReads={binaryReads}
                           choices={dialog.batch!.choices[item.source]}
                           props={{
                             'aria-label': 'バッチ ' + dialog.batch!.captions[item.source],
@@ -286,6 +352,16 @@ export function ExecutionBatch({
                           onChange={(value) =>
                             setBatchValues((values) => ({ ...values, [item.source]: value }))
                           }
+                          onBinaryChange={(value, extension) => {
+                            setBatchBinaryInputs((current) =>
+                              current.includes(item.source) ? current : [...current, item.source],
+                            );
+                            setBatchValues((values) => ({
+                              ...values,
+                              [item.source]: value,
+                              ...(companion ? { [companion]: extension } : {}),
+                            }));
+                          }}
                         />
                       )}
                       {optionTokens(item.options).some((option) =>
@@ -294,7 +370,9 @@ export function ExecutionBatch({
                         <button
                           className="button secondary small"
                           data-prompt-button
-                          disabled={busy || !dialog.batch!.editable[item.source]}
+                          disabled={
+                            busy || binaryReads.pending || !dialog.batch!.editable[item.source]
+                          }
                           onClick={() =>
                             onReply({
                               action: 'batchFieldPrompt',
@@ -438,6 +516,13 @@ export function ExecutionBatch({
                     <th scope="row">{index + 1}</th>
                     {columns.map((column) => {
                       const field = sourceField(document, table, column.source)!.field;
+                      const companion =
+                        field.type === 'BYTEA' && field.attributes.ByteaTypeField
+                          ? byteaCompanionSource(
+                              Object.keys(row.values),
+                              field.attributes.ByteaTypeField,
+                            )
+                          : undefined;
                       const caption = screenItemLayout(
                         document,
                         table.id,
@@ -450,7 +535,11 @@ export function ExecutionBatch({
                           {edit && dialog.lists[index]?.[column.source] ? (
                             <select
                               aria-label={`${index + 1}行 ${caption}`}
-                              disabled={busy || !dialog.editable[index]?.[column.source]}
+                              disabled={
+                                busy ||
+                                binaryReads.pending ||
+                                !dialog.editable[index]?.[column.source]
+                              }
                               aria-invalid={!!state?.invalid}
                               style={{ color: fieldColor(state?.color) }}
                               value={dialog.lists[index]![column.source]!.findIndex(
@@ -479,6 +568,8 @@ export function ExecutionBatch({
                               field={field}
                               item={column}
                               value={drafts[index]![column.source] ?? null}
+                              binaryTypeValue={companion ? drafts[index]![companion] : undefined}
+                              binaryReads={binaryReads}
                               choices={
                                 state?.valueList?.length
                                   ? {
@@ -506,6 +597,24 @@ export function ExecutionBatch({
                                   ),
                                 )
                               }
+                              onBinaryChange={(value, extension) => {
+                                const key = rowKey(row.key);
+                                setRowBinaryInputs((current) => ({
+                                  ...current,
+                                  [key]: [...new Set([...(current[key] ?? []), column.source])],
+                                }));
+                                setDrafts((current) =>
+                                  current.map((draft, i) =>
+                                    i === index
+                                      ? {
+                                          ...draft,
+                                          [column.source]: value,
+                                          ...(companion ? { [companion]: extension } : {}),
+                                        }
+                                      : draft,
+                                  ),
+                                );
+                              }}
                             />
                           ) : (
                             <>
@@ -516,7 +625,12 @@ export function ExecutionBatch({
                               >
                                 <FieldDisplay
                                   field={field}
-                                  value={row.values[column.source] ?? row.values[field.id] ?? null}
+                                  value={
+                                    (!edit ? row.displayValues?.[column.source] : undefined) ??
+                                    row.values[column.source] ??
+                                    row.values[field.id] ??
+                                    null
+                                  }
                                   choices={dialog.choices[column.source]}
                                   dateFormat={document.attributes.DateFormat}
                                 />
@@ -530,7 +644,11 @@ export function ExecutionBatch({
                               <button
                                 className="button secondary small"
                                 data-prompt-button
-                                disabled={busy || !dialog.editable[index]?.[column.source]}
+                                disabled={
+                                  busy ||
+                                  binaryReads.pending ||
+                                  !dialog.editable[index]?.[column.source]
+                                }
                                 aria-label={`${index + 1}行 ${caption}を検索して選択`}
                                 onClick={() =>
                                   onReply({
@@ -564,7 +682,7 @@ export function ExecutionBatch({
             </p>
             <button
               className="button secondary"
-              disabled={busy || editOffset === 0}
+              disabled={busy || binaryReads.pending || editOffset === 0}
               onClick={() =>
                 onReply({
                   action: 'batchEdit',
@@ -579,7 +697,7 @@ export function ExecutionBatch({
             </button>
             <button
               className="button secondary"
-              disabled={busy || editOffset + 50 >= dialog.rows.length}
+              disabled={busy || binaryReads.pending || editOffset + 50 >= dialog.rows.length}
               onClick={() =>
                 onReply({
                   action: 'batchEdit',
@@ -636,14 +754,14 @@ export function ExecutionBatch({
             <>
               <button
                 className="button secondary"
-                disabled={busy}
+                disabled={busy || binaryReads.pending}
                 onClick={() => send('batchEdit')}
               >
                 編集値を保持
               </button>
               <button
                 className="button secondary"
-                disabled={busy}
+                disabled={busy || binaryReads.pending}
                 onClick={() => send('batchCheck')}
               >
                 更新検査（CHECK）
@@ -661,7 +779,12 @@ export function ExecutionBatch({
                     .map(([key]) => key)
                     .join(' ') || undefined
                 }
-                disabled={busy || !button.enabled || (button.action === 'NEXT' && !selected.length)}
+                disabled={
+                  busy ||
+                  binaryReads.pending ||
+                  !button.enabled ||
+                  (button.action === 'NEXT' && !selected.length)
+                }
                 title={button.reason}
                 onClick={() => send('batchButton', button.id)}
               >

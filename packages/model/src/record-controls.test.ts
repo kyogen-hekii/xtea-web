@@ -37,6 +37,39 @@ test('record diagnostics advertise implemented numbering and common successor ow
   }
 });
 
+test('BYTEA type companion diagnostics preserve optional, missing, ambiguous and stale imported metadata', () => {
+  const document = newDocument('runtime', 'BinaryDefinitions', 'Binary definitions');
+  const table = newTable('Rows', 'Rows');
+  table.fields = [
+    newField('ID', 'ID'),
+    { ...newField('CONTENT', 'Content'), type: 'BYTEA', attributes: { ByteaTypeField: 'KIND' } },
+    newField('KIND', 'Kind'),
+  ];
+  document.tables = [table];
+  const diagnostics = () =>
+    validateApplication({ formatVersion: 2, documents: [document], mappings: [] }).filter((issue) =>
+      issue.message.includes('BYTEA型項目'),
+    );
+  expect(diagnostics()).toEqual([]);
+  table.fields[1]!.attributes.ByteaTypeField = 'MISSING';
+  expect(diagnostics()).toEqual([
+    expect.objectContaining({ severity: 'warning', message: expect.stringContaining('MISSING') }),
+  ]);
+  expect(table.fields[1]!.attributes.ByteaTypeField).toBe('MISSING');
+  table.fields[1]!.attributes.ByteaTypeField = 'KIND';
+  table.fields.push(newField('KIND', 'Duplicate'));
+  expect(diagnostics()).toEqual([
+    expect.objectContaining({ severity: 'warning', message: expect.stringContaining('曖昧') }),
+  ]);
+  table.fields.pop();
+  table.fields[1]!.type = 'BLOB';
+  expect(diagnostics()).toEqual([
+    expect.objectContaining({ severity: 'warning', message: expect.stringContaining('BYTEA以外') }),
+  ]);
+  table.fields[1]!.attributes.ByteaTypeField = '';
+  expect(diagnostics()).toEqual([]);
+});
+
 const item: ScreenField = { source: 'Any.VALUE', caption: '', visible: true, options: '' };
 test('native special-input dispatch and layout options are generic, with unknown/blocked options visible', () => {
   expect(
@@ -83,7 +116,10 @@ test('native special-input dispatch and layout options are generic, with unknown
     unknown: ['UNKNOWN', 'FUTURE(x)'],
   });
   expect(recordInput(field, item).blocked).toContain('住所サービス');
-  expect(recordInput({ ...field, type: 'BYTEA' }, item).blocked).toContain('ファイルサービス');
+  expect(recordInput({ ...newField('VALUE', 'Value'), type: 'BYTEA' }, item).blocked).toBe('');
+  expect(recordInput({ ...newField('VALUE', 'Value'), type: 'BLOB' }, item).blocked).toContain(
+    '外部アプリ',
+  );
   expect(recordInput(field, { ...item, options: 'PROMPT_CALL(OTHER)' }).kind).toBe('prompt');
   expect(recordInput(field, { ...item, options: 'PROMPT_LIST' }).kind).toBe('list');
   expect(recordFieldVisible({ ...item, options: 'HIDDEN' })).toBe(false);
@@ -136,10 +172,10 @@ test('supported FOR BIT DATA controls preserve Base64 scalars rather than requir
     );
   }
   for (const type of ['BYTEA', 'BINARY', 'BLOB', 'VARBINARY', 'LONG VARBINARY'])
-    expect(recordInput({ ...newField('VALUE', 'Value'), type }, item)).toMatchObject({
-      kind: 'binary',
-      blocked: expect.stringContaining('ファイルサービス'),
-    });
+    expect(recordInput({ ...newField('VALUE', 'Value'), type }, item).kind).toBe('binary');
+  expect(
+    recordInput({ ...newField('VALUE', 'Value'), type: 'LONG VARBINARY' }, item).blocked,
+  ).toContain('対応していません');
 });
 
 test('numeric presentation never rounds long/decimal, and internal/null values remain distinct', () => {

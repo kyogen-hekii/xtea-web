@@ -339,6 +339,9 @@ export const executionReplySchema = z
     source: z.string().max(256).optional(),
     batchValues: recordValuesSchema.optional(),
     batchFollowUp: z.boolean().optional(),
+    batchBinaryInputs: z.array(z.string().max(256)).max(200).optional(),
+    /** Explicit file choices, including reselecting identical bytes. */
+    binaryInputs: z.array(z.string().max(256)).max(200).optional(),
     query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(999).optional(),
     checked: z.array(z.string().max(128)).optional(),
@@ -367,6 +370,7 @@ export const executionReplySchema = z
             key: recordValuesSchema,
             revision: z.string().max(256),
             values: recordValuesSchema,
+            binaryInputs: z.array(z.string().max(256)).max(200).optional(),
           })
           .strict(),
       )
@@ -384,7 +388,12 @@ export const executionReplySchema = z
           path: ['selections'],
           message: '選択行は200件までです。',
         });
-      if (input.selectionDelta || input.editOffset !== undefined)
+      if (
+        input.selectionDelta ||
+        input.editOffset !== undefined ||
+        input.batchBinaryInputs?.length ||
+        input.edits?.some((edit) => edit.binaryInputs?.length)
+      )
         context.addIssue({ code: 'custom', message: 'この画面では一括状態を変更できません。' });
     }
   });

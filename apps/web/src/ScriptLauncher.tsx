@@ -16,6 +16,7 @@ import { Modal, Notice } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
+import { useBinaryReadTracker } from './RecordBinaryInput';
 import { ExecutionHeader } from './ExecutionHeader';
 import { ExecutionHeaderRead } from './ExecutionHeaderRead';
 import { ReferencePicker } from './ReferencePicker';
@@ -102,6 +103,9 @@ export function ScriptLauncher({
   const [outputMessage, setOutputMessage] = useState('');
   const outputRequest = useRef<AbortController | undefined>(undefined);
   const [values, setValues] = useState<ScriptParameters>({});
+  const [binaryInputs, setBinaryInputs] = useState<string[]>([]);
+  const recordBinaryReads = useBinaryReadTracker();
+  const aggregateBinaryReads = useBinaryReadTracker();
   const [inputItems, setInputItems] = useState<Record<string, number>>({});
   const mounted = useRef(false);
   const current = useRef<ExecutionState | undefined>(initialState);
@@ -165,7 +169,10 @@ export function ScriptLauncher({
         }).catch(() => undefined);
       return;
     }
+    recordBinaryReads.cancel();
+    aggregateBinaryReads.cancel();
     setState(next);
+    setBinaryInputs([]);
     setInputItems({
       ...Object.fromEntries(
         next.pending?.dialog.fields
@@ -258,7 +265,13 @@ export function ScriptLauncher({
   }, [id, state, values, inputItems, error, busy, recoveryError]);
   async function outputExcel(input: Omit<ExcelOutputInput, 'stepId'>) {
     const run = current.current;
-    if (busy || !run?.pending) return;
+    if (
+      busy ||
+      !run?.pending ||
+      (run.pending.dialog.kind === 'record' && recordBinaryReads.isPending()) ||
+      (run.pending.dialog.kind === 'aggregate' && aggregateBinaryReads.isPending())
+    )
+      return;
     setBusy(true);
     setError('');
     setOutputMessage('');
@@ -283,6 +296,16 @@ export function ScriptLauncher({
     if (busy) return;
     const reply = body as Partial<ExecutionReply> | undefined;
     const dialog = current.current?.pending?.dialog;
+    const binaryReads =
+      dialog?.kind === 'record'
+        ? recordBinaryReads
+        : dialog?.kind === 'aggregate'
+          ? aggregateBinaryReads
+          : undefined;
+    if (binaryReads?.isPending()) {
+      if (!reply?.cancel) return;
+      binaryReads.cancel();
+    }
     if (
       path.endsWith('/reply') &&
       reply?.action?.endsWith('Button') &&
@@ -414,6 +437,9 @@ export function ScriptLauncher({
         action,
         source,
         values,
+        ...(!cancel && pending.dialog.kind === 'record' && binaryInputs.length
+          ? { binaryInputs }
+          : {}),
         ...(pending.dialog.kind === 'input' ? { inputItems } : {}),
       });
   };
@@ -530,6 +556,7 @@ export function ScriptLauncher({
                 document={document}
                 fn={aggregateFunction}
                 headerKey={dialog.input?.key ?? dialog.snapshot.header.key}
+                binaryReads={aggregateBinaryReads}
                 retained={{
                   dialog,
                   busy,
@@ -807,7 +834,13 @@ export function ScriptLauncher({
           busy={busy}
           error={error}
           outputNotice={outputNotice}
-          onChange={setValues}
+          onChange={(update) => setValues((current) => update(current as RecordValues))}
+          binaryReads={recordBinaryReads}
+          onBinaryEdit={(source) =>
+            setBinaryInputs((current) =>
+              current.includes(source) ? current : [...current, source],
+            )
+          }
           onAction={(action, source) => reply(false, undefined, action, source)}
           onSelect={(action, source) => reply(false, undefined, action, source)}
           onControl={(action, source, choice) => reply(false, choice, action, source)}

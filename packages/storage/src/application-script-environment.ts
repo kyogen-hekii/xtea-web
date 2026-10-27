@@ -17,6 +17,19 @@ export function scriptHostEnvironment(
     ${evaluatorEnvironment}
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
+    const __operatorAtom=value=> {
+      if(value instanceof LongBox) return value.toString();
+      if(value instanceof XFByteArray) value=value.getInternalValue();
+      if(value instanceof NativeBlob) { value.check();value=value.bytes_; }
+      return value instanceof NativeByteArray ? __bytesToWire(value) : value;
+    };
+    const __operatorPayload=op=>({...op,keys:op.keys.map(key=>({...key,value:__operatorAtom(key.value)})),values:Object.fromEntries(Object.entries(op.values).map(([key,value])=>[key,__operatorAtom(value)]))});
+    const __operatorRows=rows=>rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>{
+      if(value && typeof value==='object' && typeof value.$xteaNativeBytes==='string' && ['blob','bytes'].includes(value.kind)) {
+        const bytes=__bytesFromWire(value.$xteaNativeBytes);return [key,value.kind==='blob'?new NativeBlob(bytes):bytes];
+      }
+      return [key,value];
+    })));
     class TableOperator {
       constructor(operation, table) { this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=String(operation); const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; } else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
       addKeyValue(...args) {
@@ -32,8 +45,8 @@ export function scriptHostEnvironment(
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
       setSqlText(value) { this.sqlText=String(value); }
-      getSqlText() { if (this.sqlText) return this.sqlText; if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) return JSON.parse(__table(JSON.stringify({...this,renderSql:true}))); const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*'; const literal=v=>v===null?'NULL':"'"+String(v).replaceAll("'","''")+"'"; const keys=this.keys.map(k=>k.prefix+' '+k.field+(/(?:<=|>=|<>|!=|=|<|>|\\bLIKE)\\s*$/i.test(k.field)?'':' =')+' '+literal(k.value)+' '+k.postfix).join(' '); if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) { const values=Object.entries(this.values).map(([k,v])=>k+' = '+literal(v)); const suffix=keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):''; return String(this.operation).toLowerCase()==='insert'?'insert into '+this.table+' ('+Object.keys(this.values).join(', ')+') values ('+Object.values(this.values).map(literal).join(', ')+')':String(this.operation).toLowerCase()==='update'?'update '+this.table+' set '+values.join(', ')+suffix:'delete from '+this.table+suffix; } return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:''); }
-      execute() { const result=JSON.parse(__table(JSON.stringify(this))); if (Array.isArray(result)) { this.rows=result; this.index=-1; return result.length; } return result; }
+      getSqlText() { if (this.sqlText) return this.sqlText; if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) return JSON.parse(__table(JSON.stringify({...__operatorPayload(this),renderSql:true}))); const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*'; const literal=v=>v===null?'NULL':"'"+String(v).replaceAll("'","''")+"'"; const keys=this.keys.map(k=>k.prefix+' '+k.field+(/(?:<=|>=|<>|!=|=|<|>|\\bLIKE)\\s*$/i.test(k.field)?'':' =')+' '+literal(k.value)+' '+k.postfix).join(' '); if (['insert','update','delete'].includes(String(this.operation).toLowerCase())) { const values=Object.entries(this.values).map(([k,v])=>k+' = '+literal(v)); const suffix=keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):''; return String(this.operation).toLowerCase()==='insert'?'insert into '+this.table+' ('+Object.keys(this.values).join(', ')+') values ('+Object.values(this.values).map(literal).join(', ')+')':String(this.operation).toLowerCase()==='update'?'update '+this.table+' set '+values.join(', ')+suffix:'delete from '+this.table+suffix; } return 'select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:''); }
+      execute() { const result=JSON.parse(__table(JSON.stringify(__operatorPayload(this)))); if (Array.isArray(result)) { this.rows=__operatorRows(result); this.index=-1; return result.length; } return result; }
       next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
@@ -94,7 +107,8 @@ export function scriptHostEnvironment(
       BigInt(value.$xteaLong)>=-9223372036854775808n &&
       BigInt(value.$xteaLong)<=9223372036854775807n ? new LongBox(value.$xteaLong) : value;
     const __encodeLong = (key,value) => value instanceof LongBox ?
-      {$xteaLong:value.text} : value;
+      {$xteaLong:value.text} : value instanceof NativeByteArray ? {$xteaBytes:__bytesToWire(value)} :
+      value instanceof XFByteArray ? {$xteaByteArray:true} : value instanceof NativeBlob ? {$xteaBlob:true} : value;
     const __parse = text => JSON.parse(text,__decodeLong);
     const __stringify = value => JSON.stringify(value,__encodeLong);
     const __mapNonce=${JSON.stringify(randomUUID())};

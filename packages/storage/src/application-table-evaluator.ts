@@ -11,6 +11,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { comparableSqlValue } from './application-physical-values';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
   boundValue,
@@ -352,12 +353,19 @@ export class TableEvaluators {
         this.functionId,
         { literalValues: true, rawRows: true, selectPredicate: active },
       );
-      if (!Array.isArray(rows)) throw new Error('取得結果が不正です。');
-      entry.rows = rows;
-      entry.versions = entry.rows.map((row) => this.version(table, row));
+      if (
+        !Array.isArray(rows) ||
+        rows.some((row) =>
+          Object.values(row).some((value) => value !== null && typeof value !== 'string'),
+        )
+      )
+        throw new Error('取得結果が不正です。');
+      const rawRows = rows as RecordValues[];
+      entry.rows = rawRows;
+      entry.versions = rawRows.map((row) => this.version(table, row));
       entry.index = -1;
       entry.current = null;
-      return rows.length;
+      return rawRows.length;
     }
     if (input.action === 'next') {
       if (!entry.rows) throw new Error('selectを先に実行してください。');
@@ -473,8 +481,8 @@ export class TableEvaluators {
       if (
         primaryKey(table).some(
           (id) =>
-            String(boundValue(table, id, values[id] ?? null)) !==
-            String(boundValue(table, id, oldKey[id]!)),
+            comparableSqlValue(boundValue(table, id, values[id] ?? null)) !==
+            comparableSqlValue(boundValue(table, id, oldKey[id]!)),
         )
       )
         throw new StorageError('登録済みの主キーは変更できません。', 422, primaryKey(table)[0]);

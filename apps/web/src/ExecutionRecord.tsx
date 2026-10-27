@@ -4,6 +4,8 @@ import {
   sourceField,
   autoNumberId,
   recordInput,
+  nativeBinaryType,
+  byteaCompanionSource,
   recordFieldRows,
   recordButtonKeys,
   screenDialogSize,
@@ -17,6 +19,7 @@ import {
 } from './runtime-controls';
 import { Modal, Notice } from './components';
 import { RecordInput } from './RecordInput';
+import type { BinaryReadTracker } from './RecordBinaryInput';
 import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import './record-controls.css';
 
@@ -30,6 +33,8 @@ export function ExecutionRecord({
   error,
   outputNotice,
   onChange,
+  onBinaryEdit,
+  binaryReads,
   onAction,
   onSelect,
   onControl,
@@ -43,7 +48,9 @@ export function ExecutionRecord({
   busy: boolean;
   error: string;
   outputNotice?: ReactNode;
-  onChange: (values: RecordValues) => void;
+  onChange: (update: (values: RecordValues) => RecordValues) => void;
+  onBinaryEdit: (source: string) => void;
+  binaryReads: BinaryReadTracker;
   onAction: (action: RecordDialog['actions'][number], source?: string) => void;
   onSelect: (action: 'prompt' | 'reference', source: string) => void;
   onControl: (
@@ -98,6 +105,7 @@ export function ExecutionRecord({
               !event.metaKey &&
               !event.shiftKey &&
               !busy &&
+              !binaryReads.isPending() &&
               dialog.actions.includes('check')
             )
               onAction('check');
@@ -105,7 +113,8 @@ export function ExecutionRecord({
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && dialog.actions.includes('save')) onAction('save');
+          if (!busy && !binaryReads.isPending() && dialog.actions.includes('save'))
+            onAction('save');
         }}
       >
         {!!dialog.tabs?.length && (
@@ -123,7 +132,7 @@ export function ExecutionRecord({
                 id={'record-tab-' + tab.id}
                 aria-controls={'record-panel-' + tab.id}
                 aria-selected={dialog.tab === tab.id}
-                disabled={busy || !tab.enabled}
+                disabled={busy || binaryReads.pending || !tab.enabled}
                 tabIndex={dialog.tab === tab.id ? 0 : -1}
                 onClick={() => onControl('recordTab', tab.id)}
               >
@@ -173,8 +182,20 @@ export function ExecutionRecord({
                     const value = Object.hasOwn(draft, item.source)
                       ? draft[item.source]
                       : dialog.values[item.source];
+                    const binaryTypeSource =
+                      field.type === 'BYTEA' && field.attributes.ByteaTypeField
+                        ? byteaCompanionSource(
+                            Object.keys(dialog.values),
+                            field.attributes.ByteaTypeField,
+                          )
+                        : undefined;
+                    const binaryTypeValue = binaryTypeSource
+                      ? Object.hasOwn(draft, binaryTypeSource)
+                        ? draft[binaryTypeSource]
+                        : dialog.values[binaryTypeSource]
+                      : undefined;
                     const change = (value: string | null) =>
-                      onChange({ ...draft, [item.source]: value });
+                      onChange((current) => ({ ...current, [item.source]: value }));
                     const props = {
                       'aria-label': caption,
                       disabled: !control?.editable || !control.enabled,
@@ -223,7 +244,7 @@ export function ExecutionRecord({
                             <>
                               <select
                                 {...props}
-                                disabled={busy || !control?.selectable}
+                                disabled={busy || binaryReads.pending || !control?.selectable}
                                 value={String(
                                   list.findIndex(
                                     (candidate) =>
@@ -252,7 +273,7 @@ export function ExecutionRecord({
                               <button
                                 type="button"
                                 className="button secondary small"
-                                disabled={busy || !control?.selectable}
+                                disabled={busy || binaryReads.pending || !control?.selectable}
                                 aria-label={caption + 'の候補を更新'}
                                 onClick={() => onControl('recordList', item.source)}
                               >
@@ -267,12 +288,24 @@ export function ExecutionRecord({
                               item={item}
                               value={value ?? null}
                               choices={dialog.choices[item.source]}
+                              binaryTypeValue={binaryTypeValue}
+                              binaryReads={binaryReads}
                               props={{
                                 ...props,
                                 placeholder: auto ? '保存時に採番' : undefined,
-                                disabled: props.disabled || input.kind === 'binary',
+                                disabled:
+                                  props.disabled ||
+                                  (input.kind === 'binary' && !nativeBinaryType(field.type)),
                               }}
                               onChange={change}
+                              onBinaryChange={(value, extension) => {
+                                onBinaryEdit(item.source);
+                                onChange((current) => ({
+                                  ...current,
+                                  [item.source]: value,
+                                  ...(binaryTypeSource ? { [binaryTypeSource]: extension } : {}),
+                                }));
+                              }}
                             />
                           )}
                           {prompt ? (
@@ -281,7 +314,7 @@ export function ExecutionRecord({
                               className="button secondary small"
                               data-prompt-button
                               aria-label={caption + 'を検索して選択'}
-                              disabled={busy || !control?.selectable}
+                              disabled={busy || binaryReads.pending || !control?.selectable}
                               onClick={() => onSelect('prompt', item.source)}
                             >
                               検索して選択
@@ -291,7 +324,7 @@ export function ExecutionRecord({
                               <button
                                 type="button"
                                 className="button secondary small"
-                                disabled={busy || props.disabled}
+                                disabled={busy || binaryReads.pending || props.disabled}
                                 onClick={() => onSelect('reference', item.source)}
                               >
                                 選択
@@ -329,7 +362,9 @@ export function ExecutionRecord({
               key={button.id}
               data-function-button={button.id}
               type={button.action === 'save' ? 'submit' : 'button'}
-              disabled={busy || !button.enabled}
+              disabled={
+                busy || !button.enabled || (binaryReads.pending && button.action !== 'close')
+              }
               title={button.reason || (button.number ? 'ボタン番号 ' + button.number : undefined)}
               className={
                 button.action === 'save'

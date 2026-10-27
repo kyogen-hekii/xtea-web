@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { temporalFilterKey, type ModelField } from '@xtea/model';
-import { sqlValue } from './legacy-data';
+import { applicationSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
 import { registerExactDecimalFunctions, registerExactRangeFunctions } from './application-decimal';
 
@@ -45,16 +45,7 @@ export function bindQueryValue(field: ModelField, input: string): SQLInputValue 
     if (fraction.length <= field.scale)
       value = whole + (field.scale ? '.' + fraction.padEnd(field.scale, '0') : '');
   }
-  return sqlValue(
-    {
-      name: field.id,
-      type: field.type as Parameters<typeof sqlValue>[0]['type'],
-      size: field.size,
-      scale: field.scale,
-      nullable: field.nullable,
-    },
-    field.type === 'CHAR' ? value.padEnd(field.size) : value,
-  );
+  return applicationSqlValue(field, field.type === 'CHAR' ? value.padEnd(field.size) : value);
 }
 export function orderedExpression(field: ModelField, sql: string) {
   return decimalField(field) ? 'xtea_number_key(' + sql + ', ' + field.scale + ')' : sql;

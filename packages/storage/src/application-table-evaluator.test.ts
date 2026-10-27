@@ -84,6 +84,29 @@ function setup(
   return { db, document, table, physical, state, rows, run };
 }
 
+test('Evaluator uses the BINARY basic type and no NULL predicate branch for virtual BINARY aliases', () => {
+  const { db, run } = setup('BinaryEvaluator', '', (_document, table) => {
+    for (const type of ['BINARY', 'VARBINARY', 'BLOB'])
+      table.fields.push({ ...newField(type, type), type, virtual: true });
+  });
+  try {
+    expect(
+      run(`
+        const values=[];
+        for (const id of ['BINARY','VARBINARY','BLOB']) {
+          const field=ev.getFieldOf('BinaryEvaluator_'+id);
+          values.push([field.getBasicType(),field.isNull()]);
+          field.setValue('arbitrary');
+          values.push([field.getBasicType(),field.isNull()]);
+        }
+        session.setAttribute('Result',JSON.stringify(values));
+      `),
+    ).toEqual(Array.from({ length: 6 }, () => ['BINARY', false]));
+  } finally {
+    db.close();
+  }
+});
+
 test('RV-S08-1020-02: missing reads fail, while typeof preserves native lookup and lexical TDZ semantics', () => {
   const { db, run } = setup('LookupValues');
   try {

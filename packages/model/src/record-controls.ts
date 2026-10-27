@@ -8,6 +8,7 @@ import {
 } from './application';
 import type { ScriptParameters } from './execution';
 import { formatEditNumber } from './edit-codes';
+import { nativeBinaryType } from './native-binary';
 
 // These SQL types already use the shared Base64 scalar ↔ BLOB adapter, not file services.
 const base64ScalarTypes = new Set([
@@ -174,11 +175,13 @@ export function recordInput(field: ModelField, item: ScreenField) {
     ...types.filter((token) => invalid(token, knownTypes, typeArguments)),
   ];
   const blocked =
-    kind === 'binary'
-      ? 'バイナリ入出力はファイルサービスへの接続待ちです。'
-      : has('ZIPADRS')
-        ? '郵便番号からの住所検索は住所サービスへの接続待ちです。'
-        : '';
+    kind === 'binary' && !nativeBinaryType(field.type)
+      ? 'このバイナリ型はまだ対応していません。'
+      : kind === 'binary' && field.type !== 'BYTEA'
+        ? '外部アプリによるバイナリ編集はまだ対応していません。'
+        : has('ZIPADRS')
+          ? '郵便番号からの住所検索は住所サービスへの接続待ちです。'
+          : '';
   return {
     kind,
     // XF200_PromptCallField keeps the code but displays its KUBUN description;

@@ -4946,6 +4946,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/RecordBinaryInput.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Web file controls reimplement Driver binary component behavior with browser-granted files; no original Java is bundled."
+    },
     "apps/web/src/RecordForm.tsx": {
       "classification": "ported",
       "originals": [
@@ -6008,6 +6013,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/native-binary.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Shared TypeScript classification of native Driver binary field families."
+    },
     "packages/model/src/native-data-types.ts": {
       "classification": "ported",
       "originals": [
@@ -6390,6 +6400,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-physical-values.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored SQLite transport and validation for native binary field values."
     },
     "packages/storage/src/application-preparation.ts": {
       "classification": "ported",

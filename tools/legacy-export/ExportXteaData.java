@@ -43,7 +43,7 @@ public final class ExportXteaData {
   }
   static String cell(ResultSet result, ResultSetMetaData meta, int index) throws Exception {
     switch(meta.getColumnType(index)) {
-      case Types.BINARY: case Types.VARBINARY: case Types.LONGVARBINARY:
+      case Types.BINARY: case Types.VARBINARY: case Types.LONGVARBINARY: case Types.BLOB:
         byte[] bytes = result.getBytes(index);
         return bytes == null ? null : Base64.getEncoder().encodeToString(bytes);
       case Types.DECIMAL: case Types.NUMERIC:

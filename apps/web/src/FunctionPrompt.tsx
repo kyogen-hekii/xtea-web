@@ -585,7 +585,11 @@ export function FunctionPrompt({
                               >
                                 <FieldDisplay
                                   field={sourceField(document, table, column.source)?.field}
-                                  value={record.values[column.source] ?? null}
+                                  value={
+                                    record.displayValues?.[column.source] ??
+                                    record.values[column.source] ??
+                                    null
+                                  }
                                   choices={page.fieldChoices?.[column.source]}
                                   dateFormat={document.attributes.DateFormat}
                                 />
@@ -593,7 +597,11 @@ export function FunctionPrompt({
                             ) : (
                               <FieldDisplay
                                 field={sourceField(document, table, column.source)?.field}
-                                value={record.values[column.source] ?? null}
+                                value={
+                                  record.displayValues?.[column.source] ??
+                                  record.values[column.source] ??
+                                  null
+                                }
                                 choices={page.fieldChoices?.[column.source]}
                                 dateFormat={document.attributes.DateFormat}
                               />

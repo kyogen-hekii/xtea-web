@@ -2194,12 +2194,48 @@ function TableEditor({
                       'TIME',
                       'TIMESTAMP',
                       'BOOLEAN',
+                      ...(documentKind === 'runtime'
+                        ? ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB']
+                        : []),
                     ]),
                   ].map((type) => (
                     <option key={type}>{type}</option>
                   ))}
                 </select>
               </label>
+              {documentKind === 'runtime' &&
+                (field.type === 'BYTEA' || field.attributes.ByteaTypeField !== undefined) && (
+                  <label>
+                    BYTEAの型項目ID（同じテーブル）
+                    <input
+                      aria-label={field.id + ' のBYTEA型項目'}
+                      value={field.attributes.ByteaTypeField ?? ''}
+                      onChange={(event) =>
+                        onChange({
+                          ...table,
+                          fields: table.fields.map((item) =>
+                            item.id === field.id
+                              ? {
+                                  ...item,
+                                  attributes: {
+                                    ...item.attributes,
+                                    ByteaTypeField: event.target.value,
+                                  },
+                                }
+                              : item,
+                          ),
+                        })
+                      }
+                    />
+                    <small>BYTEA以外では参照されません。</small>
+                  </label>
+                )}
+              {documentKind === 'runtime' &&
+                ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(field.type) && (
+                  <p className="muted">
+                    ネイティブバイナリはファイル選択で入出力できます。JDBC互換は未検証で、外部編集の自動反映は未対応です。
+                  </p>
+                )}
               <div className="two-inputs">
                 <label>
                   長さ

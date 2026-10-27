@@ -251,6 +251,30 @@ export function reportReadTable(
       }
     }
   }
+  // XF290:266–273 / XF390:305–311,453–459 add a BYTEA type
+  // companion as a hidden *primary* field after collecting binary bindings.
+  // Active reference Fields are all present, without activating new references.
+  let previous = -1;
+  while (previous !== used.size) {
+    previous = used.size;
+    for (const field of table.fields)
+      if (
+        field.type === 'BYTEA' &&
+        used.has(table.id + '.' + field.id) &&
+        field.attributes.ByteaTypeField
+      )
+        used.add(table.id + '.' + field.attributes.ByteaTypeField);
+    for (const ref of table.references.filter((item) => enabled.has(item.id))) {
+      const target = document.tables.find((item) => item.id === ref.target);
+      for (const field of target?.fields ?? [])
+        if (
+          ref.displayFields.includes(field.id) &&
+          field.type === 'BYTEA' &&
+          field.attributes.ByteaTypeField
+        )
+          used.add(table.id + '.' + field.attributes.ByteaTypeField);
+    }
+  }
   return {
     ...table,
     fields: table.fields.filter((field) => used.has(table.id + '.' + field.id)),

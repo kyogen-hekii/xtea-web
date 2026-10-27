@@ -9,8 +9,9 @@ export const evaluatorEnvironment = `
       if (this.isNoUpdate() && this.isValueChanged()) this.setError('更新できない項目です。');
       if (this.isTooLong()) this.setError(this.definition.name+': 入力桁数を超えています。');
       if (!this.isError()) {
+        const raw=this.isBytea() || this.isBlobType() ? this.evaluatorTransfer() : this.raw;
         const result=this.evaluator.request('checkField',{
-          alias:this.alias,field:this.definition.id,value:this.raw==null?null:String(this.raw)
+          alias:this.alias,field:this.definition.id,value:raw==null?null:String(raw)
         });
         if (result.error) this.setError(result.error);
       }
@@ -149,8 +150,10 @@ export const evaluatorEnvironment = `
     }
     values(scoped=false) {
       const result=Object.create(null);
-      for (const field of Object.values(this.cells)) if (scoped || field.alias===this.table.id)
-        result[(scoped ? field.alias+'.' : '')+field.definition.id]=field.raw==null ? null : String(field.raw);
+      for (const field of Object.values(this.cells)) if (scoped || field.alias===this.table.id) {
+        const raw=field.isBytea() || field.isBlobType() ? field.evaluatorTransfer() : field.raw;
+        result[(scoped ? field.alias+'.' : '')+field.definition.id]=raw==null ? null : String(raw);
+      }
       return result;
     }
     // Native :173–181 appends shared functions to each Evaluator evaluation.

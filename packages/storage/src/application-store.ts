@@ -41,7 +41,7 @@ export const hasTable = (db: DatabaseSync, name: string) =>
 export const sqlType = (type: string) =>
   ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type.toUpperCase())
     ? 'INTEGER'
-    : type.includes('BINARY') || type.includes('BIT DATA')
+    : type.includes('BINARY') || type.includes('BIT DATA') || ['BYTEA', 'BLOB'].includes(type)
       ? 'BLOB'
       : 'TEXT';
 /** Version-2 read-through migration: old Web detail-BR ran once per query.

@@ -4,6 +4,9 @@ import {
   batchButtons,
   fieldOptionDefinition,
   batchColumnEditable,
+  nativeBinaryType,
+  byteaCompanionSource,
+  validByteaExtension,
   optionTokens,
   promptCall,
   recordPromptFunction,
@@ -280,10 +283,49 @@ export class BatchNavigation {
       if (keys.has(key)) throw new StorageError('同じ編集行を重複して送れません。', 422);
       keys.add(key);
       const editable = this.editable(row);
+      const binaryInputs = edit.binaryInputs ?? [];
+      if (new Set(binaryInputs).size !== binaryInputs.length)
+        throw new StorageError('同じバイナリ項目は重複して指定できません。', 422);
+      for (const source of binaryInputs) {
+        const field = sourceField(this.document, table, source)?.field;
+        if (
+          !field ||
+          !nativeBinaryType(field.type) ||
+          !editable[source] ||
+          !Object.hasOwn(edit.values, source)
+        )
+          throw new StorageError('変更できないバイナリ列です: ' + source, 422, source);
+      }
+      const companions = new Map<string, string>();
+      for (const column of this.fn.columns) {
+        const field = sourceField(this.document, table, column.source)?.field;
+        const companion =
+          field?.type === 'BYTEA' && field.attributes.ByteaTypeField
+            ? byteaCompanionSource(Object.keys(row.values), field.attributes.ByteaTypeField)
+            : undefined;
+        if (
+          companion &&
+          companion !== column.source &&
+          editable[column.source] &&
+          Object.hasOwn(edit.values, column.source) &&
+          Object.hasOwn(edit.values, companion)
+        )
+          companions.set(companion, column.source);
+      }
       for (const [source, value] of Object.entries(edit.values)) {
         const column = this.fn.columns.find((column) => column.source === source);
-        if (!column || (!editable[source] && !isDeepStrictEqual(value, row.values[source])))
-          throw new StorageError('変更できない列です: ' + source, 422, source);
+        if (!column || !editable[source]) {
+          const binary = companions.get(source);
+          if (
+            binary &&
+            typeof value === 'string' &&
+            validByteaExtension(value) &&
+            (edit.values[binary] !== null || value === '')
+          )
+            continue;
+          if (!column || !isDeepStrictEqual(value, row.values[source]))
+            throw new StorageError('変更できない列です: ' + source, 422, source);
+        }
         if (!editable[source]) continue;
         const resolved = sourceField(this.document, table, source)!;
         const field = resolved.field;

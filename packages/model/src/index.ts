@@ -2,6 +2,7 @@ import { z } from 'zod';
 export * from './legacy';
 export * from './native-definitions';
 export * from './native-data-types';
+export * from './native-binary';
 export * from './native-xml';
 export * from './legacy-data';
 export * from './application';

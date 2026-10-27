@@ -51,6 +51,7 @@ export const losslessDataTypes = [
   'CHAR FOR BIT DATA',
   'VARCHAR FOR BIT DATA',
   'LONG VARCHAR FOR BIT DATA',
+  'BLOB',
 ] as const;
 export const dataColumnSchema = z
   .object({

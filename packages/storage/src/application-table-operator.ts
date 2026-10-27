@@ -7,7 +7,14 @@ import {
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { compileOperatorWrite } from './application-operator-write-sql';
-import { driverPromptTrim, unpadChar, newField, primaryKey, type ModelDocument } from '@xtea/model';
+import {
+  driverPromptTrim,
+  unpadChar,
+  newField,
+  primaryKey,
+  nativeBinaryType,
+  type ModelDocument,
+} from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   bindQueryValue,
@@ -54,19 +61,31 @@ export function executeTableOperator(
     // Authorize the exact prepared statement before it leaves this connection.
     // Execution is isolated: a synchronous SQLite loop cannot be interrupted
     // by the guest VM's deadline or by a JS worker's terminate().
+    const nativeColumns = new Map<string, string>();
+    let outputColumns: { name: string; table: string | null; column: string | null }[] = [];
     withOperatorReadAuthorization(
       db,
       document,
       () => {
         const statement = db.prepare(query.sql);
-        const columns = statement.columns();
-        if (new Set(columns.map((c) => c.name.toLowerCase())).size !== columns.length)
+        outputColumns = statement.columns();
+        if (new Set(outputColumns.map((c) => c.name.toLowerCase())).size !== outputColumns.length)
           throw new Error('TableOperator SQL: 同名の取得列には別名を指定してください。');
       },
       query.ctes,
       unparsed?.onRead,
     );
     unparsed?.assert();
+    // Resolve physical owners only after the read authorizer is removed; schema
+    // inspection inside the authorized callback is intentionally prohibited.
+    for (const column of outputColumns) {
+      if (!column.table || !column.column) continue;
+      const table = document.tables.find(
+        (item) => physicalTable(db, document.id, item.id) === column.table,
+      );
+      const field = table?.fields.find((item) => item.id === column.column);
+      if (field && nativeBinaryType(field.type)) nativeColumns.set(column.name, field.type);
+    }
     const rows = runBoundedOperatorRead(db, query.sql);
     // The constructor/operation name, not the SELECT projection, determines
     // whether the original operator returns a scalar Count or a result set.
@@ -82,7 +101,12 @@ export function executeTableOperator(
               : ''
             : options.rawRows
               ? value
-              : driverPromptTrim(value),
+              : nativeColumns.has(key)
+                ? {
+                    $xteaNativeBytes: value,
+                    kind: nativeColumns.get(key) === 'BLOB' ? 'blob' : 'bytes',
+                  }
+                : driverPromptTrim(value),
         ]),
       ),
     );
@@ -162,7 +186,11 @@ export function executeTableOperator(
   }
   const renderedConditions: string[] = [];
   const sqlLiteral = (value: SQLInputValue | null) =>
-    value === null ? 'NULL' : "'" + String(value).replaceAll("'", "''") + "'";
+    value === null
+      ? 'NULL'
+      : ArrayBuffer.isView(value)
+        ? "X'" + Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('hex') + "'"
+        : "'" + String(value).replaceAll("'", "''") + "'";
   const conditions = (input.sqlText && writeOperation ? [] : input.keys).map((key) => {
     const prefix = fragment(key.prefix);
     if (!expectingValue) throw new Error('TableOperatorの条件の間にANDまたはORが必要です。');
@@ -532,7 +560,13 @@ export function executeTableOperator(
             : ''
           : options.rawRows
             ? value
-            : driverPromptTrim(value),
+            : nativeBinaryType(selected.find((item) => item.id === key)?.type ?? '')
+              ? {
+                  $xteaNativeBytes: value,
+                  kind:
+                    selected.find((item) => item.id === key)?.type === 'BLOB' ? 'blob' : 'bytes',
+                }
+              : driverPromptTrim(value),
       ]),
     ),
   );

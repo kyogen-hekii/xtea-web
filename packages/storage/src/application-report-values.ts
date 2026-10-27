@@ -9,6 +9,8 @@ const asciiTrim = (value: string) =>
  * Native numeric SQL NULL fails at operator.getValueOf(...).toString(). */
 export function reportReadValue(field: ModelField, value: string | null): string | null {
   if (field.virtual) return value;
+  // XF290/XF390 header intentionally omits BYTEA from SELECT.
+  if (field.type === 'BYTEA') return '<null>';
   if (['INTEGER', 'SMALLINT', 'BIGINT'].includes(field.type)) {
     if (value === null) throw new Error('PDFの数値読取値がNULLです: ' + field.id);
     if (value === '') return '';
@@ -37,7 +39,7 @@ export function reportReadValue(field: ModelField, value: string | null): string
  * persistence data. Detail literals (including DATE/TIMESTAMP) only ASCII-trim:
  * they are not header XFTextField components and must not acquire slash dates. */
 export function reportDetailReadValue(field: ModelField, value: string | null): string | null {
-  if (field.virtual) return value;
+  if (field.virtual || field.type === 'BYTEA') return value;
   if (
     [
       'INTEGER',

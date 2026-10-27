@@ -603,6 +603,7 @@ export const aggregateWriteSchema = z
     key: recordValuesSchema,
     revision: z.string().length(64),
     header: recordValuesSchema,
+    headerBinaryInputs: z.array(z.string().max(128)).max(200).optional(),
     rows: z
       .array(
         z
@@ -612,6 +613,7 @@ export const aggregateWriteSchema = z
             key: recordValuesSchema.optional(),
             revision: z.string().length(64).optional(),
             rowId: z.string().uuid().optional(),
+            binaryInputs: z.array(z.string().max(128)).max(200).optional(),
           })
           .strict(),
       )
@@ -676,6 +678,8 @@ export type AppRecord = {
   key: RecordValues;
   revision: string;
   values: RecordValues;
+  /** Native component presentation is separate from immutable raw bytes used by keys and writes. */
+  displayValues?: RecordValues;
   /** Column return values may normalize DB NULLs without replacing stored/displayed values. */
   replyValues?: RecordValues;
   /** Numeric columns read from physical SQL NULL retain String "0"/"0.0", not boxed numbers. */
@@ -933,6 +937,24 @@ export function validateApplication(definition: ApplicationDefinition): Definiti
           issue(table.id, '明細内連番には複合主キーの末尾に物理整数項目が必要です。');
       }
       for (const field of table.fields) {
+        // Driver's BYTEA companion is a same-table field ID (not a MIME value or
+        // datasource alias). Preserve even malformed imported metadata; diagnose
+        // rather than clearing it when a field is edited or its type is changed.
+        const byteaType = field.attributes.ByteaTypeField ?? '';
+        if (document.kind === 'runtime' && byteaType) {
+          if (field.type !== 'BYTEA')
+            issue(
+              table.id,
+              field.id + ': BYTEA型項目はBYTEA以外では参照されません: ' + byteaType,
+              'warning',
+            );
+          else if (table.fields.filter((item) => item.id === byteaType).length !== 1)
+            issue(
+              table.id,
+              field.id + ': BYTEA型項目が見つからないか曖昧です: ' + byteaType,
+              'warning',
+            );
+        }
         if (field.domainId !== undefined) {
           const matches =
             document.domains?.entries.filter((item) => item.id === field.domainId) ?? [];

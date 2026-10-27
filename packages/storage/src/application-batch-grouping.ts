@@ -4,6 +4,9 @@ import {
   unpadChar,
   batchConfiguration,
   batchFieldEditable,
+  nativeBinaryType,
+  byteaCompanionSource,
+  validByteaExtension,
   batchGroups,
   primaryKey,
   sourceField,
@@ -113,6 +116,7 @@ export class BatchGrouping {
     });
     this.generated = [];
     await this.references(rules, false);
+    rules.setupByteaTypes(this.values);
   }
   input(rules?: RuleExecution): BatchDialog['batch'] {
     const config = this.configuration;
@@ -321,7 +325,12 @@ export class BatchGrouping {
       else if (reply.choice === undefined || !input.lists?.[reply.source]?.[reply.choice])
         throw new StorageError('表示されたバッチ参照候補を選んでください。', 422);
     }
-    if (reply.batchValues === undefined && reply.batchFollowUp === undefined) return;
+    if (
+      reply.batchValues === undefined &&
+      reply.batchFollowUp === undefined &&
+      !reply.batchBinaryInputs?.length
+    )
+      return;
     if (
       stage !== 'edit' ||
       reply.cancel ||
@@ -340,12 +349,52 @@ export class BatchGrouping {
     if (reply.batchFollowUp !== undefined && !input.followUp)
       throw new StorageError('バッチレコードの呼出先がありません。', 422);
     const config = this.configuration!;
-    for (const [source, value] of Object.entries(reply.batchValues ?? {})) {
+    const supplied = reply.batchValues ?? {};
+    const binaryInputs = reply.batchBinaryInputs ?? [];
+    if (new Set(binaryInputs).size !== binaryInputs.length)
+      throw new StorageError('同じバイナリ項目は重複して指定できません。', 422);
+    for (const source of binaryInputs) {
+      const field = sourceField(this.document, config.table, source)?.field;
       if (
-        !config.fields.some((field) => field.source === source) ||
-        (!input.editable[source] && value !== this.values[source])
+        !field ||
+        !nativeBinaryType(field.type) ||
+        !input.editable[source] ||
+        !Object.hasOwn(supplied, source)
       )
-        throw new StorageError('変更できないバッチ項目です: ' + source, 422, source);
+        throw new StorageError('変更できないバイナリ項目です: ' + source, 422, source);
+    }
+    const companions = new Map<string, string>();
+    for (const item of config.fields) {
+      const field = sourceField(this.document, config.table, item.source)?.field;
+      const companion =
+        field?.type === 'BYTEA' && field.attributes.ByteaTypeField
+          ? byteaCompanionSource(Object.keys(input.values), field.attributes.ByteaTypeField)
+          : undefined;
+      if (
+        companion &&
+        companion !== item.source &&
+        input.editable[item.source] &&
+        Object.hasOwn(supplied, item.source) &&
+        Object.hasOwn(supplied, companion)
+      )
+        companions.set(companion, item.source);
+    }
+    for (const [source, value] of Object.entries(supplied)) {
+      if (!config.fields.some((field) => field.source === source) || !input.editable[source]) {
+        const binary = companions.get(source);
+        if (
+          binary &&
+          typeof value === 'string' &&
+          validByteaExtension(value) &&
+          (supplied[binary] !== null || value === '')
+        )
+          continue;
+        if (
+          !config.fields.some((field) => field.source === source) ||
+          value !== this.values[source]
+        )
+          throw new StorageError('変更できないバッチ項目です: ' + source, 422, source);
+      }
       if (!input.editable[source]) continue;
       const item = config.fields.find((field) => field.source === source)!;
       const field = sourceField(this.document, config.table, source)!.field;
@@ -375,7 +424,11 @@ export class BatchGrouping {
   accept(reply: ExecutionReply) {
     Object.assign(this.values, reply.batchValues);
     if (Object.keys(reply.batchValues ?? {}).length && this.configuration)
-      this.rules?.initialize(this.configuration.table, this.local(), this.values);
+      this.rules?.applyInput(this.configuration.table, this.local(), this.values);
+    if (reply.batchBinaryInputs?.length) {
+      this.rules?.applyBinaryInputs(this.values, reply.batchBinaryInputs);
+      this.rules?.setupByteaTypes(this.values);
+    }
     if (reply.batchFollowUp !== undefined) this.followUp = reply.batchFollowUp;
   }
   async check(rules: RuleExecution, rows: AppRecord[]) {

@@ -154,7 +154,9 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
           ? importLimit(c, next)
           : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
             ? dataLimit(c, next)
-            : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/aggregate(?:\/check)?$/.test(c.req.path) &&
+            : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/(?:aggregate(?:\/check)?|records)$/.test(
+                  c.req.path,
+                ) &&
                   ['PUT', 'POST'].includes(c.req.method)) ||
                 (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/(?:reply|output\/excel)$/.test(
                   c.req.path,

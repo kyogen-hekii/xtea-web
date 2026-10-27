@@ -7,6 +7,7 @@ import {
   boundValue,
   keyCondition,
   validateReferences,
+  missingReferenceValue,
   validateUniqueKeys,
   guardDelete,
 } from './application-record-values';
@@ -38,6 +39,9 @@ import {
   recordButtons,
   recordTabs,
   recordInput,
+  nativeBinaryType,
+  byteaCompanionSource,
+  validByteaExtension,
   recordFieldVisible,
   recordInternalValue,
   recordInputError,
@@ -83,6 +87,7 @@ import {
   type ExecutionReply,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { comparableSqlValue } from './application-physical-values';
 import { runtimeApplication, runtimeSession } from './application-session';
 import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
@@ -472,9 +477,16 @@ function* referenceSteps(
           ),
         )
       : undefined;
+    const missingKeys = referenceSources.map((source, index) => {
+      const field = sourceField(document, table, source)?.field;
+      if (!field) fail('参照元の項目がありません: ' + source, source);
+      return missingReferenceValue(field, referenceValues[index]);
+    });
+    // Report owners explicitly use their component's source-specific isNull(),
+    // including BYTEA's non-byte placeholder; do not replace it with wire tests.
     const nullKey = reportNulls
-      ? reference.fields.some((id) => reportNulls.has(id.includes('.') ? id : table.id + '.' + id))
-      : referenceValues.some((value) => value === null || value === '');
+      ? referenceSources.some((source) => reportNulls.has(source))
+      : missingKeys.some(Boolean);
     const markMissingReference = () => {
       if (!fn) return;
       const sources = reference.fields.map((id) => (id.includes('.') ? id : table.id + '.' + id));
@@ -493,8 +505,7 @@ function* referenceSteps(
     // Its only skip is the nullable/component-null guard, not the other owners' empty-key fallback.
     if (
       (nullableKey && nullKey && !(fn?.type === 'XF390' && rules.isReportDetailScope(result))) ||
-      (!['XF290', 'XF390'].includes(fn?.type ?? '') &&
-        referenceValues.every((value) => value === null || value === ''))
+      (!['XF290', 'XF390'].includes(fn?.type ?? '') && missingKeys.every(Boolean))
     ) {
       if (validateReferenceStages && !nullableKey && reference.attributes.Optional !== 'T')
         markMissingReference();
@@ -580,6 +591,7 @@ function* referenceSteps(
         target.fields
           .filter((field) => !field.virtual && (fn.type !== 'XF390' || fetched.has(field.id)))
           .map((field) => (reference.alias || reference.target) + '.' + field.id),
+        !!row,
       );
     if (fn && event.split(',').includes('AR') && row) {
       const physicalFields = target.fields.filter(
@@ -620,6 +632,8 @@ function* referenceSteps(
   // Existing Web definitions may attach terminal AR/empty and before-write/empty
   // rules. Dispatch only the exact phase; native reference phases must not replay.
   if (terminalEmpty) yield* run('');
+  if (fn && event.split(',').includes('AR') && !(fn.type === 'XF110' && rules.inBatchEditing))
+    rules.setupByteaTypes(result);
   if (fn && checkErrors && fn.type !== 'XF110') rules.assertValid(result, table);
   // Terminal rules still run for a rejected reference row, but their assignments
   // must never revive it (the following references were intentionally skipped).
@@ -708,6 +722,7 @@ export async function applicationBatchRows(
         table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
       );
       yield [table, fn, current, 'BU', 'AR()', undefined, scope, undefined, false];
+      rules.setupByteaTypes(scope);
       return scope;
     };
     const values = await runRuleStepsAsync(rules, entry());
@@ -1246,11 +1261,14 @@ function* listRecordSteps(
 
     // Final selection follows terminal AR(), and synchronizes guest setters too.
     const selected = selectRow(values);
+    if (!preview && fn.type === 'XF100') rules.captureNativeColumnObjects(readScope);
+    const displayValues = preview ? {} : rules.binaryDisplayValues(readScope);
     const readRecord: AppRecord = {
       ...item,
       // Native XF300 reuses its column cells for the next source row. Offered
       // records are immutable row snapshots, not aliases of that live binding.
       values: nativeHeaderRead ? { ...values } : values,
+      ...(Object.keys(displayValues).length ? { displayValues } : {}),
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && ['XF100', 'XF110'].includes(fn.type)
         ? {
@@ -1659,7 +1677,7 @@ export class RecordInvocation {
           interactive &&
           (local || (input.kind === 'list' && !!choices[item.source])) &&
           !input.promptCodeText &&
-          input.kind !== 'binary',
+          (input.kind !== 'binary' || nativeBinaryType(resolved.field.type)),
         selectable:
           interactive &&
           (state?.enabled ?? true) &&
@@ -1752,15 +1770,61 @@ export class RecordInvocation {
     };
   }
 
-  accept(values: ScriptParameters) {
+  accept(values: ScriptParameters, binaryInputs: string[] = []) {
     const offered = this.dialog();
+    if (new Set(binaryInputs).size !== binaryInputs.length)
+      fail('同じバイナリ項目は重複して指定できません。');
+    for (const source of binaryInputs) {
+      const field = sourceField(this.ctx.document, this.ctx.table, source)?.field;
+      const control = offered.controls[source];
+      if (
+        !field ||
+        !nativeBinaryType(field.type) ||
+        !control?.editable ||
+        !control.enabled ||
+        !Object.hasOwn(values, source)
+      )
+        fail('変更できないバイナリ項目です: ' + source, source);
+    }
     const accepted: RecordValues = {};
+    // A BYTEA chooser writes its companion even when that field is hidden or
+    // read-only. Grant only the exact companion of a submitted, currently
+    // editable binary field; never let a client forge unrelated hidden fields.
+    const companions = new Map<string, string>();
+    for (const [source, value] of Object.entries(values)) {
+      const resolved = sourceField(this.ctx.document, this.ctx.table, source);
+      const control = offered.controls[source];
+      if (
+        !resolved ||
+        !nativeBinaryType(resolved.field.type) ||
+        !control?.editable ||
+        !control.enabled
+      )
+        continue;
+      if (value !== null && typeof value !== 'string')
+        fail('入力項目の形式を確認してください: ' + source, source);
+      normalizeFieldValue({ ...resolved.field, nullable: true }, value as string | null);
+      const id =
+        resolved.field.type === 'BYTEA' ? resolved.field.attributes.ByteaTypeField : undefined;
+      const companion = id && byteaCompanionSource(Object.keys(this.scope), id);
+      if (companion && companion !== source && Object.hasOwn(values, companion))
+        companions.set(companion, source);
+    }
     for (const [source, value] of Object.entries(values)) {
       if (!Object.hasOwn(this.scope, source) || (value !== null && typeof value !== 'string'))
         fail('入力項目の形式を確認してください: ' + source, source);
       const control = offered.controls[source];
       if (!control?.editable || !control.enabled) {
-        if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
+        const binary = companions.get(source);
+        if (binary) {
+          if (
+            typeof value !== 'string' ||
+            !validByteaExtension(value) ||
+            (values[binary] === null && value !== '')
+          )
+            fail('BYTEA型項目を確認してください: ' + source, source);
+          accepted[source] = value;
+        } else if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
         continue;
       }
       const resolved = sourceField(this.ctx.document, this.ctx.table, source)!;
@@ -1774,6 +1838,7 @@ export class RecordInvocation {
     }
     // The whole request is checked before applying any value.
     Object.assign(this.scope, accepted);
+    this.rules.applyBinaryInputs(this.scope, binaryInputs);
   }
 
   validateTab(id: string) {
@@ -2203,7 +2268,14 @@ export async function readReportRecord(
     keys.map((id) => table.id + '.' + id),
   );
   const key = Object.fromEntries(keys.map((id) => [id, internal[table.id + '.' + id] ?? null]));
-  if (keys.some((id) => key[id] == null || key[id] === ''))
+  if (
+    keys.some((id) =>
+      missingReferenceValue(
+        table.fields.find((field) => field.id === id)!,
+        key[id],
+      ),
+    )
+  )
     fail('PDFの処理キーを入力してください。');
   let row: ReturnType<typeof rawRecord>;
   try {
@@ -2484,19 +2556,22 @@ function* loadHeaderSteps(
   const item = record(db, document, table, rows[0]!);
   for (const field of table.fields.filter((field) => field.virtual))
     item.values[field.id] = prepared[field.id] ?? null;
+  const values = yield* readValueSteps(
+    db,
+    rules,
+    document,
+    table,
+    fn,
+    item.values,
+    undefined,
+    scope,
+    readEvents,
+  );
+  const displayValues = rules.binaryDisplayValues(scope);
   return {
     ...item,
-    values: yield* readValueSteps(
-      db,
-      rules,
-      document,
-      table,
-      fn,
-      item.values,
-      undefined,
-      scope,
-      readEvents,
-    ),
+    values,
+    ...(Object.keys(displayValues).length ? { displayValues } : {}),
     fieldStates: offeredStates(rules, scope),
     fieldChoices: screenChoices(db, document, table, fn),
   };
@@ -3437,6 +3512,19 @@ function* prepareWriteSteps(
         };
   if (before && primaryKey(table).some((id) => values[id] !== before.values[id]))
     fail('登録済みの主キーは変更できません。');
+  const binaryCompanions = byteaCompanionEdits(
+    table,
+    fn.fields,
+    input.values,
+    (field, item) =>
+      item.visible &&
+      !/(?:^|,)(?:HIDDEN|NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
+      !(
+        operation === 'update' &&
+        (['T', 'true'].includes(field.attributes.NoUpdate ?? '') ||
+          primaryKey(table).includes(field.id))
+      ),
+  );
   for (const field of Object.keys(input.values)) {
     if (
       operation === 'create' &&
@@ -3448,14 +3536,15 @@ function* prepareWriteSteps(
       continue;
     if (Object.hasOwn(links, field)) {
       if (
-        String(boundValue(table, field, input.values[field]!)) !==
-        String(boundValue(table, field, links[field]!))
+        comparableSqlValue(boundValue(table, field, input.values[field]!)) !==
+        comparableSqlValue(boundValue(table, field, links[field]!))
       )
         fail('明細を別の見出しに移すことはできません。', field);
       continue;
     }
     const spec = fn.fields.find((item) => item.source === table.id + '.' + field);
     const definition = table.fields.find((item) => item.id === field);
+    if (binaryCompanions.has(field)) continue;
     if (
       !spec ||
       !spec.visible ||
@@ -3574,13 +3663,16 @@ function assertWriteKeys(prepared: PreparedWrite, links: RecordValues = {}) {
     before &&
     protectedKeys.some(
       (id) =>
-        String(boundValue(table, id, values[id] ?? null)) !==
-        String(boundValue(table, id, before.values[id] ?? null)),
+        comparableSqlValue(boundValue(table, id, values[id] ?? null)) !==
+        comparableSqlValue(boundValue(table, id, before.values[id] ?? null)),
     )
   )
     fail('ルールで登録済みの主キーを変更することはできません。');
   for (const [id, value] of Object.entries(links))
-    if (String(boundValue(table, id, values[id] ?? null)) !== String(boundValue(table, id, value)))
+    if (
+      comparableSqlValue(boundValue(table, id, values[id] ?? null)) !==
+      comparableSqlValue(boundValue(table, id, value))
+    )
       fail('ルールで明細の所属を変更することはできません。');
 }
 function persistWrite(...args: Parameters<typeof persistWriteSteps>): AppRecord | null {
@@ -3899,17 +3991,67 @@ function runScopedRule(
   );
   for (const [key, value] of Object.entries(output)) values[table.id + '.' + key] = value;
 }
+/** A file chooser may update its configured hidden companion, but only when
+ * the same request includes an editable BYTEA field. No arbitrary hidden-field
+ * write, path or protected binary control is authorized by this exception. */
+function byteaCompanionEdits(
+  table: ModelTable,
+  fields: ScreenField[],
+  values: RecordValues,
+  permitted: (field: ModelTable['fields'][number], item: ScreenField) => boolean,
+): Set<string> {
+  const result = new Set<string>();
+  for (const field of table.fields) {
+    const id = field.type === 'BYTEA' ? field.attributes.ByteaTypeField : undefined;
+    const item = fields.find((screen) => screen.source === table.id + '.' + field.id);
+    if (
+      !id ||
+      id === field.id ||
+      !item ||
+      !Object.hasOwn(values, field.id) ||
+      !Object.hasOwn(values, id) ||
+      !table.fields.some((candidate) => candidate.id === id && !candidate.virtual) ||
+      !permitted(field, item)
+    )
+      continue;
+    // A separately editable companion is an ordinary field, not a hidden
+    // chooser write. In particular it may legitimately be non-empty when the
+    // binary value is NULL (or serve other application references).
+    const companion = table.fields.find((candidate) => candidate.id === id)!;
+    const companionControl = fields.find((screen) => screen.source === table.id + '.' + id);
+    if (companionControl && permitted(companion, companionControl)) continue;
+    const type = values[id];
+    if (
+      typeof type !== 'string' ||
+      !validByteaExtension(type) ||
+      (values[field.id] === null && type !== '')
+    )
+      fail('BYTEA型項目を確認してください: ' + id, id);
+    result.add(id);
+  }
+  return result;
+}
 function assertOfferedFields(
   table: ModelTable,
   fields: ScreenField[],
   offered: AppRecord,
   values: RecordValues,
 ) {
+  const companions = byteaCompanionEdits(table, fields, values, (field, item) => {
+    const state = offered.fieldStates?.[item.source];
+    return (
+      item.visible &&
+      !/(?:^|,)(?:HIDDEN|NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
+      field.attributes.NoUpdate !== 'T' &&
+      !primaryKey(table).includes(field.id) &&
+      (!state || (state.editable && state.enabled))
+    );
+  });
   for (const [id, value] of Object.entries(values)) {
     const field = table.fields.find((candidate) => candidate.id === id);
     if (!field || field.virtual) continue;
     const source = table.id + '.' + id;
-    if (value === offered.values[source]) continue;
+    if (value === offered.values[source] || companions.has(id)) continue;
     const screen = fields.find((item) => item.source === source);
     if (
       !screen?.visible ||
@@ -3939,14 +4081,29 @@ function assertNewRowInput(
   states?: Record<string, AppFieldState>,
   offered?: RecordValues,
 ) {
+  const companions = byteaCompanionEdits(table, fields, values, (field, item) => {
+    const state = states?.[item.source];
+    return (
+      item.visible &&
+      !/(?:^|,)(?:HIDDEN|NO_EDIT|NON_EDITABLE)(?:,|$)/.test(item.options) &&
+      field.attributes.NoUpdate !== 'T' &&
+      !autoNumberId(field) &&
+      !Object.hasOwn(links, field.id) &&
+      (!state || (state.enabled && (state.editable || primaryKey(table).includes(field.id))))
+    );
+  });
   for (const [id, value] of Object.entries(values)) {
     const field = table.fields.find((candidate) => candidate.id === id);
     if (!field || field.virtual) continue;
     if (Object.hasOwn(links, id)) {
-      if (String(boundValue(table, id, value)) !== String(boundValue(table, id, links[id] ?? null)))
+      if (
+        comparableSqlValue(boundValue(table, id, value)) !==
+        comparableSqlValue(boundValue(table, id, links[id] ?? null))
+      )
         fail('明細を別の見出しに移すことはできません。', id);
       continue;
     }
+    if (companions.has(id)) continue;
     const source = table.id + '.' + id;
     // A server-computed, disabled BC default is a valid unchanged new-row value.
     // Initial previews cannot seed this exception: they pass the static guard first.
@@ -4350,7 +4507,7 @@ export class AggregateFrame {
       if (!key) return undefined;
       try {
         return JSON.stringify(
-          primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))),
+          primaryKey(table).map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))),
         );
       } catch (error) {
         if (error instanceof StorageError) return undefined;
@@ -4598,8 +4755,8 @@ export class AggregateFrame {
       for (const pair of mapping)
         if (
           Object.hasOwn(edits, pair.header) &&
-          String(boundValue(headerTable, pair.header, edits[pair.header] ?? null)) !==
-            String(
+          comparableSqlValue(boundValue(headerTable, pair.header, edits[pair.header] ?? null)) !==
+            comparableSqlValue(
               boundValue(
                 headerTable,
                 pair.header,
@@ -5017,7 +5174,9 @@ export function validateAggregateAdditionDraft(
   const seen = new Set<string>();
   const existing = new Set<string>();
   const fingerprint = (key: RecordValues) =>
-    JSON.stringify(primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))));
+    JSON.stringify(
+      primaryKey(table).map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))),
+    );
   for (const row of draft.rows) {
     if (row.operation === 'create') {
       const previous = row.rowId ? frame.rowPreviews.get(row.rowId) : undefined;
@@ -5208,7 +5367,9 @@ function assertAggregateFresh(db: DatabaseSync, frame: AggregateFrame) {
       const raw = statement.all(...query.params);
       const keys = primaryKey(table);
       const fingerprint = (values: RecordValues) =>
-        JSON.stringify(keys.map((id) => String(boundValue(table, id, values[id] ?? null))));
+        JSON.stringify(
+          keys.map((id) => comparableSqlValue(boundValue(table, id, values[id] ?? null))),
+        );
       const existing = new Set(offered.rows.map((row) => fingerprint(row.key)));
       if (
         raw.length !== existing.size ||
@@ -5242,10 +5403,13 @@ function aggregateInputEdits(
   accepted: AppRecord,
   input: RecordValues,
   currentOffer = false,
+  binaryInputs: string[] = [],
 ): RecordValues {
+  const explicitBinary = new Set(binaryInputs);
   return Object.fromEntries(
     Object.entries(input).filter(([id, value]) => {
       const source = table.id + '.' + id;
+      if (explicitBinary.has(id)) return true;
       // Presence of an explicit physical NULL is meaningful in XF310: a DB-read
       // NULL has different getter/change semantics from a submitted NULL setter.
       if (
@@ -5258,6 +5422,35 @@ function aggregateInputEdits(
       return value !== offer.values[source] && (currentOffer || value !== accepted.values[source]);
     }),
   );
+}
+function assertAggregateBinaryInputs(
+  table: ModelTable,
+  fields: ScreenField[],
+  values: RecordValues,
+  markers: string[] = [],
+  offer?: AppRecord,
+  create = false,
+) {
+  if (new Set(markers).size !== markers.length) fail('同じバイナリ項目は重複して指定できません。');
+  for (const id of markers) {
+    const field = table.fields.find((item) => item.id === id);
+    const source = table.id + '.' + id;
+    const control = fields.find((item) => item.source === source);
+    const state = offer?.fieldStates?.[source];
+    if (
+      !field ||
+      !nativeBinaryType(field.type) ||
+      field.virtual ||
+      !Object.hasOwn(values, id) ||
+      !control?.visible ||
+      /(?:^|,)(?:HIDDEN|NO_EDIT|NON_EDITABLE)(?:,|$)/.test(control.options) ||
+      field.attributes.NoUpdate === 'T' ||
+      (!create && primaryKey(table).includes(id)) ||
+      (state &&
+        (!state.enabled || (!state.editable && !(create && primaryKey(table).includes(id)))))
+    )
+      fail('変更できないバイナリ項目です: ' + source, source);
+  }
 }
 function stageAcceptedInput(table: ModelTable, offered: AppRecord, values: RecordValues) {
   for (const [id, value] of Object.entries(values)) {
@@ -5310,12 +5503,20 @@ function* aggregateWriteSteps(
       '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
       409,
     );
+  assertAggregateBinaryInputs(
+    headerTable,
+    fn.fields,
+    input.header,
+    input.headerBinaryInputs,
+    frame.offer.header,
+  );
   const headerInput = aggregateInputEdits(
     headerTable,
     frame.offer.header,
     frame.accepted.header,
     input.header,
     currentOffer,
+    input.headerBinaryInputs,
   );
   assertOfferedFields(headerTable, fn.fields, frame.offer.header, headerInput);
   stageAcceptedInput(headerTable, accepted.header, headerInput);
@@ -5348,8 +5549,10 @@ function* aggregateWriteSteps(
   function checkHeaderLinks() {
     for (const pair of mapping)
       if (
-        String(boundValue(headerTable, pair.header, header.values[pair.header] ?? null)) !==
-        String(
+        comparableSqlValue(
+          boundValue(headerTable, pair.header, header.values[pair.header] ?? null),
+        ) !==
+        comparableSqlValue(
           boundValue(
             headerTable,
             pair.header,
@@ -5392,7 +5595,9 @@ function* aggregateWriteSteps(
   }
   validateEntry(header);
   const keyText = (key: RecordValues) =>
-    JSON.stringify(primaryKey(table).map((id) => String(boundValue(table, id, key[id] ?? null))));
+    JSON.stringify(
+      primaryKey(table).map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))),
+    );
   const existing = new Map(current.rows.map((row) => [keyText(row.key), row]));
   const seen = new Set<string>();
   const prepared: PreparedWrite[] = [];
@@ -5403,6 +5608,14 @@ function* aggregateWriteSteps(
       submitted.operation === 'create'
         ? -1
         : frame.offer.rows.findIndex((item) => keyText(item.key) === keyText(submitted.key ?? {}));
+    assertAggregateBinaryInputs(
+      table,
+      detail.columns,
+      submitted.values,
+      submitted.binaryInputs,
+      previewInput?.offer ?? (existingIndex >= 0 ? frame.offer.rows[existingIndex] : undefined),
+      submitted.operation === 'create',
+    );
     const row = {
       ...submitted,
       values: previewInput
@@ -5412,6 +5625,7 @@ function* aggregateWriteSteps(
             previewInput.accepted,
             submitted.values,
             currentOffer,
+            submitted.binaryInputs,
           )
         : existingIndex >= 0
           ? aggregateInputEdits(
@@ -5420,6 +5634,7 @@ function* aggregateWriteSteps(
               frame.accepted.rows[existingIndex]!,
               submitted.values,
               currentOffer,
+              submitted.binaryInputs,
             )
           : submitted.values,
     };

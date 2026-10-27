@@ -9,6 +9,7 @@ import {
 } from '@xtea/model';
 import { ChoiceSelect } from './FieldChoices';
 import { RecordImageInput } from './RecordImageInput';
+import { RecordBinaryInput, type BinaryReadTracker } from './RecordBinaryInput';
 
 type Props = Pick<
   InputHTMLAttributes<HTMLInputElement>,
@@ -28,8 +29,11 @@ export function RecordInput({
   choices,
   projectId,
   imageFolder = '',
+  binaryTypeValue,
   props,
   onChange,
+  onBinaryChange,
+  binaryReads,
 }: {
   field: ModelField;
   item: ScreenField;
@@ -37,8 +41,11 @@ export function RecordInput({
   choices?: FieldChoices;
   projectId?: string;
   imageFolder?: string;
+  binaryTypeValue?: string | null;
   props: Props;
   onChange: (value: string | null) => void;
+  onBinaryChange?: (value: string | null, extension: string) => void;
+  binaryReads?: BinaryReadTracker;
 }) {
   const [focused, setFocused] = useState(false);
   const displayErrorId = useId();
@@ -65,6 +72,17 @@ export function RecordInput({
         value={value}
         props={props}
         onChange={(value) => onChange(empty(value))}
+      />
+    );
+  if (input.kind === 'binary')
+    return (
+      <RecordBinaryInput
+        type={field.type}
+        value={value}
+        typeValue={binaryTypeValue}
+        props={props}
+        binaryReads={binaryReads}
+        onChange={onBinaryChange ?? ((next) => onChange(next))}
       />
     );
   if (input.kind === 'base64')

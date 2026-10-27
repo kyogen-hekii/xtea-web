@@ -33,6 +33,46 @@ export function exportRuntimeFunctionsXml(input: ModelDocument): string {
     node.children.forEach((child) => visit(child, owner, depth + 1));
   };
   visit(root);
+  // BYTEA companion IDs are canonical table-field metadata, not Function Field
+  // options. Project only this owned attribute onto the original table nodes;
+  // never rebuild imported tables or discard unknown siblings/attributes.
+  // Existing runtime fields have table provenance but not field node identity,
+  // so an ambiguous/removed owner is an error rather than a guessed mapping.
+  if (document.sourceTree) {
+    for (const table of document.tables) {
+      const tables = root.children.filter(
+        (node) =>
+          node.name === 'Table' &&
+          (table.sourceNodeId ? node.id === table.sourceNodeId : node.attributes.ID === table.id),
+      );
+      for (const field of table.fields) {
+        if (!Object.hasOwn(field.attributes, 'ByteaTypeField')) continue;
+        const value = field.attributes.ByteaTypeField!;
+        const fields = tables.flatMap((node) =>
+          node.children.filter(
+            (child) => child.name === 'Field' && child.attributes.ID === field.id,
+          ),
+        );
+        if (tables.length !== 1 || fields.length !== 1)
+          throw new Error(
+            'Missing or ambiguous BYTEA type-field owner: ' + table.id + '.' + field.id,
+          );
+        const node = fields[0]!;
+        const original = node.attributes.ByteaTypeField;
+        if (value === original || (value === '' && original === undefined)) continue;
+        const sourceType =
+          node.attributes.Type === 'DATETIME' ? 'TIMESTAMP' : node.attributes.Type || 'VARCHAR';
+        if (field.type !== sourceType)
+          throw new Error(
+            'Changed physical field type needs native field export; retain canonical JSON: ' +
+              table.id +
+              '.' +
+              field.id,
+          );
+        node.attributes.ByteaTypeField = value;
+      }
+    }
+  }
   // Snapshot templates before changing any node, including moves between Field and TabField.
   const templates = new Map([...source].map(([id, node]) => [id, structuredClone(node)]));
   const used = new Set<string>();

@@ -300,7 +300,11 @@ export function AggregateRowAdditions({
                             <strong>
                               {screenItemLayout(document, list!.table, column, 'columns').caption}
                             </strong>
-                            <span>{row.values[column.source] ?? '（空値）'}</span>
+                            <span>
+                              {row.displayValues?.[column.source] ??
+                                row.values[column.source] ??
+                                '（空値）'}
+                            </span>
                           </span>
                         ))}
                       </span>

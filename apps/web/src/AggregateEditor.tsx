@@ -4,6 +4,7 @@ import {
   autoNumberId,
   detailKeyMapping,
   sourceField,
+  nativeBinaryType,
   applyFormPrompt,
   buttonDefinitions,
   aggregateOperations,
@@ -31,6 +32,8 @@ import { api, readResponse, errorMessage } from './api';
 import { Loading, Modal, Notice } from './components';
 import { PromptButton } from './FunctionPrompt';
 import { ChoiceSelect, useFieldChoices } from './FieldChoices';
+import { RecordInput } from './RecordInput';
+import { useBinaryReadTracker, type BinaryReadTracker } from './RecordBinaryInput';
 import { FieldPresentation, fieldColor } from './FieldPresentation';
 import { runtimeKeyDown, RuntimeHelp, useRuntimeScreenFocus } from './runtime-controls';
 import { AggregateRowAdditions } from './AggregateRowAdditions';
@@ -53,11 +56,13 @@ export function AggregateEditor({
   fn,
   headerKey,
   retained,
+  binaryReads: suppliedBinaryReads,
 }: {
   id: string;
   document: ModelDocument;
   fn: ModelFunction;
   headerKey: RecordValues;
+  binaryReads?: BinaryReadTracker;
   retained?: {
     dialog: AggregateDialog;
     busy: boolean;
@@ -77,8 +82,11 @@ export function AggregateEditor({
   };
 }) {
   const navigation = useContext(RuntimeNavigationContext);
+  const localBinaryReads = useBinaryReadTracker();
+  const binaryReads = suppliedBinaryReads ?? localBinaryReads;
   const [snapshot, setSnapshot] = useState<AppAggregate | undefined>(retained?.dialog.snapshot);
   const [header, setHeader] = useState<RecordValues>({});
+  const [headerBinaryInputs, setHeaderBinaryInputs] = useState<string[]>([]);
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -106,6 +114,7 @@ export function AggregateEditor({
   const detail = fn.details[0];
   const operations = retained?.dialog.operations ?? aggregateOperations(document, fn);
   const controlBusy = busy || !!retained?.busy || !!previewing || adding || !snapshot;
+  const actionBusy = controlBusy || binaryReads.pending;
   const buttonKeys = retained
     ? definitionButtonKeys(buttonDefinitions(document, fn), 'definition-')
     : {};
@@ -157,6 +166,7 @@ export function AggregateEditor({
           const preview = row.rowId ? retained.dialog.previews[row.rowId] : undefined;
           return {
             ...row,
+            binaryInputs: undefined,
             id: row.rowId ?? crypto.randomUUID(),
             values: preview ? { ...localValues(table, preview), ...row.values } : row.values,
             original: preview ?? value.rows.find((item) => item.revision === row.revision),
@@ -291,7 +301,8 @@ export function AggregateEditor({
           headerTable.fields.some((field) => field.id === key),
         ),
       ),
-      rows: drafts.map(({ id: rowId, operation, values, key, revision }) => ({
+      ...(headerBinaryInputs.length ? { headerBinaryInputs } : {}),
+      rows: drafts.map(({ id: rowId, operation, values, key, revision, binaryInputs }) => ({
         operation,
         values: Object.fromEntries(
           Object.entries(values).filter(([key]) => table!.fields.some((field) => field.id === key)),
@@ -299,6 +310,7 @@ export function AggregateEditor({
         ...(key ? { key } : {}),
         ...(revision ? { revision } : {}),
         ...(operation === 'create' ? { rowId } : {}),
+        ...(binaryInputs?.length ? { binaryInputs } : {}),
       })),
     };
   }
@@ -319,6 +331,7 @@ export function AggregateEditor({
       ),
     });
     setSnapshot(offered);
+    setHeaderBinaryInputs([]);
     setHeader((current) => merge(headerTable, current, offered.header, snapshot?.header));
     setRows((current) =>
       current.map((row) => {
@@ -327,15 +340,28 @@ export function AggregateEditor({
             ? offered.previews?.[row.id]
             : offered.rows.find((item) => item.revision === row.revision);
         return next
-          ? { ...row, original: next, values: merge(table!, row.values, next, row.original) }
-          : row;
+          ? {
+              ...row,
+              binaryInputs: undefined,
+              original: next,
+              values: merge(table!, row.values, next, row.original),
+            }
+          : { ...row, binaryInputs: undefined };
       }),
     );
   }
   async function save(check = false) {
-    if (controlBusy || !snapshot || !(check ? operations.check : operations.save)) return;
+    if (
+      controlBusy ||
+      binaryReads.isPending() ||
+      !snapshot ||
+      !(check ? operations.check : operations.save)
+    )
+      return;
     if (retained) {
       retained.submit(input(), check);
+      setHeaderBinaryInputs([]);
+      setRows((current) => current.map((row) => ({ ...row, binaryInputs: undefined })));
       return;
     }
     setBusy(true);
@@ -380,7 +406,7 @@ export function AggregateEditor({
     drafts = rows,
     headerInput = header,
   ) {
-    if (!snapshot || !operations.add || previewExecution.current) return;
+    if (!snapshot || !operations.add || previewExecution.current || binaryReads.isPending()) return;
     const version = (rowPreviews.current.get(rowId) ?? 0) + 1;
     rowPreviews.current.set(rowId, version);
     const generation = previewGeneration.current;
@@ -487,6 +513,7 @@ export function AggregateEditor({
   function toggleRemoval(row: DraftRow, index: number) {
     if (
       previewExecution.current ||
+      binaryReads.isPending() ||
       busy ||
       (retained?.busy && !previewing) ||
       adding ||
@@ -511,7 +538,7 @@ export function AggregateEditor({
     setMessage('');
   }
   function requestRemoval(button: string) {
-    if (controlBusy || !operations.remove || !selectedRow || selectedRow.operation === 'delete')
+    if (actionBusy || !operations.remove || !selectedRow || selectedRow.operation === 'delete')
       return;
     setRemoval({ rowId: selectedRow.id, index: rows.indexOf(selectedRow), button });
   }
@@ -520,7 +547,7 @@ export function AggregateEditor({
     setMessage('明細行の削除を取り消しました。');
   }
   function add() {
-    if (!snapshot || !operations.add || previewExecution.current) return;
+    if (!snapshot || !operations.add || previewExecution.current || binaryReads.isPending()) return;
     const values = Object.fromEntries(
       mapping.map((pair) => [
         pair.detail,
@@ -605,7 +632,10 @@ export function AggregateEditor({
             className="button secondary"
             data-function-button="runtime-exit"
             disabled={controlBusy}
-            onClick={() => retained.close()}
+            onClick={() => {
+              binaryReads.cancel();
+              retained.close();
+            }}
           >
             画面を閉じる
           </button>
@@ -614,7 +644,10 @@ export function AggregateEditor({
             hidden
             data-function-button="runtime-menu"
             disabled={controlBusy}
-            onClick={() => retained.close(true)}
+            onClick={() => {
+              binaryReads.cancel();
+              retained.close(true);
+            }}
           >
             メニューに戻る
           </button>
@@ -639,6 +672,7 @@ export function AggregateEditor({
                   }
                   disabled={
                     controlBusy ||
+                    (binaryReads.pending && button.action !== 'EXIT') ||
                     !button.enabled ||
                     (button.action === 'ADD_ROW' &&
                       (!operations.add || rows.length >= 1000 || missingKey.length > 0)) ||
@@ -653,7 +687,10 @@ export function AggregateEditor({
                     else if (button.action === 'REMOVE_ROW') requestRemoval(button.id);
                     else if (button.action === 'DELETE') retained.delete(input(), button.id);
                     else if (button.action === 'OUTPUT') retained.output?.(input(), button.id);
-                    else if (button.action === 'EXIT') retained.close();
+                    else if (button.action === 'EXIT') {
+                      binaryReads.cancel();
+                      retained.close();
+                    }
                   }}
                 >
                   {button.caption}
@@ -711,7 +748,7 @@ export function AggregateEditor({
             ...(operation === 'create' ? { rowId } : {}),
           })),
         }}
-        disabled={busy || !!retained?.busy || !!previewing || !snapshot}
+        disabled={busy || !!retained?.busy || !!previewing || !snapshot || binaryReads.pending}
         retainedRequest={retained?.addition}
         buttons={retained?.dialog.buttons}
         buttonKeys={buttonKeys}
@@ -790,13 +827,16 @@ export function AggregateEditor({
                 fields={fn.fields}
                 values={header}
                 original={snapshot.header}
-                promptDisabled={!!previewing || !!retained?.busy}
+                promptDisabled={!!previewing || !!retained?.busy || binaryReads.pending}
                 onPrompt={retained ? (source) => retained.prompt(input(), source) : undefined}
                 locked={[...primaryKey(headerTable), ...mapping.map((pair) => pair.header)]}
-                onChange={(values) => {
+                binaryReads={binaryReads}
+                onChange={(update, binaryField) => {
                   if (previewExecution.current) return;
                   previewGeneration.current++;
-                  setHeader(values);
+                  if (binaryField)
+                    setHeaderBinaryInputs((current) => [...new Set([...current, binaryField])]);
+                  setHeader(update);
                   // BC refresh is explicit on both common and compatibility editors;
                   // typing alone never suspends or speculatively executes the VM.
                   setDirty(true);
@@ -814,6 +854,7 @@ export function AggregateEditor({
                 type="button"
                 disabled={
                   !operations.add ||
+                  binaryReads.pending ||
                   !!previewing ||
                   !!retained?.busy ||
                   rows.length >= 1000 ||
@@ -879,7 +920,7 @@ export function AggregateEditor({
                           ? true
                           : undefined
                       }
-                      disabled={!operations.remove}
+                      disabled={!operations.remove || binaryReads.pending}
                       onClick={() => toggleRemoval(row, index)}
                     >
                       {row.operation === 'delete' ? '削除を取り消す' : '行を削除'}
@@ -889,7 +930,9 @@ export function AggregateEditor({
                     <button
                       type="button"
                       className="text-button"
-                      disabled={!operations.add || !!previewing || !!retained?.busy}
+                      disabled={
+                        !operations.add || !!previewing || !!retained?.busy || binaryReads.pending
+                      }
                       onClick={() => void previewRow(row.id, row.values)}
                     >
                       行の初期値・候補を確認
@@ -907,7 +950,7 @@ export function AggregateEditor({
                         owner="columns"
                         values={row.values}
                         original={row.original}
-                        promptDisabled={!!previewing || !!retained?.busy}
+                        promptDisabled={!!previewing || !!retained?.busy || binaryReads.pending}
                         newRow={row.operation === 'create'}
                         onPrompt={
                           retained ? (source) => retained.prompt(input(), source, index) : undefined
@@ -927,11 +970,24 @@ export function AggregateEditor({
                               ]
                             : [...linked, ...primaryKey(table!)]
                         }
-                        onChange={(values) => {
+                        binaryReads={binaryReads}
+                        onChange={(update, binaryField) => {
                           if (previewExecution.current) return;
                           setRows((current) =>
                             current.map((item) =>
-                              item.id === row.id ? { ...item, values } : item,
+                              item.id === row.id
+                                ? {
+                                    ...item,
+                                    values: update(item.values),
+                                    ...(binaryField
+                                      ? {
+                                          binaryInputs: [
+                                            ...new Set([...(item.binaryInputs ?? []), binaryField]),
+                                          ],
+                                        }
+                                      : {}),
+                                  }
+                                : item,
                             ),
                           );
                           previewGeneration.current++;
@@ -953,7 +1009,7 @@ export function AggregateEditor({
               <button
                 className="button secondary"
                 type="button"
-                disabled={!operations.check || controlBusy}
+                disabled={!operations.check || actionBusy}
                 onClick={() => void save(true)}
                 data-function-button="check"
               >
@@ -962,7 +1018,7 @@ export function AggregateEditor({
               <button
                 className="button secondary"
                 type="button"
-                disabled={busy || !!retained?.busy || previewing > 0}
+                disabled={busy || !!retained?.busy || previewing > 0 || binaryReads.pending}
                 onClick={() => {
                   if (!dirty || window.confirm('入力を破棄して最新版を読み込みますか？')) {
                     setDirty(false);
@@ -975,7 +1031,14 @@ export function AggregateEditor({
               </button>
               <button
                 className="button primary"
-                disabled={!operations.save || !dirty || busy || retained?.busy || previewing > 0}
+                disabled={
+                  !operations.save ||
+                  !dirty ||
+                  busy ||
+                  retained?.busy ||
+                  previewing > 0 ||
+                  binaryReads.pending
+                }
               >
                 {busy ? '保存中…' : 'まとめて保存'}
               </button>
@@ -1022,6 +1085,7 @@ function Fields({
   onChange,
   choices,
   onPrompt,
+  binaryReads,
 }: {
   callerFunctionId: string;
   id: string;
@@ -1035,7 +1099,8 @@ function Fields({
   pending?: boolean;
   promptDisabled?: boolean;
   locked: string[];
-  onChange: (values: RecordValues) => void;
+  onChange: (update: (values: RecordValues) => RecordValues, binaryField?: string) => void;
+  binaryReads: BinaryReadTracker;
   choices?: FieldChoiceMap;
   onPrompt?: (source: string) => void;
 }) {
@@ -1062,6 +1127,12 @@ function Fields({
         if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
         const { field } = resolved;
         const local = !resolved.reference && resolved.table.id === table.id;
+        const companion =
+          field.type === 'BYTEA' &&
+          field.attributes.ByteaTypeField &&
+          table.fields.some((item) => item.id === field.attributes.ByteaTypeField)
+            ? field.attributes.ByteaTypeField
+            : undefined;
         const state = original?.fieldStates?.[item.source];
         const dynamic = !state?.valueList?.length
           ? undefined
@@ -1096,8 +1167,10 @@ function Fields({
           'data-field-color': state?.color && state.color !== 'black' ? '' : undefined,
           placeholder: !original?.revision && autoNumberId(field) ? '保存時に採番' : undefined,
           required: !field.nullable && !disabled,
-          onChange: (event: { target: { value: string } }) =>
-            onChange({ ...values, [field.id]: event.target.value || (field.nullable ? null : '') }),
+          onChange: (event: { target: { value: string } }) => {
+            const value = event.target.value || (field.nullable ? null : '');
+            onChange((current) => ({ ...current, [field.id]: value }));
+          },
         };
         return (
           <label
@@ -1125,7 +1198,35 @@ function Fields({
                 value={
                   local ? values[field.id] : (values[item.source] ?? original?.values[item.source])
                 }
-                onChange={(value) => onChange({ ...values, [field.id]: value })}
+                onChange={(value) => onChange((current) => ({ ...current, [field.id]: value }))}
+              />
+            ) : nativeBinaryType(field.type) ? (
+              <RecordInput
+                field={field}
+                item={item}
+                value={
+                  local
+                    ? (values[field.id] ?? null)
+                    : (values[item.source] ?? original?.values[item.source] ?? null)
+                }
+                binaryTypeValue={
+                  companion
+                    ? (values[companion] ?? original?.values[table.id + '.' + companion])
+                    : undefined
+                }
+                props={{ 'aria-label': caption, disabled, 'aria-invalid': !!state?.invalid }}
+                binaryReads={binaryReads}
+                onChange={(value) => onChange((current) => ({ ...current, [field.id]: value }))}
+                onBinaryChange={(value, extension) =>
+                  onChange(
+                    (current) => ({
+                      ...current,
+                      [field.id]: value,
+                      ...(companion ? { [companion]: extension } : {}),
+                    }),
+                    field.id,
+                  )
+                }
               />
             ) : field.type === 'LONG VARCHAR' || (field.type === 'VARCHAR' && field.size > 150) ? (
               <textarea {...common} rows={layout.rows} maxLength={field.size || undefined} />
@@ -1168,7 +1269,7 @@ function Fields({
                   : (values[source] ?? original?.values[source]);
               }}
               onApply={(mapped) =>
-                onChange(applyFormPrompt(document, table, values, mapped, locked))
+                onChange((current) => applyFormPrompt(document, table, current, mapped, locked))
               }
             />
             {layout.comment && <small>{layout.comment}</small>}

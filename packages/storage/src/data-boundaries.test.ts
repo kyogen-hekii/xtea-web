@@ -129,6 +129,7 @@ test('every lossless type survives SQLite, fresh process/timezone and original f
     'CHAR FOR BIT DATA': bytes,
     'VARCHAR FOR BIT DATA': bytes,
     'LONG VARCHAR FOR BIT DATA': bytes,
+    BLOB: bytes,
   };
   const table = data.tables[2]!;
   losslessDataTypes.forEach((type, i) => {
@@ -310,7 +311,6 @@ test('unsupported physical/opaque types remain explicit even for NULL; NULL, emp
     'DATETIME',
     'BINARY',
     'VARBINARY',
-    'BLOB',
     'CLOB',
     'BYTEA',
     'TIME WITH TIME ZONE',
@@ -327,6 +327,8 @@ test('unsupported physical/opaque types remain explicit even for NULL; NULL, emp
   }
   expect(sqlValue(column('VARCHAR'), '')).toBe('');
   expect(sqlValue(column('VARCHAR FOR BIT DATA'), '')).toEqual(Buffer.alloc(0));
+  expect(sqlValue(column('BLOB', 0), '')).toEqual(Buffer.alloc(0));
+  expect(sqlValue(column('BLOB', 0), 'AP8=')).toEqual(Buffer.from([0, 255]));
   expect(sqlValue(column('BOOLEAN'), 'true')).toBe('true');
   for (const value of ['', '0', 'TRUE']) expect(() => sqlValue(column('BOOLEAN'), value)).toThrow();
   for (const value of ['@@@', 'YQ', 'YR==', 'YQ==\n'])

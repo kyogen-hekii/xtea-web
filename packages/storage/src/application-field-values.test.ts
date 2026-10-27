@@ -165,6 +165,48 @@ test.each(['TEXT', 'LONG VARCHAR', 'LONGVARCHAR', 'CLOB'])(
   },
 );
 
+test.each(['BINARY', 'VARBINARY', 'BLOB'])(
+  '%s is the BINARY basic type and isNull has no BINARY branch across field owners',
+  (type) => {
+    for (const owner of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'] as const) {
+      const f = fixture('BinaryKind');
+      const fn = f.functions.find((item) => item.type === owner)!;
+      // Exercise the shared guest adapter without pretending that physical native
+      // binary persistence or file controls have been implemented.
+      const field = f.table.fields.find((item) => item.id === 'LABEL')!;
+      field.type = type;
+      field.virtual = true;
+      if (owner === 'XF310') {
+        const header = newTable('OtherHeader', 'Header');
+        f.document.tables.push(header);
+        fn.table = header.id;
+      }
+      const rules = new RuleExecution(f.db, f.document, fn.id);
+      if (owner === 'XF110') rules.setBatchEditing(true);
+      const source = f.table.id + '.LABEL';
+      const scope = { [f.table.id + '.ID']: 'A', [source]: null };
+      try {
+        evaluate(
+          rules,
+          f,
+          fn,
+          scope,
+          undefined,
+          `
+          const item=${f.table.id}_LABEL;
+          if(item.getBasicType()!=='BINARY' || item.isNull()) throw Error('BINARY NULL');
+          item.setValue('any');
+          if(item.getBasicType()!=='BINARY' || item.isNull()) throw Error('BINARY assignment');
+          `,
+        );
+      } finally {
+        rules.close();
+        f.db.close();
+      }
+    }
+  },
+);
+
 test('imported and Web definitions share column old/current semantics', () => {
   const xml = `<System Name="Imported"><Table ID="ImportedRow" Name="Row"><Field ID="ID" Name="ID" Type="CHAR" Size="8" Nullable="F"/><Key Type="PK" Fields="ID"/></Table><Function ID="ImportedList" Name="List" Type="XF100" PrimaryTable="ImportedRow"><Column DataSource="ImportedRow.ID"/></Function></System>`;
   const { bundle, sources } = importLegacyFiles({

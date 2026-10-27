@@ -20,7 +20,8 @@ const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).dige
 const identifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const physical = (name: string) => identifier('legacy_' + name);
 const isInteger = (column: DataColumn) => ['SMALLINT', 'INTEGER', 'BIGINT'].includes(column.type);
-const isBinary = (column: DataColumn) => column.type.endsWith('FOR BIT DATA');
+const isBinary = (column: DataColumn) =>
+  column.type.endsWith('FOR BIT DATA') || column.type === 'BLOB';
 const sqliteType = (column: DataColumn) =>
   isInteger(column) ? 'INTEGER' : isBinary(column) ? 'BLOB' : 'TEXT';
 function invalid(message: string): never {
@@ -56,7 +57,9 @@ export function sqlValue(column: DataColumn, value: string | null): SQLInputValu
   if (isBinary(column)) {
     const bytes = base64(value);
     if (
-      bytes.length > column.size ||
+      (column.type === 'BLOB'
+        ? column.size > 0 && bytes.length > column.size
+        : bytes.length > column.size) ||
       (column.type === 'CHAR FOR BIT DATA' && bytes.length !== column.size)
     )
       return fail();

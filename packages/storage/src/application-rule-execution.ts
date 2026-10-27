@@ -82,6 +82,7 @@ export class RuleExecution {
     }
   }
   private ids = new WeakMap<RecordValues, number>();
+  private nativeColumnSnapshots = new WeakMap<RecordValues, MapTransfer['returned']>();
   private nextId = 0;
   /** Physical row ownership survives header AS execution in a detail scope. */
   private scopeTables = new Map<number, ModelTable>();
@@ -165,6 +166,10 @@ export class RuleExecution {
 
   get interactive() {
     return !!this.asyncVm;
+  }
+
+  get inBatchEditing() {
+    return this.batchEditing;
   }
 
   private context() {
@@ -313,18 +318,38 @@ export class RuleExecution {
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
-            if (!inherited) cell.capturePrevious(spec.previous,spec.read ?? true);
+            // Native byte snapshots must be captured after owner/report flags
+            // and the current object have been initialized, not from wire text.
+            if (!inherited && !['BYTEA','BINARY','VARBINARY','BLOB'].includes(spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
           if (spec.report && (!spec.header || spec.headerOwner)) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
           if (spec.reportColumn) { cell.reportColumn=true; cell.key=spec.reportKey; }
+          cell.binaryVisible=!!spec.binaryVisible;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if ((!spec.header || !__headerCells[key] || spec.headerOwner) &&
-              (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value)))
-            cell.load(spec.value,spec.read ?? fresh);
+              (fresh || spec.read!==undefined || !Object.is(cell.raw,spec.value))) {
+            // Batch BC reinitializes its reference environment on every CHECK,
+            // but it does not re-select an unchanged native object. Explicit
+            // file choices use applyBinaryInputs even when their bytes are equal.
+            const native=cell.isBytea() || cell.isBlobType();
+            const keepBatchNative=!fresh && spec.kind==='batch' && native && Object.is(cell.raw,spec.value);
+            // BR binds initialized column sentinels before the result-set read.
+            // Virtual fields are not read by the SQL cursor and must keep BR
+            // assignments and object identity when physical fields are loaded.
+            const keepVirtualNative=!fresh && native && spec.definition.virtual && spec.read===true;
+            const initializedNativeColumn=fresh && native && spec.kind==='column' && spec.read===undefined && spec.value===null;
+            if(!keepBatchNative && !keepVirtualNative) cell.load(spec.value,initializedNativeColumn?false:spec.read ?? fresh);
+          }
+          // A physical BYTEA snapshot is the same object as its just-loaded
+          // current value; capture after load, not from the prior placeholder.
+          if(fresh && (cell.isBytea() || cell.isBlobType()) && (spec.read ?? true)) cell.capturePrevious(spec.previous,true);
           if (spec.kind==='batch') __batchCells[key]=cell;
           if (spec.headerOwner || (spec.header && !__headerCells[key])) {
             __headerCells[key]=cell;
           }
+        }
+        for(const cell of Object.values(cells)) if(cell.binaryPendingColumn) {
+          cell.binaryValue.setTypeColumn(cell.binaryPendingColumn); cell.binaryPendingColumn=null;
         }
         // Batch phases must not replace the active detail row. SubList:531–543
         // exposes both binding sets for BC/reference/BU/AU/AC, with batch priority.
@@ -602,10 +627,40 @@ export class RuleExecution {
                 owner?.type === 'XF110' && this.batchEditing && !isBatchScope
                   ? 'detail110'
                   : undefined,
+              binaryVisible: (() => {
+                if (!owner) return false;
+                if (['XF290', 'XF390'].includes(owner.type) && isHeader) return true;
+                const items = isBatchScope
+                  ? batchFields(this.document, owner)
+                  : owner.type === 'XF100' || (owner.type === 'XF110' && !this.batchEditing)
+                    ? owner.columns
+                    : ['XF300', 'XF310', 'XF390'].includes(owner.type) && !isHeader
+                      ? owner.details.flatMap((detail) =>
+                          detail.table === scopeTable.id ? detail.columns : [],
+                        )
+                      : owner.type === 'XF110' && this.batchEditing
+                        ? owner.columns
+                        : owner.fields;
+                return items.some(
+                  (item) =>
+                    item.source === source &&
+                    item.visible &&
+                    !/(?:^|,)HIDDEN(?:,|$)/.test(item.options),
+                );
+              })(),
               header: isHeader,
               headerOwner: isHeader && scopeTable.id === owner?.table && !reportDetail,
               value,
-              read: fromRead,
+              // Binding a nullable reference placeholder is not a result-set
+              // read. A successful lookup explicitly marks the physical read;
+              // a miss must retain the initialized NULL, not a BYTEA wrapper.
+              read:
+                fromRead &&
+                resolved?.reference &&
+                value === null &&
+                ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(definition.type)
+                  ? false
+                  : fromRead,
               locked: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
                 if (isBatchScope && fn) {
@@ -686,6 +741,7 @@ export class RuleExecution {
     this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
       if (cell.kind === 'column') {
         cell.raw=null; cell.columnOrigin='initialize'; cell.ruleAssigned=false; cell.floatRead=false;
+        if(cell.isBytea() || cell.isBlobType()) cell.binaryValue=null;
       }
     }`).dispose();
   }
@@ -719,13 +775,13 @@ export class RuleExecution {
   }
 
   /** Capture DB values before AR scripts, never the latest phase's computed value. */
-  captureOld(scope: RecordValues, sources: string[]) {
+  captureOld(scope: RecordValues, sources: string[], readNative = true) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // Detail references are physical reads, even when SQL NULL equals the last
     // explicit assignment. Keep identity/control state but reset the value origin.
     this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.isDetail()) cell.load(value,true);
+      if(cell && (cell.isBytea() || cell.isBlobType()) ? ${JSON.stringify(readNative)} : cell?.isDetail()) cell.load(value,true);
     }`).dispose();
     this.setOld(
       scope,
@@ -738,9 +794,20 @@ export class RuleExecution {
   markDetailInputs(scope: RecordValues, sources: string[]) {
     if (!sources.length) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.serialize(`for (const source of ${JSON.stringify(sources)}) {
+    this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-      if(cell?.isDetail()) cell.columnOrigin='set';
+      if(cell?.isBytea() || cell?.isBlobType()) cell.load(value,false);
+      else if(cell?.isDetail()) cell.columnOrigin='set';
+    }`).dispose();
+  }
+
+  /** A chooser is a new native object even when its bytes equal the prior value. */
+  applyBinaryInputs(scope: RecordValues, sources: string[]) {
+    if (!sources.length) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize(`for (const [source,value] of Object.entries(${JSON.stringify(Object.fromEntries(sources.map((source) => [source, scope[source] ?? null])))})) {
+      const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+      if(cell?.isBytea() || cell?.isBlobType()) cell.load(value,false);
     }`).dispose();
   }
 
@@ -759,6 +826,96 @@ export class RuleExecution {
       const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
       if(cell?.kind==='column') cell.columnOrigin='read';
     }`).dispose();
+  }
+
+  /** After the native read/reference scripts, connect visible BYTEA fields to the
+   * same retained companion objects. List/print columns differ from editable
+   * detail columns and report headers; never synthesize a file or BLOB here. */
+  setupByteaTypes(scope: RecordValues) {
+    if (!this.vm) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const owner = this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '';
+    const result = this.serialize(`JSON.stringify((()=>{
+      const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={};
+      for(const field of fields) {
+        if(field.definition.type!=='BYTEA' || !field.definition.attributes?.ByteaTypeField) continue;
+        if(!field.binaryVisible && field.kind!=='detail110' && !field.report) continue;
+        const type=fields.find(item=>item.definition.id===field.definition.attributes.ByteaTypeField);
+        if(!type) continue;
+        const value=type.getValue();
+        if(value==null) throw Error('BYTEA型項目がNULLです。');
+        if(field.report) {
+          field.setValue('<'+String(value)+'>');
+          changed[field.alias+'.'+field.definition.id]=field.raw;
+        } else if(field.kind==='column') {
+          if(!(field.binaryValue instanceof XFByteArray)) throw Error('BYTEA列値がありません。');
+          if(${JSON.stringify(owner)}==='XF110') field.binaryValue.setTypeColumn(type);
+          else field.binaryValue.setType(String(value));
+        } else if(field.isDetail()) {
+          if(!(field.binaryValue instanceof XFByteArray)) throw Error('BYTEA明細値がありません。');
+          field.binaryValue.setTypeColumn(type);
+        } else {
+          field.binaryTypeField=type;
+          if(String(value)!=='') field.binaryType=String(value);
+        }
+      }
+      return changed;
+    })())`);
+    try {
+      Object.assign(scope, JSON.parse(this.vm.getString(result)) as RecordValues);
+    } finally {
+      result.dispose();
+    }
+  }
+
+  /** Snapshot each list row's actual BYTEA column object before the next row or
+   * relist can replace it. The references stay inside the retained VM graph. */
+  captureNativeColumnObjects(scope: RecordValues) {
+    if (
+      !this.vm ||
+      !this.document.tables.some((table) => table.fields.some((field) => field.type === 'BYTEA'))
+    )
+      return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this.serialize(
+      `JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.kind==='column' && cell.isBytea() && cell.binaryValue instanceof XFByteArray).map(cell=>[cell.alias+'.'+cell.definition.id,__reference(cell.binaryValue)])))`,
+    );
+    try {
+      this.nativeColumnSnapshots.set(
+        scope,
+        JSON.parse(this.vm!.getString(result)) as MapTransfer['returned'],
+      );
+    } finally {
+      result.dispose();
+    }
+  }
+  nativeColumnObjects(scope: RecordValues) {
+    return this.nativeColumnSnapshots.get(scope) ?? {};
+  }
+
+  /** Read-only BYTEA components expose their type label, never transport Base64.
+   * Keep the physical value separately for keys, prompts and later writes. */
+  binaryDisplayValues(scope: RecordValues): RecordValues {
+    if (
+      !this.vm ||
+      !this.document.tables.some((table) => table.fields.some((field) => field.type === 'BYTEA'))
+    )
+      return {};
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const result = this
+      .serialize(`JSON.stringify(Object.fromEntries(Object.values(__scopes[${this.id(scope)}] ?? {}).filter(cell=>cell.isBytea() && cell.binaryVisible).map(cell=>{
+      let label;
+      if(cell.kind==='column' || cell.isDetail()) {
+        if(!(cell.binaryValue instanceof XFByteArray)) throw Error('BYTEA列値がありません。');
+        label=cell.binaryValue.getExternalValue();
+      } else label='<'+cell.binaryType+'>';
+      return [cell.alias+'.'+cell.definition.id,label];
+    })))`);
+    try {
+      return JSON.parse(this.vm!.getString(result)) as RecordValues;
+    } finally {
+      result.dispose();
+    }
   }
 
   /** XF100's physical SQL NULL sets a string sentinel, unlike an initialized numeric zero. */
@@ -853,7 +1010,10 @@ export class RuleExecution {
   initializeReportDetailColumns(scope: RecordValues) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
-      if(cell.kind==='column') { cell.color='black'; cell.columnOrigin='initialize'; cell.ruleAssigned=false; }
+      if(cell.kind==='column') {
+        cell.color='black'; cell.columnOrigin='initialize'; cell.ruleAssigned=false;
+        if(cell.isBytea() || cell.isBlobType()) cell.binaryValue=null;
+      }
     }`).dispose();
   }
 

@@ -2,14 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
-  dataTypeProblem,
+  nativeBinaryType,
   type ModelDocument,
   type ModelTable,
   type ModelField,
 } from '@xtea/model';
 import { existsSync } from 'node:fs';
 import { DatabaseSync as SQLite } from 'node:sqlite';
-import { sqlValue } from './legacy-data';
+import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
 import { parseExactDecimal, formatExactDecimal } from './application-decimal';
 import { StorageError } from './errors';
 import { validateMigrationTriggers } from './application-migration-triggers';
@@ -29,7 +29,7 @@ const wire = (value: SQLInputValue | SQLOutputValue | undefined): string | null 
 const affinity = (type: string) =>
   ['SMALLINT', 'INTEGER', 'BIGINT'].includes(type)
     ? 'INTEGER'
-    : type.includes('BIT DATA')
+    : type.includes('BIT DATA') || nativeBinaryType(type)
       ? 'BLOB'
       : 'TEXT';
 const literal = (value: SQLInputValue) =>
@@ -207,6 +207,14 @@ function bindings(db: DatabaseSync, document: string): Binding[] {
     : [];
 }
 function convert(field: ModelField, value: string | null, original?: ModelField): SQLInputValue {
+  const binary = (type: string) => nativeBinaryType(type) || type.endsWith('FOR BIT DATA');
+  // No implicit text/base64 reinterpretation on schema changes. A BLOB-backed
+  // FOR BIT DATA column may move to a native binary type without changing bytes.
+  if (value !== null && original && binary(field.type) !== binary(original.type))
+    throw new StorageError(
+      field.id + ': バイナリと文字の自動変換はできません。元データを保持しました。',
+      422,
+    );
   if (value !== null && field.type === 'CHAR') {
     // Only U+0020 padding within a known original CHAR width is disposable.
     // VARCHAR whitespace, tabs/newlines and Unicode spaces are business values.
@@ -238,16 +246,17 @@ function convert(field: ModelField, value: string | null, original?: ModelField)
       whole + (field.scale ? '.' + fraction.slice(0, field.scale).padEnd(field.scale, '0') : '');
   }
   const normalized = normalizeFieldValue(field, value);
-  return sqlValue(
-    {
-      name: field.id,
-      type: field.type as Parameters<typeof sqlValue>[0]['type'],
-      size: field.size,
-      scale: field.scale,
-      nullable: field.nullable,
-    },
-    normalized,
-  );
+  return applicationSqlValue(field, normalized);
+}
+function existingValue(field: ModelField, value: SQLOutputValue | undefined): string | null {
+  // Imported/unbound tables have no previous definition. Never treat arbitrary
+  // preexisting TEXT as a Base64 encoding of a newly requested native BLOB.
+  if (nativeBinaryType(field.type) && value != null && !(value instanceof Uint8Array))
+    throw new StorageError(
+      field.id + ': 既存値はバイナリではありません。元データを保持しました。',
+      422,
+    );
+  return wire(value);
 }
 function defaultSQL(field: ModelField): string | undefined {
   if (field.attributes.WebDefault !== undefined)
@@ -346,7 +355,7 @@ function entries(
     for (const field of table.fields.filter((field) => !field.virtual)) {
       // Validate even empty tables and nullable fields before staging DDL. Do not
       // apply transfer-file identifier or scale ceilings to application fields.
-      const problem = dataTypeProblem(field);
+      const problem = applicationTypeProblem(field);
       if (problem) change.errors.push(field.id + ': ' + problem);
     }
     if (direct && renameSource && !consumedRename && direct.physical !== renameSource.physical) {
@@ -456,7 +465,7 @@ function entries(
         n++;
         try {
           for (const field of valueChanges) {
-            const value = wire(row[field.id]);
+            const value = existingValue(field, row[field.id]);
             if (
               wire(
                 convert(
@@ -678,7 +687,7 @@ function build(db: DatabaseSync, entry: Entry, name: string) {
             convert(
               field,
               columns.some((column) => column.name === source[field.id])
-                ? wire(row[source[field.id]!])
+                ? existingValue(field, row[source[field.id]!])
                 : defaultValue(db, field),
               entry.old?.fields.find((item) => item.id === source[field.id]),
             ),
@@ -749,7 +758,7 @@ function stage(db: DatabaseSync, documentId: string, all: Entry[]): Map<string, 
           for (const field of entry.table.fields.filter((field) => !field.virtual))
             convert(
               field,
-              wire(row[field.id]),
+              existingValue(field, row[field.id]),
               entry.old?.fields.find((old) => old.id === field.id),
             );
         if (entry.additive)

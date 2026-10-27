@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   primaryKey,
   unpadChar,
+  nativeBinaryType,
   referenceFetchedFields,
   fieldOptionDefinition,
   sourceField,
@@ -13,7 +14,7 @@ import {
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { StorageError } from './errors';
-import { sqlValue } from './legacy-data';
+import { applicationSqlValue, comparableSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
 import { compileReferencePredicate } from './application-reference-predicate';
 
@@ -81,16 +82,7 @@ export function normalizeFieldValue(
   }
   try {
     const padded = value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value;
-    sqlValue(
-      {
-        name: field.id,
-        type: field.type as Parameters<typeof sqlValue>[0]['type'],
-        size: field.size,
-        scale: field.scale,
-        nullable: field.nullable,
-      },
-      padded,
-    );
+    applicationSqlValue(field, padded);
     return padded;
   } catch (error) {
     if (error instanceof StorageError) fail(field.name + ': ' + error.message, field.id);
@@ -115,7 +107,10 @@ function validateFieldInput(field: ModelField, value: string | null, isKey = fal
     option.values.some((item) =>
       field.type === 'CHAR' ? unpadChar(item) === unpadChar(value) : item === value,
     );
-  if ((!field.nullable || isKey) && (value === null || (!value.trim() && !booleanValue)))
+  if (
+    (!field.nullable || isKey) &&
+    (value === null || (!nativeBinaryType(field.type) && !value.trim() && !booleanValue))
+  )
     fail(field.name + 'を入力してください。', field.id);
   if (value !== null && (Buffer.from(value).toString('utf8') !== value || value.includes('\0')))
     fail(field.name + ': 文字を確認してください。', field.id);
@@ -162,14 +157,8 @@ export function boundValue(
 ): SQLInputValue {
   const field = table.fields.find((field) => field.id === fieldId);
   if (!field || field.virtual) fail('物理項目がありません: ' + fieldId);
-  return sqlValue(
-    {
-      name: field.id,
-      type: field.type as Parameters<typeof sqlValue>[0]['type'],
-      size: field.size,
-      scale: field.scale,
-      nullable: field.nullable,
-    },
+  return applicationSqlValue(
+    field,
     value !== null && field.type === 'CHAR' ? value.padEnd(field.size) : value,
   );
 }
@@ -182,6 +171,15 @@ export function keyCondition(table: ModelTable, key: RecordValues) {
     sql: keys.map((id) => quote(id) + ' = ?').join(' AND '),
     params: keys.map((id) => boundValue(table, id, key[id]!)),
   };
+}
+
+/** Native binary transport uses the empty string for a zero-length BLOB, not
+ * an absent key. Scalar/legacy empty-string reference semantics stay unchanged. */
+export function missingReferenceValue(
+  field: Pick<ModelField, 'type'>,
+  value: string | null | undefined,
+) {
+  return value == null || (value === '' && !nativeBinaryType(field.type));
 }
 
 export function validateReferences(
@@ -210,11 +208,10 @@ export function validateReferences(
       return resolved.field;
     });
     const referenceValues = sources.map((source) => sourceValue(values, source));
-    if (
-      referenceValues.every((value) => value === null || value === '') ||
-      (fields.some((field) => field.nullable) &&
-        referenceValues.some((value) => value === null || value === ''))
-    )
+    const missing = referenceValues.map((value, index) =>
+      missingReferenceValue(fields[index]!, value),
+    );
+    if (missing.every(Boolean) || (fields.some((field) => field.nullable) && missing.some(Boolean)))
       continue;
     const params = referenceValues.map((value, index) => {
       const field = fields[index]!;
@@ -231,7 +228,7 @@ export function validateReferences(
         JSON.stringify(targetKeys.map((id) => sourceValue(values, table.id + '.' + id))),
       ]);
       let next = referenceValues;
-      while (next.every((value) => value != null && value !== '')) {
+      while (next.every((value, index) => !missingReferenceValue(fields[index]!, value))) {
         const key = JSON.stringify(next);
         if (visited.has(key)) fail('参照関係が循環しています。', reference.fields[0]);
         visited.add(key);
@@ -240,8 +237,8 @@ export function validateReferences(
         const projected = projectedRows.find((row) =>
           targetKeys.every(
             (id, index) =>
-              String(boundValue(table, id, sourceValue(row, table.id + '.' + id))) ===
-              String(boundValue(table, id, next[index]!)),
+              comparableSqlValue(boundValue(table, id, sourceValue(row, table.id + '.' + id))) ===
+              comparableSqlValue(boundValue(table, id, next[index]!)),
           ),
         );
         if (projected) {
@@ -322,10 +319,18 @@ export function validateStoredReferenceGraph(db: DatabaseSync, document: ModelDo
         if (!target) fail('参照先がありません: ' + reference.target);
         if (reference.enforce) validateReferences(db, document, table, scope, [], [reference]);
         const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
-        const values = reference.fields.map(
-          (field) => scope[field.includes('.') ? field : table.id + '.' + field] ?? null,
+        const sources = reference.fields.map((field) =>
+          field.includes('.') ? field : table.id + '.' + field,
         );
-        if (values.some((value) => value === null || value === '')) continue;
+        const values = sources.map((source) => scope[source] ?? null);
+        if (
+          values.some((value, index) => {
+            const field = sourceField(document, table, sources[index]!)?.field;
+            if (!field) fail('参照元の項目がありません: ' + sources[index], sources[index]);
+            return missingReferenceValue(field, value);
+          })
+        )
+          continue;
         const predicate = compileReferencePredicate(db, target, reference);
         const query = db.prepare(
           'SELECT * FROM ' +
@@ -382,7 +387,14 @@ export function guardDelete(
           source.includes('.') ? source : from.id + '.' + source,
         );
         const keyValues = sources.map((source) => scope[source] ?? null);
-        if (keyValues.some((value) => value === null || value === '')) continue;
+        if (
+          keyValues.some((value, index) => {
+            const field = sourceField(document, from, sources[index]!)?.field;
+            if (!field) fail('参照元の項目がありません: ' + sources[index], sources[index]);
+            return missingReferenceValue(field, value);
+          })
+        )
+          continue;
         const predicate = compileReferencePredicate(db, target, ref);
         const params = keyValues.map((value, i) => boundValue(target, keys[i]!, value));
         const select = db.prepare(
@@ -399,7 +411,9 @@ export function guardDelete(
           ref.enforce &&
           ref.target === table.id &&
           keys.every(
-            (key, i) => String(params[i]) === String(boundValue(table, key, values[key] ?? null)),
+            (key, i) =>
+              comparableSqlValue(params[i]!) ===
+              comparableSqlValue(boundValue(table, key, values[key] ?? null)),
           )
         )
           throw new StorageError(from.name + 'から参照されているため削除できません。', 409);

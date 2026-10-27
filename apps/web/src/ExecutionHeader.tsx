@@ -126,7 +126,11 @@ export function ExecutionHeader({
                       >
                         <FieldDisplay
                           field={sourceField(document, table, field.source)?.field}
-                          value={dialog.header.values[field.source] ?? null}
+                          value={
+                            dialog.header.displayValues?.[field.source] ??
+                            dialog.header.values[field.source] ??
+                            null
+                          }
                           choices={dialog.header.fieldChoices?.[field.source]}
                           dateFormat={document.attributes.DateFormat}
                         />
