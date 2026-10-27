@@ -1066,7 +1066,7 @@
       "status": "partial",
       "workPackage": "P02",
       "acceptance": "複合対応キー・別名・条件付き存在を検査して保存する",
-      "remaining": "条件4: RangeKey・ActiveWhereはD3(a)（2026-10-28決定、docs/milestones/m1-decisions.md）（属性を保持し、実行時の効果は持たせない）の実装が未着手（open）。副DBの表は読取専用SQLiteとしてI04待ち、外部DBはM1後（D2）。XF290とXF390旧新形式の複合・非表示依存キー、別名・順序・条件、編集→保存→再読込→適用→PDFおよび失敗時保持を統合済み。原版GUI/Mac比較は未検証。証拠: docs/review/reports/E08-0997435e.md。",
+      "remaining": "条件4: RangeKey・ActiveWhereはD3(a)により実装済み（1028a、S08で統合: 属性を保持・編集・保存し、実行時の効果なし。docs/review/reports/S08-3f474720.md）。副DBの表は読取専用SQLiteとしてI04待ち、外部DBはM1後（D2）。XF290とXF390旧新形式の複合・非表示依存キー、別名・順序・条件、編集→保存→再読込→適用→PDFおよび失敗時保持を統合済み。原版GUI/Mac比較は未検証。証拠: docs/review/reports/E08-0997435e.md。",
       "sources": ["driver/help/Table.HTML"],
       "implementationEvidence": [
         "apps/web/src/DefinitionEditor.tsx",
@@ -1478,12 +1478,22 @@
       "id": "R02",
       "area": "実行画面・呼出",
       "title": "XF000のタイマー・コンソール",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P06",
       "acceptance": "予約・反復実行を開始中断し結果とエラーを記録する",
-      "remaining": "スケジューラと出力",
+      "remaining": "Checkpoint 1028a integrated: timer/console definition parsing and validation against XF000.java (time, LIST, REPEAT, exact Java binary32 interval, server-zone DST, date-only day-off), native round trip, and the immediate CONSOLE/NOW console (Start/Exit, output, result/error, rollback of an uncommitted tail, no transaction held while idle). Open (checkpoint, continuing): scheduled and repeated execution, retained VM between ticks, Stop/restart, owner lease and recovery, nested calls and returns, and the remaining cases in docs/tasks/R02.md; scheduled expressions are refused explicitly until then. Durable logs belong to O04 and progress to S25 (both outside M1). Native differences (Q1–Q5) are recorded in docs/tasks/R02.md. Original GUI/Mac comparison unverified. Evidence: docs/review/reports/R02-93aa2ef8.md.",
       "sources": ["driver/help/Function000.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "docs/review/reports/R02-93aa2ef8.md",
+        "docs/tasks/R02.md",
+        "packages/model/src/timer.ts",
+        "packages/model/src/float32.ts",
+        "apps/web/src/TimerConsole.tsx",
+        "packages/storage/src/application-execution.ts",
+        "packages/storage/src/application-timer-console.test.ts",
+        "tests/e2e/r02-definition.spec.ts",
+        "tests/e2e/r02-console.spec.ts"
+      ],
       "verification": {
         "status": "pending",
         "relatedTests": [],
@@ -2444,7 +2454,7 @@
       "status": "partial",
       "workPackage": "P05",
       "acceptance": "parmMap・returnMap・コード・メッセージを全型で扱う",
-      "remaining": "Remaining: R02 timer/console (open, R02 not implemented); R21 native ADD_SELECTED: after M1 (X1, docs/milestones/m1-decisions.md). XF290 and XF390 legacy/modern Map, reserved-key, continuation and output contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-2fd46883.md.",
+      "remaining": "Remaining: R02 timer/console (R02 checkpoint 1028a integrated the immediate console; the repeated-execution RETURN_MESSAGE contract waits on R02's scheduled ticks, open); R21 native ADD_SELECTED: after M1 (X1, docs/milestones/m1-decisions.md). XF290 and XF390 legacy/modern Map, reserved-key, continuation and output contracts integrated. Original distribution/GUI, Windows/Mac and recovery comparison remains unverified. Evidence: docs/review/reports/R30-2fd46883.md.",
       "sources": ["driver/help/Instance.HTML"],
       "implementationEvidence": [
         "docs/review/reports/R30-20f76174.md",
@@ -2930,7 +2940,7 @@
       "status": "partial",
       "workPackage": "P04",
       "acceptance": "参照・イベント・入力検査込みで表を操作する",
-      "remaining": "Remaining: RangeKey/ActiveWhere per D3(a) (decided 2026-10-28, docs/milestones/m1-decisions.md): preserve the attributes with no runtime effect and record the difference from the help. Not implemented; the Web still filters by ActiveWhere and refuses RangeKey. Read-only SQLite sub-DB reads wait on I04; external sub-DB connection, shared transaction and crash recovery are after M1 (D2). XF390 legacy/multiple-detail Evaluator callers and independent retained bindings are integrated. Original failure-case and Windows/Mac comparison remains unverified; delete(checkOnly) correction remains intentional. Evidence: docs/review/reports/S08-c034b49a.md.",
+      "remaining": "Remaining: read-only SQLite sub-DB reads in the Evaluator wait on I04 (D2(a) (decided 2026-10-28, docs/milestones/m1-decisions.md)); external sub-DB connection, shared transaction and crash recovery are after M1 (D2). RangeKey/ActiveWhere are implemented per D3(a) (1028a): kept, edited and saved with no runtime effect, as in Driver 1.3.36; an existing project with a nonempty ActiveWhere can show more rows. XF390 legacy/multiple-detail Evaluator callers and independent retained bindings are integrated. Original failure-case and Windows/Mac comparison remains unverified; delete(checkOnly) correction remains intentional. Evidence: docs/review/reports/S08-3f474720.md; docs/review/reports/S08-c034b49a.md.",
       "sources": ["driver/help/Instance.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-table-evaluator.ts",
@@ -2953,7 +2963,10 @@
         "docs/table-evaluator-runtime.md",
         "packages/storage/src/numbering-journal.ts",
         "docs/rule-execution-runtime.md",
-        "packages/storage/src/application-rule-execution.ts"
+        "packages/storage/src/application-rule-execution.ts",
+        "docs/review/reports/S08-3f474720.md",
+        "packages/storage/src/dormant-attributes-boundary.test.ts",
+        "tests/e2e/s08-dormant-runtime.spec.ts"
       ],
       "verification": {
         "status": "partial-tests",
@@ -3097,7 +3110,7 @@
       "status": "partial",
       "workPackage": "P09",
       "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
-      "remaining": "Criteria 1-4 (login and user management, menu and function grants, legacy credential migration, failure/revocation/bypass coverage) are open; authentication is not implemented. They follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md): multi-user; the owner is created and recovered only through a local channel on first run; protected APIs deny by default; a legacy hash is replaced on verified login and unknown formats need an owner reset; direct launch only for menu-granted functions, children allowed from an authorized parent. Open engineering: a safe subset of dynamic reference predicates. Integrated: trusted-adapter user attributes (userID, userName, userEmployeeNo, userEmailAddress) with no identity taken from the runtime cookie or parameters. Original GUI/Mac comparison unverified. Evidence: docs/review/reports/S12-819cc707.md; docs/tasks/S12.md.",
+      "remaining": "Criteria 1-4 (login and user management, menu and function grants, legacy credential migration, failure/revocation/bypass coverage) are open (checkpoint, continuing): batch 1028a built owner CLI/credential store, sessions and the default-deny switch on task/s12-1028a, not yet integrated. They follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md), with the coordinator readings in docs/tasks/S12.md: owner-only control plane; the owner's direct launch is exempt from menu grants; unconfigured legacy login controls use owner-managed validity; owner-only exact originals and backups; loopback by default and TLS for remote access. Dynamic reference-predicate publication moved to O02. Integrated: trusted-adapter user attributes (userID, userName, userEmployeeNo, userEmailAddress) with no identity taken from the runtime cookie or parameters. Original GUI/Mac comparison unverified. Evidence: docs/review/reports/S12-819cc707.md; docs/tasks/S12.md.",
       "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
       "implementationEvidence": [
         "docs/review/reports/S12-819cc707.md",
@@ -3824,7 +3837,7 @@
       "status": "partial",
       "workPackage": "P14",
       "acceptance": "有効版を固定し差分検査後にDBへ適用する",
-      "remaining": "外部DB接続/DDLはM1後（D2）。再構築時の管理外CHECK/generated/FK等はD7(a)（2026-10-28決定、docs/milestones/m1-decisions.md）: 保持し、保持できない変更は理由を示して拒否する。未実装（open。保持したままの追加・桁拡張は実装済み）。RangeKeyはD3(a)（属性保持・効果なし）の実装待ち。未対応のSQL default/predicate・物理型は共有adapter待ち。原版GUI/Mac・電源断復旧の比較は未検証。",
+      "remaining": "外部DB接続/DDLはM1後（D2）。再構築時の管理外CHECK/generated/FK等はD7(a)（2026-10-28決定、docs/milestones/m1-decisions.md）: 保持し、保持できない変更は理由を示して拒否する。未実装（open。保持したままの追加・桁拡張は実装済み）。RangeKeyはD3(a)により適用時に拒否しなくなった（1028a、S08で統合、docs/review/reports/S08-3f474720.md）。参照条件に利用者ごとの動的な値を使う参照の公開は、現行どおり拒否（S12から移管、open）。未対応のSQL default/predicate・物理型は共有adapter待ち。原版GUI/Mac・電源断復旧の比較は未検証。",
       "sources": ["driver/help/MainMenu.HTML", "driver/help/Table.HTML"],
       "implementationEvidence": [
         "packages/storage/src/application-store.ts",
