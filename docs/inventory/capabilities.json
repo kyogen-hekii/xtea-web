@@ -2701,9 +2701,17 @@
       "status": "partial",
       "workPackage": "P03",
       "acceptance": "NULLと空文字・型・更新前後値を区別する",
-      "remaining": "Remaining implementation work: S03 owns native BYTEA/BINARY/BLOB field value/oldValue representation, mutable object identity, conversion and retained snapshots, with I02 definition round-trip integration where required. U17 numeric boxing/provenance remains a separate shared investigation. S19 workspace file C1-C6 are integrated; native field objects are not part of that completed contract. All available XF390 scalar/current-old, NULL, sorted-buffer, reference and retained lifetime criteria remain integrated; XF310 CLOB old-value regression is corrected. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
+      "remaining": "Native BYTEA/BINARY/BLOB physical storage, typed carriers, current/old values, conversions, byte-safe keys, migration/backup and the XF100/XF110/XF200/XF300/XF310/XF290/XF390 consumers are integrated (1027b1). Remaining: U17 numeric provenance (blocked on U17); I02 definition round-trip; xeadServer.Relation and vendor JDBC object classes; native desktop editor; criteria 3-5 are open-ended and must be rewritten as enumerated cases in docs/tasks/S03.md before the next dispatch. Original distribution/GUI/Windows/Mac comparison remains unverified. Evidence: docs/review/reports/S03-abfbd27c.md; docs/review/reports/S03-609e9959.md; docs/tasks/S19-dependency-reconciliation.md.",
       "sources": ["driver/help/Table.HTML"],
       "implementationEvidence": [
+        "docs/review/reports/S03-abfbd27c.md",
+        "packages/model/src/native-binary.ts",
+        "apps/web/src/RecordBinaryInput.tsx",
+        "packages/storage/src/application-native-binary.test.ts",
+        "packages/storage/src/application-native-binary-review.test.ts",
+        "packages/storage/src/application-native-binary-report.test.ts",
+        "tests/e2e/native-binary.spec.ts",
+        "tests/e2e/native-binary-read-review.spec.ts",
         "docs/review/reports/S03-609e9959.md",
         "packages/storage/src/application-header-detail-report-field-values.test.ts",
         "packages/storage/src/application-header-detail-report-field-values-review.test.ts",
@@ -3086,16 +3094,28 @@
       "id": "S12",
       "area": "スクリプト・共通API",
       "title": "利用者・認証・許可メニュー",
-      "status": "none",
+      "status": "partial",
       "workPackage": "P09",
       "acceptance": "ユーザ登録・ログイン・属性・メニュー制限を処理する",
-      "remaining": "ユーザ管理、許可とパスワード移行",
+      "remaining": "Criteria 1-4 (login and user management, menu and function grants, legacy credential migration, failure/revocation/bypass coverage) wait on decision D1 in docs/milestones/m1-decisions.md; authentication is not implemented. Open engineering not blocked by D1: a safe subset of dynamic reference predicates. Integrated: trusted-adapter user attributes (userID, userName, userEmployeeNo, userEmailAddress) with no identity taken from the runtime cookie or parameters. Original GUI/Mac comparison unverified. Evidence: docs/review/reports/S12-819cc707.md; docs/tasks/S12.md.",
       "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
-      "implementationEvidence": [],
+      "implementationEvidence": [
+        "docs/review/reports/S12-819cc707.md",
+        "docs/tasks/S12.md",
+        "packages/storage/src/application-session.ts",
+        "packages/storage/src/application-script-environment.ts",
+        "packages/storage/src/application-fixed-where.ts"
+      ],
       "verification": {
-        "status": "pending",
-        "relatedTests": [],
-        "note": "関連する実装・試験の所在。行の全受入条件を満たす証明ではない。原版との全条件比較は未了。"
+        "status": "partial-tests",
+        "relatedTests": [
+          "packages/storage/src/application-user-identity.test.ts",
+          "apps/server/src/user-identity.test.ts",
+          "packages/storage/src/application-fixed-where.test.ts",
+          "packages/storage/src/application-dynamic-reference-validation.test.ts",
+          "tests/e2e/fixed-where.spec.ts"
+        ],
+        "note": "Trusted-adapter attribute bridge and fixed-condition binding only. No authentication, grants or credential migration."
       },
       "compatibility": "unverified"
     },
