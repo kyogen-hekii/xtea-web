@@ -1,5 +1,17 @@
 # U17 — 共有数値由来の実装調査
 
+## Batch 1027b1 resumption
+
+Own the whole unresolved provenance prerequisite, not the parked R17 key UI. Investigate a semantics-preserving Java-free engine/provider or whole-script provenance implementation. Do not change ordinary ECMAScript values or leak tags into public values/user keys; no literal/value/script-name heuristics. Coordinate with S03 binary worker by keeping this investigation in dedicated research/probe modules unless a complete shared contract is demonstrated.
+
+1. Cover literals/conversions/operators, functions/branches/local joins, arrays/maps, executeScript/dynamic eval, host exact Long, DB/native values and external JSON unknown provenance. Source XF000.java:280–292,471–497; XF300.java:1260–1301,3489–3538,5293–5338; XFUtility.java:360–371.
+2. Extend the existing 110 observations/39 fixed assertions with candidate verification; preserve Integer(0)/Double(0.0), NULL and precision without altering typeof/arithmetic/comparison/stringification or Map identity.
+3. Cover retained waits/nested calls/map copy/rollback/reload and shared RuleExecution. A partial sidecar does not resolve U17. If an engine/provider choice needs a concrete product decision, document tested feasibility and recommended option; do not pretend lack of implementation is an external blocker.
+4. Record exact source/behavior evidence, criteria disposition and remaining work. No ledger edits, recursive delegation, original-source edits or R17 candidate cherry-pick.
+
+Impact planning: shared execution and field/evaluator consumers require application-execution/field/evaluator units, execution.spec.ts and header-read-count.spec.ts if production bridge changes. Before focused selection, search direct callers and write exact change/consumer/test table including existing operations; research-only browser exclusions need evidence. Commit cleanly and run focused gate for changed executable tooling/production with exact relevant specs, or docs tier for docs-only. Return SHA and gate JSON; full integration remains coordinator-owned.
+
+
 2026-09-22。branch `task/u17-number-provenance`、BASE `c570b0ab41bb25f6dd16c2475ffc7131ca6677a8`。R17キー入力の前提として、XF000/RuleExecution/Map/call/DB・native rowをまたぐJava数値classの由来を調査した。
 
 ## 判定
