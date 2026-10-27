@@ -136,6 +136,64 @@ for (const nested of [false, true])
     db.close();
   });
 
+test('S08 paired XF310 header/detail/add-source guards preserve the candidate FixedWhere', async () => {
+  const observations: unknown[] = [];
+  for (const annotated of [false, true]) {
+    const f = rowAdditionFixture('PairAddition');
+    if (annotated)
+      for (const table of [f.header, f.detail, f.source, f.dictionary])
+        Object.assign(table.attributes, { RangeKey: ';', ActiveWhere: "STATE = 'N'" });
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 's08-add-')));
+    const id = store.create({ name: 'Paired additions' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const create = (table: string, values: Record<string, string | null>) =>
+      store.writeApplicationRecord(id, table + '_CRUD', 'create', {
+        definitionRevision: 1,
+        values,
+      });
+    create(f.header.id, { ...f.key, TITLE: 'before' });
+    create(f.dictionary.id, { STATE: 'Y', DESCRIPTION: 'enabled' });
+    for (const values of f.candidates) create(f.source.id, values);
+    let state = await store.startExecution(
+      id,
+      f.edit.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: f.key,
+      },
+      'owner',
+    );
+    if (state.pending?.dialog.kind !== 'aggregate') throw Error(JSON.stringify(state));
+    const revision = state.pending.dialog.snapshot.revision;
+    state = await store.replyExecution(
+      id,
+      state.id,
+      {
+        stepId: state.pending.stepId,
+        cancel: false,
+        values: {},
+        action: 'aggregateAddition',
+        aggregateAddition: {
+          key: f.key,
+          revision,
+          action: 'list',
+          draft: { header: { ...f.key, TITLE: 'before' }, rows: [] },
+          query: { search: '', offset: 0, direction: 'asc' },
+        },
+      },
+      'owner',
+    );
+    if (state.pending?.dialog.kind !== 'aggregate') throw Error(JSON.stringify(state));
+    const candidates = state.pending.dialog.snapshot.rowAddition?.candidates ?? [];
+    observations.push(candidates.map((candidate) => candidate.values));
+    expect(candidates).toHaveLength(3); // Independent STATE='Y' excludes the fourth.
+    await store.cancelExecution(id, state.id, 'owner');
+  }
+  expect(observations[1]).toEqual(observations[0]);
+});
+
 for (const failure of [false, true])
   test(`ordinary CALL_TO_ADD explicit commit/session checkpoint survives ${failure ? 'child exception' : 'normal cancel'} and parent discard`, async () => {
     const f = rowAdditionFixture('CommittedAddition');

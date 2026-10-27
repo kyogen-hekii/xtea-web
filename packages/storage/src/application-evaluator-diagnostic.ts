@@ -84,7 +84,7 @@ export function evaluatorDiagnostic(
       const raw = input.values?.[source.includes('.') ? source : table.id + '.' + source] ?? null;
       return column(target, id) + ' = ' + valueOf(target, id, raw);
     });
-    for (const condition of [target.attributes.ActiveWhere, ref.attributes.FixedWhere])
+    for (const condition of [ref.attributes.FixedWhere])
       if (condition) where.push('(' + fixed(target, condition) + ')');
     return (
       'SELECT ' +
@@ -185,11 +185,7 @@ export function evaluatorDiagnostic(
       key.postfix
     );
   });
-  const active = table.attributes.ActiveWhere ? fixed(table, table.attributes.ActiveWhere) : '';
-  const where = [
-    ...(conditions.length ? ['(' + conditions.join(' ') + ')'] : []),
-    ...(active ? ['(' + active + ')'] : []),
-  ];
+  const where = conditions.length ? ['(' + conditions.join(' ') + ')'] : [];
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   if (
     counter !== '*NONE' &&

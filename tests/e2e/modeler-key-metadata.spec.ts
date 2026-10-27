@@ -398,6 +398,8 @@ test('saving holds new key edits until the response arrives, and edits survive a
     // 応答を保留している間: キーの追加・構成追加・昇降・除去・一覧順のすべてが無効。
     await expect(page.getByRole('button', { name: 'キーを追加', exact: true })).toBeDisabled();
     await expect(page.getByLabel('追加するキーの種類', { exact: true })).toBeDisabled();
+    await expect(page.getByLabel('テーブルのRangeKey', { exact: true })).toBeDisabled();
+    await expect(page.getByLabel('テーブルのActiveWhere', { exact: true })).toBeDisabled();
     await expect(
       xk.getByRole('button', { name: 'FIELD_2 の昇順/降順を切り替え', exact: true }),
     ).toBeDisabled();

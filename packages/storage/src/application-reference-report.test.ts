@@ -343,19 +343,63 @@ for (const imported of [false, true])
     expect(f.raw()).toEqual(before);
   });
 
-for (const attribute of ['DB', 'RangeKey'])
-  test(`E08 XF290 ${attribute} reference dependency is refused explicitly, not simulated locally`, async () => {
-    const f = setup('Blocked', false);
-    const before = f.raw();
-    const activeBefore = f.store.application(f.id).activeRevision;
-    f.destination.attributes[attribute] = attribute === 'DB' ? 'remote' : 'NO';
-    expect(() => f.saveApply()).toThrow(attribute === 'DB' ? '外部DB' : '範囲キー');
-    expect(f.store.application(f.id).activeRevision).toBe(activeBefore);
-    expect(f.raw()).toEqual(before);
-    f.installLegacyActive();
-    const state = await f.run('null');
-    expect(state.status).toBe('failed');
-    expect(state.error).toContain(attribute === 'DB' ? '外部DB' : '範囲キー');
-    expect(state.outputs).toBeUndefined();
-    expect(f.raw()).toEqual(before);
+test('E08 XF290 external DB reference dependency is refused explicitly, not simulated locally', async () => {
+  const f = setup('Blocked', false);
+  const before = f.raw();
+  const activeBefore = f.store.application(f.id).activeRevision;
+  f.destination.attributes.RangeKey = ';';
+  f.destination.attributes.DB = 'remote';
+  expect(() => f.saveApply()).toThrow('外部DB');
+  expect(f.store.application(f.id).activeRevision).toBe(activeBefore);
+  expect(f.raw()).toEqual(before);
+  f.installLegacyActive();
+  const state = await f.run('null');
+  expect(state.status).toBe('failed');
+  expect(state.error).toContain('外部DB');
+  expect(state.outputs).toBeUndefined();
+  expect(f.raw()).toEqual(before);
+});
+
+test('S08 an already-active historical definition executes without reapply or data rewrite', async () => {
+  const f = setup('HistoricalDormant', false);
+  const plain = await f.run();
+  const before = f.raw();
+  const revision = f.store.application(f.id).activeRevision;
+  f.destination.attributes.RangeKey = ';';
+  f.destination.attributes.ActiveWhere = "STATE = 'excluded'";
+  f.installLegacyActive();
+  const active = f.store.application(f.id);
+  expect(active.activeRevision).toBe(revision);
+  expect(active.definition.documents[0]!.sourceTree).toBe(f.document.sourceTree);
+  expect(
+    active.definition.documents[0]!.tables.find((table) => table.id === f.destination.id)!
+      .attributes,
+  ).toMatchObject({ RangeKey: ';', ActiveWhere: "STATE = 'excluded'" });
+  const annotated = await f.run();
+  expect(annotated.status, annotated.error).toBe('completed');
+  expect(annotated.result).toMatchObject({
+    NAME: plain.result?.NAME,
+    EVENTS: plain.result?.EVENTS,
   });
+  expect(f.store.application(f.id).activeRevision).toBe(revision);
+  expect(f.raw()).toEqual(before);
+});
+
+test('S08 XF290 RangeKey and ActiveWhere do not change reference reads or stored data', async () => {
+  const f = setup('Dormant', false);
+  const before = f.raw();
+  const plain = await f.run();
+  f.destination.attributes.RangeKey = 'NO';
+  f.destination.attributes.ActiveWhere = "STATE = 'excluded'";
+  f.saveApply();
+  const annotated = await f.run();
+  expect(annotated.status, annotated.error).toBe('completed');
+  expect(annotated.result).toMatchObject({
+    NAME: plain.result?.NAME,
+    REGION: plain.result?.REGION,
+    EVENTS: plain.result?.EVENTS,
+    RETURN_CODE: plain.result?.RETURN_CODE,
+  });
+  expect(annotated.result?.NAME).toBe('arrived');
+  expect(f.raw()).toEqual(before);
+});

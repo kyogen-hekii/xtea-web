@@ -210,22 +210,13 @@ export class TableEvaluators {
       const table = this.document.tables.find((table) => table.id === input.args[0]);
       if (!table) throw new Error('テーブルがありません: ' + String(input.args[0]));
       if (table.attributes.DB) throw new Error('TableEvaluatorのサブDBは未対応です。');
-      if (table.attributes.RangeKey)
-        throw new Error('TableEvaluatorのRangeKeyの開始・期限値導出は未対応です。');
-      // Validate predicates at creation, including definitions that have no matching rows.
-      if (table.attributes.ActiveWhere)
-        compileFixedWhere(this.db, table, table.attributes.ActiveWhere);
       if (!primaryKey(table).length) throw new Error('TableEvaluatorには主キーが必要です。');
       const refs = table.references.map((ref) => {
         const target = this.document.tables.find((table) => table.id === ref.target);
         if (!target || target.attributes.DB)
           throw new Error('TableEvaluatorの参照先・条件を確認してください。');
-        if (target.attributes.RangeKey)
-          throw new Error('TableEvaluatorの参照先RangeKeyの開始・期限値導出は未対応です。');
         if (ref.attributes.FixedWhere)
           compileFixedWhere(this.db, target, ref.attributes.FixedWhere);
-        if (target.attributes.ActiveWhere)
-          compileFixedWhere(this.db, target, target.attributes.ActiveWhere);
         return {
           ...ref,
           alias: ref.alias || ref.target,
@@ -338,7 +329,6 @@ export class TableEvaluators {
     }
     if (input.action === 'select') {
       const query = arg as Pick<OperatorRequest, 'keys' | 'order'>;
-      const active = compileFixedWhere(this.db, table, table.attributes.ActiveWhere ?? '');
       const rows = executeTableOperator(
         this.db,
         this.document,
@@ -351,7 +341,7 @@ export class TableEvaluators {
           distinct: false,
         },
         this.functionId,
-        { literalValues: true, rawRows: true, selectPredicate: active },
+        { literalValues: true, rawRows: true },
       );
       if (
         !Array.isArray(rows) ||
@@ -384,7 +374,7 @@ export class TableEvaluators {
       const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
       if (keys.length !== ref.fields.length || !keys.length)
         throw new Error('参照キーの対応を確認してください。');
-      const predicates = [target.attributes.ActiveWhere, ref.attributes.FixedWhere]
+      const predicates = [ref.attributes.FixedWhere]
         .filter((text): text is string => !!text)
         .map((text) => compileFixedWhere(this.db, target, text));
       const statement = this.db.prepare(

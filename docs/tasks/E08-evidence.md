@@ -1,5 +1,9 @@
 # E08 implementation evidence
 
+## 2026-10-28 D3(a) update
+
+`ActiveWhere` and `RangeKey` are opaque **Table** attributes, editable and retained without runtime effect. They are not `Refer.Order` (definition order). The 1.3.36 Evaluator observations and the distribution help's different multi-row range-reference claim are recorded in [U04](U04-evidence.md); the older range algorithm is not claimed implemented. Web `Refer.FixedWhere` remains an independent supported extension. The historical sections below describe their state at the time and do not override D3(a).
+
 ## Original inventory and adopted contract
 
 Read AGENTS.md, docs/tasks/E08.md, the E08 handoff, full-feature-contract.md, details.json (System/Table/Key and System/Table/Refer, XeafFileFormat.pdf p.2), sources.json and rule-events-matrix.md. Source baseline is pinned Driver 1.3.34 `6c077773`. Batch 1019b4 read-only sources are in worktree-parent `../.orchestration/sources/XeadDriver/src/xeadDriver/`; distribution help is available in that cache's `XTeaDriverInstaller230127.zip` and `driver/help/` (see resumption audit below).

@@ -1443,7 +1443,7 @@ test('detail sequence rejects missing parents, secondary duplicates and overflow
   }
 });
 
-test('Evaluator validates active/reference predicates and comparison keys without misreading RangeKey', () => {
+test('Evaluator ignores dormant table attributes but retains reference FixedWhere and comparison keys', () => {
   const { db, document, table, physical, run } = setup('Ranged', '*NONE', (document, table) => {
     table.attributes.ActiveWhere = 'QUANTITY >= 2';
     const target = newTable('Catalog', 'カタログ');
@@ -1489,23 +1489,100 @@ test('Evaluator validates active/reference predicates and comparison keys withou
       run(`ev.addKeyValue('','QUANTITY>=',2,''); ev.setOrderBy('ID(D)');
       const count=ev.select(); ev.next(); session.setAttribute('Result',JSON.stringify([count,ev.getValueOf('Ranged_ID'),ev.getValueOf('cat_NAME')]));`),
     ).toEqual([1, 'B', '']);
-    // The table predicate applies to the whole caller OR expression, not only its last key.
+    // D3: the table attribute is inert; explicit caller conditions still apply.
     expect(
       run(`ev.addKeyValue('','ID','A','');ev.addKeyValue('OR','ID','B','');
       session.setAttribute('Result',JSON.stringify(ev.select()));`),
-    ).toBe(1);
+    ).toBe(2);
     expect(
       run(`ev.setValueOf('Ranged_ID','B'); ev.setValueOf('Ranged_QUANTITY',3); ev.setValueOf('Ranged_LABEL','candidate');
       const count=ev.insert(true); session.setAttribute('Result',JSON.stringify([count,ev.getFieldOf('Ranged_ID').getError()]));`),
     ).toEqual([0, '参照先のカタログが見つかりません。']);
     table.attributes.ActiveWhere = 'ID = (SELECT 1)';
-    expect(() => run('ev.select();')).toThrow('固定検索条件');
+    expect(() => run('ev.select();')).not.toThrow();
     table.attributes.ActiveWhere = 'QUANTITY >= 2';
     table.attributes.RangeKey = 'ID';
-    expect(() => run('ev.select();')).toThrow('RangeKey');
+    expect(() => run('ev.select();')).not.toThrow();
     delete table.attributes.RangeKey;
     document.tables.find((candidate) => candidate.id === 'Catalog')!.attributes.RangeKey = 'ID';
-    expect(() => run('ev.select();')).toThrow('RangeKey');
+    expect(() => run('ev.select();')).not.toThrow();
+  } finally {
+    db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+test('S08 paired Evaluator select, reference and executable diagnostics ignore opaque metadata', () => {
+  const { db, document, table, physical, run } = setup('PairRows', '*NONE', (document, table) => {
+    const target = newTable('PairLookup', 'Lookup');
+    target.fields = [
+      { ...newField('ID', 'ID'), type: 'CHAR', size: 8, nullable: false },
+      newField('NAME', 'Name'),
+    ];
+    target.keys = [{ type: 'PK', fields: ['ID'] }];
+    document.tables.push(target);
+    table.references = [
+      {
+        id: 'ref',
+        target: target.id,
+        alias: 'joined',
+        fields: ['ID'],
+        targetFields: ['ID'],
+        displayFields: ['NAME'],
+        enforce: false,
+        attributes: { Optional: 'T', FixedWhere: "NAME <> 'blocked'" },
+      },
+    ];
+  });
+  const lookup = quote(physicalTable(db, document.id, 'PairLookup'));
+  try {
+    for (const [id, quantity, label] of [
+      ['A', 1, 'first'],
+      ['B', 2, 'second'],
+    ] as const)
+      db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+        id.padEnd(8),
+        quantity,
+        label,
+      );
+    db.prepare('INSERT INTO ' + lookup + ' (ID,NAME) VALUES (?,?)').run('A'.padEnd(8), 'inactive');
+    db.prepare('INSERT INTO ' + lookup + ' (ID,NAME) VALUES (?,?)').run('B'.padEnd(8), 'blocked');
+    db.exec('BEGIN IMMEDIATE');
+    const script = `
+      ev.setValueOf('PairRows_ID','A');
+      const refSQL=ev.getReferTableList()[0].getSelectSQL();
+      ev.setOrderBy('ID'); const sql=ev.getSQLToSelect();
+      const count=ev.select(); const values=[];
+      while(ev.next()) values.push([ev.getValueOf('PairRows_ID'),ev.getValueOf('joined_NAME')]);
+      session.setAttribute('Result',JSON.stringify({refSQL,sql,count,values,trace}));`;
+    const plain = run(script) as {
+      refSQL: string;
+      sql: string;
+      count: number;
+      values: unknown[];
+      trace: unknown[];
+    };
+    Object.assign(document.tables.find((item) => item.id === 'PairLookup')!.attributes, {
+      ActiveWhere: "NAME = 'unterminated",
+      RangeKey: ';',
+    });
+    for (const attributes of [
+      { RangeKey: ';' },
+      { ActiveWhere: 'QUANTITY = USER_ATTRIBUTE:Missing' },
+      { ActiveWhere: 'QUANTITY = USER_ATTRIBUTE:Missing', RangeKey: ';' },
+    ]) {
+      delete table.attributes.RangeKey;
+      delete table.attributes.ActiveWhere;
+      Object.assign(table.attributes, attributes);
+      expect(run(script)).toEqual(plain);
+    }
+    expect(plain.count).toBe(2);
+    expect(plain.values).toEqual([
+      ['A', 'inactive'],
+      ['B', ''],
+    ]);
+    expect(db.prepare(plain.sql).all()).toHaveLength(2);
+    expect(db.prepare(plain.refSQL).get()).toMatchObject({ NAME: 'inactive' });
   } finally {
     db.exec('ROLLBACK');
     db.close();

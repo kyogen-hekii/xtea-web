@@ -2035,16 +2035,24 @@ function TableEditor({
         <button
           className="button primary small"
           disabled={busy}
-          onClick={() =>
+          onClick={() => {
+            // ReferenceEditor writes these table attributes directly to the canonical
+            // table. Its edits (including undo/redo) must not be replaced by this
+            // panel's independently buffered metadata draft.
+            const attributes = { ...metadata.attributes };
+            for (const key of ['RangeKey', 'ActiveWhere']) {
+              if (Object.hasOwn(table.attributes, key)) attributes[key] = table.attributes[key]!;
+              else delete attributes[key];
+            }
             onSaveMetadata({
               ...table,
               id: metadata.id,
               name: metadata.name,
               code: metadata.code,
               description: metadata.description,
-              attributes: metadata.attributes,
-            })
-          }
+              attributes,
+            });
+          }}
         >
           テーブル属性を確定
         </button>

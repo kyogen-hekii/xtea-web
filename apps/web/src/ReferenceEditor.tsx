@@ -61,6 +61,31 @@ export function ReferenceEditor({
   const problems = referenceProblems(document, table);
   return (
     <fieldset disabled={busy} aria-label="キー・参照の編集">
+      {document.kind === 'runtime' && (
+        <section aria-label="テーブルの互換属性">
+          <h3>テーブルの互換属性</h3>
+          <p className="muted">
+            これらは互換情報として保持されます。Driver
+            1.3.36に合わせ、実行時の絞り込みや範囲結合には使いません。
+          </p>
+          {(['RangeKey', 'ActiveWhere'] as const).map((attribute) => (
+            <label key={attribute}>
+              {attribute}
+              <textarea
+                rows={2}
+                aria-label={`テーブルの${attribute}`}
+                value={table.attributes[attribute] ?? ''}
+                onChange={(event) =>
+                  onChange({
+                    ...table,
+                    attributes: { ...table.attributes, [attribute]: event.target.value },
+                  })
+                }
+              />
+            </label>
+          ))}
+        </section>
+      )}
       {keys && (
         <section aria-label="実行キー">
           <h3>キー</h3>
@@ -263,7 +288,7 @@ export function ReferenceEditor({
               />
             </label>
             <p className="muted">
-              条件は参照先の物理項目に適用します。外部DB・RangeKeyは未対応として診断されます。
+              条件は参照先の物理項目に適用します。外部DBは未対応として診断されます。
             </p>
             {problems
               .filter((problem) => problem.path.startsWith(`references[${ref.id}].`))

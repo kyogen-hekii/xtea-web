@@ -111,7 +111,7 @@ test('malformed/order/cycle mappings remain editable drafts but cannot replace t
   doc.tables[2]!.attributes.RangeKey = 'NO';
   doc.tables[0]!.references[1]!.attributes.FixedWhere = '';
   store.saveApplication(id, 3, definition);
-  expect(() => store.applyApplication(id, 4, doc.id)).toThrow('範囲キー');
-  expect(store.application(id).activeRevision).toBe(1);
+  expect(() => store.applyApplication(id, 4, doc.id)).not.toThrow();
+  expect(store.application(id).activeRevision).toBe(4);
   expect(store.applicationList(id, 'Mappings_Browse', {}).records).toEqual([]);
 });

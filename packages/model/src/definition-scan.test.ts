@@ -54,6 +54,28 @@ function fixture() {
   return doc;
 }
 describe('native Editor draft scan', () => {
+  it('S08 scan edits the canonical ActiveWhere without changing opaque RangeKey or provenance', () => {
+    const doc = fixture();
+    doc.tables[0]!.attributes = { ActiveWhere: "STATE = 'old'", RangeKey: ';', Future: 'keep' };
+    doc.sourceTree = '{"original":"unchanged"}';
+    const hit = definitionScanEntries(doc).find(
+      (entry) => entry.owner === 'table:T' && entry.attribute === 'ActiveWhere',
+    )!;
+    const edited = editDefinitionScanEntry(doc, hit, "STATE = 'new'")!;
+    expect(edited.tables[0]!.attributes).toEqual({
+      ActiveWhere: "STATE = 'new'",
+      RangeKey: ';',
+      Future: 'keep',
+    });
+    expect(edited.sourceTree).toBe(doc.sourceTree);
+    expect(scanDefinitions(edited, 'new', 'table')).toEqual([
+      expect.objectContaining({ owner: 'table:T', attribute: 'ActiveWhere' }),
+    ]);
+    const updatedHit = definitionScanEntries(edited).find(
+      (entry) => entry.owner === 'table:T' && entry.attribute === 'ActiveWhere',
+    )!;
+    expect(editDefinitionScanEntry(edited, updatedHit, '\u0000')).toBeNull();
+  });
   it('literal scope/case and Unicode source offsets, no immutable IDs or sourceTree', () => {
     const doc = fixture();
     doc.sourceTree = '東京';

@@ -31,7 +31,7 @@
 | Editor | 一覧・単票・見出し明細の新規作成、項目・明細タブ・キー対応・見出し・順序・表示・検索条件の編集、見出し/明細ごとの固定条件の保存・適用・解除、メニューへの登録、テーブル/機能ルールの追加・編集。各機能タイプの全属性や詳細レイアウトは未対応 |
 | 保存・適用 | SQLite内で定義履歴・下書き版・適用版を管理。設計競合を検出。適用前にVACUUM INTOで定義を含むDBをバックアップ。非破壊のテーブル/列追加、主キー/型/既存値の検査、ユニークキー。型変更などのデータ変換と復元UIは未実装 |
 | Driver | XF100/XF200の基本処理、XF300の見出しと複数明細、XF310の一括更新を共通実装。任意ID、複合主キー、型付き値、初期値付きAND/OR検索、仮想項目・参照項目の計算後の検索/並べ替え/件数/ページ送り、精度を保った小数比較、CRUD・複写・更新競合・監査履歴。[検索の上限と制限](query-runtime.md)。全オプション互換ではない |
-| 固定条件 | FixedWhere、XF310のHeaderFixedWhere/DetailFixedWhere、属性値のバインド、比較/括弧/AND/OR/NOT/NULL/IN/BETWEEN/LIKEを共通実装。親キー条件を維持し、キーの直接指定による条件外行の読取/更新/削除を拒否。任意SQL、ActiveWhere、範囲キーの全互換は未完了。[対応範囲](fixed-where-runtime.md) |
+| 固定条件 | FixedWhere、XF310のHeaderFixedWhere/DetailFixedWhere、属性値のバインド、比較/括弧/AND/OR/NOT/NULL/IN/BETWEEN/LIKEを共通実装。親キー条件を維持し、キーの直接指定による条件外行の読取/更新/削除を拒否。任意SQLの全互換は未完了。ActiveWhere・範囲キーはD3(a)により保持するが実行時には無効（ヘルプの旧範囲結合は未実装）。[対応範囲](fixed-where-runtime.md) |
 | プロンプト | PROMPT_CALLと4つの交換リスト、XF100検索機能の単一行返信、検索引数による初期条件、非表示列・参照表示・複合キーの交換。一覧/明細検索・単票・一括編集から共通利用。XF000の対話実行は別途共通基盤へ接続。全タイプへの呼出と複数行返信は未対応。[対応範囲](prompt-runtime.md) |
 | スクリプト | QuickJSの隔離ヒープ、時間/メモリ/操作回数の制限。一部の読取/更新イベントとフィールド値・エラー、文字列/日付NULLの互換表示（DBのNULLは維持）、getValue/setValue、TableOperatorのCount/Select/Insert/Update/Delete・取得列・重複除去・比較条件・複数ソートを実装。更新は親の取引・監査履歴・競合検知に参加。[項目値](field-runtime.md)・[DB読取](table-operator-runtime.md)。TableEvaluatorの基本CRUD/checkOnly・参照・旧値・カウンタ・親子取引も接続した。[対応と残件](table-evaluator-runtime.md)。未知のAPIで失敗した更新は全体を取り消す。全session/instance/TableEvaluator/Java API互換ではない |
 | 対話実行 | XF000から子XF000・XF100の単一行検索・XF200単票を呼び出し、引数/戻り値・独立したvariant・OptionDialog/InputDialogを共通実行。入力待ちは同じVMの続きから再開。確定・取消・再送・再読み込みに対応。タイマーと全タイプ呼出は未対応。[詳細](execution-runtime.md) |

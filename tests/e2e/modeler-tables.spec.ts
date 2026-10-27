@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { chooseFiles, reloadSettled } from './support/settle';
+import {
+  importedReferenceEditorFixture,
+  referenceEditorFixture,
+} from '../fixtures/reference-editor';
 
 async function newDesign(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -43,6 +47,85 @@ test('author, classify, copy independently, validate IDs and persist at a narrow
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await expect(page.getByRole('button', { name: 'Independent copy' })).toBeVisible();
 });
+
+test('S08 a new Web runtime table accepts opaque attributes and reopens', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '新規プロジェクト', exact: true }).click();
+  await page
+    .getByRole('textbox', { name: 'プロジェクト名 必須', exact: true })
+    .fill('S08 new table');
+  await page.getByRole('button', { name: '作成する', exact: true }).click();
+  await page.getByRole('button', { name: 'テーブルを追加', exact: true }).click();
+  await page.getByLabel('テーブル名', { exact: true }).fill('New opaque table');
+  const editor = page.getByRole('group', { name: 'キー・参照の編集', exact: true });
+  await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill(';');
+  await editor.getByLabel('テーブルのActiveWhere', { exact: true }).fill("STATE = 'unterminated");
+  await page.getByRole('button', { name: 'テーブル属性を確定', exact: true }).click();
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+  await reloadSettled(page);
+  await page.locator('.react-flow__node[data-id="TABLE_1"]').click();
+  await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue(';');
+  await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toHaveValue(
+    "STATE = 'unterminated",
+  );
+});
+
+for (const imported of [false, true])
+  test(`S08 ${imported ? 'imported' : 'Web'} table attributes survive Modeler metadata confirmation and history`, async ({
+    page,
+  }) => {
+    const definition = imported
+      ? importedReferenceEditorFixture('ModelerNative')
+      : referenceEditorFixture('ModelerWeb');
+    const doc = definition.documents[0]!;
+    const table = doc.tables[0]!;
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'S08 Modeler' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/modeler');
+    await page.locator(`.react-flow__node[data-id="${table.id}"]`).click();
+    const editor = page.getByRole('group', { name: 'キー・参照の編集', exact: true });
+    await page.getByLabel('テーブルエイリアス', { exact: true }).fill('buffered alias');
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill(';');
+    await editor.getByLabel('テーブルのActiveWhere', { exact: true }).fill("STATE = 'unterminated");
+    await page.getByRole('button', { name: 'テーブル属性を確定', exact: true }).click();
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue(';');
+    await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toHaveValue(
+      "STATE = 'unterminated",
+    );
+    await page.getByLabel('テーブルエイリアス', { exact: true }).fill('second alias');
+    await page.getByRole('button', { name: 'テーブル属性を確定', exact: true }).click();
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill('AFTER');
+    await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue(';');
+    await page.getByRole('button', { name: '定義をやり直す', exact: true }).click();
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue('AFTER');
+    await page.getByRole('button', { name: 'テーブル属性を確定', exact: true }).click();
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    const saved = await (await page.request.get(base + '/application')).json();
+    expect(saved.definition.documents[0].tables[0].attributes).toMatchObject({
+      Alias: 'second alias',
+      RangeKey: 'AFTER',
+      ActiveWhere: "STATE = 'unterminated",
+    });
+    expect(saved.definition.documents[0].sourceTree).toBe(doc.sourceTree);
+    await reloadSettled(page);
+    await page.locator(`.react-flow__node[data-id="${table.id}"]`).click();
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue('AFTER');
+    await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toHaveValue(
+      "STATE = 'unterminated",
+    );
+  });
 
 test('copied fields keep independent required constraints and safe field replacement', async ({
   page,

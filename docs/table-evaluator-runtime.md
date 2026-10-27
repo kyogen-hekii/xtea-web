@@ -1,6 +1,6 @@
 # TableEvaluatorの実装範囲
 
-更新: 2026-10-20（S08 batch-3/4再開）。`instance.createTableEvaluator(tableID)`を通常の表/機能ルールとXF000の実行VMに接続し、統合済みXF290とXF390の見出し/明細の全読取フェーズから同じアダプターを使うことも確認した。アプリのIDによる本体分岐はない。公開APIのローカル対応は下表の範囲。実装ブロッカーは **U04 RangeKey、I04/I05外部サブDBの接続・取引・復旧契約のみ**。下部の2026-10-16以前の記録にある「XF390未実装」は当時の状態であり、最新の呼出元証拠で解消した。
+更新: 2026-10-28（S08 D3(a)）。`instance.createTableEvaluator(tableID)`を通常の表/機能ルールとXF000、XF290、XF390の実行VMに接続する。アプリのIDによる本体分岐はない。`RangeKey` と `ActiveWhere` は保持・編集できるが、Driver 1.3.36に合わせて実行時に効果を持たない。読取専用SQLite副DBはI04、外部DBの接続・共有取引・復旧はM1後（D2）。下部の過去記録にあるU04/XF390ブロッカーは当時の状態である。
 
 ## 利用できる操作
 
@@ -39,7 +39,9 @@ if (table.next()) {
 
 現行の自己検査はコミット後の `.scratch/gate/<sha>.json` を正とする。過去の配布版比較と今回の実装自己検査・独立レビューは別の証拠であり、この文書だけで互換性検証済みとはしない。[対話E2E](../tests/e2e/execution.spec.ts)と[専用E2E](../tests/e2e/table-evaluator.spec.ts)は定義から実行し、入力待ちの再読込と保存/検査/後処理失敗を確認する。この作業で稼働中インスタンスへの適用は行わない。
 
-明細自動連番、ActiveWhere（一次表のselectと参照先）、参照のFixedWhere、キー条件の比較演算子は定義からパラメータ化して実行する。**RangeKey属性は未実装**であり、一次表・参照先に設定があれば実行前に拒否する。RangeKeyは比較キーではない。公開 `XFUtility.calculateExpireValue`（公開masterの1208–1282行、固定原典ではない）ではセミコロン区切りRangeKeyの**先頭項目**を開始値とし、同じPKの他の値と開始値より大きい値、ActiveWhereを満たす最初の行の開始値を期限値として返す。次の行がなければnull（[調査](fixed-where-runtime.md)）。ピン留めされた `XFTableEvaluator.java` はRangeKey属性もこの関数も呼ばず、公開XF100/200/300/310にも呼出箇所を見つけられない。配布版での適用時点・期限終端・参照との結合順序は [U04](inventory/open-questions.md) として未確定。黙って通常の等価/範囲比較として扱わない。未対応のSQL構文は固定条件の検証で明示的に拒否する。原版XFTableEvaluator.java:750の `fixedWhere` は空文字のままで、原版のselectはActiveWhereを参照しない。Web版はActiveWhereを有効にする意図的な追加であり、原版バイナリとの比較では未検証。原版の参照検索はFixedWhereを使わないが、Web版は有効にする。フィールドの基本型・型オプション・キー/仮想/一次表/NoUpdate/長さなどの公開照会を実装。`getFieldAt/getFieldOf` の存在しない項目は原版同様null。NoUpdateは更新のチェック中にフィールドエラーを返す。
+明細自動連番、参照のWeb拡張 `FixedWhere`、呼出元が指定した比較キーは従来どおり実行する。テーブルの `ActiveWhere` と `RangeKey` は不透明な文字列として保持し、Evaluatorの読取・参照・診断SQLでは解釈しない。[D3(a)](milestones/m1-decisions.md) に従う。配布版1.3.36のEvaluatorでは属性の有無で読取が同じだった一方、配布ヘルプ `Table.HTML:169` は範囲参照の複数行検索を説明する。[U04の観測](tasks/U04-evidence.md)は限定されたEvaluator経路の証拠であり、全GUIや古い動作版の互換検証ではない。`Refer.Order` は参照定義順であり、範囲参照の行順とは別。原版の参照検索は `Refer.FixedWhere` を使わないが、Web版は独立した拡張として有効にする。フィールドの基本型・型オプション・キー/仮想/一次表/NoUpdate/長さなどの公開照会を実装。`getFieldAt/getFieldOf` の存在しない項目は原版同様null。NoUpdateは更新のチェック中にフィールドエラーを返す。
+
+**既存プロジェクトへの影響:** 非空のActiveWhereを使っていたWeb定義は、この変更後に表示行が増え、以前は除外されていた参照先を受け入れることがある。適用し直さず新しいバイナリで再起動した場合も同様。保存データや述語を自動変換しない。必要な絞り込みを別のFixedWhereへ移すかは利用者が範囲を確認して明示的に決める。
 
 原典マッピング: `driver/help/Instance.HTML:158–195` は作成、値/キー2・4引数、順序、検索、CRUD(checkOnly)、フィールド、clear、名称を列挙する。`XFTableEvaluator.java:77–169,183–817,1067–1698` はPK中最後のINTEGERの詳細行番号、イベントとHold、参照のOptional/nullable、基本型・TypeOptions・警告、SQL採番、重複チェックを定義する。`getFieldAt/getFieldOf` は範囲外でnull。`clear` はキー条件を保持し順序と現在行を破棄する。`select` はBR、`next` はARの前後と参照フェーズ、書き込みはBC/AC、BU/AU、BD/AD。参照の宣言済みFieldsだけをスクリプトへ公開する。定義順の複数参照とルールを実行し、Hold=Tを除外する。フィールドエラーはcount=0、競合・未検証機能は例外で返す。原典のdelete(checkOnly)逆転は**意図的修正**（true=検査のみ、false/省略=削除）。
 
@@ -57,7 +59,7 @@ if (table.next()) {
 | `getReferTableList` (`:430`; 参照先の全公開メソッドは`:1155–1276`) | 同名、参照オブジェクトの全公開照会/操作 | `getSelectSQL/getTableID/getTableAlias/isOptional/isKeyNullable/isKeyNull/setErrorOnRelatedFields/getKeyFieldIDList/getFieldIDList/getFieldList/getWithKeyFieldIDList` を定義順・現在のフィールド状態から返す。Java DOM/可変ArrayListではなくWebオブジェクト/配列。参照SQLは接続中の物理表の安全なSQLite診断SQL。 |
 | `evalScript(name,text)` (`:173`) / `runScript(event,phase)` (`:1067`) | 同名 | 手動実行も定義ルールも呼出元と同じVM/instance/共有関数・一時的なEvaluator項目バインドで実行。Hold/phaseも通常イベントと同じ。無制限のホストJS実行ではない。 |
 | `getExceptionStream` (`:414`) / `setErrorAndCloseFunction` (`:418`) | 同名の安全な等価アダプタ | `print/println/write/flush`を提供し、書込みをホストエラーログへ記録。Java `PrintStream` は公開しない。終了要求は共有実行の閉鎖フラグを設定し、以降の更新・Session・確定操作を拒否する。スクリプトが例外を捕捉しても呼出元のルール終了時に失敗として伝搬し、保存点/親取引の取消を要求する。Javaの終了ウィンドウは公開しない。 |
-| `getSQLToSelect` (`:768`), `getSQLToGetLastDetailRowNumberValue` (`:817`), `getSQLToCheckSKDuplication(keys,isToUpdate)` (`:919`) | 同名、検証済みSQLite診断文字列 | 原典のDB方言・ModuleIDの生SQLではなく、現在の接続の物理表・引用済みの値/識別子・ActiveWhereに写像する。選択、親別末尾行、指定項目の重複確認のSQLは実行可能。`isToUpdate=true` は原典どおり現在行を複合主キー各項目の不一致OR条件で除外し、`false` のAUTO_NUMBER副キーは空文字を返す。未対応のSQL式は無加工で通さず拒否する。診断文字列を任意SQL実行APIに渡せるという意味ではない。 |
+| `getSQLToSelect` (`:768`), `getSQLToGetLastDetailRowNumberValue` (`:817`), `getSQLToCheckSKDuplication(keys,isToUpdate)` (`:919`) | 同名、検証済みSQLite診断文字列 | 原典のDB方言・ModuleIDの生SQLではなく、現在の接続の物理表・引用済みの値/識別子と明示された条件に写像する。選択、親別末尾行、指定項目の重複確認のSQLは実行可能。`isToUpdate=true` は原典どおり現在行を複合主キー各項目の不一致OR条件で除外し、`false` のAUTO_NUMBER副キーは空文字を返す。未対応のSQL式は無加工で通さず拒否する。診断文字列を任意SQL実行APIに渡せるという意味ではない。 |
 | Field `setValueOfResultSet(operator)` (`:1427`) | 同名 | Web TableOperatorの取得済み現在行を型別に読み込み、未読/仮想項目は原典と同じく取得前エラー/無操作とする。Javaの外部JDBCカーソルそのものは公開しない。 |
 
 ## 呼出元の取引境界（根拠: application-execution.ts、application-rule-execution.ts）
@@ -78,7 +80,7 @@ if (table.next()) {
 
 ## 外部依存
 
-サブDB接続（DB属性）は単一SQLiteの接続・取引に統合されておらず明示的に拒否する（RV-04、I04/I05）。推奨: ローカルSQLiteにマップできるサブDBはATTACHを使う接続解決/スキーママッピングを設計し、同一所有者の保存点・rollback・障害回復を検証する。リモート異種DBは一つのSQLite取引と原子的に確定できないため、分散確定/補償と復旧ログの契約を別途定義するまで拒否を維持する。XF290（R15/R16）とXF390（R23/R24、S03項目バインド）は統合済みで、両帳票の実呼出元からEvaluator実行証拠を追加した。原版Windowsバイナリ・Mac実行比較およびRangeKey U04の配布版適用時点は未検証。RangeKeyで期限導出を自動適用する変更は、呼出箇所と対象フィールドが原典で確認できるまで行わない。選択上限1000行・作成1000個・更新の入れ子16段（子VMを含む接続全体）とVMの制限がある。
+サブDB接続（DB属性）は現在明示的に拒否する。読取専用の別SQLiteファイルはI04、外部DBサーバーへの接続・共有取引・復旧はM1後（D2）。XF290とXF390は統合済みの呼出元である。原版GUI・Macの全実行比較は未検証で、D3(a)は古い範囲参照を実装したという意味ではない。選択上限1000行・作成1000個・更新の入れ子16段（子VMを含む接続全体）とVMの制限がある。
 
 ## S08 2026-10-20 resumption — XF390 criteria evidence
 

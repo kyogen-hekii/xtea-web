@@ -19,6 +19,19 @@ test('RV-01/02: the report plan qualifies accepted sources and honors canonical 
   expect(column).toMatchObject({ source: 'TEXT', caption: '', options: 'CAPTION(Old)' });
 });
 
+test('S08 report planning ignores opaque detail attributes while preserving external DB rejection', () => {
+  const f = headerDetailReportFixture('OpaquePlan');
+  const plain = headerDetailReportDefinition(f.document, f.report);
+  f.lines.attributes.ActiveWhere = "STATE = 'unterminated";
+  f.lines.attributes.RangeKey = ';';
+  const annotated = headerDetailReportDefinition(f.document, f.report);
+  expect(annotated.blocks.map((block) => ({ ...block, table: block.table.id }))).toEqual(
+    plain.blocks.map((block) => ({ ...block, table: block.table.id })),
+  );
+  f.lines.attributes.DB = 'remote';
+  expect(() => headerDetailReportDefinition(f.document, f.report)).toThrow('外部DB');
+});
+
 test('R23 validates source-independent table layouts, key relations, ordering, options, styles and fonts without mutating drafts', () => {
   const f = headerDetailReportFixture('Unrelated', true);
   const plan = () => headerDetailReportDefinition(f.document, f.report);

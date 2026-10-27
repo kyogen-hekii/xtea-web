@@ -11,7 +11,7 @@ import {
   headerDetailReferenceEditorFixture,
   referenceReportTrace,
 } from '../fixtures/header-detail-reference-editor';
-import { reloadSettled, typeKeys } from './support/settle';
+import { chooseFiles, reloadSettled, typeKeys } from './support/settle';
 
 async function typeComposite(control: Locator, text: string) {
   const separator = text.indexOf(';');
@@ -38,6 +38,135 @@ async function openReferenceEditor(page: Page) {
   await page.getByText('キー・参照を編集', { exact: true }).click();
   return page.getByRole('group', { name: 'キー・参照の編集', exact: true });
 }
+
+for (const imported of [false, true])
+  test(`S08 ${imported ? 'imported' : 'Web'} opaque table attributes edit, save, reload, export and conflict`, async ({
+    page,
+  }) => {
+    const definition = imported
+      ? importedReferenceEditorFixture('OpaqueNative')
+      : referenceEditorFixture('OpaqueWeb');
+    const doc = definition.documents[0]!;
+    const [primary, target] = doc.tables;
+    if (imported) {
+      primary!.attributes.RangeKey = ';';
+      primary!.attributes.ActiveWhere = "STATE = 'unterminated";
+    }
+    const opaqueWhere = "STATE = 'unterminated\n &\t value";
+    const originalTree = doc.sourceTree;
+    const originalKeys = structuredClone(primary!.keys);
+    const originalReferences = structuredClone(primary!.references);
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'S08 metadata' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+    ).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/editor');
+    let editor = await openReferenceEditor(page);
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue(
+      imported ? ';' : '',
+    );
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill('START;END');
+    await editor.getByLabel('テーブルのActiveWhere', { exact: true }).fill(opaqueWhere);
+    await page.getByLabel('キー・参照のテーブル').selectOption(target!.id);
+    editor = page.getByRole('group', { name: 'キー・参照の編集', exact: true });
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill(';');
+    await editor.getByLabel('テーブルのActiveWhere', { exact: true }).fill('other & value');
+    await page.getByLabel('キー・参照のテーブル').selectOption(primary!.id);
+    editor = page.getByRole('group', { name: 'キー・参照の編集', exact: true });
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue('START;END');
+    let release!: () => void;
+    let signal!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ready = new Promise<void>((resolve) => {
+      signal = resolve;
+    });
+    await page.route('**/api/projects/*/application', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      const response = await route.fetch();
+      signal();
+      await released;
+      await route.fulfill({ response });
+    });
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await ready;
+    try {
+      await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toBeDisabled();
+      await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toBeDisabled();
+    } finally {
+      release();
+    }
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    await page.unroute('**/api/projects/*/application');
+    const saved = await (await page.request.get(base + '/application')).json();
+    expect(saved.activeRevision).toBeNull();
+    expect(saved.definition.documents[0].tables[0].attributes).toMatchObject({
+      RangeKey: 'START;END',
+      ActiveWhere: opaqueWhere,
+    });
+    expect(saved.definition.documents[0].tables[1].attributes).toMatchObject({
+      RangeKey: ';',
+      ActiveWhere: 'other & value',
+    });
+    expect(saved.definition.documents[0].tables[0].keys).toEqual(originalKeys);
+    expect(saved.definition.documents[0].tables[0].references).toEqual(originalReferences);
+    expect(saved.definition.documents[0].sourceTree).toBe(originalTree);
+    await reloadSettled(page);
+    editor = await openReferenceEditor(page);
+    await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toHaveValue(
+      opaqueWhere,
+    );
+    await editor.getByLabel('テーブルのActiveWhere', { exact: true }).fill('');
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill('');
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    await reloadSettled(page);
+    editor = await openReferenceEditor(page);
+    await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toHaveValue('');
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue('');
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill('START;END');
+    await editor.getByLabel('テーブルのActiveWhere', { exact: true }).fill("new ' & value");
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
+    const exported: ApplicationDefinition = JSON.parse(
+      readFileSync((await (await download).path())!, 'utf8'),
+    );
+    expect(exported.documents[0]!.tables[0]!.attributes.ActiveWhere).toBe("new ' & value");
+    expect(exported.documents[0]!.tables[1]!.attributes.RangeKey).toBe(';');
+    await chooseFiles(page.getByLabel('Web定義をインポート'), {
+      name: 'roundtrip.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(exported)),
+    });
+    await expect(page.getByText('定義を読み込みました。', { exact: false })).toBeVisible();
+    editor = page.getByRole('group', { name: 'キー・参照の編集', exact: true });
+    await expect(editor.getByLabel('テーブルのActiveWhere', { exact: true })).toHaveValue(
+      "new ' & value",
+    );
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    const current = await (await page.request.get(base + '/application')).json();
+    current.definition.documents[0].attributes.Concurrent = 'kept';
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: current.revision, definition: current.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    await editor.getByLabel('テーブルのRangeKey', { exact: true }).fill('unsaved');
+    await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+    await expect(
+      page.getByText('別の画面で設計が変更されています。', { exact: false }),
+    ).toBeVisible();
+    await expect(editor.getByLabel('テーブルのRangeKey', { exact: true })).toHaveValue('unsaved');
+  });
 
 for (const imported of [false, true])
   test(`${imported ? 'imported' : 'Web'}: accessible composite reference/key editing, roundtrip, apply/run and conflict retention`, async ({

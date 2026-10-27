@@ -204,6 +204,64 @@ for (const form of ['authored', 'imported', 'design-only', 'unsaved'])
     expect(store.application(id)).toEqual(sourceState);
   });
 
+test('S08 backup and restore retain opaque table attributes in imported and Web drafts', () => {
+  for (const imported of [false, true]) {
+    const store = new ProjectStore(root());
+    const f = portableReportAssetsFixture();
+    const id = imported
+      ? store.importLegacy({
+          name: 'Opaque imported',
+          files: [
+            {
+              name: 'opaque.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+            },
+          ],
+        }).id
+      : store.create({ name: 'Opaque Web' }).id;
+    const definition = imported ? store.application(id).definition : f.definition;
+    const document = definition.documents[0]!;
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, document.id);
+    document.tables[0]!.attributes.RangeKey = ';';
+    document.tables[0]!.attributes.ActiveWhere = "STATE = 'unterminated";
+    store.saveApplication(id, 1, definition);
+    const source = store.application(id);
+    expect(source.activeRevision).toBe(1);
+    expect(source.revision).toBe(2);
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      const active = JSON.parse(
+        String(
+          db.prepare('SELECT definition FROM xtea_definition_versions WHERE revision = 1').get()!
+            .definition,
+        ),
+      );
+      expect(active.documents[0].tables[0].attributes).not.toHaveProperty('RangeKey');
+      expect(active.documents[0].tables[0].attributes).not.toHaveProperty('ActiveWhere');
+    } finally {
+      db.close();
+    }
+    const invalid = structuredClone(source.definition);
+    invalid.documents[0]!.tables[0]!.attributes.RangeKey = 1 as unknown as string;
+    expect(() => store.saveApplication(id, 2, invalid)).toThrow();
+    invalid.documents[0]!.tables[0]!.attributes.RangeKey = 'x'.repeat(2_000_001);
+    expect(() => store.saveApplication(id, 2, invalid)).toThrow();
+    invalid.documents[0]!.tables[0]!.attributes.RangeKey = '\u0000';
+    expect(() => store.saveApplication(id, 2, invalid)).toThrow('XML');
+    expect(store.application(id)).toEqual(source);
+    const target = new ProjectStore(root());
+    const restored = target.confirmRestore(target.previewBackup(bytes(store.exportBackup(id))).id);
+    expect(new ProjectStore(target.root).application(restored.id)).toEqual(source);
+    expect(
+      target.application(restored.id).definition.documents[0]!.tables[0]!.attributes,
+    ).toMatchObject({
+      RangeKey: ';',
+      ActiveWhere: "STATE = 'unterminated",
+    });
+  }
+});
+
 test('malformed manifests, traversal, duplicates, missing assets/files, invalid metadata, inactive revisions, SQLite and versions fail closed after private staging', () => {
   const store = new ProjectStore(root()),
     id = store.create({ name: 'Existing' }).id;

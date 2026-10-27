@@ -10,12 +10,7 @@ export function compileReferencePredicate(
   ref: ModelReference,
 ) {
   if (target.attributes.DB) throw new StorageError('参照先の外部DBは未対応です: ' + target.id, 422);
-  if (target.attributes.RangeKey)
-    throw new StorageError(
-      '参照先範囲キー RangeKey の開始・期限値導出は未対応です: ' + target.id,
-      422,
-    );
-  const conditions = [target.attributes.ActiveWhere, ref.attributes.FixedWhere]
+  const conditions = [ref.attributes.FixedWhere]
     .filter(Boolean)
     .map((text) => compileFixedWhere(db, target, text!));
   return {

@@ -9,6 +9,7 @@ import {
   hydrateSubsystemDocument,
   hydrateMenuDocument,
   tableDependencies,
+  tableCompatibilityTextProblems,
   hydrateFieldIdentities,
   hydrateDomainDictionary,
   fieldWriteProblems,
@@ -225,6 +226,10 @@ export function saveApplication(
     ];
     for (const document of parsed.documents)
       problems.push(
+        ...tableCompatibilityTextProblems(
+          current.definition.documents.find((old) => old.id === document.id),
+          document,
+        ),
         ...fieldWriteProblems(
           current.definition.documents.find((old) => old.id === document.id),
           document,

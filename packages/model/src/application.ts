@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { functionDefinitionProblems } from './function-definitions';
-import { nativeDefinitionsSchema } from './native-definitions';
+import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
@@ -647,6 +647,28 @@ export type ModelDetail = ModelFunction['details'][number];
 export type ModelDocument = z.infer<typeof modelDocumentSchema>;
 export type ModelScript = z.infer<typeof modelScriptSchema>;
 export type ApplicationDefinition = z.infer<typeof applicationSchema>;
+
+/** Reject newly introduced non-XML text without making old saved projects unreadable. */
+export function tableCompatibilityTextProblems(
+  previous: ModelDocument | undefined,
+  next: ModelDocument,
+): string[] {
+  return next.tables.flatMap((table) => {
+    const candidates =
+      previous?.tables.filter((old) =>
+        table.sourceNodeId
+          ? old.sourceNodeId === table.sourceNodeId
+          : !old.sourceNodeId && old.id === table.id,
+      ) ?? [];
+    const old = candidates.length === 1 ? candidates[0] : undefined;
+    return ['RangeKey', 'ActiveWhere'].flatMap((key) => {
+      const value = table.attributes[key];
+      return value !== undefined && value !== old?.attributes[key] && !isNativeXmlText(value)
+        ? [`テーブル ${table.id} の ${key} にXMLで使えない文字があります。`]
+        : [];
+    });
+  });
+}
 export type ScreenField = z.infer<typeof screenFieldSchema>;
 export type RecordValues = z.infer<typeof recordValuesSchema>;
 export type RecordWrite = z.infer<typeof recordWriteSchema>;

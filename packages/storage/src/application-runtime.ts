@@ -123,8 +123,6 @@ function context(db: DatabaseSync, functionId: string) {
   if (!table) fail('使用するテーブルが見つかりません。');
   if (!['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
-  if (table.attributes.ActiveWhere || table.attributes.RangeKey)
-    fail('テーブルのActiveWhere・範囲キーはまだ実行できません。');
   const referenceErrors = referenceProblems(active.document, table).filter(
     (problem) => problem.severity === 'error',
   );
@@ -2582,8 +2580,6 @@ function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
   const detail = active.fn.details.find((item) => item.id === detailId);
   const table = active.document.tables.find((item) => item.id === detail?.table);
   if (!table || !detail) throw new StorageError('明細の定義が見つかりません。', 404);
-  if (table.attributes.ActiveWhere || table.attributes.RangeKey)
-    fail('明細テーブルのActiveWhere・範囲キーはまだ実行できません。');
   if (
     [...detail.columns, ...detail.filters].some(
       (field) => !sourceField(active.document, table, field.source),
@@ -5086,8 +5082,6 @@ function* aggregateAdditionSourceSteps(
   assertAggregateFresh(frame.db, frame);
   const table = document.tables.find((item) => item.id === list.table);
   if (!table) fail('行追加候補テーブルがありません。');
-  if (table.attributes.ActiveWhere || table.attributes.RangeKey)
-    fail('候補テーブルのActiveWhere・範囲キーはまだ実行できません。');
   const header = aggregateAdditionHeaderScope(frame, draft.header);
   const scoped: ModelFunction = {
     ...fn,
