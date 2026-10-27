@@ -378,8 +378,9 @@ test('RV-02 browser-shaped empty filters page completed rows without repeating r
   });
 });
 
-test('RV-03 initial and additional 1000-row native blocks are not XF310 batch limits', async () => {
-  for (const initial of [1000, 1]) {
+test.each([1000, 1])(
+  'RV-03 initial (%i) and additional 1000-row native blocks are not XF310 batch limits',
+  async (initial) => {
     const f = setup((m) => {
       m.header.details[0]!.attributes.InitialReadCount = String(initial);
     }, 1001);
@@ -395,8 +396,8 @@ test('RV-03 initial and additional 1000-row native blocks are not XF310 batch li
       READS: 1001,
       SUMMARIES: 1,
     });
-  }
-});
+  },
+);
 
 test('RV-04 physical definition order remains source SQL order even when AR changes its display values', async () => {
   const f = setup((m) => {
