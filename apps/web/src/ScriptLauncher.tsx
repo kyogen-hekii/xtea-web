@@ -23,6 +23,7 @@ import { ReferencePicker } from './ReferencePicker';
 import { ExecutionCheckList } from './ExecutionCheckList';
 import { ExecutionOption } from './ExecutionOption';
 import { ExecutionWorkspaceFile } from './ExecutionWorkspaceFile';
+import { TimerConsole } from './TimerConsole';
 import { ExecutionInputDialog, inputDialogWidth } from './ExecutionInputDialog';
 import { ExecutionBatch } from './ExecutionBatch';
 import { AggregateEditor } from './AggregateEditor';
@@ -96,8 +97,10 @@ export function ScriptLauncher({
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
 }) {
+  const immediateConsole =
+    fn.type === 'XF000' && ['CONSOLE', 'NOW'].includes(fn.attributes.TimerOption ?? '');
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
-  const [busy, setBusy] = useState(!!initialState || autoStart);
+  const [busy, setBusy] = useState(!!initialState || autoStart || immediateConsole);
   const [error, setError] = useState('');
   const [recoveryError, setRecoveryError] = useState('');
   const [outputMessage, setOutputMessage] = useState('');
@@ -207,7 +210,7 @@ export function ScriptLauncher({
     mounted.current = true;
     // A browser reload can recover the suspended run via the authenticated session.
     if (initialState) started.current ??= request('/runs/' + initialState.id, 'GET');
-    else if (autoStart) {
+    else if (autoStart || immediateConsole) {
       started.current ??= request('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
         requestId: crypto.randomUUID(),
         definitionRevision,
@@ -482,7 +485,7 @@ export function ScriptLauncher({
     );
   const content = (
     <div className="function-runtime script-launcher">
-      {!embedded && (
+      {!embedded && !state?.console && (
         <>
           <div className="section-heading">
             <div>
@@ -536,7 +539,37 @@ export function ScriptLauncher({
           )}
         </>
       )}
-      {embedded && !pending && (error || state?.status === 'failed') && (
+      {state?.console && (
+        <TimerConsole
+          state={state}
+          busy={busy}
+          error={error}
+          onStart={() =>
+            state.pending &&
+            void act('/runs/' + state.id + '/reply', 'POST', {
+              stepId: state.pending.stepId,
+              choice: 0,
+              values: {},
+            })
+          }
+          onExit={() =>
+            state.pending &&
+            void act('/runs/' + state.id + '/reply', 'POST', {
+              stepId: state.pending.stepId,
+              choice: 1,
+              values: {},
+            })
+          }
+          onReopen={() =>
+            void act('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
+              requestId: crypto.randomUUID(),
+              definitionRevision,
+              parameters,
+            })
+          }
+        />
+      )}
+      {embedded && !pending && !state?.console && (error || state?.status === 'failed') && (
         <Modal title={fn.name} onClose={onClose!}>
           <Notice>{error || state?.error}</Notice>
         </Modal>

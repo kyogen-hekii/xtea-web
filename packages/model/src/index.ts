@@ -7,6 +7,8 @@ export * from './native-xml';
 export * from './legacy-data';
 export * from './application';
 export * from './function-definitions';
+export * from './float32';
+export * from './timer';
 export * from './report-definition';
 export * from './header-detail-report';
 export * from './script-bindings';

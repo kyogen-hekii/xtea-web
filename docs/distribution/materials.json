@@ -5068,6 +5068,15 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/TimerConsole.tsx": {
+      "classification": "ported",
+      "originals": [
+        "XeadDriver/LICENSE",
+        "XeadDriver/src/xeadDriver/XF000.java",
+        "driver/help/Function000.HTML"
+      ],
+      "change": "Web console for XF000 immediate execution, adapted to the project's runtime ownership and safety rules."
+    },
     "apps/web/src/activity.ts": {
       "classification": "ported",
       "originals": [
@@ -5680,6 +5689,14 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/float32.ts": {
+      "classification": "ported",
+      "originals": [
+        "XeadDriver/LICENSE",
+        "XeadDriver/src/xeadDriver/XF000.java"
+      ],
+      "change": "Shared exact Java binary32 parser moved from the storage session compatibility adapter for model and runtime use."
+    },
     "packages/model/src/function-definitions.ts": {
       "classification": "ported",
       "originals": [
@@ -6197,6 +6214,15 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/timer.ts": {
+      "classification": "ported",
+      "originals": [
+        "XeadDriver/LICENSE",
+        "XeadDriver/src/xeadDriver/XF000.java",
+        "driver/help/Function000.HTML"
+      ],
+      "change": "TypeScript interpretation of XF000 timer definitions and clock arithmetic; project-specific validation, date-only holidays and server-zone DST decisions are documented in R02."
     },
     "packages/storage/package.json": {
       "classification": "ported",

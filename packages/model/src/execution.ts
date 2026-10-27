@@ -229,7 +229,25 @@ export type WorkspaceFileDialog = {
   initial: string;
   files: { path: string; size: number; sha256: string }[];
 };
+export type TimerConsoleState = {
+  title: string;
+  mode: 'console' | 'now';
+  /** Server-local zone, not the browser's locale or time zone. */
+  timeZone: string;
+  lines: string[];
+  omitted: number;
+  executed: boolean;
+};
+export type TimerConsoleDialog = {
+  kind: 'timerConsole';
+  title: string;
+  message: string;
+  options: string[];
+  fields: ScriptDialogField[];
+  executed: boolean;
+};
 export type ScriptDialog =
+  | TimerConsoleDialog
   | WorkspaceFileDialog
   | AggregateDialog
   | BatchDialog
@@ -410,6 +428,8 @@ export type ExecutionState = {
   status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
   commits: number;
   logs: string[];
+  /** Visible XF000 console is separate from the process log. */
+  console?: TimerConsoleState;
   error?: string;
   result?: ScriptParameters;
   /** Opaque IDs only; bytes are served by the authenticated project/run output route. */

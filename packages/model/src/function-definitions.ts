@@ -1,5 +1,6 @@
 import type { ModelDocument, ModelFunction } from './application';
 import type { XmlNode } from './legacy';
+import { timerOptionProblem } from './timer';
 
 /** Older saved imports did not project phrases. Materialize only on editing; an explicit [] wins. */
 export function functionPhrases(
@@ -336,6 +337,10 @@ export function functionDefinitionProblems(
     }
   };
   checkAttributes(fn.attributes);
+  if (_document.kind === 'runtime' && fn.type === 'XF000') {
+    const problem = timerOptionProblem(fn.attributes.TimerOption ?? '');
+    if (problem) add('TimerOption', problem);
+  }
   if (['XF290', 'XF390'].includes(fn.type)) {
     for (const name of ['PageSize', 'Direction']) {
       const value = fn.attributes[name];

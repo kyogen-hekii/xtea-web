@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { FunctionAttributeControl } from './FunctionAttributeEditor';
+import { newFunction, newTable } from '@xtea/model';
+import { FunctionAttributeControl, FunctionAttributeEditor } from './FunctionAttributeEditor';
 
 afterEach(cleanup);
 test('malformed imported numbers remain visible and correctable instead of being sanitized by number inputs', () => {
@@ -58,6 +59,27 @@ test('categorical controls retain absent and unknown imported values; footer is 
   );
   expect([...select.options].map((option) => option.value)).toEqual(['', 'HEADER', 'PARAGRAPH']);
 });
+test('R02: timer diagnostics mark the raw imported value invalid and clear when corrected', () => {
+  const fn = newFunction('Job', newTable('', 'Process'), 'XF000');
+  fn.attributes.TimerOption = 'LIST(08:00';
+  const change = vi.fn();
+  const view = render(<FunctionAttributeEditor fn={fn} onChange={change} />);
+  expect(view.getByText(/CONSOLEとNOW/).textContent).toContain('時刻予約とServiceの実行は未対応');
+  const input = view.getByLabelText('機能属性 TimerOption') as HTMLInputElement;
+  expect(input.value).toBe('LIST(08:00');
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  fireEvent.change(input, { target: { value: 'NOW' } });
+  expect(change.mock.lastCall?.[0].attributes.TimerOption).toBe('NOW');
+  view.rerender(
+    <FunctionAttributeEditor
+      fn={{ ...fn, attributes: { TimerOption: 'NOW' } }}
+      onChange={change}
+    />,
+  );
+  expect(input.value).toBe('NOW');
+  expect(input.hasAttribute('aria-invalid')).toBe(false);
+});
+
 test('signed fractional paragraph spacing is a typed number, while a leading-plus native literal remains visible', () => {
   const change = vi.fn();
   const view = render(

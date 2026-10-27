@@ -5,6 +5,7 @@ import {
   functionAttributeValue,
   editFunctionAttribute,
   functionPhrases,
+  timerOptionProblem,
   type ModelFunction,
   type ModelDocument,
 } from '@xtea/model';
@@ -15,10 +16,12 @@ export function FunctionAttributeControl({
   value,
   label,
   scope,
+  invalid,
   onChange,
 }: {
   name: string;
   scope?: string;
+  invalid?: boolean;
   value: string;
   label: string;
   onChange: (value: string) => void;
@@ -58,7 +61,7 @@ export function FunctionAttributeControl({
           aria-label={label}
           type={numeric && !malformedNumber && !value.startsWith('+') ? 'number' : 'text'}
           inputMode={numeric ? 'decimal' : undefined}
-          aria-invalid={malformedNumber || undefined}
+          aria-invalid={malformedNumber || invalid || undefined}
           step={kind === 'decimal' ? 'any' : '1'}
           value={value}
           onChange={(event) => onChange(event.target.value)}
@@ -92,7 +95,7 @@ export function FunctionAttributeEditor({
       )}
       {fn.type === 'XF000' && (
         <p className="muted">
-          スクリプトは共通実行基盤で実行します。旧Timer / Serviceの常駐起動は未対応です。
+          TimerOptionには空欄・CONSOLE・NOW・時刻・LIST・REPEATを指定できます。CONSOLEとNOWは開始を押して実行します。時刻予約とServiceの実行は未対応です。
         </p>
       )}
       {(functionAttributeMatrix[fn.type] ?? [])
@@ -103,6 +106,11 @@ export function FunctionAttributeEditor({
             name={name}
             label={`機能属性 ${name}`}
             value={functionAttributeValue(fn, name)}
+            invalid={
+              fn.type === 'XF000' && name === 'TimerOption'
+                ? !!timerOptionProblem(fn.attributes.TimerOption ?? '')
+                : undefined
+            }
             onChange={(value) => onChange(editFunctionAttribute(fn, name, value))}
           />
         ))}

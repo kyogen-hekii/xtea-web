@@ -107,6 +107,14 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
+/** Console records are bounded; truncation must be visible, including a single huge line. */
+function boundedConsoleText(text: string) {
+  const max = 16_384;
+  return text.length <= max
+    ? text
+    : text.slice(0, max) + ` [${text.length - max} characters omitted]`;
+}
+
 type ReportOutput = { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array };
 
 type Boundary = {
@@ -141,6 +149,7 @@ export class ScriptExecution {
     }
   }
   private dirty = false;
+  private consoleProcessOmitted = 0;
   private operations = 0;
   private failedChild = false;
   /** XF000.callFunction's normal 99 marks that caller's close code, not an exception/commit poison. */
@@ -731,6 +740,16 @@ export class ScriptExecution {
     if (!pending || pending.stepId !== input.stepId || !this.pending)
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
+    if (dialog.kind === 'timerConsole') {
+      if (
+        input.cancel ||
+        ![0, 1].includes(input.choice ?? -1) ||
+        (input.choice === 0 && dialog.executed) ||
+        Object.keys(input.values).length ||
+        Object.keys(input).some((key) => !['stepId', 'cancel', 'choice', 'values'].includes(key))
+      )
+        throw new StorageError('このコンソールでは実行できない操作です。', 422);
+    }
     if (
       !input.cancel &&
       input.action?.endsWith('Button') &&
@@ -1347,6 +1366,74 @@ export class ScriptExecution {
   private emit() {
     this.state = { ...this.state, logs: [...this.state.logs] };
     this.next.resolve(this.state);
+  }
+  private consoleLine(message: string, replace = false) {
+    const console = this.state.console;
+    if (!console) return;
+    const lines = [...console.lines];
+    const previous = replace && lines.length ? lines.pop() : undefined;
+    const previousTime = previous?.match(/\(\d{2}-\d{2}:\d{2}:\d{2}\)$/)?.[0];
+    const now = new Date();
+    const [day, hour, minute, second] = [
+      now.getDate(),
+      now.getHours(),
+      now.getMinutes(),
+      now.getSeconds(),
+    ].map((value) => String(value).padStart(2, '0'));
+    const time = `${day}-${hour}:${minute}:${second}`;
+    const all = [
+      ...lines,
+      ...`> ${boundedConsoleText(message)} ${previousTime ? previousTime + ' - ' : ''}(${time})`.split(
+        '\n',
+      ),
+    ];
+    const omitted = console.omitted + Math.max(0, all.length - 200);
+    this.state = { ...this.state, console: { ...console, lines: all.slice(-200), omitted } };
+  }
+  private recordConsole() {
+    const console = this.state.console;
+    if (!console) return;
+    const lines = [...this.state.logs, ...console.lines];
+    const previousOmitted = console.omitted + this.consoleProcessOmitted;
+    if (!previousOmitted && lines.length <= 200) this.state.logs = lines;
+    else {
+      const omitted = previousOmitted + Math.max(0, lines.length - 199);
+      this.state.logs = [`${omitted} lines omitted`, ...lines.slice(-199)];
+    }
+  }
+  /** No transaction or SQLite lock remains while a root console awaits a user. */
+  private async waitConsole() {
+    const console = this.state.console!;
+    endTransaction(this.db, false);
+    let choice: number | undefined;
+    try {
+      const reply = await this.dialog(
+        {
+          kind: 'timerConsole',
+          title: console.title,
+          message: '',
+          options: [],
+          fields: [],
+          executed: console.executed,
+        },
+        true,
+      );
+      choice = reply.choice;
+      return reply;
+    } finally {
+      // Exiting/cancelling does not need a writer lock. On a failed Start lock,
+      // restore the clean savepoints with a deferred transaction before unwinding.
+      try {
+        this.db.exec(this.stopped || choice === 1 ? 'BEGIN' : 'BEGIN IMMEDIATE');
+        this.rebaseBoundaries(false);
+      } catch (error) {
+        if (!this.db.isTransaction) {
+          this.db.exec('BEGIN');
+          this.rebaseBoundaries(false);
+        }
+        throw error;
+      }
+    }
   }
   private guard() {
     if (this.stopped) throw new Error('処理を中止しました。');
@@ -3135,6 +3222,10 @@ export class ScriptExecution {
       } catch (recoveryError) {
         failure = recoveryError;
       }
+      if (this.state.console) {
+        this.consoleLine(failure instanceof Error ? failure.message : '処理に失敗しました。');
+        this.recordConsole();
+      }
       this.outputs.clear();
       this.resetSession();
       this.publishSession(structuredClone(this.session), 'rollback');
@@ -3326,9 +3417,20 @@ export class ScriptExecution {
         throw new Error(String(input.args[0]));
       case 'status':
       case 'log':
-        if (input.action === 'status' && input.args[1]) this.state.logs.pop();
-        this.state.logs.push(String(input.args[0]));
-        if (this.state.logs.length > 200) this.state.logs.shift();
+        if (input.action === 'status' && this.state.console) {
+          this.consoleLine(String(input.args[0]), !!input.args[1]);
+        } else if (this.state.console) {
+          const all = [
+            ...this.state.logs,
+            ...boundedConsoleText(String(input.args[0])).split('\n'),
+          ];
+          this.consoleProcessOmitted += Math.max(0, all.length - 200);
+          this.state.logs = all.slice(-200);
+        } else {
+          if (input.action === 'status' && input.args[1]) this.state.logs.pop();
+          this.state.logs.push(String(input.args[0]));
+          if (this.state.logs.length > 200) this.state.logs.shift();
+        }
         break;
       default:
         throw new Error('未対応のInstance APIです: ' + input.action);
@@ -4071,11 +4173,51 @@ export class ScriptExecution {
       }
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
-    if (fn.attributes.TimerOption) throw new Error('タイマー・コンソールの自動実行は未対応です。');
+    const timerOption = fn.attributes.TimerOption ?? '';
+    const consoleMode =
+      timerOption === 'CONSOLE' ? 'console' : timerOption === 'NOW' ? 'now' : undefined;
+    if (timerOption && !consoleMode)
+      throw new Error('タイマー・コンソールの自動実行は未対応です。');
+    if (consoleMode) {
+      if (depth) throw new Error('子機能のタイマー・コンソールは未対応です。');
+      const initialLines = boundedConsoleText(
+        fn.attributes.TimerMessage || '開始を押すと処理を実行します。',
+      ).split('\n');
+      this.state = {
+        ...this.state,
+        console: {
+          title: fn.name,
+          mode: consoleMode,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          lines: initialLines.slice(-200),
+          omitted: Math.max(0, initialLines.length - 200),
+          executed: false,
+        },
+      };
+      const response = await this.waitConsole();
+      if (response.choice === 1) {
+        this.recordConsole();
+        return {
+          parameters,
+          returnMap: { ...parameters, RETURN_CODE: consoleMode === 'console' ? '01' : '00' },
+        };
+      }
+      this.consoleLine('処理を開始しました。');
+    }
     const scripts =
       ('status' in prepared ? undefined : prepared.scripts) ??
       fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T');
-    if (!scripts.length) throw new Error('起動時に実行するスクリプトがありません。');
+    if (!scripts.length && !consoleMode)
+      throw new Error('起動時に実行するスクリプトがありません。');
+    if (consoleMode && !scripts.some((script) => script.text !== '')) {
+      // Native XF000 runScript is a no-op when Script is empty; ordinary Web XF000
+      // retains its existing missing-script diagnostic.
+      this.state = { ...this.state, console: { ...this.state.console!, executed: true } };
+      const response = await this.waitConsole();
+      if (response.choice !== 1) throw new Error('このコンソールは実行済みです。');
+      this.recordConsole();
+      return { parameters, returnMap: { ...parameters, RETURN_CODE: '00' } };
+    }
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
@@ -4168,13 +4310,42 @@ export class ScriptExecution {
         'result',
       );
       try {
-        const raw = JSON.parse(vm.getString(output));
-        capture(raw.graph);
-        if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
+        let raw = JSON.parse(vm.getString(output));
+        if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+        if (consoleMode) {
+          validateReturnMap(raw.returnMap, functionId);
+          const message = raw.returnMap.RETURN_MESSAGE;
+          if (message != null && message !== '') {
+            this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
+            (
+              await evaluate('instance.returnMap.remove("RETURN_MESSAGE")', 'console message')
+            ).dispose();
+            const updated = await evaluate(
+              '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
+              'console result',
+            );
+            try {
+              raw = JSON.parse(vm.getString(updated));
+            } finally {
+              updated.dispose();
+            }
+          } else {
+            this.consoleLine(
+              raw.returnMap.RETURN_CODE === '99'
+                ? '処理は異常終了しました。'
+                : '処理は正常に完了しました。',
+            );
+          }
+          if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+          if (this.dirty && raw.returnMap.RETURN_CODE !== '99')
+            throw new Error(
+              '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
+            );
+        } else if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
           this.state.logs.push(String(raw.returnMap.RETURN_MESSAGE));
           if (this.state.logs.length > 200) this.state.logs.shift();
         }
-        if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+        capture(raw.graph);
         // XF000 normal 99 ordinarily rolls back shared pending work. Inside an atomic/preview
         // owner, invokeFunction's existing boundary discards only this child's work and returns
         // its Map (including RETURN_TO). This is automatic close, not an explicit checkpoint;
@@ -4186,6 +4357,12 @@ export class ScriptExecution {
           !isTransactionCheckpointProhibited(this.db)
         )
           this.rollback();
+        if (consoleMode) {
+          this.state = { ...this.state, console: { ...this.state.console!, executed: true } };
+          const response = await this.waitConsole();
+          if (response.choice !== 1) throw new Error('このコンソールは実行済みです。');
+          this.recordConsole();
+        }
         return {
           parameters: scriptParametersSchema.parse(raw.parameters),
           returnMap: scriptParametersSchema.parse(raw.returnMap),
