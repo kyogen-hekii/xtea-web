@@ -14,12 +14,13 @@ import {
   renameSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, toNamespacedPath } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
   applicationSchema,
+  editorSystemOf,
   contentPath,
   assetIdentity,
   resolveAsset,
@@ -74,6 +75,7 @@ import {
   referenceOptions,
 } from './application-runtime';
 import { openDatabase, transaction } from './sqlite';
+import { bindSubDb, unbindSubDb, subDbBindings, checkSubDbFile, subDbPath } from './subdb';
 import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
 import type { RuntimeUser } from './application-filter-history';
@@ -170,6 +172,115 @@ export class ProjectStore {
       );
     }
   }
+  /** Read the same canonical draft without running migrations or recovery on a status GET. */
+  private subDbApplication(id: string, db: DatabaseSync) {
+    const project = this.get(id);
+    let initial: ApplicationDefinition;
+    if (project.template === 'legacy') {
+      const bundle = this.legacy(id);
+      const trees = Object.fromEntries(
+        bundle.documents.map((source) => [
+          source.id,
+          JSON.parse(
+            readFileSync(join(this.directory(id), 'sources', source.id + '.json'), 'utf8'),
+          ) as XmlNode,
+        ]),
+      );
+      initial = applicationFromLegacy(bundle, trees);
+    } else initial = applicationFromV1(db, this.definition(id), project);
+    if (existsSync(join(this.directory(id), 'initial.json')))
+      initial = applicationSchema.parse(
+        JSON.parse(readFileSync(join(this.directory(id), 'initial.json'), 'utf8')),
+      );
+    return applicationState(db, initial);
+  }
+  /** Read-only state for the Web; source paths and credentials never leave the host. */
+  subDbs(id: string) {
+    const file = join(this.directory(id), 'data.sqlite3');
+    this.get(id);
+    if (!existsSync(file)) throw new StorageError('プロジェクトのDBがありません。', 422);
+    const db = new DatabaseSync(toNamespacedPath(file), { readOnly: true, timeout: 5000 });
+    try {
+      db.exec('BEGIN');
+      const state = this.subDbApplication(id, db);
+      const bindings = subDbBindings(db);
+      return state.definition.documents
+        .filter((document) => document.kind === 'runtime')
+        .flatMap((document) =>
+          editorSystemOf(document).subDBs.map((entry) => {
+            const name = entry.attributes.Name ?? '';
+            const subId = entry.attributes.ID ?? entry.id;
+            const binding = bindings.find(
+              (item) => item.document === document.id && item.id === subId,
+            );
+            if (binding) {
+              try {
+                checkSubDbFile(this.directory(id), binding);
+                return {
+                  document: document.id,
+                  id: subId,
+                  status: 'bound' as const,
+                  file: subDbPath(binding),
+                  size: binding.size,
+                };
+              } catch {
+                return { document: document.id, id: subId, status: 'missing' as const };
+              }
+            }
+            return {
+              document: document.id,
+              id: subId,
+              status:
+                name && !/^jdbc:sqlite:/i.test(name)
+                  ? ('unsupported' as const)
+                  : ('missing' as const),
+            };
+          }),
+        );
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      db.close();
+    }
+  }
+  /** Resolve bind and unbind against the same consistent draft, not bound-row count. */
+  private subDbTarget(id: string, subId: string, document?: string) {
+    this.get(id);
+    const file = join(this.directory(id), 'data.sqlite3');
+    if (!existsSync(file)) throw new StorageError('プロジェクトのDBがありません。', 422);
+    const db = new DatabaseSync(toNamespacedPath(file), { readOnly: true, timeout: 5000 });
+    try {
+      db.exec('BEGIN');
+      const state = this.subDbApplication(id, db);
+      const definitions = state.definition.documents
+        .filter(
+          (item) => item.kind === 'runtime' && (document === undefined || item.id === document),
+        )
+        .flatMap((item) =>
+          editorSystemOf(item)
+            .subDBs.filter((entry) => (entry.attributes.ID ?? entry.id) === subId)
+            .map(() => item.id),
+        );
+      if (definitions.length !== 1)
+        throw new StorageError(
+          'サブDBのIDが未定義または重複しています: ' + subId + '（必要なら --document を指定）',
+          422,
+        );
+      return { document: definitions[0]!, revision: state.revision };
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      db.close();
+    }
+  }
+  /** Local-only operations; deliberately not exposed by an HTTP mutation route. */
+  bindSubDb(id: string, subId: string, source: string, document?: string) {
+    const target = this.subDbTarget(id, subId, document);
+    return bindSubDb(this.directory(id), target.document, subId, source, target.revision);
+  }
+  unbindSubDb(id: string, subId: string, document?: string) {
+    const target = this.subDbTarget(id, subId, document);
+    return unbindSubDb(this.directory(id), subId, target.document, target.revision);
+  }
+
   private readonly sessions = new Map<string, RuntimeSession>();
   private readonly revokedAuthSessions = new Set<string>();
   private assertRuntimeClient(client: string) {

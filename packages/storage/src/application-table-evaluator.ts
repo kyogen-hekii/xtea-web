@@ -10,7 +10,8 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import {
@@ -105,7 +106,7 @@ export class TableEvaluators {
   }
 
   private from(table: ModelTable) {
-    return quote(physicalTable(this.db, this.document.id, table.id));
+    return referenceTable(this.db, this.document, table);
   }
   private row(table: ModelTable, key: RecordValues) {
     const where = keyCondition(table, key);
@@ -209,12 +210,13 @@ export class TableEvaluators {
         throw new Error('TableEvaluatorの作成数が上限を超えました。');
       const table = this.document.tables.find((table) => table.id === input.args[0]);
       if (!table) throw new Error('テーブルがありません: ' + String(input.args[0]));
-      if (table.attributes.DB) throw new Error('TableEvaluatorのサブDBは未対応です。');
+      // Validate and attach before any guest read events or write attempts run.
+      if (table.attributes.DB) this.from(table);
       if (!primaryKey(table).length) throw new Error('TableEvaluatorには主キーが必要です。');
       const refs = table.references.map((ref) => {
         const target = this.document.tables.find((table) => table.id === ref.target);
-        if (!target || target.attributes.DB)
-          throw new Error('TableEvaluatorの参照先・条件を確認してください。');
+        if (!target) throw new Error('TableEvaluatorの参照先・条件を確認してください。');
+        if (target.attributes.DB) this.from(target);
         if (ref.attributes.FixedWhere)
           compileFixedWhere(this.db, target, ref.attributes.FixedWhere);
         return {
@@ -378,7 +380,12 @@ export class TableEvaluators {
         .filter((text): text is string => !!text)
         .map((text) => compileFixedWhere(this.db, target, text));
       const statement = this.db.prepare(
-        'SELECT * FROM ' +
+        'SELECT ' +
+          target.fields
+            .filter((field) => !field.virtual)
+            .map((field) => quote(field.id))
+            .join(', ') +
+          ' FROM ' +
           this.from(target) +
           ' WHERE ' +
           keys.map((id) => quote(id) + ' = ?').join(' AND ') +
@@ -400,6 +407,7 @@ export class TableEvaluators {
         : null;
     }
     if (input.action === 'begin') {
+      assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
       if (!this.db.isTransaction)
         throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
       if ((atomicOperations.get(this.db)?.length ?? 0) >= 16)
@@ -437,6 +445,7 @@ export class TableEvaluators {
     }
     if (input.action !== 'persist')
       throw new Error('未対応のTableEvaluator操作です: ' + input.action);
+    assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
     const { kind, values: inputValues } = arg as {
       kind: 'insert' | 'update' | 'delete';
       values: RecordValues;

@@ -1,6 +1,160 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
-import { reloadSettled, startAndSettle } from './support/settle';
+import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { newField, newFunction, newTable, type ApplicationDefinition } from '@xtea/model';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+test('I04 Evaluator reads a remote primary across a retained wait and cancels only the main transaction', async ({
+  page,
+}) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'xtea-evaluator-subdb-'));
+  try {
+    const f = executionFixture('BrowserRemoteEval');
+    f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    const log = newTable(f.document.id + '_Journal', 'Journal');
+    log.fields = [
+      { ...newField('ID', 'ID'), type: 'INTEGER', nullable: false },
+      newField('NOTE', 'Note'),
+    ];
+    log.keys = [{ type: 'PK', fields: ['ID'] }];
+    f.document.tables.push(log);
+    const journalList = newFunction(f.document.id + '_JournalList', log, 'XF100');
+    f.document.functions.push(journalList);
+    f.root.scripts[0]!.text = `
+      var log=instance.createTableOperator('Insert','${log.id}');log.setValueOf('ID',1);log.setValueOf('NOTE','pending main');log.execute();
+      var e=instance.createTableEvaluator('${f.table.id}');e.addKeyValue('ID',7);
+      if(e.select()!==1 || !e.next() || e.getValueOf('${f.table.id}_NOTE')!=='snapshot row') throw Error('wrong evaluator source');
+      var sql=instance.createTableOperator(e.getSQLToSelect());if(!sql.next() || sql.getValueOf('NOTE')!=='snapshot row') throw Error('wrong diagnostic source');
+      var denied=false;try {e.update(true);} catch(error) {denied=String(error).includes('READ');}if(!denied) throw Error('remote write allowed');
+      var wait=session.getOptionDialog();wait.addOption('Resume remote run');wait.request('Remote evaluator wait');
+      if(e.getValueOf('${f.table.id}_NOTE')!=='snapshot row') throw Error('lost remote row');
+      var stop=session.getOptionDialog();stop.addOption('Not used');stop.request('Remote cancellation wait');`;
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Evaluator bound snapshot' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const seeded = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      data: { definitionRevision: 1, values: { ID: '7', COUNT: '1', NOTE: 'main shadow' } },
+    });
+    expect(seeded.ok(), await seeded.text()).toBe(true);
+    const source = join(temporary, 'source.sqlite');
+    const writer = new DatabaseSync(source);
+    writer.exec(
+      "CREATE TABLE remote_rows(ID INTEGER PRIMARY KEY,COUNT INTEGER NOT NULL,NOTE TEXT,PRIVATE TEXT); INSERT INTO remote_rows VALUES(7,20,'snapshot row','hidden')",
+    );
+    writer.close();
+    execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        resolve('node_modules/tsx/dist/cli.mjs'),
+        resolve('tools/subdb.ts'),
+        'bind',
+        project.id,
+        'READ',
+        source,
+        '--document',
+        f.document.id,
+      ],
+      {
+        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        encoding: 'utf8',
+      },
+    );
+    const path = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const db = new DatabaseSync(path);
+    let shadow = '',
+      snapshot = '';
+    try {
+      const definition = JSON.parse(
+        String(
+          db.prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1').get()!
+            .definition,
+        ),
+      ) as ApplicationDefinition;
+      const table = definition.documents[0]!.tables.find((item) => item.id === f.table.id)!;
+      shadow = String(
+        db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(f.document.id, table.id)!.physical,
+      );
+      snapshot = join(
+        '.scratch/e2e-projects',
+        project.id,
+        'subdb',
+        String(
+          db
+            .prepare('SELECT sha256 FROM xtea_subdb_bindings WHERE document=? AND id=?')
+            .get(f.document.id, 'READ')!.sha256,
+        ) + '.sqlite3',
+      );
+      table.attributes = { DB: 'READ', ModuleID: 'remote_rows' };
+      // Synthetic pre-I04 active binding; this does not exercise migration/apply.
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(definition),
+      );
+      db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+        JSON.stringify(table),
+        f.document.id,
+        table.id,
+      );
+    } finally {
+      db.close();
+    }
+    const bytes = readFileSync(snapshot);
+    await page.goto('/#/projects/' + project.id + '/run');
+    const startResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname.endsWith('/execute/' + f.root.id + '/start'),
+    );
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const run = await (await startResponse).json();
+    const dialog = page.getByRole('dialog', { name: 'Remote evaluator wait' });
+    await expect(dialog).toBeVisible();
+    await reloadSettled(page);
+    await dialog.getByRole('button', { name: 'Resume remote run', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Remote cancellation wait' })).toBeVisible();
+    const cancelled = await page.request.delete(base + '/execute/runs/' + run.id, { data: {} });
+    expect(cancelled.ok(), await cancelled.text()).toBe(true);
+    expect((await cancelled.json()).status).toBe('cancelled');
+    await reloadSettled(page);
+    await settled(page);
+    const result = await (
+      await page.request.get(base + '/execute/' + journalList.id + '/records')
+    ).json();
+    expect(result.total).toBe(0);
+    const inspect = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+    try {
+      expect(
+        inspect.prepare('SELECT NOTE FROM "' + shadow.replaceAll('"', '""') + '"').get()!.NOTE,
+      ).toBe('main shadow');
+    } finally {
+      inspect.close();
+    }
+    expect(readFileSync(snapshot)).toEqual(bytes);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
 
 test('definition-driven Evaluator runs from browser with range, preview, conflict and commit', async ({
   page,

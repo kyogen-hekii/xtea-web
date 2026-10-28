@@ -11,6 +11,7 @@ import {
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { numberKeyMigrationDDL, parseNumberEvent } from './numbering-keys';
+import { subDbBindings, subDbDDL, subDbTableBindingName } from './subdb';
 
 const fail = (message: string): never => {
   throw new StorageError('バックアップ: 管理用SQLite: ' + message, 422);
@@ -28,6 +29,7 @@ CREATE TABLE xtea_app_history (id TEXT PRIMARY KEY, document TEXT NOT NULL, func
 CREATE TABLE xtea_schema_archives (id TEXT PRIMARY KEY, document TEXT NOT NULL, table_id TEXT NOT NULL, revision INTEGER NOT NULL, physical TEXT NOT NULL, definition TEXT NOT NULL) STRICT;
 CREATE TABLE xtea_asset_state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, revision INTEGER NOT NULL) STRICT;
 CREATE TABLE xtea_assets (path TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, metadata TEXT NOT NULL, bytes BLOB NOT NULL) STRICT;
+${subDbDDL};
 CREATE TABLE xtea_numbering_identity (id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL) STRICT;
 CREATE TABLE xtea_numbering_checkpoint (journal TEXT PRIMARY KEY, sequence INTEGER NOT NULL);
 ${numberKeyMigrationDDL}
@@ -263,6 +265,7 @@ export function validateProjectManagement(db: DatabaseSync): number {
     )
       fail('旧コンテンツの保存形式が不正です');
   }
+  if (present.has('xtea_subdb_bindings')) subDbBindings(db);
   if (!hasApplication) return 0;
   const definitions = new Map<number, ApplicationDefinition>();
   for (const row of db.prepare('SELECT * FROM xtea_definition_versions ORDER BY revision').all()) {
@@ -351,7 +354,18 @@ export function validateProjectManagement(db: DatabaseSync): number {
       )
     )
       fail('bindingの定義が一致しません');
-    physical(row.physical, table);
+    const marker =
+      typeof row.document === 'string' &&
+      table.attributes.DB &&
+      row.physical === subDbTableBindingName(row.document, table.id);
+    if (marker) {
+      if (
+        db
+          .prepare('SELECT 1 FROM sqlite_schema WHERE name=? COLLATE NOCASE')
+          .get(String(row.physical))
+      )
+        fail('サブDBの管理割当名が物理DBと競合します: ' + table.id);
+    } else physical(row.physical, table); // Bound active sub-DB schemas are validated separately, including legacy bindings.
   }
   if (activeDocs?.[0]) {
     const document = activeDocs[0],
@@ -370,9 +384,13 @@ export function validateProjectManagement(db: DatabaseSync): number {
         scale: f.scale,
         nullable: f.nullable,
         virtual: f.virtual,
+        physical: table.attributes.DB ? f.attributes.PhysicalID || f.id : '',
       })),
       keys: table.keys.map((k) => ({ type: k.type, fields: k.fields })),
       counter: table.attributes.UpdateCounter || 'UPDCOUNTER',
+      // Empty and absent both designate main; every non-empty DB ID is exact.
+      connection: table.attributes.DB || '',
+      module: table.attributes.DB ? table.attributes.ModuleID || table.id : '',
     });
     for (const table of document.tables) {
       const row = bound.find((row) => row.table_id === table.id)!;

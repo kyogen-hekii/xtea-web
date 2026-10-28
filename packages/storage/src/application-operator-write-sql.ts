@@ -1,7 +1,7 @@
 import sqlParser from 'node-sql-parser';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ModelDocument, ModelTable } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindQueryValue } from './application-sql';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
 
@@ -51,7 +51,7 @@ export function compileOperatorWrite(
   const found = document.tables.find((item) => name(item.id) === name(relation.table));
   if (!found) throw new Error('TableOperator SQL: 定義されていないテーブルです: ' + relation.table);
   const table: ModelTable = found;
-  if (table.attributes.DB) throw new Error('サブDBへの更新はできません。');
+  assertMainWrite(db, document.id, table, 'TableOperator SQL');
   const fields = new Map(table.fields.filter((f) => !f.virtual).map((f) => [name(f.id), f]));
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   if (

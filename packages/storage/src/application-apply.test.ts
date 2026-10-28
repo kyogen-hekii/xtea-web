@@ -722,8 +722,8 @@ test('external connections and unowned physical constraints are visible blockers
         .planApplication(f.id, f.document.id)
         .changes.flatMap((change) => change.errors)
         .join(),
-    ).toMatch(/外部DB割当 external-provider/);
-    expect(() => apply(f)).toThrow(/外部DB割当/);
+    ).toMatch(/サブDB.*external-provider/);
+    expect(() => apply(f)).toThrow(/サブDB.*external-provider/);
     expect(snapshot(f.db)).toEqual(externalBefore);
   } finally {
     f.close();

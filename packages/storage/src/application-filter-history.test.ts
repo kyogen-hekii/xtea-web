@@ -73,6 +73,46 @@ function setup(configure?: (f: ReturnType<typeof filterHistoryFixture>) => void)
   };
 }
 
+test('DB-tagged filter-history control cannot read a local copy or create an autonomous sidecar', () => {
+  const f = setup();
+  const path = join(f.root, f.id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const session = newRuntimeSession(db, f.document, 1);
+  session.user = { ID: 'alice' };
+  bindSession(db, session, f.document);
+  try {
+    const source = f.table.id + '.NOTE';
+    expect(existsSync(path + '.filters')).toBe(false);
+    f.history.attributes.DB = 'HistoryDB';
+    expect(() => getFilterValueMap(db, f.document, f.list.id)).toThrow(
+      /HistoryDB.*Arbitrary_Preferences/,
+    );
+    expect(() => setFilterValue(db, f.document, f.list.id, source, 'changed')).toThrow(
+      /HistoryDB.*Arbitrary_Preferences/,
+    );
+    expect(existsSync(path + '.filters')).toBe(false);
+    delete f.history.attributes.DB;
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify({ ...f.history, attributes: { ...f.history.attributes, DB: 'OldHistory' } }),
+      f.document.id,
+      f.history.id,
+    );
+    expect(() => setFilterValue(db, f.document, f.list.id, source, 'changed')).toThrow(
+      /OldHistory.*Arbitrary_Preferences/,
+    );
+    expect(existsSync(path + '.filters')).toBe(false);
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(f.history),
+      f.document.id,
+      f.history.id,
+    );
+    setFilterValue(db, f.document, f.list.id, source, 'allowed');
+    expect(getFilterValueMap(db, f.document, f.list.id)[source]).toBe('allowed');
+  } finally {
+    db.close();
+  }
+});
+
 test('retained HIDDEN history stays in its server snapshot across searches and rejects forged changes', async () => {
   const f = setup((f) => {
     f.list.filters[0]!.options = 'EQ,HIDDEN';

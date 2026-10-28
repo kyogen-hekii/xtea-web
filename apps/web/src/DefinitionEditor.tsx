@@ -21,6 +21,7 @@ import {
   batchFields,
   menuEntries,
   editableMenuEntries,
+  editorSystemOf,
   withMenuEntries,
   definitionSearchKey,
   resolveDefinitionSearchMatch,
@@ -137,6 +138,9 @@ export function DefinitionEditor({
   const [creationType, setCreationType] = useState<string>('XF000');
   const [previewOwner, setPreviewOwner] = useState('');
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
+  const matchingTables = document.tables.filter((table) => table.id === tableId);
+  const selectedTable = matchingTables[0];
+  const subDbIds = editorSystemOf(document).subDBs.map((entry) => entry.attributes.ID ?? entry.id);
   // This editor stays mounted during Modeler/runtime navigation. A table may have
   // been added or removed there; retain a valid selection, otherwise repair it.
   useEffect(() => {
@@ -651,6 +655,51 @@ export function DefinitionEditor({
             ))}
           </select>
         </label>
+        {document.kind === 'runtime' && selectedTable && (
+          <label>
+            テーブルの接続先
+            <select
+              aria-label="テーブルの接続先"
+              disabled={busy || matchingTables.length !== 1}
+              value={selectedTable.attributes.DB ?? ''}
+              onChange={(event) => {
+                if (matchingTables.length !== 1) return;
+                onChange({
+                  ...document,
+                  tables: document.tables.map((table) => {
+                    if (table.id !== tableId) return table;
+                    const attributes = { ...table.attributes };
+                    if (event.target.value) attributes.DB = event.target.value;
+                    else delete attributes.DB;
+                    return { ...table, attributes };
+                  }),
+                });
+              }}
+            >
+              <option value="">メインDB</option>
+              {selectedTable.attributes.DB && !subDbIds.includes(selectedTable.attributes.DB) && (
+                <option value={selectedTable.attributes.DB} disabled>
+                  {selectedTable.attributes.DB}（未定義・保持中）
+                </option>
+              )}
+              {[...new Set(subDbIds)].filter(Boolean).map((id) => {
+                const invalid =
+                  !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
+                  subDbIds.filter((item) => item === id).length !== 1;
+                return (
+                  <option key={id} value={id} disabled={invalid}>
+                    {id}（{invalid ? 'ID不正・重複' : '読み取り専用'}）
+                  </option>
+                );
+              })}
+            </select>
+            <small>
+              {matchingTables.length !== 1
+                ? '同じテーブルIDが複数あるため接続先を変更できません。'
+                : 'サブDBの実行対応は準備中です。未定義の接続先は変更するまで保持します。'}
+            </small>
+          </label>
+        )}
         {document.tables.find((table) => table.id === tableId) && (
           <ReferenceEditor
             key={JSON.stringify([externalRevision, document.id, tableId])}

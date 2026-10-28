@@ -6,7 +6,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { boundValue, fail } from './application-record-values';
 
 /** XF200: the final integer compound-PK field is scoped by every preceding PK field.
@@ -19,6 +19,7 @@ export function automaticDetailNumber(
   table: ModelTable,
   values: RecordValues,
 ): RecordValues {
+  assertMainWrite(db, document.id, table, '明細内連番');
   const field = recordAutoDetailField(table);
   if (!field) {
     if (table.attributes.DetailRowNumberAuto === 'T')

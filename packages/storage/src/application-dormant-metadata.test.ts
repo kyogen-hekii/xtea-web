@@ -10,7 +10,7 @@ import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
-test('S08 paired reference predicate keeps independent FixedWhere and DB errors', () => {
+test('S08 paired reference predicate keeps FixedWhere independent of dormant metadata and DB routing', () => {
   const db = new DatabaseSync(':memory:');
   const target = newTable('AnyTarget', 'Target');
   target.fields = [newField('STATE', 'State')];
@@ -37,7 +37,7 @@ test('S08 paired reference predicate keeps independent FixedWhere and DB errors'
     expect(() => compileReferencePredicate(db, target, ref)).toThrow('固定検索条件');
     ref.attributes.FixedWhere = "STATE = 'allowed'";
     target.attributes.DB = 'remote';
-    expect(() => compileReferencePredicate(db, target, ref)).toThrow('外部DB');
+    expect(compileReferencePredicate(db, target, ref)).toEqual(plain);
   } finally {
     db.close();
   }

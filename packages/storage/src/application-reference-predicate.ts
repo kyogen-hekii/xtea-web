@@ -1,7 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ModelReference, ModelTable } from '@xtea/model';
 import { compileFixedWhere } from './application-fixed-where';
-import { StorageError } from './errors';
 
 /** Shared SQLite reference conditions; never substitute native range/remote semantics. */
 export function compileReferencePredicate(
@@ -9,7 +8,6 @@ export function compileReferencePredicate(
   target: ModelTable,
   ref: ModelReference,
 ) {
-  if (target.attributes.DB) throw new StorageError('参照先の外部DBは未対応です: ' + target.id, 422);
   const conditions = [ref.attributes.FixedWhere]
     .filter(Boolean)
     .map((text) => compileFixedWhere(db, target, text!));

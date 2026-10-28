@@ -7,13 +7,15 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { resolveSubDbTable } from './subdb';
 import { boundValue } from './application-record-values';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { compileFixedWhere } from './application-fixed-where';
 import { bindQueryValue, orderedExpression, registerQueryFunctions } from './application-sql';
 
-/** Render validated, executable SQLite diagnostics for public Evaluator SQL APIs.
- *  Never interpolate unvalidated field identifiers or raw script-supplied values. */
+/** Render validated diagnostics for public Evaluator SQL APIs. Remote relations use
+ * logical IDs so TableOperator can route them to the declared connection. Never
+ * interpolate unvalidated field identifiers or raw script-supplied values. */
 export function evaluatorDiagnostic(
   db: DatabaseSync,
   document: ModelDocument,
@@ -29,7 +31,11 @@ export function evaluatorDiagnostic(
   },
 ) {
   registerQueryFunctions(db);
-  const from = (target: ModelTable) => quote(physicalTable(db, document.id, target.id));
+  const from = (target: ModelTable) => {
+    if (!target.attributes.DB) return quote(physicalTable(db, document.id, target.id));
+    resolveSubDbTable(db, document, target);
+    return quote(target.id);
+  };
   const column = (target: ModelTable, id: string) => {
     if (!target.fields.some((field) => field.id === id && !field.virtual))
       throw new Error('診断SQLの物理項目がありません: ' + id);
@@ -189,10 +195,13 @@ export function evaluatorDiagnostic(
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   if (
     counter !== '*NONE' &&
-    db
-      .prepare('PRAGMA table_info(' + from(table) + ')')
-      .all()
-      .some((row) => row.name === counter)
+    !columns.includes(quote(counter)) &&
+    (table.attributes.DB
+      ? resolveSubDbTable(db, document, table).columns.includes(counter)
+      : db
+          .prepare('PRAGMA table_info(' + from(table) + ')')
+          .all()
+          .some((row) => row.name === counter))
   )
     columns.push(quote(counter));
   const order = input.order

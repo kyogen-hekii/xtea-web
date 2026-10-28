@@ -108,6 +108,55 @@ function input(state: ExecutionState): AggregateWrite {
   };
 }
 
+test('aggregate sub-DB header or changed detail refuses save and delete before events or audit', async () => {
+  for (const target of ['header', 'detail'] as const) {
+    const f = setup(false, 1);
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    const session = newRuntimeSession(db, f.document, 1);
+    bindSession(db, session, f.document);
+    const frame = new AggregateFrame(db, f.aggregate.id, f.key);
+    try {
+      const snapshot = frame.snapshot;
+      const input: AggregateWrite = {
+        key: snapshot.header.key,
+        revision: snapshot.revision,
+        definitionRevision: snapshot.definitionRevision,
+        offerRevision: snapshot.offerRevision,
+        header: {},
+        rows: snapshot.rows.map((row) => ({
+          operation: 'update',
+          key: row.key,
+          revision: row.revision,
+          values: {},
+        })),
+      };
+      const before = f.raw();
+      const table = target === 'header' ? f.header : f.line;
+      table.scripts.push(
+        script('must-not-run', 'BU', 'BR()', "session.setAttribute('R2_LEAK','yes');"),
+      );
+      table.attributes.DB = 'AggregateDB';
+      const error = new RegExp('AggregateDB.*' + table.id);
+      expect(() => frame.write(input)).toThrow(error);
+      expect(f.raw()).toEqual(before);
+      expect(session.attributes.R2_LEAK).toBeUndefined();
+      const deletion = {
+        ...input,
+        rows: input.rows.map((row) => ({ ...row, operation: 'delete' as const })),
+      };
+      db.exec('BEGIN IMMEDIATE');
+      await expect(frame.deleteAsync(deletion, () => {})).rejects.toThrow(error);
+      db.exec('ROLLBACK');
+      expect(f.raw()).toEqual(before);
+      expect(session.attributes.R2_LEAK).toBeUndefined();
+      delete table.attributes.DB;
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      frame.close();
+    }
+  }
+});
+
 test('native numbers are visible before BC, parent/composite scoped, hidden, retained across CHECK/retry and never reallocated at persistence', async () => {
   for (const schedule of [false, true]) {
     const f = setup(schedule);

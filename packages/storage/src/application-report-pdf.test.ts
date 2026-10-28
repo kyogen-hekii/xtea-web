@@ -1,10 +1,14 @@
 import { expect, test } from 'vitest';
 import { mkdtempSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { newField, reportDefinition, reportPageSizes, type ExecutionState } from '@xtea/model';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { subDbPath } from './subdb';
 import { certificateReportFixture } from '../../../tests/fixtures/certificate-report';
 import { reportFixture, reportRule } from '../../../tests/fixtures/report-pdf';
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
@@ -23,6 +27,58 @@ function setup(change?: (f: ReturnType<typeof reportFixture>) => void, prefix = 
     store.executionOutput(id, state.id, state.outputs![0]!.id, 'owner');
   return { ...f, store, id, start, output, input };
 }
+test('I04 XF290 reads its sub-DB primary, references main and does not produce a partial PDF if unbound', async () => {
+  const f = setup((fixture) => {
+    fixture.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    fixture.root.scripts[0]!.text = `var party=instance.createTableOperator('Insert','${fixture.lookup.id}');party.setValueOf('CODE','P');party.setValueOf('LABEL','Reference party');party.execute();instance.parmMap.put('KEY','one');instance.callFunction('${fixture.report.id}');`;
+  }, 'RemotePDF');
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const shadow = quote(physicalTable(db, f.document.id, f.table.id));
+  const party = quote(physicalTable(db, f.document.id, f.lookup.id));
+  try {
+    const source = join(f.store.root, 'remote-pdf.sqlite');
+    const writer = new DatabaseSync(source);
+    writer.exec(
+      "CREATE TABLE physical_report(KEY TEXT NOT NULL PRIMARY KEY,TITLE TEXT,LOOKUP TEXT,PRIVATE TEXT); INSERT INTO physical_report VALUES('one','Snapshot PDF','P','hidden')",
+    );
+    writer.close();
+    const binding = f.store.bindSubDb(f.id, 'READ', source, f.document.id);
+    const snapshot = join(f.store.root, f.id, subDbPath(binding));
+    const bytes = readFileSync(snapshot);
+    f.table.attributes = { DB: 'READ', ModuleID: 'physical_report' };
+    // Synthetic active metadata exercises routing, not publication/migration.
+    db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+      JSON.stringify(f.definition),
+    );
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(f.table),
+      f.document.id,
+      f.table.id,
+    );
+    f.store.unbindSubDb(f.id, 'READ', f.document.id);
+    const missing = await f.start();
+    expect(missing.status).toBe('failed');
+    expect(missing.error).toContain('サブDB');
+    expect(missing.outputs).toBeUndefined();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ' + party).get()!.n).toBe(0);
+    f.store.bindSubDb(f.id, 'READ', source, f.document.id);
+    const state = await f.store.startExecution(
+      f.id,
+      f.root.id,
+      { ...f.input, requestId: randomUUID() },
+      'owner',
+    );
+    expect(state.status, state.error).toBe('completed');
+    expect((await inspectPdf(f.output(state).bytes)).text).toContain(
+      'Snapshot PDF / Reference party / computed',
+    );
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ' + shadow).get()!.n).toBe(0);
+    expect(readFileSync(snapshot)).toEqual(bytes);
+  } finally {
+    db.close();
+  }
+});
+
 test.each(['Invoice', 'Inspection'])(
   'XF290 %s reads caller-uncommitted data, references, retained variants and returns real replay-safe PDF',
   async (prefix) => {

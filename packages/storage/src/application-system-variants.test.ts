@@ -76,6 +76,46 @@ test('variant reads: missing, trims, float32, integer boundaries, errors and sou
   }
 });
 
+test('DB-tagged variant control refuses writes before counter, audit or version changes', () => {
+  const { db, table, model, api } = setup('ReadOnlyVariants');
+  try {
+    db.prepare(`INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`).run(
+      'READY',
+      'ready',
+      'STRING',
+      'before',
+    );
+    const snapshot = () => ({
+      rows: db.prepare(`SELECT * FROM ${table}`).all(),
+      history: db.prepare('SELECT * FROM xtea_app_history').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions').all(),
+    });
+    const before = snapshot();
+    db.exec('BEGIN IMMEDIATE');
+    model.table.attributes.DB = 'ControlDB';
+    expect(() => api.setSystemVariant!('READY', 'after')).toThrow(/VariantsTable.*ControlDB/);
+    delete model.table.attributes.DB;
+    const stored = { ...model.table, attributes: { ...model.table.attributes, DB: 'LegacyDB' } };
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(stored),
+      model.document.id,
+      model.table.id,
+    );
+    expect(() => api.setSystemVariant!('READY', 'after')).toThrow(/VariantsTable.*LegacyDB/);
+    db.exec('ROLLBACK');
+    expect(snapshot()).toEqual(before);
+    db.exec('BEGIN IMMEDIATE');
+    api.setSystemVariant!('READY', 'after');
+    db.exec('COMMIT');
+    expect(String(db.prepare(`SELECT TXVALUE FROM ${table}`).get()!.TXVALUE).trimEnd()).toBe(
+      'after',
+    );
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
 test('duplicate IDs never select arbitrary rows for read or write', () => {
   const { db, table, api } = setup('Duplicates', true);
   try {

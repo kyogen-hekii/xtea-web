@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { primaryKey, unpadChar, type ModelDocument } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { boundValue, normalizeFieldValue } from './application-record-values';
 import { StorageError } from './errors';
 
@@ -11,13 +12,12 @@ export const webProjectRoot = 'xtea://project';
 function target(db: DatabaseSync, document: ModelDocument, write = false) {
   const table = document.tables.find((item) => item.id === document.attributes.VariantsTable);
   const fields = ['IDVARIANT', 'TXTYPE', 'TXVALUE'];
-  if (
-    !table ||
-    table.attributes.DB ||
-    fields.some((id) => !table.fields.some((f) => f.id === id && !f.virtual))
-  )
+  if (table && write) assertMainWrite(db, document.id, table, 'VariantsTable');
+  if (!table || fields.some((id) => !table.fields.some((f) => f.id === id && !f.virtual)))
     throw new StorageError('VariantsTableの定義を確認してください。', 422);
-  const physical = quote(physicalTable(db, document.id, table.id));
+  const physical = write
+    ? quote(physicalTable(db, document.id, table.id))
+    : referenceTable(db, document, table);
   if (
     write &&
     !db

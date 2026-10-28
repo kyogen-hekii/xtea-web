@@ -290,6 +290,7 @@ export function createApp(
         definition: store.definition(c.req.param('id')),
       }),
     )
+    .get('/api/projects/:id/subdb', (c) => c.json({ entries: store.subDbs(c.req.param('id')) }))
     .put(
       '/api/projects/:id/content',
       jsonBody(

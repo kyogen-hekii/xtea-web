@@ -1,6 +1,13 @@
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
 import { focusOn, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { newField, newFunction, type ApplicationDefinition } from '@xtea/model';
+import { randomUUID } from 'node:crypto';
 
 async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {
   const { project } = await (
@@ -57,6 +64,401 @@ async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed
   }
   return { base, project };
 }
+
+test('I04 real-applied XF300 header/detail browse snapshots and XF110 refuses the write transition', async ({
+  page,
+}) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'xtea-xf300-110-subdb-'));
+  try {
+    const f = promptListFixture('AppliedHeader');
+    f.document.editorSystem!.subDBs = [
+      { id: 'HEAD', attributes: { ID: 'HEAD' } },
+      { id: 'ROWS', attributes: { ID: 'ROWS' } },
+      { id: 'CODES', attributes: { ID: 'CODES' } },
+    ];
+    f.header.fields.push(newField('TITLE', 'Header title'));
+    const title = {
+      source: f.header.id + '.TITLE',
+      caption: 'Header title',
+      options: '',
+      visible: true,
+    };
+    f.inquiry.fields.push(title);
+    f.document.functions.find((fn) => fn.id === f.document.id + '_HeaderEdit')!.fields.push(title);
+    const batch = newFunction(f.document.id + '_Batch', f.rows, 'XF110');
+    f.document.functions.push(batch);
+    f.rows.scripts.push({
+      id: 'rejectBU',
+      name: '',
+      event: 'BU',
+      phase: 'BR()',
+      attributes: {},
+      text: "throw Error('BU RULE MUST NOT RUN');",
+    });
+    f.start.scripts[0]!.text = `instance.parmMap.put('ID','H');instance.callFunction('${f.inquiry.id}');`;
+    const { base, project } = await install(page, f);
+    const source = join(temporary, 'source.sqlite');
+    const db = new DatabaseSync(source);
+    db.exec(
+      'CREATE TABLE remote_header(ID TEXT NOT NULL PRIMARY KEY,TITLE TEXT,PRIVATE TEXT);CREATE TABLE remote_rows(ID TEXT NOT NULL PRIMARY KEY,OWNER TEXT NOT NULL,TERM TEXT,STATE TEXT,CHANNEL TEXT,REF INTEGER,PRIVATE TEXT);CREATE TABLE remote_codes(IDUSERKUBUN TEXT NOT NULL,KBUSERKUBUN TEXT NOT NULL,TXUSERKUBUN TEXT NOT NULL,SQLIST INTEGER NOT NULL,PRIMARY KEY(IDUSERKUBUN,KBUSERKUBUN))',
+    );
+    db.prepare('INSERT INTO remote_header VALUES(?,?,?)').run(
+      'H'.padEnd(8),
+      'Snapshot header',
+      'hidden',
+    );
+    db.prepare('INSERT INTO remote_rows VALUES(?,?,?,?,?,?,?)').run(
+      '1'.padEnd(8),
+      'H'.padEnd(8),
+      'Snapshot row',
+      'A'.padEnd(8),
+      'beta',
+      11,
+      'hidden',
+    );
+    db.prepare('INSERT INTO remote_codes VALUES(?,?,?,?)').run(
+      'STATE'.padEnd(16),
+      'A'.padEnd(8),
+      'Snapshot state',
+      1,
+    );
+    db.close();
+    f.codes.attributes = { DB: 'CODES', ModuleID: 'remote_codes' };
+    f.header.attributes = {
+      DB: 'HEAD',
+      ModuleID: 'remote_header',
+      ActiveWhere: 'ignored',
+      RangeKey: ';',
+    };
+    f.rows.attributes = {
+      DB: 'ROWS',
+      ModuleID: 'remote_rows',
+      ActiveWhere: 'ignored',
+      RangeKey: ';',
+    };
+    const saved = await page.request.put(base + '/application', {
+      data: { revision: 1, definition: f.definition },
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    const bind = (id: string) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            '--no-warnings',
+            resolve('node_modules/tsx/dist/cli.mjs'),
+            resolve('tools/subdb.ts'),
+            'bind',
+            project.id,
+            id,
+            source,
+            '--document',
+            f.document.id,
+          ],
+          {
+            env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+            encoding: 'utf8',
+          },
+        ),
+      );
+    const bound = bind('HEAD');
+    bind('ROWS');
+    bind('CODES');
+    const snapshot = join('.scratch/e2e-projects', project.id, bound.file);
+    const bytes = readFileSync(snapshot);
+    const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
+    const applied = await page.request.post(base + '/application/apply', {
+      data: {
+        revision: 2,
+        documentId: f.document.id,
+        planToken: plan.planToken,
+        confirmDestructive: true,
+      },
+    });
+    expect(applied.ok(), await applied.text()).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: new RegExp(f.start.id) }).click();
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+    const header = page.getByRole('dialog', { name: f.inquiry.name, exact: true });
+    await expect(header.getByText('Snapshot header', { exact: true })).toBeVisible();
+    await expect(header.getByText('Snapshot row', { exact: true })).toBeVisible();
+    await expect(header.getByRole('option', { name: 'Snapshot state', exact: true })).toHaveCount(
+      1,
+    );
+    await expect(header.getByText('hidden', { exact: true })).toHaveCount(0);
+    await header.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    await settled(page);
+    const deniedControl = await page.request.post(
+      base + '/execute/' + f.document.id + '_CodesEdit/records',
+      {
+        data: {
+          definitionRevision: 2,
+          values: { IDUSERKUBUN: 'STATE', KBUSERKUBUN: 'B', TXUSERKUBUN: 'bad', SQLIST: '2' },
+        },
+      },
+    );
+    expect(deniedControl.status()).toBe(422);
+    expect(await deniedControl.text()).toContain('CODES');
+    const started = await page.request.post(base + '/execute/' + batch.id + '/start', {
+      data: { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+    });
+    expect(started.ok(), await started.text()).toBe(true);
+    const state = await started.json();
+    expect(state.pending.dialog.kind).toBe('batch');
+    const offer = state.pending.dialog.page.records[0];
+    expect(offer.values[f.rows.id + '.TERM']).toBe('Snapshot row');
+    const next = state.pending.dialog.buttons.find(
+      (button: { action: string }) => button.action === 'NEXT',
+    );
+    const reply = await page.request.post(base + '/execute/runs/' + state.id + '/reply', {
+      data: {
+        stepId: state.pending.stepId,
+        action: 'batchButton',
+        source: next.id,
+        values: {},
+        cancel: false,
+        selections: [{ key: offer.key, revision: offer.revision }],
+      },
+    });
+    const result = await reply.text();
+    expect(result).toContain('ROWS');
+    expect(result).not.toContain('BU RULE MUST NOT RUN');
+    if (JSON.parse(result).status === 'waiting')
+      expect(
+        (await page.request.delete(base + '/execute/runs/' + state.id, { data: {} })).ok(),
+      ).toBe(true);
+    expect(readFileSync(snapshot)).toEqual(bytes);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('I04 XF100 primary reads and selects bound snapshot rows rather than the retained main shadow', async ({
+  page,
+}) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'xtea-list-subdb-'));
+  try {
+    const f = promptListFixture('RemotePrimaryList');
+    f.list.attributes.DetailFunction = f.document.id + '_Edit';
+    f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    const { base, project } = await install(page, f);
+    const source = join(temporary, 'source.sqlite');
+    const writer = new DatabaseSync(source);
+    writer.exec(
+      'CREATE TABLE external_rows(ID TEXT NOT NULL PRIMARY KEY,OWNER TEXT NOT NULL,TERM TEXT,STATE TEXT,CHANNEL TEXT,REF INTEGER,PRIVATE TEXT)',
+    );
+    const insert = writer.prepare('INSERT INTO external_rows VALUES(?,?,?,?,?,?,?)');
+    insert.run('1'.padEnd(8), 'H'.padEnd(8), 'Snapshot one', 'A'.padEnd(8), 'beta', 11, 'hidden');
+    insert.run('2'.padEnd(8), 'H'.padEnd(8), 'Snapshot two', 'Z'.padEnd(8), 'alpha', 12, 'hidden');
+    writer.close();
+    execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        resolve('node_modules/tsx/dist/cli.mjs'),
+        resolve('tools/subdb.ts'),
+        'bind',
+        project.id,
+        'READ',
+        source,
+        '--document',
+        f.document.id,
+      ],
+      {
+        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        encoding: 'utf8',
+      },
+    );
+    const path = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const db = new DatabaseSync(path);
+    let shadow = '',
+      snapshot = '';
+    try {
+      const definition = JSON.parse(
+        String(
+          db.prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1').get()!
+            .definition,
+        ),
+      ) as ApplicationDefinition;
+      const rows = definition.documents[0]!.tables.find((table) => table.id === f.rows.id)!;
+      shadow = String(
+        db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(f.document.id, rows.id)!.physical,
+      );
+      snapshot = join(
+        '.scratch/e2e-projects',
+        project.id,
+        'subdb',
+        String(
+          db
+            .prepare('SELECT sha256 FROM xtea_subdb_bindings WHERE document=? AND id=?')
+            .get(f.document.id, 'READ')!.sha256,
+        ) + '.sqlite3',
+      );
+      rows.attributes = { DB: 'READ', ModuleID: 'external_rows' };
+      // Synthetic metadata: real apply/migration remains pending.
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(definition),
+      );
+      db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+        JSON.stringify(rows),
+        f.document.id,
+        rows.id,
+      );
+    } finally {
+      db.close();
+    }
+    const bytes = readFileSync(snapshot);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
+    const assist = dialog.getByLabel('検索条件 自由入力');
+    await assist.fill('Snapshot');
+    await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText([
+      'Snapshot one',
+      'Snapshot two',
+    ]);
+    await assist.fill('');
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    await expect(dialog.getByRole('cell', { name: 'Snapshot one', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('cell', { name: 'Alpha', exact: true })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'この行を選択', exact: true }).click();
+    const record = page.getByRole('dialog', { name: '候補の記録編集', exact: true });
+    await expect(record.getByLabel('自由入力', { exact: true })).toHaveValue('Snapshot one');
+    await expect(record.getByLabel('自由入力', { exact: true })).toBeDisabled();
+    await expect(record.getByRole('button', { name: '編集する', exact: true })).toHaveCount(0);
+    await record
+      .locator('.modal-actions')
+      .getByRole('button', { name: '閉じる', exact: true })
+      .click();
+    await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await settled(page);
+    const denied = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      data: {
+        definitionRevision: 1,
+        values: { ID: '3', OWNER: 'H', TERM: 'forbidden', STATE: 'A', CHANNEL: 'beta', REF: '11' },
+      },
+    });
+    expect(denied.status()).toBe(422);
+    expect(await denied.text()).toContain('READ');
+    const inspect = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+    try {
+      expect(
+        inspect
+          .prepare('SELECT TERM FROM "' + shadow.replaceAll('"', '""') + '" WHERE ID=?')
+          .get('1'.padEnd(8))!.TERM,
+      ).toBe('Alpha');
+    } finally {
+      inspect.close();
+    }
+    expect(readFileSync(snapshot)).toEqual(bytes);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('I04 main XF100 and XF300 prompts and reference cells read a bound sub-DB, not the local shadow', async ({
+  page,
+}) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'xtea-prompt-subdb-'));
+  const source = join(temporary, 'source.sqlite');
+  const writer = new DatabaseSync(source);
+  try {
+    writer.exec(
+      "CREATE TABLE remote_names(ID INTEGER PRIMARY KEY,TITLE TEXT); INSERT INTO remote_names VALUES(11,'Remote A'),(12,'Remote B'),(13,'Remote Z')",
+    );
+    const f = promptListFixture('SubDbPrompt');
+    f.document.editorSystem!.subDBs = [{ id: 'REMOTE', attributes: { ID: 'REMOTE' } }];
+    f.list.columns.push({ source: 'names.TITLE', caption: '参照名', visible: true, options: '' });
+    f.detail.columns.push({ source: 'names.TITLE', caption: '参照名', visible: true, options: '' });
+    const { project } = await install(page, f);
+    execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        resolve('node_modules/tsx/dist/cli.mjs'),
+        resolve('tools/subdb.ts'),
+        'bind',
+        project.id,
+        'REMOTE',
+        source,
+        '--document',
+        f.document.id,
+      ],
+      {
+        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        encoding: 'utf8',
+      },
+    );
+    // Runtime-only synthetic pre-I04 metadata; this does not exercise pending migration/apply.
+    const db = new DatabaseSync(join('.scratch/e2e-projects', project.id, 'data.sqlite3'));
+    try {
+      const row = db
+        .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1')
+        .get()!;
+      const definition = JSON.parse(String(row.definition)) as ApplicationDefinition;
+      const lookup = definition.documents[0]!.tables.find((table) => table.id === f.lookup.id)!;
+      lookup.attributes = { DB: 'REMOTE', ModuleID: 'remote_names' };
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(definition),
+      );
+      db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+        JSON.stringify(lookup),
+        f.document.id,
+        f.lookup.id,
+      );
+    } finally {
+      db.close();
+    }
+    const referenceResponse = await page.request.get(
+      '/api/projects/' +
+        project.id +
+        '/execute/' +
+        f.list.id +
+        '/references/' +
+        f.rows.references[0]!.id +
+        '?search=Remote%20B&offset=0',
+    );
+    expect(referenceResponse.ok(), await referenceResponse.text()).toBe(true);
+    const reference = await referenceResponse.json();
+    expect(
+      reference.records.map((row: { values: Record<string, string> }) => row.values.TITLE),
+    ).toEqual(['Remote B']);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: f.list.name, exact: true });
+    await expect(dialog.getByLabel('検索条件 参照名').locator('option')).toHaveText([
+      '指定なし',
+      'Remote A',
+      'Remote B',
+      'Remote Z',
+    ]);
+    await dialog.getByLabel('検索条件 必須選択').selectOption({ label: 'alpha' });
+    await dialog.getByLabel('検索条件 参照名').selectOption({ label: 'Remote B' });
+    await dialog.getByRole('button', { name: '検索', exact: true }).click();
+    await expect(dialog.getByRole('cell', { name: '2', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('cell', { name: 'Remote B', exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    await page.getByRole('button', { name: /候補の明細.*SubDbPrompt_Inquiry/ }).click();
+    await page.getByLabel('見出しキー ID').fill('H');
+    await page.getByRole('button', { name: '見出しを開く', exact: true }).click();
+    const panel = page.getByRole('tabpanel', { name: f.detail.name, exact: true });
+    await expect(panel.getByLabel('検索条件 参照名').locator('option')).toHaveText([
+      '指定なし',
+      'Remote A',
+      'Remote B',
+      'Remote Z',
+    ]);
+    await panel.getByLabel('検索条件 参照名').selectOption({ label: 'Remote Z' });
+    await expect(panel.getByRole('cell', { name: '3', exact: true })).toBeVisible();
+    await expect(panel.getByRole('cell', { name: 'Remote Z', exact: true })).toBeVisible();
+  } finally {
+    writer.close();
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
 
 test('O08 RV02: assist ignores IME and consumed keys without changing autocomplete state or learning entries', async ({
   page,

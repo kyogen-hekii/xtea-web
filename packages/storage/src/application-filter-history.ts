@@ -11,7 +11,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { resolveSessionValue, runtimeSession } from './application-session';
 import { StorageError } from './errors';
 
@@ -35,6 +35,9 @@ function historyContext(db: DatabaseSync, document: ModelDocument) {
     throw new StorageError('UserFilterValueTable のテーブル定義を確認してください: ' + id, 422);
   const user = runtimeSession(db).user;
   if (!user) return undefined; // A runtime client cookie is NOT an authenticated user.
+  // History uses an autonomous sidecar: reject before opening it or reading a
+  // legacy local copy of a DB-tagged control table.
+  assertMainWrite(db, document.id, table, 'UserFilterValueTable');
   return {
     user: user.ID,
     table: quote(physicalTable(db, document.id, id)),

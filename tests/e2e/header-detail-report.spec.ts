@@ -1,6 +1,10 @@
 import { expect, test } from './support/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   applicationFromLegacy,
   exportRuntimeFunctionsXml,
@@ -10,6 +14,136 @@ import { headerDetailReportFixture } from '../fixtures/header-detail-report';
 import { legacyHeaderDetailXml } from '../fixtures/header-detail-report-legacy';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { reloadSettled } from './support/settle';
+
+test('I04 XF390 downloads a PDF with snapshot header/detail and a main reference', async ({
+  page,
+}) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'xtea-report-subdb-'));
+  try {
+    const f = headerDetailReportFixture('RemoteReport', false, 2);
+    f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    f.root.scripts[0]!.text = `instance.parmMap.put('KEY','one');instance.callFunction('${f.report.id}');`;
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Remote report' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const seeded = await page.request.post(
+      base + '/execute/' + f.document.id + '_PartyEdit/records',
+      { data: { definitionRevision: 1, values: { CODE: 'P', LABEL: 'Main party' } } },
+    );
+    expect(seeded.ok(), await seeded.text()).toBe(true);
+    const source = join(temporary, 'source.sqlite');
+    const writer = new DatabaseSync(source);
+    writer.exec(`CREATE TABLE source_header(KEY TEXT NOT NULL PRIMARY KEY,TITLE TEXT,LOOKUP TEXT,PRIVATE TEXT);
+      INSERT INTO source_header VALUES('one','Snapshot header','P','hidden');
+      CREATE TABLE source_lines(OWNER TEXT NOT NULL,SEQ INTEGER NOT NULL,TEXT TEXT,QTY INTEGER,PRICE TEXT,LOOKUP TEXT,ACTIVE INTEGER,PRIVATE TEXT,PRIMARY KEY(OWNER,SEQ));
+      INSERT INTO source_lines VALUES('one',1,'Snapshot item',2,'1.25','P',1,'hidden')`);
+    writer.close();
+    execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        resolve('node_modules/tsx/dist/cli.mjs'),
+        resolve('tools/subdb.ts'),
+        'bind',
+        project.id,
+        'READ',
+        source,
+        '--document',
+        f.document.id,
+      ],
+      {
+        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        encoding: 'utf8',
+      },
+    );
+    const path = join('.scratch/e2e-projects', project.id, 'data.sqlite3');
+    const db = new DatabaseSync(path);
+    let snapshot = '';
+    const shadows: string[] = [];
+    try {
+      const definition = JSON.parse(
+        String(
+          db.prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1').get()!
+            .definition,
+        ),
+      ) as ApplicationDefinition;
+      const doc = definition.documents[0]!;
+      const update = db.prepare(
+        'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
+      );
+      for (const [id, physical] of [
+        [f.table.id, 'source_header'],
+        [f.lines.id, 'source_lines'],
+      ] as const) {
+        const table = doc.tables.find((item) => item.id === id)!;
+        shadows.push(
+          String(
+            db
+              .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+              .get(doc.id, id)!.physical,
+          ),
+        );
+        table.attributes = { DB: 'READ', ModuleID: physical! };
+        update.run(JSON.stringify(table), doc.id, table.id);
+      }
+      snapshot = join(
+        '.scratch/e2e-projects',
+        project.id,
+        'subdb',
+        String(
+          db
+            .prepare('SELECT sha256 FROM xtea_subdb_bindings WHERE document=? AND id=?')
+            .get(doc.id, 'READ')!.sha256,
+        ) + '.sqlite3',
+      );
+      // Synthetic pre-I04 active binding; migration/apply remains guarded.
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(definition),
+      );
+    } finally {
+      db.close();
+    }
+    const bytes = readFileSync(snapshot);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+    await expect(link).toBeVisible();
+    const pending = page.waitForEvent('download');
+    await link.click();
+    const pdf = await inspectPdf(readFileSync((await (await pending).path())!));
+    expect(pdf.text).toContain('Snapshot header / Main party / computed');
+    expect(pdf.text).toContain('Snapshot item');
+    expect(pdf.text).not.toContain('hidden');
+    const check = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+    try {
+      for (const shadow of shadows)
+        expect(
+          check.prepare('SELECT COUNT(*) AS n FROM "' + shadow.replaceAll('"', '""') + '"').get()!
+            .n,
+        ).toBe(0);
+    } finally {
+      check.close();
+    }
+    expect(readFileSync(snapshot)).toEqual(bytes);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
 
 for (const form of ['web', 'modern', 'legacy']) {
   const imported = form !== 'web';

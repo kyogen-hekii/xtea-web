@@ -29,6 +29,8 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
 import { RuleExecution } from './application-rule-execution';
 import { BatchGrouping } from './application-batch-grouping';
+import { ScriptExecution } from './application-execution';
+import { runtimePreparation } from './application-preparation';
 import { executeTableOperator } from './application-table-operator';
 import { applicationBatchRows, applicationList } from './application-runtime';
 
@@ -144,6 +146,104 @@ async function setup(
   };
   return { ...f, id, store, db, rules, grouping, rows, headers, details, update, close };
 }
+
+test('batch and detail sub-DB targets refuse CHECK and UPDATE before rule or data effects', async () => {
+  for (const target of ['batch', 'detail'] as const) {
+    const f = await setup('BatchGuard' + target);
+    try {
+      f.db.exec('BEGIN IMMEDIATE');
+      await f.grouping.initialize(f.rows, f.rules);
+      f.rules.replaceReturnMap({ RETURN_CODE: '00', EVENTS: '' });
+      const before = {
+        headers: f.headers(),
+        details: f.details(),
+        history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+      };
+      const table = target === 'batch' ? f.header : f.table;
+      table.attributes.DB = 'RemoteGroup';
+      const error = new RegExp('RemoteGroup.*' + table.id);
+      await expect(f.grouping.check(f.rules, f.rows)).rejects.toThrow(error);
+      let invoked = false;
+      await expect(
+        f.grouping.update(
+          f.rules,
+          f.rows,
+          async () => {
+            invoked = true;
+          },
+          async () => {
+            invoked = true;
+            return { returnMap: {} };
+          },
+        ),
+      ).rejects.toThrow(error);
+      expect(invoked).toBe(false);
+      expect(f.rules.returnMap().EVENTS).toBe('');
+      expect({
+        headers: f.headers(),
+        details: f.details(),
+        history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: f.db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+      }).toEqual(before);
+      delete table.attributes.DB;
+      await f.grouping.check(f.rules, f.rows);
+    } finally {
+      f.close();
+    }
+  }
+});
+
+test('batch initialization refuses either remote write target before BC reference rules', async () => {
+  for (const target of ['batch', 'detail'] as const) {
+    const f = await setup('InitializeGuard' + target);
+    try {
+      const before = {
+        headers: f.headers(),
+        details: f.details(),
+        history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      };
+      f.header.scripts.push(script('BC', 'BR()', "throw Error('BC MUST NOT RUN');"));
+      const table = target === 'batch' ? f.header : f.table;
+      table.attributes.DB = 'RemoteGroup';
+      await expect(f.grouping.initialize(f.rows, f.rules)).rejects.toThrow(
+        new RegExp('RemoteGroup.*' + table.id),
+      );
+      expect({
+        headers: f.headers(),
+        details: f.details(),
+        history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      }).toEqual(before);
+      delete table.attributes.DB;
+    } finally {
+      f.close();
+    }
+  }
+});
+
+test('batch initialization resolves remote batch-reference targets before BC rules', async () => {
+  const f = await setup('UnboundBatchReference');
+  try {
+    const before = {
+      headers: f.headers(),
+      details: f.details(),
+      history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    };
+    f.header.scripts.push(
+      script('BC', 'BR()', "batchCategory_NAME.getValue();throw Error('BC MUST NOT RUN');"),
+    );
+    f.groups.attributes.DB = 'MissingReference';
+    await expect(f.grouping.initialize(f.rows, f.rules)).rejects.toThrow(/MissingReference/);
+    expect({
+      headers: f.headers(),
+      details: f.details(),
+      history: f.db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    }).toEqual(before);
+    delete f.groups.attributes.DB;
+  } finally {
+    f.close();
+  }
+});
 
 test('RV-R14-12 detail KeyFields do not constrain a separate batch non-key PROMPT_LIST or change detail keys', async () => {
   const f = await setup('IndependentKeys', withIndependentBatchList);
@@ -522,6 +622,65 @@ function batch(state: ExecutionState) {
   expect(state.pending?.dialog.kind).toBe('batch');
   return state.pending!.dialog as BatchDialog;
 }
+test('retained XF110 checks both write targets before detail BU rules', async () => {
+  const f = await setup('BatchBoundary');
+  f.close();
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const session = newRuntimeSession(db, f.document, 1);
+  const execution = new ScriptExecution(
+    db,
+    f.document,
+    session,
+    f.batch.id,
+    {},
+    () => {},
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    true,
+    undefined,
+    runtimePreparation(f.document),
+  );
+  let state = await execution.start();
+  const reply = (input: Record<string, unknown>) =>
+    execution.reply({ stepId: state.pending!.stepId, cancel: false, values: {}, ...input });
+  try {
+    state = await reply({
+      action: 'batchQuery',
+      query: { offset: 0, direction: 'asc', refresh: randomUUID() },
+    });
+    const selections = batch(state).page!.records.map(({ key, revision }) => ({ key, revision }));
+    state = await reply({
+      action: 'batchButton',
+      source: batch(state).buttons.find((button) => button.action === 'NEXT')!.id,
+      selections,
+    });
+    const before = {
+      history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    };
+    f.table.scripts.push(script('BU', 'BR()', "throw Error('BU_MUST_NOT_RUN');"));
+    f.header.attributes.DB = 'BatchRemote';
+    state = await reply({ action: 'batchCheck' });
+    expect(batch(state).message).toContain('BatchRemote');
+    expect(batch(state).message).toContain(f.header.id);
+    expect(batch(state).message).not.toContain('BU_MUST_NOT_RUN');
+    expect({
+      history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    }).toEqual(before);
+    delete f.header.attributes.DB;
+    f.table.scripts.pop();
+    state = await reply({ action: 'batchCheck' });
+    expect(batch(state).message).toContain('全行');
+    state = await reply({ cancel: true });
+    expect(state.status).toBe('completed');
+  } finally {
+    if (state.status === 'waiting') await execution.cancel('test cleanup');
+    db.close();
+  }
+});
 test('API common reply boundary protects batch inputs/links and retains checkbox/values across PREV, reload, duplicate and stale replies', async () => {
   const f = await setup('Api');
   f.close();

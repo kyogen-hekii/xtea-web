@@ -312,6 +312,8 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
     'journal trigger',
     'quoted PRIMARY KEY',
     'missing binding',
+    'active DB mismatch',
+    'binding DB mismatch',
   ]) {
     const bad = structuredClone(original);
     let invalid: Buffer;
@@ -331,6 +333,18 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
       );
     else if (kind === 'missing binding')
       invalid = mutateBackupSqlite(bad, 'data.sqlite3', 'DROP TABLE xtea_table_bindings');
+    else if (kind === 'active DB mismatch')
+      invalid = mutateBackupSqlite(
+        bad,
+        'data.sqlite3',
+        "UPDATE xtea_definition_versions SET definition=json_set(definition,'$.documents[0].tables[1].attributes.DB','REMOTE') WHERE revision=(SELECT active FROM xtea_application)",
+      );
+    else if (kind === 'binding DB mismatch')
+      invalid = mutateBackupSqlite(
+        bad,
+        'data.sqlite3',
+        `UPDATE xtea_table_bindings SET definition=json_set(definition,'$.attributes.DB','REMOTE') WHERE table_id='${f.rows.id}'`,
+      );
     else {
       if (kind === 'hash') bad.files[0]!.sha256 = '0'.repeat(64);
       else bad.assets.push({ path: 'missing', size: 1, sha256: '0'.repeat(64) });

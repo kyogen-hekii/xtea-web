@@ -11,7 +11,8 @@ import {
   type RecordValues,
   type RecordDialog,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { boundValue, fail, wire } from './application-record-values';
 
 /** XF200_ReferTable.getSelectSQL(true): locked visible keys, function keys, upper
@@ -30,8 +31,7 @@ export function recordListCandidates(
   if (!resolved || !ref || !resolved.reference)
     fail('PROMPT_LISTには参照項目を指定してください: ' + source);
   const target = resolved.table;
-  if (target.attributes.DB || resolved.field.virtual)
-    fail('PROMPT_LISTの外部DB・仮想表示項目は未対応です: ' + source);
+  if (resolved.field.virtual) fail('PROMPT_LISTの仮想表示項目は未対応です: ' + source);
   const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
   if (keys.length !== ref.fields.length || !keys.length)
     fail('PROMPT_LISTの参照キー対応を確認してください: ' + source);
@@ -72,7 +72,7 @@ export function recordListCandidates(
   }
   const statement = db.prepare(
     'SELECT * FROM ' +
-      quote(physicalTable(db, document.id, target.id)) +
+      referenceTable(db, document, target) +
       (where.length ? ' WHERE ' + where.join(' AND ') : '') +
       ' LIMIT 1000',
   );

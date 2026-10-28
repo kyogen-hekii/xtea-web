@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -7,6 +8,7 @@ import { moveReference, reportDefinition, reportReadTable } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { subDbPath } from './subdb';
 import {
   referenceEditorFixture,
   importedReferenceEditorFixture,
@@ -14,11 +16,16 @@ import {
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
 
-function setup(prefix: string, imported: boolean) {
+function setup(prefix: string, imported: boolean, subDbs = false) {
   const definition = imported
     ? importedReferenceEditorFixture(prefix, true)
     : referenceEditorFixture(prefix, true);
   const document = definition.documents[0]!;
+  if (subDbs)
+    document.editorSystem!.subDBs = [
+      { id: 'FIRST', attributes: { ID: 'FIRST' } },
+      { id: 'SECOND', attributes: { ID: 'SECOND' } },
+    ];
   const [entry, catalog, destination] = document.tables;
   const first = entry!.references[0] ?? {
     id: 'first',
@@ -122,6 +129,7 @@ function setup(prefix: string, imported: boolean) {
     definition,
     document,
     entry: entry!,
+    catalog: catalog!,
     destination: destination!,
     report,
     run,
@@ -130,6 +138,61 @@ function setup(prefix: string, imported: boolean) {
     installLegacyActive,
   };
 }
+
+test('I04 chained composite references resolve successive sub-DBs and preserve fixed conditions and main shadows', async () => {
+  const f = setup('CrossConnections', false, true);
+  const beforeMain = f.raw();
+  const sourceA = join(f.store.root, 'reference-first.sqlite');
+  const sourceB = join(f.store.root, 'reference-second.sqlite');
+  const a = new DatabaseSync(sourceA);
+  a.exec(
+    "CREATE TABLE catalog_remote(SPACE TEXT NOT NULL,TOKEN TEXT NOT NULL,REGION TEXT,NUMBER TEXT,PRIMARY KEY(SPACE,TOKEN)); INSERT INTO catalog_remote VALUES('N','A','east','5')",
+  );
+  a.close();
+  const b = new DatabaseSync(sourceB);
+  b.exec(
+    "CREATE TABLE dest_remote(ZONE TEXT NOT NULL,NO TEXT NOT NULL,NAME TEXT,STATE TEXT,PRIMARY KEY(ZONE,NO)); INSERT INTO dest_remote VALUES('east','5','remote','active'),('west','9','shadow','inactive')",
+  );
+  b.close();
+  const first = f.store.bindSubDb(f.id, 'FIRST', sourceA, f.document.id);
+  const second = f.store.bindSubDb(f.id, 'SECOND', sourceB, f.document.id);
+  const firstPath = join(f.store.root, f.id, subDbPath(first));
+  const secondPath = join(f.store.root, f.id, subDbPath(second));
+  const beforeFirst = readFileSync(firstPath),
+    beforeSecond = readFileSync(secondPath);
+  f.catalog.attributes = { DB: 'FIRST', ModuleID: 'catalog_remote' };
+  f.destination.attributes = { DB: 'SECOND', ModuleID: 'dest_remote' };
+  f.installLegacyActive(); // Synthetic runtime metadata, not migration/apply evidence.
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  try {
+    for (const table of [f.catalog, f.destination])
+      db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+        JSON.stringify(table),
+        f.document.id,
+        table.id,
+      );
+    const state = await f.run();
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result?.REGION).toBe('east');
+    expect(state.result?.NAME).toBe('remote');
+    const pdf = await inspectPdf(
+      f.store.executionOutput(f.id, state.id, state.outputs![0]!.id, 'owner').bytes,
+    );
+    expect(pdf.text).toContain('Reference result:remote');
+    expect(readFileSync(firstPath)).toEqual(beforeFirst);
+    expect(readFileSync(secondPath)).toEqual(beforeSecond);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(
+      beforeMain.history.length,
+    );
+    f.store.unbindSubDb(f.id, 'SECOND', f.document.id);
+    const missing = await f.run();
+    expect(missing.status).toBe('failed');
+    expect(missing.error).toContain('サブDB');
+    expect(missing.outputs).toBeUndefined();
+  } finally {
+    db.close();
+  }
+});
 
 for (const imported of [false, true])
   for (const prefix of ['Parcel', 'Access'])
@@ -343,19 +406,19 @@ for (const imported of [false, true])
     expect(f.raw()).toEqual(before);
   });
 
-test('E08 XF290 external DB reference dependency is refused explicitly, not simulated locally', async () => {
+test('E08 XF290 unbound sub-DB reference dependency is refused explicitly, not simulated locally', async () => {
   const f = setup('Blocked', false);
   const before = f.raw();
   const activeBefore = f.store.application(f.id).activeRevision;
   f.destination.attributes.RangeKey = ';';
   f.destination.attributes.DB = 'remote';
-  expect(() => f.saveApply()).toThrow('外部DB');
+  expect(() => f.saveApply()).toThrow('サブDB');
   expect(f.store.application(f.id).activeRevision).toBe(activeBefore);
   expect(f.raw()).toEqual(before);
   f.installLegacyActive();
   const state = await f.run('null');
   expect(state.status).toBe('failed');
-  expect(state.error).toContain('外部DB');
+  expect(state.error).toContain('サブDB');
   expect(state.outputs).toBeUndefined();
   expect(f.raw()).toEqual(before);
 });

@@ -18,6 +18,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import {
   bindQueryValue as bind,
   orderedExpression,
@@ -91,7 +92,6 @@ export function compileQuery(
     if (!resolved) fail('検索・並べ替えに使える項目がありません: ' + source);
     const { reference: ref, table: target, field } = resolved;
     if (ref) {
-      if (target.attributes.DB) fail('結合先の外部DBは未対応です: ' + ref.target);
       const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
       if (
         !keys.length ||
@@ -410,7 +410,12 @@ export function compileQuery(
   );
   const needsEvaluation = after.length > 0 || ordering.some((item) => item.afterRead);
   return {
-    from: quote(physicalTable(db, document.id, table.id)) + ' AS ' + base,
+    from:
+      (['XF100', 'XF110', 'XF200', 'XF300', 'XF390'].includes(fn.type) && table.attributes.DB
+        ? referenceTable(db, document, table)
+        : quote(physicalTable(db, document.id, table.id))) +
+      ' AS ' +
+      base,
     where: where(before),
     params,
     // XF300 physical definition order is SQL order even when selection is evaluated.

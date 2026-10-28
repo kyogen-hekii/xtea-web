@@ -1,6 +1,7 @@
 import { constants, type DatabaseSync } from 'node:sqlite';
-import type { ModelDocument } from '@xtea/model';
+import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { resolveSubDbTable } from './subdb';
 import { transformTypedOperatorSql } from './application-operator-typed-sql';
 
 /** Lex and transform a SELECT relation graph; SQLite validates expressions and resolves columns. */
@@ -47,17 +48,27 @@ const identifier = (token: string | undefined) =>
 const idText = (token: string) =>
   /^["`[]/.test(token) ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!) : token;
 
+export type OperatorRemoteRead = { schema: string; physical: string; fields: string[] };
+type ResolvedRemoteRead = OperatorRemoteRead & { table: ModelTable };
+
 export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, text: string) {
   tokenize(text.trim()); // Reject comments, parameters and multiple statements before AST normalization.
   // Bind installed physical names to the same definition as logical table IDs.
   // Evaluator diagnostic SQL uses the physical name; both routes must receive
   // identical DECIMAL typing before either SQLite preparation or execution.
-  const tables = new Map(document.tables.map((table) => [table.id.toUpperCase(), table]));
+  const tables = new Map<string, ModelTable>();
+  for (const table of document.tables) {
+    const key = table.id.toUpperCase();
+    if (tables.has(key))
+      throw new Error('TableOperator SQL: テーブルIDが重複しています: ' + table.id);
+    tables.set(key, table);
+  }
   for (const row of db
     .prepare('SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?')
     .all(document.id) as { table_id: string; physical: string }[]) {
     const table = document.tables.find((item) => item.id === row.table_id);
-    if (!table) continue;
+    // A retained imported main copy must never become a name for a sub-DB source.
+    if (!table || table.attributes.DB) continue;
     const name = row.physical.toUpperCase();
     const existing = tables.get(name);
     if (existing && existing !== table)
@@ -121,6 +132,8 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
     return names;
   }
   const sources: string[] = [];
+  const remote: ResolvedRemoteRead[] = [];
+  let connection: string | undefined;
   const scopes: {
     from: boolean;
     expect: boolean;
@@ -192,14 +205,40 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
       throw new Error('TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます。');
     const name = idText(t).toUpperCase();
     let replacement: string | null = null;
+    let implicitQualifier: string | null = null;
     if (!scopes.some((query) => query.ctes.has(name))) {
       const table = tables.get(name);
       if (!table)
         throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + idText(t));
-      if (table.attributes.DB)
-        throw new Error('TableOperator SQL: 外部DBは接続されていません: ' + table.id);
+      const target = table.attributes.DB || '';
+      if (connection !== undefined && connection !== target)
+        throw new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
+      connection = target;
       sources.push(table.id);
-      replacement = quote(physicalTable(db, document.id, table.id));
+      if (target) {
+        let resolved = remote.find((item) => item.table.id === table.id);
+        if (!resolved) {
+          const ref = resolveSubDbTable(db, document, table);
+          if (
+            remote.some(
+              (item) =>
+                item.schema === ref.schema &&
+                item.physical.toLowerCase() === ref.physical.toLowerCase(),
+            )
+          )
+            throw new Error(
+              'TableOperator SQL: 複数のテーブル定義が同じ物理表を指定しています: ' + table.id,
+            );
+          const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
+          const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+          if (counter !== '*NONE' && ref.columns.includes(counter) && !fields.includes(counter))
+            fields.push(counter);
+          resolved = { schema: ref.schema, physical: ref.physical, fields, table };
+          remote.push(resolved);
+        }
+        replacement = quote(resolved.schema) + '.' + quote(resolved.physical);
+        implicitQualifier = quote(table.id);
+      } else replacement = quote(physicalTable(db, document.id, table.id));
       tokens[i] = replacement;
     }
     // SQLite hides the original table name when an alias is supplied. A CTE or
@@ -223,7 +262,13 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
       ].includes(next)
         ? idText(tokens[aliasAt]!).toUpperCase()
         : null;
-    scope.names.set(alias ?? name, alias ? null : replacement);
+    // A schema-qualified FROM is valid, but SQLite requires table.* rather than
+    // schema.table.*. Give implicit remote relations their logical table name as
+    // an alias, so both wildcards and ordinary qualifiers survive physical-name
+    // collisions with other relations' aliases. Explicit aliases are unchanged.
+    if (!alias && implicitQualifier && replacement)
+      tokens[i] = replacement + ' AS ' + implicitQualifier;
+    scope.names.set(alias ?? name, alias ? null : (implicitQualifier ?? replacement));
     scope.expect = false;
   }
   if (scopes.length !== 1 || scopes[0]!.expect)
@@ -245,13 +290,27 @@ export function compileOperatorRead(db: DatabaseSync, document: ModelDocument, t
   if (!main) throw new Error('TableOperator SQL: SELECTが必要です。');
   if (!sources.length) throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
   const sql = tokens.join(' ');
-  return { sql, sources, ctes: [...ctes], parserFallback };
+  return { sql, sources, ctes: [...ctes], parserFallback, remote };
 }
 
-export function observeUnparsedDecimalReads(db: DatabaseSync, document: ModelDocument) {
+export function observeUnparsedDecimalReads(
+  db: DatabaseSync,
+  document: ModelDocument,
+  remote: readonly ResolvedRemoteRead[] = [],
+) {
+  const key = (schema: string, table: string) => schema.toLowerCase() + '\0' + table.toLowerCase();
+  const sources = remote.length
+    ? remote.map((item) => ({ schema: item.schema, physical: item.physical, table: item.table }))
+    : document.tables
+        .filter((table) => !table.attributes.DB)
+        .map((table) => ({
+          schema: 'main',
+          physical: physicalTable(db, document.id, table.id),
+          table,
+        }));
   const fields = new Map(
-    document.tables.map((table) => [
-      physicalTable(db, document.id, table.id).toLowerCase(),
+    sources.map(({ schema, physical, table }) => [
+      key(schema, physical),
       new Set(
         table.fields
           .filter((field) => ['DECIMAL', 'NUMERIC'].includes(field.type))
@@ -261,8 +320,8 @@ export function observeUnparsedDecimalReads(db: DatabaseSync, document: ModelDoc
   );
   let decimal = false;
   return {
-    onRead: (table: string, column: string) => {
-      if (fields.get(table.toLowerCase())?.has(column.toLowerCase())) decimal = true;
+    onRead: (table: string, column: string, schema = 'main') => {
+      if (fields.get(key(schema, table))?.has(column.toLowerCase())) decimal = true;
     },
     assert: () => {
       if (decimal)
@@ -279,10 +338,16 @@ export function withOperatorReadAuthorization<T>(
   document: ModelDocument,
   run: () => T,
   ctes: readonly string[] = [],
-  onRead?: (physicalTable: string, field: string) => void,
+  onRead?: (physicalTable: string, field: string, schema?: string) => void,
+  remote?: OperatorRemoteRead | readonly OperatorRemoteRead[],
 ): T {
+  const remotes: readonly OperatorRemoteRead[] = remote
+    ? Array.isArray(remote)
+      ? remote
+      : [remote as OperatorRemoteRead]
+    : [];
   const allowed = new Map(
-    document.tables
+    (remotes.length ? [] : document.tables)
       .filter((t) => !t.attributes.DB)
       .map((t) => [
         physicalTable(db, document.id, t.id).toLowerCase(),
@@ -291,7 +356,9 @@ export function withOperatorReadAuthorization<T>(
   );
   const counter = (table: (typeof document.tables)[number]) =>
     table.attributes.UpdateCounter || 'UPDCOUNTER';
-  for (const table of document.tables) {
+  for (const table of (remotes.length ? [] : document.tables).filter(
+    (item) => !item.attributes.DB,
+  )) {
     const cols = allowed.get(physicalTable(db, document.id, table.id).toLowerCase());
     if (cols && counter(table) !== '*NONE') cols.add(counter(table).toLowerCase());
   }
@@ -366,6 +433,18 @@ export function withOperatorReadAuthorization<T>(
       permittedCtes.has(arg1.toLowerCase())
     )
       return constants.SQLITE_OK;
+    if (code === constants.SQLITE_READ && schema && arg1) {
+      const target = remotes.find(
+        (item) => schema === item.schema && arg1.toLowerCase() === item.physical.toLowerCase(),
+      );
+      if (target) {
+        if (!arg2 || target.fields.some((field) => field.toLowerCase() === arg2.toLowerCase())) {
+          if (arg2) onRead?.(arg1, arg2, schema);
+          return constants.SQLITE_OK;
+        }
+        return constants.SQLITE_DENY;
+      }
+    }
     if (
       code === constants.SQLITE_READ &&
       (schema === 'main' || (schema === null && !arg2)) &&
@@ -374,7 +453,7 @@ export function withOperatorReadAuthorization<T>(
     ) {
       const cols = allowed.get(arg1.toLowerCase())!;
       if (!arg2 || cols.has(arg2.toLowerCase())) {
-        if (arg2) onRead?.(arg1, arg2);
+        if (arg2) onRead?.(arg1, arg2, 'main');
         return constants.SQLITE_OK;
       }
       return constants.SQLITE_DENY;

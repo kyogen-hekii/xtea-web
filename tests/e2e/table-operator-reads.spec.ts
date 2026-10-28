@@ -1,7 +1,140 @@
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
-import { newField } from '@xtea/model';
-import { startAndSettle } from './support/settle';
+import { settled, startAndSettle } from './support/settle';
+import { newField, newTable, type ApplicationDefinition } from '@xtea/model';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+test('generated and raw script operators read a bound WAL snapshot and enforce isolation in a retained browser workflow', async ({
+  page,
+}) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'xtea-operator-subdb-'));
+  const source = join(temporary, 'source.sqlite');
+  const writer = new DatabaseSync(source);
+  try {
+    writer.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE records(id INTEGER PRIMARY KEY, name TEXT, secret TEXT); INSERT INTO records VALUES (7,'remote row','hidden'); CREATE TABLE details(id INTEGER PRIMARY KEY, label TEXT); INSERT INTO details VALUES (7,'detail row')",
+    );
+    const f = multiRowFixture('AttachedScript', 4);
+    f.document.editorSystem = {
+      format: 1,
+      subDBs: [{ id: 'REMOTE', attributes: { ID: 'REMOTE', Name: 'jdbc:postgresql://old' } }],
+      printFonts: [],
+    };
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Attached script' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        resolve('node_modules/tsx/dist/cli.mjs'),
+        resolve('tools/subdb.ts'),
+        'bind',
+        project.id,
+        'REMOTE',
+        source,
+        '--document',
+        f.document.id,
+      ],
+      {
+        env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+        encoding: 'utf8',
+      },
+    );
+    // Construct a pre-I04 applied metadata shape without enabling the still-pending migration router.
+    const db = new DatabaseSync(join('.scratch/e2e-projects', project.id, 'data.sqlite3'));
+    try {
+      const row = db
+        .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=1')
+        .get()!;
+      const definition = JSON.parse(String(row.definition)) as ApplicationDefinition;
+      const doc = definition.documents.find((item) => item.id === f.document.id)!;
+      const remote = newTable('RemoteRecords', 'Remote');
+      remote.attributes = { DB: 'REMOTE', ModuleID: 'records' };
+      remote.fields = [
+        { ...newField('id', 'id'), type: 'INTEGER', size: 8, nullable: false },
+        { ...newField('name', 'name'), size: 30 },
+      ];
+      remote.keys = [{ type: 'PK', fields: ['id'] }];
+      const detail = newTable('RemoteMore', 'Remote detail');
+      detail.attributes = { DB: 'REMOTE', ModuleID: 'details' };
+      detail.fields = [
+        { ...newField('id', 'id'), type: 'INTEGER', size: 8, nullable: false },
+        { ...newField('label', 'label'), size: 30 },
+      ];
+      detail.keys = [{ type: 'PK', fields: ['id'] }];
+      doc.tables.push(remote, detail);
+      const root = doc.functions.find((item) => item.id === f.root.id)!;
+      root.scripts[0]!.text = root.scripts[0]!.text.replace(
+        "instance.parmMap.put('CONTEXT','keep');",
+        `var remote=instance.createTableOperator('Select','RemoteRecords');
+         if(remote.execute()!==1 || !remote.next() || remote.getValueOf('name')!=='remote row') throw Error('wrong database');
+         var count=instance.createTableOperator('Count','RemoteRecords');if(count.execute()!==1) throw Error('wrong count');
+         var raw=instance.createTableOperator('SELECT a.id AS rowid,b.label AS description FROM RemoteRecords a JOIN RemoteMore b ON a.id=b.id');
+         if(!raw.next() || raw.getValueOf('description')!=='detail row') throw Error('wrong raw SQL');
+         var cross=false;try {instance.createTableOperator('SELECT a.id FROM RemoteRecords a JOIN ${f.table.id} b ON a.id=b.ID').execute();} catch(e) {cross=String(e).includes('異なるDB');}
+         if(!cross) throw Error('cross-DB SQL allowed');
+         for(var query of ['SELECT secret FROM RemoteRecords', "ATTACH DATABASE ':memory:' AS other", 'PRAGMA writable_schema=ON']) {
+           var blocked=false;try {instance.createTableOperator(query).execute();} catch(e) {blocked=true;}
+           if(!blocked) throw Error('unsafe SQL allowed');
+         }
+         var denied=false;try {instance.createTableOperator('Update','RemoteRecords').execute();} catch(e) {denied=String(e).includes('REMOTE');}
+         if(!denied) throw Error('sub-DB write allowed');
+         instance.parmMap.put('CONTEXT','keep');`,
+      );
+      db.exec(
+        "CREATE TABLE records(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO records VALUES(7,'main copy')",
+      );
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(definition),
+      );
+    } finally {
+      db.close();
+    }
+    await page.goto(`/#/projects/${project.id}/run`);
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await expect(
+      page.getByRole('dialog', { name: f.selection.name }).getByRole('cell', { name: 'row4' }),
+    ).toBeVisible();
+    await page
+      .getByRole('dialog', { name: f.selection.name })
+      .getByRole('button', { name: '閉じて戻る', exact: true })
+      .click();
+    await expect(page.getByRole('status')).toContainText('行を返信せずに戻りました。');
+    await settled(page);
+    const checked = new DatabaseSync(join('.scratch/e2e-projects', project.id, 'data.sqlite3'), {
+      readOnly: true,
+      timeout: 5000,
+    });
+    try {
+      expect(checked.prepare('SELECT name FROM records').get()!.name).toBe('main copy');
+    } finally {
+      checked.close();
+    }
+  } finally {
+    writer.close();
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
 
 test('definition-driven SQL TableOperator read gates browser workflow for differently named applications', async ({
   page,

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +14,9 @@ import { PDFArray, PDFDict, PDFName, PDFRawStream, decodePDFRawStream } from 'pd
 import { reportImageBase64 } from '../../../tests/fixtures/report-graphics';
 import { inspectReportGraphics } from '../../../tests/fixtures/report-graphics-inspection';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { subDbPath } from './subdb';
 import { headerDetailReportFixture } from '../../../tests/fixtures/header-detail-report';
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import { reportRule } from '../../../tests/fixtures/report-pdf';
@@ -39,6 +43,136 @@ function setup(
     store.executionOutput(id, state.id, state.outputs![0]!.id, 'owner');
   return { ...f, store, id, input, start, output };
 }
+test('I04 XF390 resolves header and detail references from the bound read-only snapshot; unbound failure rolls back', async () => {
+  const f = setup(false, 3, (fixture) => {
+    fixture.document.editorSystem!.subDBs = [{ id: 'REMOTE', attributes: { ID: 'REMOTE' } }];
+    fixture.root.scripts[0]!.text = fixture.root.scripts[0]!.text.replace(
+      `var insert=instance.createTableOperator('Insert','${fixture.lookup.id}');\n    insert.setValueOf('CODE','P'); insert.setValueOf('LABEL','Reference party'); insert.execute();`,
+      '',
+    );
+  });
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const localHeader = quote(physicalTable(db, f.document.id, f.table.id));
+  const localLookup = quote(physicalTable(db, f.document.id, f.lookup.id));
+  try {
+    f.lookup.attributes = { DB: 'REMOTE', ModuleID: 'remote_party' };
+    // Synthetic pre-I04 metadata isolates runtime routing; apply/migration remains guarded.
+    db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+      JSON.stringify(f.definition),
+    );
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(f.lookup),
+      f.document.id,
+      f.lookup.id,
+    );
+    const missing = await f.start();
+    expect(missing.status).toBe('failed');
+    expect(missing.error).toContain('サブDB');
+    expect(missing.outputs).toBeUndefined();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ' + localHeader).get()!.n).toBe(0);
+    const source = join(f.store.root, 'report-remote.sqlite3');
+    const writer = new DatabaseSync(source);
+    writer.exec(
+      "CREATE TABLE remote_party(CODE TEXT NOT NULL PRIMARY KEY,LABEL TEXT); INSERT INTO remote_party VALUES('P','Snapshot party')",
+    );
+    writer.close();
+    const binding = f.store.bindSubDb(f.id, 'REMOTE', source, f.document.id);
+    const snapshot = join(f.store.root, f.id, subDbPath(binding));
+    const before = readFileSync(snapshot);
+    const state = await f.store.startExecution(
+      f.id,
+      f.root.id,
+      { ...f.input, requestId: randomUUID() },
+      'owner',
+    );
+    expect(state.status, state.error).toBe('completed');
+    const pdf = await inspectPdf(f.output(state).bytes);
+    expect(pdf.text).toContain('Uncommitted record / Snapshot party / computed');
+    expect(pdf.text).toContain('Item 3');
+    expect((pdf.text.match(/Snapshot party/g) ?? []).length).toBeGreaterThan(1);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM ' + localLookup).get()!.n).toBe(0);
+    expect(readFileSync(snapshot)).toEqual(before);
+    expect(() =>
+      f.store.writeApplicationRecord(f.id, f.document.id + '_PartyEdit', 'create', {
+        definitionRevision: 1,
+        values: { CODE: 'X', LABEL: 'Denied' },
+      }),
+    ).toThrow(/REMOTE/);
+  } finally {
+    db.close();
+  }
+});
+
+for (const mode of ['header', 'detail', 'both'] as const)
+  test(`I04 XF390 reads ${mode} primary from a sub-DB without reading its retained main shadow`, async () => {
+    const remoteHeader = mode !== 'detail',
+      remoteDetail = mode !== 'header';
+    const f = setup(false, 2, (fixture) => {
+      fixture.document.editorSystem!.subDBs = [{ id: 'REMOTE', attributes: { ID: 'REMOTE' } }];
+      fixture.root.scripts[0]!.text = `
+        var party=instance.createTableOperator('Insert','${fixture.lookup.id}');
+        party.setValueOf('CODE','P');party.setValueOf('LABEL','Reference party');party.execute();
+        ${remoteHeader ? '' : `var header=instance.createTableOperator('Insert','${fixture.table.id}');header.setValueOf('KEY','one');header.setValueOf('TITLE','Main header');header.setValueOf('LOOKUP','P');header.execute();`}
+        ${remoteDetail ? '' : `for(var i=1;i<=2;i++){var line=instance.createTableOperator('Insert','${fixture.lines.id}');line.setValueOf('OWNER','one');line.setValueOf('SEQ',i);line.setValueOf('TEXT','Main item '+i);line.setValueOf('QTY',i);line.setValueOf('PRICE','1.25');line.setValueOf('LOOKUP','P');line.setValueOf('ACTIVE',1);line.execute();}`}
+        instance.parmMap.put('KEY','one');instance.callFunction('${fixture.report.id}');`;
+    });
+    const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+    const headerShadow = quote(physicalTable(db, f.document.id, f.table.id));
+    const detailShadow = quote(physicalTable(db, f.document.id, f.lines.id));
+    const localParty = quote(physicalTable(db, f.document.id, f.lookup.id));
+    try {
+      const source = join(f.store.root, 'remote-report.sqlite');
+      const writer = new DatabaseSync(source);
+      writer.exec(`CREATE TABLE source_header(KEY TEXT NOT NULL PRIMARY KEY,TITLE TEXT,LOOKUP TEXT,PRIVATE TEXT);
+        INSERT INTO source_header VALUES('one','Snapshot header','P','hidden');
+        CREATE TABLE source_lines(OWNER TEXT NOT NULL,SEQ INTEGER NOT NULL,TEXT TEXT,QTY INTEGER,PRICE TEXT,LOOKUP TEXT,ACTIVE INTEGER,PRIVATE TEXT,PRIMARY KEY(OWNER,SEQ));
+        INSERT INTO source_lines VALUES('one',1,'Snapshot item 1',1,'1.25','P',1,'hidden'),('one',2,'Snapshot item 2',2,'1.25','P',1,'hidden')`);
+      writer.close();
+      const binding = f.store.bindSubDb(f.id, 'REMOTE', source, f.document.id);
+      const snapshot = join(f.store.root, f.id, subDbPath(binding));
+      const bytes = readFileSync(snapshot);
+      if (remoteHeader) f.table.attributes = { DB: 'REMOTE', ModuleID: 'source_header' };
+      if (remoteDetail) f.lines.attributes = { DB: 'REMOTE', ModuleID: 'source_lines' };
+      // Synthetic active metadata; real apply and migration still require routing.
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(f.definition),
+      );
+      const update = db.prepare(
+        'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
+      );
+      if (remoteHeader) update.run(JSON.stringify(f.table), f.document.id, f.table.id);
+      if (remoteDetail) update.run(JSON.stringify(f.lines), f.document.id, f.lines.id);
+      f.store.unbindSubDb(f.id, 'REMOTE', f.document.id);
+      const missing = await f.start();
+      expect(missing.status).toBe('failed');
+      expect(missing.error).toContain('サブDB');
+      expect(missing.outputs).toBeUndefined();
+      expect(db.prepare('SELECT COUNT(*) AS n FROM ' + localParty).get()!.n).toBe(0);
+      f.store.bindSubDb(f.id, 'REMOTE', source, f.document.id);
+      const state = await f.store.startExecution(
+        f.id,
+        f.root.id,
+        { ...f.input, requestId: randomUUID() },
+        'owner',
+      );
+      expect(state.status, state.error).toBe('completed');
+      const pdf = await inspectPdf(f.output(state).bytes);
+      expect(pdf.text).toContain(
+        (remoteHeader ? 'Snapshot header' : 'Main header') + ' / Reference party / computed',
+      );
+      expect(pdf.text).toContain(remoteDetail ? 'Snapshot item 1' : 'Main item 1');
+      expect(db.prepare('SELECT COUNT(*) AS n FROM ' + headerShadow).get()!.n).toBe(
+        remoteHeader ? 0 : 1,
+      );
+      expect(db.prepare('SELECT COUNT(*) AS n FROM ' + detailShadow).get()!.n).toBe(
+        remoteDetail ? 0 : 2,
+      );
+      expect(readFileSync(snapshot)).toEqual(bytes);
+    } finally {
+      db.close();
+    }
+  });
+
 for (const alternate of [false, true]) {
   test(`XF390 ${alternate ? 'compound Inspection' : 'single Dispatch'}: multiple blocks, reference ordering, exact totals, pages, ownership and replay`, async () => {
     const f = setup(alternate);

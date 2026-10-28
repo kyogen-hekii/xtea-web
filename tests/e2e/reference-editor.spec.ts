@@ -40,6 +40,134 @@ async function openReferenceEditor(page: Page) {
 }
 
 for (const imported of [false, true])
+  test(`${imported ? 'imported' : 'Web'} table DB assignment roundtrips canonical definitions and preserves unknown connections`, async ({
+    page,
+  }) => {
+    const prefix = imported ? 'DbNative' : 'DbWeb';
+    const definition = imported
+      ? importedReferenceEditorFixture(prefix)
+      : referenceEditorFixture(prefix);
+    const doc = definition.documents[0]!;
+    const [first, second] = doc.tables;
+    first!.attributes.FutureAttribute = 'keep';
+    second!.attributes.DB = 'UnknownDb';
+    doc.editorSystem = {
+      format: 1,
+      subDBs: [
+        {
+          id: 'READ',
+          attributes: { ID: 'READ', Name: 'jdbc:postgresql://legacy', Future: 'retained' },
+        },
+        { id: 'ALT', attributes: { ID: 'ALT', Name: 'jdbc:sqlite:old' } },
+      ],
+      printFonts: [],
+    };
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: prefix } })
+    ).json();
+    const route = `/api/projects/${project.id}/application`;
+    const saveDraft = async () => {
+      const response = page.waitForResponse(
+        (result) => result.url().endsWith('/application') && result.request().method() === 'PUT',
+      );
+      await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+      expect((await response).ok()).toBe(true);
+      await expect(page.getByText('設計を保存しました。', { exact: false })).toBeVisible();
+    };
+    expect((await page.request.put(route, { data: { revision: 0, definition } })).ok()).toBe(true);
+    await page.goto(`/#/projects/${project.id}/editor`);
+    await openReferenceEditor(page);
+    const select = page.getByLabel('テーブルの接続先', { exact: true });
+    await expect(select).toHaveValue('');
+    await select.selectOption('READ');
+    await page.getByLabel('キー・参照のテーブル').selectOption(second!.id);
+    await expect(select).toHaveValue('UnknownDb');
+    await expect(select.locator('option[value="UnknownDb"]')).toHaveAttribute('disabled', '');
+    await saveDraft();
+    await reloadSettled(page);
+    await openReferenceEditor(page);
+    await expect(select).toHaveValue('READ');
+    const saved = (await (await page.request.get(route)).json())
+      .definition as ApplicationDefinition;
+    expect(saved.documents[0]!.tables[0]!.attributes).toMatchObject({
+      DB: 'READ',
+      FutureAttribute: 'keep',
+    });
+    expect(saved.documents[0]!.tables[1]!.attributes.DB).toBe('UnknownDb');
+    expect(saved.documents[0]!.editorSystem!.subDBs[0]!.attributes.Future).toBe('retained');
+    if (imported) expect(saved.documents[0]!.sourceTree).toBe(doc.sourceTree);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
+    const bytes = readFileSync((await (await download).path())!);
+    const exported = JSON.parse(bytes.toString()) as ApplicationDefinition;
+    expect(exported.documents[0]!.tables[0]!.attributes.DB).toBe('READ');
+    expect(exported.documents[0]!.tables[1]!.attributes.DB).toBe('UnknownDb');
+    const { project: restored } = await (
+      await page.request.post('/api/projects', { data: { name: prefix + ' copy' } })
+    ).json();
+    await page.goto(`/#/projects/${restored.id}/editor`);
+    await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
+      name: 'definition.json',
+      mimeType: 'application/json',
+      buffer: bytes,
+    });
+    await openReferenceEditor(page);
+    await expect(select).toHaveValue('READ');
+    await saveDraft();
+    await reloadSettled(page);
+    await openReferenceEditor(page);
+    await expect(select).toHaveValue('READ');
+    await select.selectOption('');
+    await saveDraft();
+    const copy = (await (await page.request.get(`/api/projects/${restored.id}/application`)).json())
+      .definition as ApplicationDefinition;
+    expect(copy.documents[0]!.tables[0]!.attributes.DB).toBeUndefined();
+    expect(copy.documents[0]!.tables[0]!.attributes.FutureAttribute).toBe('keep');
+    expect(copy.documents[0]!.tables[1]!.attributes.DB).toBe('UnknownDb');
+  });
+
+test('ambiguous table and sub-DB IDs cannot be silently reassigned in the connection selector', async ({
+  page,
+}) => {
+  const definition = referenceEditorFixture('DbDuplicate');
+  const doc = definition.documents[0]!;
+  doc.tables.push(structuredClone(doc.tables[0]!));
+  doc.tables.at(-1)!.attributes.DB = 'old';
+  doc.editorSystem = {
+    format: 1,
+    subDBs: [
+      { id: 'READ', attributes: { ID: 'READ' } },
+      { id: 'READ-copy', attributes: { ID: 'READ' } },
+    ],
+    printFonts: [],
+  };
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Ambiguous DB IDs' } })
+  ).json();
+  await page.goto(`/#/projects/${project.id}/editor`);
+  await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
+    name: 'ambiguous.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(definition)),
+  });
+  await openReferenceEditor(page);
+  const select = page.getByLabel('テーブルの接続先', { exact: true });
+  await expect(select).toBeDisabled();
+  await expect(select.locator('option[value="READ"]')).toHaveAttribute('disabled', '');
+  await expect(
+    page.getByText('同じテーブルIDが複数あるため接続先を変更できません。'),
+  ).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
+  const exported = JSON.parse(
+    readFileSync((await (await download).path())!, 'utf8'),
+  ) as ApplicationDefinition;
+  const copies = exported.documents[0]!.tables.filter((table) => table.id === doc.tables[0]!.id);
+  expect(copies).toHaveLength(2);
+  expect(copies.map((table) => table.attributes.DB ?? '')).toEqual(['', 'old']);
+});
+
+for (const imported of [false, true])
   test(`S08 ${imported ? 'imported' : 'Web'} opaque table attributes edit, save, reload, export and conflict`, async ({
     page,
   }) => {

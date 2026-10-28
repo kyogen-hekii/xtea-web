@@ -7,7 +7,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
-import { physicalTable } from './application-store';
+import { assertMainWrite, physicalTable } from './application-store';
 import { boundValue } from './application-record-values';
 import { reserveNumber, type NumberState } from './numbering-journal';
 import { StorageError } from './errors';
@@ -48,8 +48,8 @@ export function formatNextNumber(state: NumberState) {
 
 function target(db: DatabaseSync, document: ModelDocument, numberId: unknown) {
   const table = document.tables.find((table) => table.id === document.attributes.NumberingTable);
-  if (!table || table.attributes.DB)
-    throw new StorageError('NumberingTableの定義を確認してください。', 422);
+  if (!table) throw new StorageError('NumberingTableの定義を確認してください。', 422);
+  assertMainWrite(db, document.id, table, 'NumberingTable');
   if (typeof numberId !== 'string' || !numberId.length)
     throw new StorageError('採番IDを指定してください。', 422);
   if (
@@ -123,6 +123,7 @@ export function automaticNumbers(
   document: ModelDocument,
   table: ModelTable,
 ): RecordValues {
+  assertMainWrite(db, document.id, table, 'AUTO_NUMBER');
   const values: RecordValues = {};
   for (const field of table.fields.filter((field) => !field.virtual)) {
     const number = autoNumberId(field);

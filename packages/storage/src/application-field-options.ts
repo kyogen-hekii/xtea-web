@@ -10,7 +10,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
 import { normalizeFieldValue } from './application-record-values';
 
@@ -19,13 +19,12 @@ function userVariantTable(db: DatabaseSync, document: ModelDocument) {
   const table = document.tables.find((table) => table.id === id);
   if (
     !table ||
-    table.attributes.DB ||
     ['IDUSERKUBUN', 'KBUSERKUBUN', 'TXUSERKUBUN', 'SQLIST'].some(
       (id) => !table.fields.some((field) => field.id === id && !field.virtual),
     )
   )
     throw new StorageError('UserVariantsTableの定義を確認してください。', 422);
-  return quote(physicalTable(db, document.id, table.id));
+  return referenceTable(db, document, table);
 }
 
 export function userVariantChoices(

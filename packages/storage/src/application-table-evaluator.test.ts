@@ -18,6 +18,7 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession, runtimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { TableEvaluators } from './application-table-evaluator';
 
 function setup(
   prefix = 'PROBE_ROWS',
@@ -83,6 +84,42 @@ function setup(
   }
   return { db, document, table, physical, state, rows, run };
 }
+
+test('Evaluator rechecks DB ownership before a write savepoint and again before persistence', () => {
+  const f = setup('GuardedEvaluator');
+  const evaluators = new TableEvaluators(f.db, f.document, 'F');
+  try {
+    const created = evaluators.request({ action: 'create', args: [f.table.id] }) as { id: number };
+    const request = (action: string, args: unknown[] = []) =>
+      evaluators.request({ id: created.id, action, args });
+    f.db.exec('BEGIN IMMEDIATE');
+    const before = {
+      rows: f.rows(),
+      history: f.db.prepare('SELECT * FROM xtea_app_history').all(),
+      versions: f.db.prepare('SELECT * FROM xtea_app_versions').all(),
+    };
+    f.table.attributes.DB = 'EvalDB';
+    expect(() => request('begin', [false])).toThrow(/EvalDB.*GuardedEvaluator/);
+    delete f.table.attributes.DB;
+    const savepoint = request('begin', [false]);
+    f.table.attributes.DB = 'EvalDB';
+    expect(() =>
+      request('persist', [{ kind: 'insert', values: { ID: 'X', QUANTITY: '1', LABEL: 'bad' } }]),
+    ).toThrow(/EvalDB.*GuardedEvaluator/);
+    delete f.table.attributes.DB;
+    request('abort', [savepoint]);
+    expect({
+      rows: f.rows(),
+      history: f.db.prepare('SELECT * FROM xtea_app_history').all(),
+      versions: f.db.prepare('SELECT * FROM xtea_app_versions').all(),
+    }).toEqual(before);
+    f.db.exec('ROLLBACK');
+  } finally {
+    if (f.db.isTransaction) f.db.exec('ROLLBACK');
+    evaluators.close();
+    f.db.close();
+  }
+});
 
 test('Evaluator uses the BINARY basic type and no NULL predicate branch for virtual BINARY aliases', () => {
   const { db, run } = setup('BinaryEvaluator', '', (_document, table) => {
@@ -494,6 +531,79 @@ test('public Evaluator reference, script, cursor and diagnostic APIs share live 
     db.close();
   }
 });
+
+test.each([
+  ['implicit default', '', 'UPDCOUNTER'],
+  ['explicit default', 'UPDCOUNTER', 'UPDCOUNTER'],
+  ['custom', 'REV', 'REV'],
+])(
+  'main Evaluator diagnostic SQL projects the declared %s counter only once',
+  (_label, attribute, counter) => {
+    const { db, physical, run } = setup('MainCounterDiagnostic', attribute, (_document, table) => {
+      table.fields.push({
+        ...newField(counter, counter),
+        type: 'INTEGER',
+        size: 10,
+        nullable: false,
+      });
+    });
+    try {
+      db.prepare(
+        'INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL,' + quote(counter) + ') VALUES (?,?,?,?)',
+      ).run('A       ', 2, 'main row', 7);
+      const result = run(`
+      ev.addKeyValue('ID','A');var selected=ev.select();ev.next();
+      var evaluatorValue=String(ev.getValueOf('MainCounterDiagnostic_${counter}'));
+      var sql=ev.getSQLToSelect(),op=instance.createTableOperator(sql),count=op.execute();
+      var found=op.next(),operatorValue=String(op.getValueOf('${counter}'));
+      session.setAttribute('Result',JSON.stringify({selected,evaluatorValue,sql,count,found,operatorValue}));
+    `) as {
+        selected: number;
+        evaluatorValue: string;
+        sql: string;
+        count: number;
+        found: boolean;
+        operatorValue: string;
+      };
+      expect(result).toMatchObject({
+        selected: 1,
+        evaluatorValue: '7',
+        count: 1,
+        found: true,
+        operatorValue: '7',
+      });
+      expect(result.sql.split(quote(counter))).toHaveLength(2);
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test.each([
+  ['default', '', 'UPDCOUNTER'],
+  ['custom', 'REV', 'REV'],
+])(
+  'main Evaluator diagnostic SQL retains the physical %s counter when it is not declared as a field',
+  (_label, attribute, counter) => {
+    const { db, physical, run } = setup('ImplicitCounterDiagnostic', attribute);
+    try {
+      db.prepare('INSERT INTO ' + physical + ' (ID,QUANTITY,LABEL) VALUES (?,?,?)').run(
+        'A       ',
+        2,
+        'main row',
+      );
+      const result = run(`
+        ev.addKeyValue('ID','A');var sql=ev.getSQLToSelect();
+        var op=instance.createTableOperator(sql),count=op.execute(),found=op.next();
+        session.setAttribute('Result',JSON.stringify({sql,count,found,value:String(op.getValueOf('${counter}'))}));
+      `) as { sql: string; count: number; found: boolean; value: string };
+      expect(result).toMatchObject({ count: 1, found: true, value: '0' });
+      expect(result.sql.split(quote(counter))).toHaveLength(2);
+    } finally {
+      db.close();
+    }
+  },
+);
 
 test('Evaluator diagnostic SQL is executable by the guest TableOperator with typed physical relations', () => {
   const { db, document, physical, run } = setup('DiagnosticBridge', '*NONE', (doc, table) => {

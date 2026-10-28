@@ -32,6 +32,13 @@ import { StorageError } from './errors';
 import { validateWorkspaceDatabase } from './workspace-files';
 import { validateProjectManagement, validateJournalManagement } from './project-backup-validation';
 import { validateBackupLegacyData } from './project-backup-legacy';
+import {
+  subDbBindings,
+  subDbBytes,
+  subDbPath,
+  validateAppliedSubDbSchemas,
+  validateSubDbSQLite,
+} from './subdb';
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const fail = (message: string): never => {
@@ -45,6 +52,7 @@ const safePath = (path: string) =>
   path === 'legacy.json' ||
   path === 'data.sqlite3.numbers' ||
   path === 'data.sqlite3.workspace' ||
+  /^subdb\/[a-f0-9]{64}\.sqlite3$/.test(path) ||
   /^sources\/[a-f0-9-]{36}\.(json|xead|xeaf)$/.test(path);
 const entry = (path: string, bytes: Buffer) => ({
   path,
@@ -148,6 +156,7 @@ export function captureProjectBackup(
     const checkpoint = join(temporary, 'checkpoint');
     backupCheckpointSync(writer, checkpoint, (db) => {
       validateDefinitions(db, directory);
+      validateAppliedSubDbSchemas(db, directory);
     });
     const files = ['project.json', 'definition.json', ...sources(directory)].map((path) => {
       if (!lstatSync(join(directory, path)).isFile()) fail('通常ファイルではありません');
@@ -164,6 +173,15 @@ export function captureProjectBackup(
     for (const path of ['data.sqlite3', 'data.sqlite3.numbers'])
       if (existsSync(join(checkpoint, path)))
         files.push(entry(path, readFileSync(join(checkpoint, path))));
+    const included = new Set<string>();
+    for (const binding of subDbBindings(writer)) {
+      const path = subDbPath(binding);
+      const bytes = subDbBytes(directory, binding);
+      if (!included.has(path)) {
+        files.push(entry(path, bytes));
+        included.add(path);
+      }
+    }
     if (existsSync(join(directory, 'data.sqlite3.workspace'))) {
       const workspace = new DatabaseSync(join(directory, 'data.sqlite3.workspace'), {
         timeout: 5000,
@@ -258,8 +276,8 @@ export class ProjectRestores {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     try {
       for (const file of bundle.files) {
-        if (file.path.startsWith('sources/'))
-          mkdirSync(join(directory, 'sources'), { recursive: true, mode: 0o700 });
+        if (file.path.startsWith('sources/') || file.path.startsWith('subdb/'))
+          mkdirSync(join(directory, file.path.split('/')[0]!), { recursive: true, mode: 0o700 });
         writeFileSync(join(directory, file.path), Buffer.from(file.base64, 'base64'), {
           flag: 'wx',
           mode: 0o600,
@@ -271,6 +289,7 @@ export class ProjectRestores {
         ...sources(directory),
         ...(paths.has('data.sqlite3.numbers') ? ['data.sqlite3.numbers'] : []),
         ...(paths.has('data.sqlite3.workspace') ? ['data.sqlite3.workspace'] : []),
+        ...[...paths].filter((path) => path.startsWith('subdb/')),
       ];
       if (expected.length !== paths.size || expected.some((path) => !paths.has(path)))
         fail('不足または余分な原本ファイルです');
@@ -294,6 +313,19 @@ export class ProjectRestores {
         if (!inspected.prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_asset_state'").get())
           migrations.push('旧コンテンツ → assets v1（原本保持）');
         revisions = validateDefinitions(inspected, directory);
+        const bindings = subDbBindings(inspected);
+        const expectedSubDbs = new Set(bindings.map(subDbPath));
+        const actualSubDbs = [...paths].filter((path) => path.startsWith('subdb/'));
+        if (
+          expectedSubDbs.size !== actualSubDbs.length ||
+          actualSubDbs.some((path) => !expectedSubDbs.has(path))
+        )
+          fail('サブDBのファイル一覧が管理情報と一致しません');
+        for (const binding of bindings) {
+          subDbBytes(directory, binding);
+          validateSubDbSQLite(join(directory, subDbPath(binding)));
+        }
+        validateAppliedSubDbSchemas(inspected, directory);
         if (
           inspected
             .prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_numbering_key_migrations'")
@@ -336,6 +368,7 @@ export class ProjectRestores {
       const checked = validateSQLite(file);
       try {
         const after = validateDefinitions(checked, directory);
+        validateAppliedSubDbSchemas(checked, directory);
         if (after !== revisions) migrations.push('旧詳細定義 → 現行定義（全履歴・退避保持）');
         revisions = after;
       } finally {

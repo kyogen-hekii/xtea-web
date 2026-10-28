@@ -6,6 +6,7 @@ import { ApplicationStudio } from './ApplicationStudio';
 import { ProjectAssets } from './ProjectAssets';
 import { ProjectWorkspaceFiles } from './ProjectWorkspaceFiles';
 import { ProjectBackup } from './ProjectBackup';
+import { SubDbStatus } from './SubDbStatus';
 
 export type ProjectSection =
   | 'modeler'
@@ -59,6 +60,7 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
             </span>
           </div>
           <ApplicationStudio project={project} section={section} />
+          <SubDbStatus key={project.id} id={project.id} />
           <ProjectAssets id={project.id} />
           <ProjectWorkspaceFiles key={project.id} id={project.id} />
           <ProjectBackup id={project.id} />

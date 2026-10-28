@@ -23,6 +23,7 @@ import {
   type ApplicationState,
   type ModelDocument,
   type ModelScript,
+  type ModelTable,
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction, backupCheckpointSync } from './sqlite';
@@ -460,13 +461,52 @@ export function keyEditingChanges(
   }
   return problems;
 }
+/** A DB-tagged table is never a writable destination, even if an older import
+ * left a physical main-DB copy. Invoke before rules, numbering or other effects. */
+export function assertMainWrite(
+  db: DatabaseSync,
+  document: string,
+  table: ModelTable,
+  context = '',
+): void {
+  const stored = hasTable(db, 'xtea_table_bindings')
+    ? db
+        .prepare('SELECT definition FROM xtea_table_bindings WHERE document=? AND table_id=?')
+        .get(document, table.id)
+    : undefined;
+  const definition = stored
+    ? (JSON.parse(String(stored.definition)) as { attributes?: { DB?: string } })
+    : undefined;
+  const subDb = table.attributes.DB || definition?.attributes?.DB;
+  if (subDb)
+    throw new StorageError(
+      (context ? context + ': ' : '') +
+        'サブDB ' +
+        subDb +
+        ' / ' +
+        table.id +
+        ' への更新はできません。',
+      422,
+    );
+}
+
 export function physicalTable(db: DatabaseSync, document: string, table: string): string {
   const binding = hasTable(db, 'xtea_table_bindings')
     ? db
-        .prepare('SELECT physical FROM xtea_table_bindings WHERE document = ? AND table_id = ?')
+        .prepare(
+          'SELECT physical,definition FROM xtea_table_bindings WHERE document = ? AND table_id = ?',
+        )
         .get(document, table)
     : undefined;
   if (!binding) throw new StorageError('データベースに適用されていないテーブルです: ' + table, 422);
+  // Existing imports may have a local copy despite DB identifying a different
+  // connection. Until the shared sub-DB router is installed, never use that copy.
+  const definition = JSON.parse(String(binding.definition)) as { attributes?: { DB?: string } };
+  if (definition.attributes?.DB)
+    throw new StorageError(
+      'サブDB ' + definition.attributes.DB + ' / ' + table + ' の実行は未対応です。',
+      422,
+    );
   return String(binding.physical);
 }
 export function activeApplication(db: DatabaseSync): {

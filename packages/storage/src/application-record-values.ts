@@ -13,6 +13,7 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
 import { applicationSqlValue, comparableSqlValue } from './application-physical-values';
 import { virtualFloatingField, virtualFloatingValue } from './application-virtual-floating';
@@ -269,7 +270,7 @@ export function validateReferences(
       !db
         .prepare(
           'SELECT 1 FROM ' +
-            quote(physicalTable(db, document.id, target.id)) +
+            referenceTable(db, document, target) +
             ' WHERE ' +
             targetKeys.map((id) => quote(id) + ' = ?').join(' AND ') +
             (predicate.sql ? ' AND ' + predicate.sql : ''),
@@ -301,9 +302,7 @@ export function validateStoredReferenceGraph(db: DatabaseSync, document: ModelDo
         );
       }
     }
-    const statement = db.prepare(
-      'SELECT * FROM ' + quote(physicalTable(db, document.id, table.id)),
-    );
+    const statement = db.prepare('SELECT * FROM ' + referenceTable(db, document, table));
     statement.setReadBigInts(true);
     for (const record of statement.iterate()) {
       const scope: RecordValues = Object.fromEntries(
@@ -334,7 +333,7 @@ export function validateStoredReferenceGraph(db: DatabaseSync, document: ModelDo
         const predicate = compileReferencePredicate(db, target, reference);
         const query = db.prepare(
           'SELECT * FROM ' +
-            quote(physicalTable(db, document.id, target.id)) +
+            referenceTable(db, document, target) +
             ' WHERE ' +
             keys.map((key) => quote(key) + '=?').join(' AND ') +
             (predicate.sql ? ' AND ' + predicate.sql : ''),

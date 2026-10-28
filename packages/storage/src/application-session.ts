@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ModelDocument, RecordValues } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { userVariantDescription } from './application-field-options';
@@ -53,7 +53,7 @@ function controlTable(
     fields.some((id) => !table.fields.some((field) => field.id === id && !field.virtual))
   )
     throw new StorageError(attribute + ' のテーブル定義を確認してください: ' + id, 422);
-  return quote(physicalTable(db, document.id, table.id));
+  return referenceTable(db, document, table);
 }
 export function newRuntimeSession(
   db: DatabaseSync,

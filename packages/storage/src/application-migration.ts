@@ -14,6 +14,7 @@ import { parseExactDecimal, formatExactDecimal } from './application-decimal';
 import { StorageError } from './errors';
 import { validateMigrationTriggers } from './application-migration-triggers';
 import { validateStoredReferenceGraph, normalizeFieldValue } from './application-record-values';
+import { validateSubDbSchema, subDbTableBindingName } from './subdb';
 
 const q = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -116,6 +117,7 @@ type Entry = {
   rebuild: boolean;
   additive: boolean;
   indexChange: boolean;
+  remote?: boolean;
 };
 const keyShape = (table: ModelTable) =>
   table.keys.map((key) => ({
@@ -308,6 +310,51 @@ function entries(
       directDefinition?.attributes.WebRenameFrom === table.attributes.WebRenameFrom &&
       directDefinition?.attributes.WebRenameOperation === table.attributes.WebRenameOperation;
     const binding = table.attributes.WebRenameFrom && !consumedRename ? renameSource : direct;
+    if (table.attributes.DB) {
+      const physical = subDbTableBindingName(document.id, table.id);
+      const old = binding ? (JSON.parse(binding.definition) as ModelTable) : undefined;
+      const unchanged = binding?.physical === physical && old && json(old) === json(table);
+      const change: MigrationChange = {
+        table: table.id,
+        name: table.name,
+        action: unchanged ? 'reuse' : binding ? 'alter' : 'create',
+        additions: [],
+        differences: ['サブDB ' + table.attributes.DB + ' を読取専用で検証（外部DDLなし）'],
+        errors: [],
+        destructive: false,
+      };
+      if (table.attributes.WebRenameFrom && !binding)
+        change.errors.push(
+          '改名前のテーブル割当が見つかりません: ' + table.attributes.WebRenameFrom,
+        );
+      if (document.attributes.NumberingTable === table.id)
+        change.errors.push(
+          'サブDB ' + table.attributes.DB + ' / ' + table.id + ' は採番の更新先にできません。',
+        );
+      if (
+        claimed.has(physical) ||
+        db.prepare('SELECT 1 FROM sqlite_schema WHERE name=? COLLATE NOCASE').get(physical)
+      )
+        change.errors.push('サブDBの管理割当名が競合しています: ' + table.id);
+      claimed.add(physical);
+      try {
+        validateSubDbSchema(db, document, table);
+      } catch (error) {
+        change.errors.push(error instanceof Error ? error.message : String(error));
+      }
+      return {
+        table,
+        physical,
+        old,
+        columns: [],
+        source: {},
+        change,
+        rebuild: false,
+        additive: false,
+        indexChange: false,
+        remote: true,
+      };
+    }
     const importedCandidate = imported(table.id);
     const archivedImport =
       !binding &&
@@ -336,14 +383,9 @@ function entries(
       errors: [],
       destructive: false,
     };
-    if (
-      table.attributes.DB &&
-      ((!binding && !imported(table.id)) || (old && old.attributes.DB !== table.attributes.DB))
-    )
+    if (old?.attributes.DB)
       change.errors.push(
-        '外部DB割当 ' +
-          table.attributes.DB +
-          ' の接続・DDL適用は未対応です。対応する業務データをローカルSQLiteへ取り込んでください。',
+        'サブDBから主DBへの移行は未対応です。元データを保持して確認してください: ' + table.id,
       );
     if (
       !primaryKey(table).length ||
@@ -731,6 +773,10 @@ function stage(db: DatabaseSync, documentId: string, all: Entry[]): Map<string, 
   const staged = new Map<string, string>();
   for (const entry of all) {
     if (entry.change.errors.length) continue;
+    if (entry.remote) {
+      staged.set(entry.table.id, entry.physical);
+      continue;
+    }
     const name = 'xtea_stage_' + randomUUID().replaceAll('-', '');
     try {
       if (entry.additive || (!entry.rebuild && !entry.indexChange)) {
@@ -820,16 +866,25 @@ export function inspectMigration(
     validateGraph(db, document, all, staged);
     const changes = all.map((entry) => entry.change);
     for (const binding of bindings(db, document.id))
-      if (!all.some((entry) => entry.physical === binding.physical))
+      if (!all.some((entry) => entry.physical === binding.physical)) {
+        const old = JSON.parse(binding.definition) as ModelTable;
+        const remoteMarker =
+          old.attributes.DB &&
+          binding.physical === subDbTableBindingName(document.id, binding.table_id);
         changes.push({
           table: binding.table_id,
           name: binding.table_id,
           action: 'remove',
           additions: [],
-          differences: ['テーブル割当を除去（全値・定義は退避保持）'],
+          differences: [
+            remoteMarker
+              ? 'サブDB割当を除去（外部データは変更しません）'
+              : 'テーブル割当を除去（全値・定義は退避保持）',
+          ],
           errors: [],
-          destructive: true,
+          destructive: !remoteMarker,
         });
+      }
     if (
       !all.some((entry) => entry.change.errors.length) &&
       all.some((entry) => entry.rebuild || entry.additive || entry.indexChange) &&
@@ -880,7 +935,11 @@ function publishMigration(
       )
     )
       continue;
-    if (!all.some((entry) => entry.physical === binding.physical)) {
+    const old = JSON.parse(binding.definition) as ModelTable;
+    const remoteMarker =
+      old.attributes.DB &&
+      binding.physical === subDbTableBindingName(document.id, binding.table_id);
+    if (!remoteMarker && !all.some((entry) => entry.physical === binding.physical)) {
       db.prepare('INSERT INTO xtea_schema_archives VALUES (?,?,?,?,?,?)').run(
         randomUUID(),
         document.id,
@@ -897,6 +956,12 @@ function publishMigration(
   }
   for (const entry of all) {
     const temporary = staged.get(entry.table.id)!;
+    if (entry.remote) {
+      db.prepare(
+        'INSERT INTO xtea_table_bindings VALUES (?,?,?,?) ON CONFLICT(document,table_id) DO UPDATE SET physical=excluded.physical,definition=excluded.definition',
+      ).run(document.id, entry.table.id, entry.physical, JSON.stringify(entry.table));
+      continue;
+    }
     // Metadata-only tables were validated directly. Index-only changes use a
     // temporary validation copy, never repeated DDL on the published indexes.
     if (!entry.rebuild && entry.columns.length) {

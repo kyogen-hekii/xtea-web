@@ -9,7 +9,8 @@ import {
   type ModelFunction,
   type PromptListMap,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { normalizeFieldValue } from './application-record-values';
 import { userVariantChoices } from './application-field-options';
 import { StorageError } from './errors';
@@ -52,8 +53,7 @@ export function filterPromptLists(
         label: definition.source === 'boolean' ? (index ? 'いいえ' : 'はい') : value,
       }));
     } else {
-      if (resolved.table.attributes.DB || resolved.field.virtual)
-        fail('候補一覧の外部DB・仮想項目は未対応です: ' + filter.source);
+      if (resolved.field.virtual) fail('候補一覧の仮想項目は未対応です: ' + filter.source);
       if (definition.mode !== 'assist' && (qualifier === table.id || !resolved.reference))
         fail('PROMPT_LIST1/2には参照項目、KUBUNまたはVALUESを指定してください: ' + filter.source);
       const column = quote(resolved.field.id);
@@ -62,7 +62,7 @@ export function filterPromptLists(
           (definition.mode === 'assist' ? 'DISTINCT ' : '') +
           column +
           ' AS value FROM ' +
-          quote(physicalTable(db, document.id, resolved.table.id)) +
+          referenceTable(db, document, resolved.table) +
           ' ORDER BY ' +
           column +
           ' LIMIT 1001',

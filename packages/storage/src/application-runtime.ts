@@ -86,7 +86,8 @@ import {
   type AggregateAddedRow,
   type ExecutionReply,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
 import { runtimeApplication, runtimeSession } from './application-session';
 import { runtimeFunction } from './application-preparation';
@@ -123,12 +124,46 @@ function context(db: DatabaseSync, functionId: string) {
   if (!table) fail('使用するテーブルが見つかりません。');
   if (!['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(fn.type))
     fail('この機能タイプはまだ汎用実行に対応していません: ' + fn.type);
+  // Resolve routed snapshots, or explicitly refuse unrouted primary tables,
+  // before query/report read rules can cause side effects.
+  if (table.attributes.DB) {
+    if (['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF390'].includes(fn.type))
+      referenceTable(db, active.document, table);
+    else
+      throw new StorageError(
+        'サブDB ' + table.attributes.DB + ' / ' + table.id + ' の実行は未対応です。',
+        422,
+      );
+  }
+  if (['XF300', 'XF310', 'XF390'].includes(fn.type))
+    for (const detail of fn.details) {
+      const source = active.document.tables.find((item) => item.id === detail.table);
+      if (!source) continue; // The function definition validator reports missing tables.
+      if (source.attributes.DB) {
+        // XF310 runs BU phases while loading, so refuse its remote write target
+        // before the header's BR/BU rules; read-only XF300/XF390 are routed.
+        if (fn.type === 'XF310') assertMainWrite(db, active.document.id, source, 'XF310 detail');
+        referenceTable(db, active.document, source);
+      }
+      for (const ref of source.references) {
+        const target = active.document.tables.find((item) => item.id === ref.target);
+        if (!target?.attributes.DB) continue;
+        // XF310 membership still has unrouted reference reads; refuse before BU.
+        if (fn.type === 'XF310')
+          throw new StorageError(
+            'サブDB ' + target.attributes.DB + ' / ' + target.id + ' のXF310参照は未対応です。',
+            422,
+          );
+        referenceTable(db, active.document, target);
+      }
+    }
   const referenceErrors = referenceProblems(active.document, table).filter(
     (problem) => problem.severity === 'error',
   );
   if (referenceErrors.length) fail(referenceErrors.map((problem) => problem.message).join('\n'));
   for (const ref of table.references) {
     const target = active.document.tables.find((item) => item.id === ref.target)!;
+    if (target.attributes.DB) referenceTable(db, active.document, target);
     compileReferencePredicate(db, target, ref);
   }
   if (
@@ -302,7 +337,11 @@ function rawRecord(
   const fixed = compileFixedWhere(db, table, fn ? functionFixedWhere(fn) : '');
   const statement = db.prepare(
     'SELECT * FROM ' +
-      quote(physicalTable(db, document.id, table.id)) +
+      (fn &&
+      ['XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF390'].includes(fn.type) &&
+      table.attributes.DB
+        ? referenceTable(db, document, table)
+        : quote(physicalTable(db, document.id, table.id))) +
       ' WHERE (' +
       condition.sql +
       ')' +
@@ -531,7 +570,7 @@ function* referenceSteps(
     }
     const statement = db.prepare(
       'SELECT * FROM ' +
-        quote(physicalTable(db, document.id, target.id)) +
+        referenceTable(db, document, target) +
         ' WHERE ' +
         keys.map((id) => quote(id) + ' = ?').join(' AND ') +
         (predicate.sql ? ' AND ' + predicate.sql : ''),
@@ -664,6 +703,8 @@ export async function applicationBatchRows(
 ): Promise<AppRecord[]> {
   const { document, table, fn } = context(db, functionId);
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
+  // This transition runs BU read phases; reject remote write targets before any rule.
+  assertMainWrite(db, document.id, table, 'XF110');
   assertBatchDetailPhases(table, fn, 'AR,BU');
   const rows: AppRecord[] = [];
   for (const offer of offers) {
@@ -751,6 +792,7 @@ export async function applicationValidateBatchRows(
   const ctx = context(db, functionId);
   const { document, table, fn } = ctx;
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
+  assertMainWrite(db, document.id, table, 'XF110');
   assertBatchDetailPhases(table, fn, 'BU');
   const assertRows = () =>
     rows.map((row) => {
@@ -951,6 +993,7 @@ export async function applicationPersistBatchRow(
   row?: AppRecord,
   projectedRows: RecordValues[] = [],
 ): Promise<AppRecord | null> {
+  assertMainWrite(db, document.id, prepared.table, 'XF110');
   if (row) {
     prepared.scope = row.values;
     prepared.values = normalized(prepared.table, localValues(prepared.table, row.values));
@@ -1476,6 +1519,7 @@ export class RecordInvocation {
       RETURN_CODE: this.mode === 'DISPLAY' ? '00' : this.mode === 'EDIT' ? '21' : '11',
     });
     if (this.closing) return;
+    if (this.mode !== 'DISPLAY') assertMainWrite(this.db, document.id, table, 'XF200');
     const input = this.parameterInput(this.parameters);
     if (this.mode !== 'ADD' || this.readOnAdd) await this.fetch(input);
     else {
@@ -1731,6 +1775,7 @@ export class RecordInvocation {
         );
     }
     const writable =
+      !table.attributes.DB &&
       !['T', 'true'].includes(table.attributes.NoUpdate ?? '') &&
       this.parameters.INSTANCE_MODE !== 'INQ';
     const buttons = recordButtons(fn, this.mode, this.buttonParameters, writable);
@@ -2538,7 +2583,7 @@ function* loadHeaderSteps(
   const fixed = compileFixedWhere(db, table, functionFixedWhere(fn));
   const statement = db.prepare(
     'SELECT * FROM ' +
-      quote(physicalTable(db, document.id, table.id)) +
+      referenceTable(db, document, table) +
       ' WHERE ' +
       keys.map((field) => quote(field) + ' = ?').join(' AND ') +
       (fixed.sql ? ' AND (' + fixed.sql + ')' : '') +
@@ -3480,6 +3525,7 @@ function* prepareWriteSteps(
   aggregateValidation = false,
 ): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
+  assertMainWrite(db, document.id, table, fn.type);
   if (['T', 'true'].includes(table.attributes.NoUpdate ?? '')) fail('このテーブルは更新禁止です。');
   if (input.definitionRevision !== definitionRevision)
     throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
@@ -3682,6 +3728,7 @@ function* persistWriteSteps(
   deferAfter = false,
 ): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
+  assertMainWrite(db, document.id, table, fn.type);
   if (
     before &&
     record(db, document, table, rawRecord(db, document, table, before.key)).revision !==
@@ -3801,7 +3848,7 @@ function* persistWriteSteps(
 }
 // SubList:716+: only references whose fields are on the batch panel or used by
 // batch scripts are read. Preparation and BC share the same hidden-field plan.
-function batchReferenceTable(document: ModelDocument, table: ModelTable, fn: ModelFunction) {
+export function batchReferenceTable(document: ModelDocument, table: ModelTable, fn: ModelFunction) {
   const required = new Set((fn.batchFields ?? []).map((field) => field.source));
   const identifiers = new Set(
     table.scripts
@@ -5482,6 +5529,8 @@ function* aggregateWriteSteps(
 ): RuleSteps<{ key: RecordValues; updated: true }> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
+  assertMainWrite(db, document.id, headerTable, fn.type);
+  if (input.rows.length) assertMainWrite(db, document.id, table, fn.type);
   const rules = frame.rules;
   const currentOffer =
     input.offerRevision !== undefined && input.offerRevision === frame.offerRevision;
@@ -5849,6 +5898,9 @@ function* aggregateDeleteSteps(
 ): RuleSteps<void> {
   const ctx = aggregateContext(db, frame.functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
+  assertMainWrite(db, document.id, headerTable, fn.type);
+  if (input.rows.some((row) => row.operation === 'delete'))
+    assertMainWrite(db, document.id, table, fn.type);
   if (input.definitionRevision !== revision || input.revision !== frame.snapshot.revision)
     throw new StorageError('一括編集の版が変更されています。', 409);
   if (
@@ -6080,7 +6132,7 @@ export function referenceOptions(
         .join(' OR ')
     : '';
   const params = search ? fields.map(() => search) : [];
-  const physical = quote(physicalTable(db, document.id, target.id));
+  const physical = referenceTable(db, document, target);
   const statement = db.prepare(
     'SELECT * FROM ' +
       physical +

@@ -182,7 +182,7 @@ test('empty optional and required candidates, aliases, precedence, types, NULLs 
     expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow('ありません');
     rows.references[0]!.alias = 'names';
     f.document.tables.find((table) => table.id === f.lookup.id)!.attributes.DB = 'external';
-    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow('外部DB');
+    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow('サブDB');
   } finally {
     f.db.close();
   }

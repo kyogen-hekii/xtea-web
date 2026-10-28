@@ -4,9 +4,11 @@ import {
   compileOperatorRead,
   observeUnparsedDecimalReads,
   withOperatorReadAuthorization,
+  type OperatorRemoteRead,
 } from './application-operator-sql';
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { compileOperatorWrite } from './application-operator-write-sql';
+import { resolveSubDbTable } from './subdb';
 import {
   driverPromptTrim,
   unpadChar,
@@ -15,7 +17,7 @@ import {
   nativeBinaryType,
   type ModelDocument,
 } from '@xtea/model';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   bindQueryValue,
   decimalField,
@@ -56,13 +58,20 @@ export function executeTableOperator(
       throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
     registerQueryFunctions(db);
     const query = compileOperatorRead(db, document, input.sqlText);
-    const unparsed = query.parserFallback ? observeUnparsedDecimalReads(db, document) : null;
+    const unparsed = query.parserFallback
+      ? observeUnparsedDecimalReads(db, document, query.remote)
+      : null;
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
     // Execution is isolated: a synchronous SQLite loop cannot be interrupted
     // by the guest VM's deadline or by a JS worker's terminate().
     const nativeColumns = new Map<string, string>();
-    let outputColumns: { name: string; table: string | null; column: string | null }[] = [];
+    let outputColumns: {
+      name: string;
+      table: string | null;
+      column: string | null;
+      database: string | null;
+    }[] = [];
     withOperatorReadAuthorization(
       db,
       document,
@@ -74,19 +83,30 @@ export function executeTableOperator(
       },
       query.ctes,
       unparsed?.onRead,
+      query.remote.length ? query.remote : undefined,
     );
     unparsed?.assert();
     // Resolve physical owners only after the read authorizer is removed; schema
     // inspection inside the authorized callback is intentionally prohibited.
     for (const column of outputColumns) {
       if (!column.table || !column.column) continue;
-      const table = document.tables.find(
-        (item) => physicalTable(db, document.id, item.id) === column.table,
-      );
+      const table = query.remote.length
+        ? query.remote.find(
+            (item) => item.schema === column.database && item.physical === column.table,
+          )?.table
+        : document.tables.find(
+            (item) =>
+              !item.attributes.DB && physicalTable(db, document.id, item.id) === column.table,
+          );
       const field = table?.fields.find((item) => item.id === column.column);
       if (field && nativeBinaryType(field.type)) nativeColumns.set(column.name, field.type);
     }
-    const rows = runBoundedOperatorRead(db, query.sql);
+    const rows = runBoundedOperatorRead(
+      db,
+      query.sql,
+      [],
+      [...new Set(query.remote.map((item) => item.schema))],
+    );
     // The constructor/operation name, not the SELECT projection, determines
     // whether the original operator returns a scalar Count or a result set.
     if (input.operation.toLowerCase() === 'count')
@@ -137,16 +157,23 @@ export function executeTableOperator(
     throw new Error('TableOperator SQL: 操作対象テーブルが一致しません。');
   const table = explicit?.table ?? document.tables.find((item) => item.id === input.table);
   if (!table) throw new Error('テーブルがありません: ' + input.table);
-  const from = quote(physicalTable(db, document.id, table.id));
+  if (writeOperation) assertMainWrite(db, document.id, table, 'TableOperator');
+  const remote =
+    !writeOperation && table.attributes.DB ? resolveSubDbTable(db, document, table) : null;
+  if (remote && input.additionalWhere)
+    throw new Error('サブDBのTableOperator追加SQL条件は未対応です。');
+  const from = remote?.from ?? quote(physicalTable(db, document.id, table.id));
   const physicalFields = table.fields.filter((item) => !item.virtual);
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   if (
     counter !== '*NONE' &&
     !physicalFields.some((item) => item.id === counter) &&
-    db
-      .prepare('PRAGMA table_info(' + from + ')')
-      .all()
-      .some((column) => column.name === counter)
+    (remote
+      ? remote.columns.includes(counter)
+      : db
+          .prepare('PRAGMA table_info(' + from + ')')
+          .all()
+          .some((column) => column.name === counter))
   )
     physicalFields.push({
       ...newField(counter, counter),
@@ -282,7 +309,6 @@ export function executeTableOperator(
   if (['insert', 'update', 'delete'].includes(operation)) {
     if (!input.renderSql && !db.isTransaction)
       throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
-    if (table.attributes.DB) throw new Error('サブDBへの更新はできません。');
     if (input.fields || input.order || input.distinct)
       throw new Error('更新操作に取得列や並べ替えは指定できません。');
     const extraWrite =
@@ -496,9 +522,25 @@ export function executeTableOperator(
   }
   if (operation === 'count') {
     const sql = 'SELECT COUNT(*) AS n FROM ' + from + where;
-    withOperatorReadAuthorization(db, document, () => db.prepare(sql), [], unparsed?.onRead);
+    const authorized = remote
+      ? ({
+          schema: remote.schema,
+          physical: remote.physical,
+          fields: physicalFields.map((field) => field.id),
+        } satisfies OperatorRemoteRead)
+      : undefined;
+    withOperatorReadAuthorization(
+      db,
+      document,
+      () => db.prepare(sql),
+      [],
+      unparsed?.onRead,
+      authorized,
+    );
     unparsed?.assert();
-    return Number(runBoundedOperatorRead(db, sql, params)[0]?.n ?? 0);
+    return Number(
+      runBoundedOperatorRead(db, sql, params, remote ? [remote.schema] : [])[0]?.n ?? 0,
+    );
   }
   const selected = input.fields
     ? input.fields.split(',').map((id) => field(id.trim()))
@@ -547,9 +589,23 @@ export function executeTableOperator(
     from +
     selectWhere +
     (order.length ? ' ORDER BY ' + order.join(', ') : '');
-  withOperatorReadAuthorization(db, document, () => db.prepare(sql), [], unparsed?.onRead);
+  const authorized = remote
+    ? ({
+        schema: remote.schema,
+        physical: remote.physical,
+        fields: physicalFields.map((field) => field.id),
+      } satisfies OperatorRemoteRead)
+    : undefined;
+  withOperatorReadAuthorization(
+    db,
+    document,
+    () => db.prepare(sql),
+    [],
+    unparsed?.onRead,
+    authorized,
+  );
   unparsed?.assert();
-  const rows = runBoundedOperatorRead(db, sql, selectParams);
+  const rows = runBoundedOperatorRead(db, sql, selectParams, remote ? [remote.schema] : []);
   return rows.map((row) =>
     Object.fromEntries(
       Object.entries(row).map(([key, value]) => [

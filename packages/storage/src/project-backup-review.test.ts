@@ -33,7 +33,7 @@ function numbered() {
   }
   return { store, id, f, file, bundle: store.exportBackup(id) };
 }
-function rejectUnchanged(bytes: Buffer) {
+function rejectUnchanged(bytes: Buffer, message?: string) {
   const target = new ProjectStore(root()),
     existing = target.create({ name: 'Existing project' });
   const file = join(target.root, existing.id, 'data.sqlite3'),
@@ -49,7 +49,10 @@ function rejectUnchanged(bytes: Buffer) {
   });
   try {
     expect(() => target.previewBackup(bytes)).toThrowError(
-      expect.objectContaining({ status: 422 }),
+      expect.objectContaining({
+        status: 422,
+        ...(message ? { message: expect.stringContaining(message) } : {}),
+      }),
     );
   } finally {
     spy.mockRestore();
@@ -100,6 +103,44 @@ test.each(['\u3000', '\u00a0'])(
     );
   },
 );
+
+test('RV-I04-R1-01 rejects both active/binding connection mismatches before publication', () => {
+  const { bundle, f, store, id } = numbered();
+  const path = '$.documents[0].tables[1].attributes.DB';
+  const activeOnly = `UPDATE xtea_definition_versions SET definition=json_set(definition,'${path}','REMOTE') WHERE revision=(SELECT active FROM xtea_application)`;
+  const bindingOnly = `UPDATE xtea_table_bindings SET definition=json_set(definition,'$.attributes.DB','REMOTE') WHERE table_id='${f.rows.id}'`;
+  for (const sql of [
+    activeOnly,
+    bindingOnly,
+    activeOnly + ';' + bindingOnly.replace("'REMOTE'", "'OTHER'"),
+  ])
+    rejectUnchanged(mutate(bundle, 'data.sqlite3', sql), '有効版とbindingの定義が一致しません');
+  // Absent and empty both mean main; a matching nonempty DB is valid restore
+  // metadata and the existing runtime guard must still refuse its local copy.
+  const target = new ProjectStore(root());
+  for (const sql of [activeOnly.replace("'REMOTE'", "''"), activeOnly + ';' + bindingOnly]) {
+    const restored = target.confirmRestore(
+      target.previewBackup(mutate(bundle, 'data.sqlite3', sql)).id,
+    );
+    const db = openDatabase(join(target.root, restored.id, 'data.sqlite3'));
+    try {
+      if (sql.includes("'REMOTE'"))
+        expect(() => physicalTable(db, f.document.id, f.rows.id)).toThrow(/REMOTE/);
+      else expect(physicalTable(db, f.document.id, f.rows.id)).toBeTruthy();
+    } finally {
+      db.close();
+    }
+  }
+  // A later un-applied draft may choose a different target; only active-vs-binding must match.
+  f.rows.attributes.DB = 'DraftOnly';
+  store.saveApplication(id, 1, f.definition);
+  const draft = target.confirmRestore(
+    target.previewBackup(Buffer.from(JSON.stringify(store.exportBackup(id)))).id,
+  );
+  const state = target.application(draft.id);
+  expect(state.activeRevision).toBe(1);
+  expect(state.definition.documents[0]!.tables[1]!.attributes.DB).toBe('DraftOnly');
+});
 
 test('RV-O03-01 rejects a rehashed hostile BEFORE INSERT journal trigger after extraction', () => {
   const { bundle } = numbered();

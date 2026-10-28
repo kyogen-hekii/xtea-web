@@ -6769,6 +6769,21 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Project TypeScript reimplementation of Session file existence/copy/rename/delete and chooser selection semantics. Versioned independent SQLite byte store, project namespace validation, atomic mutations and recovery replace native files; no-clobber rename and non-destructive same-file copy are documented portable safety differences. No verbatim Java."
     },
+    "apps/web/src/SubDbStatus.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadEditor/src/xeadEditor/Editor.java", "XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Project-authored read-only status for local SQLite snapshot bindings and retained native DB configuration; no verbatim Java or browser host-file access."
+    },
+    "packages/storage/src/subdb.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Project TypeScript implementation of read-only sub-DB connection setup using project-managed SQLite snapshots; local backup, validation and attachment replace native JDBC, without verbatim Java."
+    },
+    "packages/storage/src/application-reference-table.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
+      "change": "Project TypeScript reference-read adapter selects the target table's main or read-only project snapshot connection. No verbatim Java."
+    },
     "packages/storage/src/sqlite.ts": {
       "classification": "ported",
       "originals": [

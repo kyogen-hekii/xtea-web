@@ -27,6 +27,8 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { StorageError } from './errors';
+import { assertMainWrite } from './application-store';
+import { referenceTable } from './application-reference-table';
 import { isDeepStrictEqual } from 'node:util';
 import { recordListCandidates } from './application-record-controls';
 import { RuleExecution } from './application-rule-execution';
@@ -34,6 +36,7 @@ import {
   applicationBatchReferences,
   applicationBatchInsert,
   applicationPrepareBatchFields,
+  batchReferenceTable,
 } from './application-runtime';
 import {
   normalized,
@@ -67,6 +70,21 @@ export class BatchGrouping {
     readonly fn: ModelFunction,
   ) {
     this.configuration = batchConfiguration(document, fn);
+  }
+  /** NEXT and CHECK must resolve every batch-reference DB before any BU/BC rule. */
+  assertWritable() {
+    const config = this.configuration;
+    if (!config) return;
+    assertMainWrite(this.db, this.document.id, config.table, 'XF110 batch');
+    assertMainWrite(this.db, this.document.id, config.detail, 'XF110 detail');
+    const reads = batchReferenceTable(this.document, config.table, {
+      ...this.fn,
+      batchFields: config.fields,
+    });
+    for (const ref of reads.references) {
+      const target = this.document.tables.find((table) => table.id === ref.target);
+      if (target?.attributes.DB) referenceTable(this.db, this.document, target);
+    }
   }
   private local(scope = this.values) {
     const table = this.configuration!.table;
@@ -102,6 +120,8 @@ export class BatchGrouping {
   async initialize(rows: AppRecord[], rules: RuleExecution) {
     const config = this.configuration;
     if (!config) return;
+    // Initialization dispatches BC reference phases; fail before guest rules.
+    this.assertWritable();
     this.prepare(rules);
     // A new sublist request initializes group fields from equal values only. Preserve
     // authored inputs across PREV/NEXT, child calls and dialog waits in this invocation.
@@ -434,6 +454,8 @@ export class BatchGrouping {
   async check(rules: RuleExecution, rows: AppRecord[]) {
     const config = this.configuration;
     if (!config) return;
+    assertMainWrite(this.db, this.document.id, config.table, 'XF110 batch');
+    assertMainWrite(this.db, this.document.id, config.detail, 'XF110 detail');
     if (!rows.length) throw new StorageError('更新する明細がありません。', 422);
     rules.clearErrors(this.values);
     await this.references(rules, true);
@@ -510,6 +532,10 @@ export class BatchGrouping {
     invoke: BatchFollowUp,
   ) {
     const config = this.configuration;
+    if (config) {
+      assertMainWrite(this.db, this.document.id, config.table, 'XF110 batch');
+      assertMainWrite(this.db, this.document.id, config.detail, 'XF110 detail');
+    }
     // Keep every BU-final row in the projected graph, including rows not yet
     // persisted. Group links enrich this graph before the group's first write.
     const projected = rows.map((row) => {

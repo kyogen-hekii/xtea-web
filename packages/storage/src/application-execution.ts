@@ -57,6 +57,7 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { missingReferenceValue } from './application-record-values';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
 import { StorageError } from './errors';
+import { assertMainWrite } from './application-store';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
@@ -1693,6 +1694,10 @@ export class ScriptExecution {
       (key) => currentApplicationRevision(this.db, functionId, key),
     );
     this.batchFrame = frame;
+    const guardWriteTargets = () => {
+      assertMainWrite(this.db, this.document.id, table, 'XF110 detail');
+      frame.grouping.assertWritable();
+    };
     try {
       const filters: RecordValues = {};
       for (const filter of fn.filters)
@@ -1983,6 +1988,15 @@ export class ScriptExecution {
                 this.offeredOrder.get(batchRowKey(b.key))!,
             );
           const rules = this.selectionRules!;
+          // NEXT dispatches BU detail and BC group phases; neither may run when
+          // a selected write target is a read-only sub-DB.
+          try {
+            guardWriteTargets();
+          } catch (error) {
+            if (!(error instanceof StorageError)) throw error;
+            message = error.message;
+            continue;
+          }
           rules.setBatchEditing(true);
           frame.stage = 'edit';
           frame.grouping.prepare(rules);
@@ -1992,6 +2006,14 @@ export class ScriptExecution {
           );
           await frame.grouping.initialize(frame.rows, rules);
         } else if (reply.action === 'batchCheck' || button?.action === 'UPDATE') {
+          // CHECK uses a preview transaction; refuse remote targets before it or BU/BC.
+          try {
+            guardWriteTargets();
+          } catch (error) {
+            if (!(error instanceof StorageError)) throw error;
+            message = error.message;
+            continue;
+          }
           const checking = reply.action === 'batchCheck';
           const endPreview = checking ? beginTransactionPreview(this.db) : undefined;
           const attempt = this.boundary();

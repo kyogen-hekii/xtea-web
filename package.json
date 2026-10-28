@@ -18,6 +18,7 @@
     "start": "node dist/server/index.mjs",
     "test:e2e": "playwright test",
     "gate": "node tools/gate.mjs",
+    "subdb": "tsx tools/subdb.ts",
     "legacy:export": "tsx tools/export-legacy-data.ts"
   },
   "devDependencies": {

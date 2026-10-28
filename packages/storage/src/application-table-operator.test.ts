@@ -8,6 +8,7 @@ import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { observeUnparsedDecimalReads } from './application-operator-sql';
 
 function fixture(prefix = 'LEDGER') {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-operator-')));
@@ -69,8 +70,77 @@ function fixture(prefix = 'LEDGER') {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   };
-  return { db, run, insert, table, companion, physical, reference };
+  return { db, run, insert, document, table, companion, physical, reference };
 }
+
+test('main-only operator reads remain authorized in a mixed document without reading an imported sub-DB copy', () => {
+  const { db, run, document, table, companion, physical, reference } = fixture('Mixed');
+  try {
+    companion.attributes.DB = 'RemoteLookup';
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(companion),
+      document.id,
+      companion.id,
+    );
+    const main = db.prepare('SELECT * FROM ' + physical + ' ORDER BY ID').all();
+    const other = db.prepare('SELECT * FROM ' + reference + ' ORDER BY ID').all();
+    expect(
+      run(
+        `op.addKeyValue('ID',1);op.next();session.setAttribute('Result',JSON.stringify(op.getValueOf('NOTE')));`,
+      ),
+    ).toBe('Ab大阪');
+    expect(
+      run(
+        `op.setSqlText('SELECT ID FROM ${table.id} WHERE ID=2');op.next();session.setAttribute('Result',JSON.stringify(op.getValueOf('ID')));`,
+      ),
+    ).toBe('2');
+    expect(
+      run(
+        `const count=instance.createTableOperator('Count','${table.id}');session.setAttribute('Result',JSON.stringify(count.execute()));`,
+      ),
+    ).toBe(5);
+    const fallback = observeUnparsedDecimalReads(db, document);
+    fallback.onRead(physicalTable(db, document.id, table.id), 'AMOUNT');
+    expect(fallback.assert).toThrow(/DECIMAL/);
+    for (const sql of [
+      `SELECT ID FROM ${companion.id}`,
+      `SELECT a.ID FROM ${table.id} a JOIN ${companion.id} b ON a.ID=b.ID`,
+      `SELECT ID FROM ${table.id} WHERE ID IN (SELECT ID FROM ${companion.id})`,
+      `SELECT token FROM xtea_app_versions`,
+      `ATTACH DATABASE ':memory:' AS evil`,
+      `PRAGMA writable_schema=ON`,
+    ])
+      expect(() => run(`op.setSqlText(${JSON.stringify(sql)});op.execute();`)).toThrow();
+    for (const op of ['Insert', 'Update', 'Delete']) {
+      expect(() =>
+        run(`instance.createTableOperator('${op}','${companion.id}').execute();`),
+      ).toThrow(/RemoteLookup.*Mixed_REF/);
+    }
+    db.exec('BEGIN IMMEDIATE');
+    db.prepare('INSERT INTO ' + physical + ' (ID,CATEGORY,AMOUNT,NOTE) VALUES (?,?,?,?)').run(
+      6,
+      'A',
+      '1.00',
+      'uncommitted main',
+    );
+    expect(
+      run(
+        `op.setSqlText('SELECT NOTE FROM ${table.id} WHERE ID=6');op.next();session.setAttribute('Result',JSON.stringify(op.getValueOf('NOTE')));`,
+      ),
+    ).toBe('uncommitted main');
+    const write = `UPDATE ${companion.id} SET TAG='bad'`;
+    expect(() => run(`instance.createTableOperator(${JSON.stringify(write)}).execute();`)).toThrow(
+      /RemoteLookup.*Mixed_REF/,
+    );
+    db.exec('ROLLBACK');
+    expect(db.prepare('SELECT * FROM ' + physical + ' ORDER BY ID').all()).toEqual(main);
+    expect(db.prepare('SELECT * FROM ' + reference + ' ORDER BY ID').all()).toEqual(other);
+    expect(db.prepare('SELECT COUNT(*) n FROM xtea_app_history').get()!.n).toBe(0);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    db.close();
+  }
+});
 
 test('TableOperator projects columns, sorts by multiple fields, preserves decimal precision and resets cursors', () => {
   for (const prefix of ['LEDGER', 'Different']) {

@@ -29,7 +29,6 @@ export function headerDetailReportDefinition(document: ModelDocument, fn: ModelF
     ids.add(detail.id);
     const table = document.tables.find((t) => t.id === detail.table);
     if (!table) throw new Error('PDF明細テーブルがありません: ' + detail.table);
-    if (table.attributes.DB) throw new Error('PDF明細の外部DBは未対応です: ' + table.id);
     if (detail.filters.length || detail.buttons.length)
       throw new Error('PDF明細にFilter/Buttonは定義できません。');
     const headerFields = detail.headerFields.length ? detail.headerFields : primaryKey(header);

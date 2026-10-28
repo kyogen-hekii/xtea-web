@@ -20,6 +20,7 @@ import { ProjectStore } from './index';
 import { openDatabase, endTransaction, backupDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { getNextNumber, setNextNumber } from './application-numbering';
+import { writeApplicationRecord } from './application-runtime';
 import { migrateLegacyNumbering } from './numbering-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
@@ -56,6 +57,100 @@ function setup(
       .map((row) => ({ ...row, IDNUMBER: String(row.IDNUMBER).trimEnd() }));
   return { ...model, store, id, path, db, physical, rows };
 }
+
+test('DB-tagged record and numbering targets fail before scripts, independent reservations, audit and data effects', () => {
+  const f = setup('RemoteWrite');
+  const { db, document, numbers, physical } = f;
+  const table = document.tables[1]!;
+  const edit = document.functions.find((fn) => fn.type === 'XF200')!;
+  bindSession(db, newRuntimeSession(db, document, 1), document);
+  table.scripts.push({
+    id: 'side-effect',
+    name: '',
+    event: 'BC',
+    phase: 'BR()',
+    attributes: {},
+    text: "session.getNextNumber('PLAIN');",
+  });
+  const count = () => {
+    const journal = new DatabaseSync(f.path + '.numbers', { readOnly: true });
+    try {
+      return {
+        numbers: db.prepare('SELECT * FROM ' + physical + ' ORDER BY IDNUMBER').all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+        business: db
+          .prepare('SELECT * FROM ' + quote(physicalTable(db, document.id, table.id)))
+          .all(),
+        journal: journal.prepare('SELECT * FROM events ORDER BY sequence').all(),
+      };
+    } finally {
+      journal.close();
+    }
+  };
+  try {
+    const baseline = count();
+    const attempt = (operation: 'create' | 'update' | 'delete') =>
+      writeApplicationRecord(db, edit.id, operation, {
+        definitionRevision: 1,
+        values: { LABEL: 'must not write' },
+        key: { ID: 'P9' },
+        revision: '0'.repeat(64),
+      });
+    table.attributes.DB = 'ReadOnly';
+    for (const operation of ['create', 'update', 'delete'] as const)
+      expect(() => attempt(operation)).toThrow(/ReadOnly.*RemoteWrite_Rows/);
+    expect(count()).toEqual(baseline);
+    delete table.attributes.DB;
+    // A legacy binding can still carry DB even if the supplied active definition does not.
+    const stored = { ...table, attributes: { ...table.attributes, DB: 'OldCopy' } };
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(stored),
+      document.id,
+      table.id,
+    );
+    expect(() => attempt('create')).toThrow(/OldCopy.*RemoteWrite_Rows/);
+    // Inspect the saved physical name directly: the legacy-copy guard itself must remain active.
+    expect(f.rows()).toEqual(
+      baseline.numbers.map((row) => ({ ...row, IDNUMBER: String(row.IDNUMBER).trimEnd() })),
+    );
+    expect(db.prepare('SELECT * FROM xtea_app_history').all()).toEqual(baseline.history);
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(table),
+      document.id,
+      table.id,
+    );
+    numbers.attributes.DB = 'ReadOnly';
+    expect(() => getNextNumber(db, document, 'PLAIN')).toThrow(
+      /NumberingTable.*ReadOnly.*RemoteWrite_Control/,
+    );
+    expect(() => setNextNumber(db, document, 'PLAIN', 99)).toThrow(
+      /NumberingTable.*ReadOnly.*RemoteWrite_Control/,
+    );
+    expect(count()).toEqual(baseline);
+    delete numbers.attributes.DB;
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify({ ...numbers, attributes: { ...numbers.attributes, DB: 'OldControl' } }),
+      document.id,
+      numbers.id,
+    );
+    expect(() => getNextNumber(db, document, 'PLAIN')).toThrow(/OldControl.*RemoteWrite_Control/);
+    db.prepare('UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?').run(
+      JSON.stringify(numbers),
+      document.id,
+      numbers.id,
+    );
+    expect(count()).toEqual(baseline);
+    // Ordinary main writes still reserve and persist normally.
+    table.scripts = [];
+    expect(attempt('create')!.values.ID).toBe('P9');
+    expect(
+      (f.rows().find((row) => row.IDNUMBER === 'PLAIN') as Record<string, unknown>).NRCURRENT,
+    ).toBe(1);
+  } finally {
+    db.close();
+  }
+});
 
 test('numbering matches original wrap, check characters, rollback and setNextNumber in renamed control tables', () => {
   const reference = JSON.parse(
