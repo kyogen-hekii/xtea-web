@@ -3114,6 +3114,7 @@
       "remaining": "Checkpoint 1028a integrated (CP1A-CP1C, docs/review/reports/S12-87223c99.md): local owner setup/recovery CLI with a scrypt store, owner login/logout and server-side sessions, default deny on every protected API route with an owner-only control plane, same-origin proof for state-changing, runtime-creating and read requests, retained runs bound to the authenticated identity, and return to login on an invalid session. Open (checkpoint, continuing): CP2 runtime users and validity, menu grants with preload/direct/child enforcement and revocation, E05/R26 integration; CP3 legacy credential migration; remote transport (loopback default, TLS for remote). These follow D1 (decided 2026-10-28, docs/milestones/m1-decisions.md) with the coordinator readings in docs/tasks/S12.md: the owner's direct launch is exempt from menu grants; unconfigured legacy login controls use owner-managed validity; owner-only exact originals and backups. Blocked: Mac operation, comparison with the original (X3). Dynamic reference-predicate publication moved to O02. Original GUI/Mac comparison unverified.",
       "sources": ["driver/help/System.HTML", "driver/help/Menu.HTML", "driver/help/Session.HTML"],
       "implementationEvidence": [
+        "docs/review/reports/S12-dcd36cd1.md",
         "docs/review/reports/S12-87223c99.md",
         "docs/review/reports/S12-819cc707.md",
         "docs/tasks/S12.md",
