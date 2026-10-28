@@ -12,7 +12,7 @@ import type {
   ScriptParameters,
 } from '@xtea/model';
 import { listChildMessage, xf100SelectionMode, screenDialogSize } from '@xtea/model';
-import { Modal, Notice } from './components';
+import { Modal, Notice, RuntimeTimerStopContext } from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
@@ -97,10 +97,9 @@ export function ScriptLauncher({
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
 }) {
-  const immediateConsole =
-    fn.type === 'XF000' && ['CONSOLE', 'NOW'].includes(fn.attributes.TimerOption ?? '');
+  const autoConsole = fn.type === 'XF000' && !!fn.attributes.TimerOption;
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
-  const [busy, setBusy] = useState(!!initialState || autoStart || immediateConsole);
+  const [busy, setBusy] = useState(!!initialState || autoStart || autoConsole);
   const [error, setError] = useState('');
   const [recoveryError, setRecoveryError] = useState('');
   const [outputMessage, setOutputMessage] = useState('');
@@ -112,6 +111,8 @@ export function ScriptLauncher({
   const [inputItems, setInputItems] = useState<Record<string, number>>({});
   const mounted = useRef(false);
   const current = useRef<ExecutionState | undefined>(initialState);
+  const recovering = useRef(!!initialState);
+  const stopping = useRef(false);
   const started = useRef<Promise<ExecutionState> | undefined>(undefined);
   const finished = useRef('');
   const handleReturn = useContext(ExecutionReturnContext);
@@ -135,6 +136,13 @@ export function ScriptLauncher({
   }
   function receive(next: ExecutionState, restoreDraft = false) {
     const previous = current.current;
+    if (
+      previous?.id === next.id &&
+      previous.console?.schedule &&
+      next.console?.schedule &&
+      next.console.schedule.generation < previous.console.schedule.generation
+    )
+      return;
     let draft: ReturnType<typeof inputDraft>;
     try {
       if (
@@ -149,6 +157,10 @@ export function ScriptLauncher({
         );
     } catch {
       // Recovery remains usable when optional browser storage is unavailable.
+    }
+    if (restoreDraft) {
+      recovering.current = false;
+      if (mounted.current) setRecoveryError('');
     }
     if (draft) setError(draft.error);
     if (
@@ -210,7 +222,7 @@ export function ScriptLauncher({
     mounted.current = true;
     // A browser reload can recover the suspended run via the authenticated session.
     if (initialState) started.current ??= request('/runs/' + initialState.id, 'GET');
-    else if (autoStart || immediateConsole) {
+    else if (autoStart || autoConsole) {
       started.current ??= request('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
         requestId: crypto.randomUUID(),
         definitionRevision,
@@ -232,8 +244,9 @@ export function ScriptLauncher({
       ?.then((next) => receive(next, !!initialState))
       .catch((error) => {
         if (mounted.current) {
-          if (initialState) setRecoveryError(errorMessage(error));
-          else setError(errorMessage(error));
+          if (initialState) {
+            if (recovering.current) setRecoveryError(errorMessage(error));
+          } else setError(errorMessage(error));
         }
       })
       .finally(() => {
@@ -338,6 +351,138 @@ export function ScriptLauncher({
     }
   }
   const pending = state?.pending;
+  const timerSchedule = state?.console?.schedule;
+  useEffect(() => {
+    if (
+      busy ||
+      !state ||
+      !pending ||
+      pending.dialog.kind !== 'timerConsole' ||
+      !timerSchedule?.armed ||
+      timerSchedule.target === undefined
+    )
+      return;
+    let remaining = Math.max(0, timerSchedule.target - timerSchedule.serverNow);
+    let handle: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      const delay = Math.min(remaining, 2_147_483_647);
+      handle = setTimeout(() => {
+        remaining -= delay;
+        if (remaining > 0) wake();
+        else
+          void act('/runs/' + state.id + '/reply', 'POST', {
+            stepId: pending.stepId,
+            choice: 2,
+            values: { generation: timerSchedule.generation, target: timerSchedule.target },
+          });
+      }, delay);
+    };
+    wake();
+    return () => clearTimeout(handle);
+    // A server generation/target and input step uniquely identify this wake-up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    state?.id,
+    pending?.stepId,
+    timerSchedule?.armed,
+    timerSchedule?.generation,
+    timerSchedule?.target,
+    busy,
+  ]);
+  useEffect(() => {
+    if (!state || pending?.dialog.kind !== 'timerConsole' || !timerSchedule?.armed) return;
+    const runId = state.id;
+    const generation = timerSchedule.generation;
+    let active = true;
+    let inFlight = false;
+    const renew = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const response = await runtimeFetch(base + '/runs/' + runId + '/timer/heartbeat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ generation }),
+        });
+        await response.arrayBuffer();
+        // A concurrent Stop or tick legitimately changes the generation/step. A
+        // terminal owner, however, must be shown rather than silently left armed.
+        if (response.status === 409) {
+          const fresh = await request('/runs/' + runId, 'GET');
+          if (active && ['completed', 'failed', 'cancelled'].includes(fresh.status)) receive(fresh);
+          return;
+        }
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        if (active)
+          setError((previous) =>
+            previous.startsWith('タイマーの接続を維持できませんでした。') ? '' : previous,
+          );
+      } catch (cause) {
+        if (
+          active &&
+          mounted.current &&
+          current.current?.console?.schedule?.generation === generation
+        )
+          setError('タイマーの接続を維持できませんでした。' + errorMessage(cause));
+      } finally {
+        inFlight = false;
+      }
+    };
+    void renew();
+    const heartbeat = setInterval(() => void renew(), 60000);
+    return () => {
+      active = false;
+      clearInterval(heartbeat);
+    };
+    // Each server input step has a fresh owner/lease snapshot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state?.id, pending?.stepId, timerSchedule?.armed, timerSchedule?.generation]);
+  async function stopTimer() {
+    const run = current.current;
+    const schedule = run?.console?.schedule;
+    if (!run || !schedule?.armed || stopping.current) return;
+    stopping.current = true;
+    try {
+      const next = await request('/runs/' + run.id + '/timer/stop', 'POST', {
+        generation: schedule.generation,
+      });
+      if (!mounted.current || !next.console?.schedule) return;
+      const generation = next.console.schedule.generation;
+      const isCurrent = (candidate: ExecutionState | undefined) => {
+        const seen = candidate?.console?.schedule?.generation;
+        return (
+          candidate?.id === next.id &&
+          !['completed', 'failed', 'cancelled'].includes(candidate.status) &&
+          seen !== undefined &&
+          seen <= generation &&
+          !(candidate.pending?.stepId !== run.pending?.stepId && seen === generation)
+        );
+      };
+      if (!isCurrent(current.current)) return;
+      // Stop may overtake a completed tick/child response while act() is busy.
+      // Adopt the new server step together with its generation; for the same
+      // suspended step retain the user's unsent draft and binary reads.
+      const changedStep = next.pending?.stepId !== current.current?.pending?.stepId;
+      if (
+        next.status === 'waiting' &&
+        next.pending &&
+        (changedStep ||
+          recovering.current ||
+          (next.pending.dialog.kind === 'timerConsole' && !busy))
+      )
+        receive(next, recovering.current);
+      else {
+        current.current = { ...current.current!, console: next.console };
+        setState((previous) =>
+          isCurrent(previous) ? { ...previous!, console: next.console } : previous,
+        );
+      }
+    } catch (cause) {
+      if (mounted.current) setError(errorMessage(cause));
+    } finally {
+      stopping.current = false;
+    }
+  }
   const loadSelection = useCallback(
     async (
       query: ExecuteQuery,
@@ -544,14 +689,15 @@ export function ScriptLauncher({
           state={state}
           busy={busy}
           error={error}
-          onStart={() =>
+          onStart={(input) =>
             state.pending &&
             void act('/runs/' + state.id + '/reply', 'POST', {
               stepId: state.pending.stepId,
               choice: 0,
-              values: {},
+              values: input ?? {},
             })
           }
+          onStop={() => void stopTimer()}
           onExit={() =>
             state.pending &&
             void act('/runs/' + state.id + '/reply', 'POST', {
@@ -1041,5 +1187,17 @@ export function ScriptLauncher({
       )}
     </div>
   );
-  return <RuntimeFocusProvider>{content}</RuntimeFocusProvider>;
+  return (
+    <RuntimeFocusProvider>
+      <RuntimeTimerStopContext.Provider
+        value={
+          timerSchedule?.armed && pending?.dialog.kind !== 'timerConsole'
+            ? () => void stopTimer()
+            : undefined
+        }
+      >
+        {content}
+      </RuntimeTimerStopContext.Provider>
+    </RuntimeFocusProvider>
+  );
 }

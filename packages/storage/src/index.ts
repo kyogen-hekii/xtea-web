@@ -252,6 +252,8 @@ export class ProjectStore {
     readonly root: string,
     private readonly resolveUser?: (project: string, client: string) => RuntimeUser | undefined,
     private readonly reportAdapters: ReportAdapters = {},
+    /** Injectable server clock for deterministic scheduler tests. */
+    private readonly timerClock: () => number = Date.now,
   ) {
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
@@ -753,7 +755,7 @@ export class ProjectStore {
             startedAt: session.startedAt,
             attributes: { ...session.attributes },
           },
-          execution: running.execution.state,
+          execution: running.execution.snapshot(),
         };
       }
     }
@@ -880,6 +882,7 @@ export class ProjectStore {
       false,
       this.reportAdapters,
       runtimePreparation(active.document),
+      this.timerClock,
     );
     const first = execution.start();
     this.executions.set(execution.state.id, {
@@ -981,6 +984,12 @@ export class ProjectStore {
   }
   cancelExecution(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).cancel();
+  }
+  stopTimer(id: string, executionId: string, generation: number, client?: string) {
+    return this.execution(id, executionId, client).stopTimer(generation);
+  }
+  renewTimer(id: string, executionId: string, generation: number, client?: string) {
+    return this.execution(id, executionId, client).renewTimer(generation);
   }
   applicationList(
     id: string,

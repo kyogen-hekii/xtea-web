@@ -62,6 +62,8 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: num
 // the ancestor chain first keeps a restored child above its parent in the top layer.
 type ModalPresentation = { show: () => boolean; pending: Set<() => boolean> };
 const ModalParentContext = createContext<ModalPresentation | undefined>(undefined);
+/** A timer may be stopped from the topmost child dialog without dismissing its input. */
+export const RuntimeTimerStopContext = createContext<(() => void) | undefined>(undefined);
 
 export function Modal({
   title,
@@ -92,6 +94,7 @@ export function Modal({
   children: ReactNode;
 }) {
   const navigation = useContext(RuntimeNavigationContext);
+  const stopTimer = useContext(RuntimeTimerStopContext);
   // showModal escapes ancestor inertness. Close its top-layer presentation while
   // identity checks are pending/failed, but retain all child input/component state.
   const visible = (navigation?.visible ?? true) && !navigation?.suspended;
@@ -199,7 +202,7 @@ export function Modal({
           event.target instanceof HTMLElement &&
           event.target.closest('dialog') === event.currentTarget &&
           event.target.matches('input,button') &&
-          (busy || !acceptsRuntimeKey(event))
+          ((busy && !event.target.hasAttribute('data-timer-stop')) || !acceptsRuntimeKey(event))
         )
           event.preventDefault();
       }}
@@ -233,6 +236,11 @@ export function Modal({
     >
       <div className="modal-heading">
         <h2 id={titleId}>{title}</h2>
+        {stopTimer && (
+          <button type="button" className="text-button" data-timer-stop onClick={stopTimer}>
+            タイマー停止
+          </button>
+        )}
         {navigation?.edit && (
           <button className="text-button" onClick={navigation.edit}>
             入力を保持して編集へ

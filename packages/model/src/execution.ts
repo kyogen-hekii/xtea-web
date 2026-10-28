@@ -231,11 +231,23 @@ export type WorkspaceFileDialog = {
 };
 export type TimerConsoleState = {
   title: string;
-  mode: 'console' | 'now';
+  mode: 'console' | 'now' | 'schedule';
   /** Server-local zone, not the browser's locale or time zone. */
   timeZone: string;
+  schedule?: {
+    time: string;
+    repeat: boolean;
+    runNow: boolean;
+    runOnOffDays: boolean;
+    armed: boolean;
+    generation: number;
+    target?: number;
+    serverNow: number;
+  };
   lines: string[];
   omitted: number;
+  /** Process-log truncation is separate from visible status text. */
+  processOmitted?: number;
   executed: boolean;
 };
 export type TimerConsoleDialog = {

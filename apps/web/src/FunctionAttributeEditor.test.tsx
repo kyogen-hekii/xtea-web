@@ -64,7 +64,7 @@ test('R02: timer diagnostics mark the raw imported value invalid and clear when 
   fn.attributes.TimerOption = 'LIST(08:00';
   const change = vi.fn();
   const view = render(<FunctionAttributeEditor fn={fn} onChange={change} />);
-  expect(view.getByText(/CONSOLEとNOW/).textContent).toContain('時刻予約とServiceの実行は未対応');
+  expect(view.getByText(/時刻予約はこのタブ/).textContent).toContain('Serviceの実行は未対応');
   const input = view.getByLabelText('機能属性 TimerOption') as HTMLInputElement;
   expect(input.value).toBe('LIST(08:00');
   expect(input.getAttribute('aria-invalid')).toBe('true');

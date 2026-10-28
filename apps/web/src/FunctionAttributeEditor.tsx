@@ -95,7 +95,7 @@ export function FunctionAttributeEditor({
       )}
       {fn.type === 'XF000' && (
         <p className="muted">
-          TimerOptionには空欄・CONSOLE・NOW・時刻・LIST・REPEATを指定できます。CONSOLEとNOWは開始を押して実行します。時刻予約とServiceの実行は未対応です。
+          TimerOptionには空欄・CONSOLE・NOW・時刻・LIST・REPEATを指定できます。開始を押して実行します。時刻予約はこのタブで動作します。Serviceの実行は未対応です。
         </p>
       )}
       {(functionAttributeMatrix[fn.type] ?? [])

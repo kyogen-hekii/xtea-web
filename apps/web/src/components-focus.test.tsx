@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { Modal } from './components';
+import { Modal, RuntimeTimerStopContext } from './components';
 import { ExecutionOption } from './ExecutionOption';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeFocusProvider } from './runtime-controls';
@@ -80,6 +80,33 @@ test.each([false, true])(
     expect(reply).toHaveBeenCalledExactlyOnceWith(false, 1);
   },
 );
+
+test('timer Stop is opt-in, remains operable while a child is busy, and never replies to the dialog', () => {
+  const stop = vi.fn();
+  const reply = vi.fn();
+  const screen = (enabled: boolean, busy: boolean) => (
+    <RuntimeTimerStopContext.Provider value={enabled ? stop : undefined}>
+      <ExecutionOption
+        dialog={{ kind: 'option', title: 'Child', message: '', options: ['Continue'], fields: [] }}
+        busy={busy}
+        error=""
+        onReply={reply}
+      />
+    </RuntimeTimerStopContext.Provider>
+  );
+  const view = render(screen(true, true));
+  const button = view.getByRole('button', { name: 'タイマー停止' });
+  expect(button.hasAttribute('disabled')).toBe(false);
+  expect(fireEvent.keyDown(button, { key: 'Enter', cancelable: true })).toBe(true);
+  expect(fireEvent.keyDown(button, { key: 'Enter', cancelable: true, repeat: true })).toBe(false);
+  fireEvent.click(button);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(reply).not.toHaveBeenCalled();
+  view.rerender(screen(false, false));
+  expect(view.queryByRole('button', { name: 'タイマー停止' })).toBeNull();
+  fireEvent.click(view.getByRole('button', { name: 'Continue' }));
+  expect(reply).toHaveBeenCalledExactlyOnceWith(false, 0);
+});
 
 type State = {
   busy: boolean;

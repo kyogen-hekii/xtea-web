@@ -334,6 +334,32 @@ export function createApp(store: ProjectStore, allowedOrigins: string[]) {
         ),
     )
     .post(
+      '/api/projects/:id/execute/runs/:executionId/timer/heartbeat',
+      jsonBody(z.object({ generation: z.number().int().nonnegative() }).strict()),
+      (c) =>
+        c.json(
+          store.renewTimer(
+            c.req.param('id'),
+            c.req.param('executionId'),
+            c.req.valid('json').generation,
+            c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .post(
+      '/api/projects/:id/execute/runs/:executionId/timer/stop',
+      jsonBody(z.object({ generation: z.number().int().nonnegative() }).strict()),
+      async (c) =>
+        c.json(
+          await store.stopTimer(
+            c.req.param('id'),
+            c.req.param('executionId'),
+            c.req.valid('json').generation,
+            c.get('runtimeClient'),
+          ),
+        ),
+    )
+    .post(
       '/api/projects/:id/execute/runs/:executionId/output/excel',
       jsonBody(excelOutputSchema),
       (c) => {

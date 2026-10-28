@@ -100,10 +100,17 @@ for (const origin of ['web', 'imported'] as const) {
     });
     expect(run.ok(), await run.text()).toBe(true);
     const result = await run.json();
-    // Scheduled expressions remain unsupported; do not run the script as an immediate job.
-    expect(result.status).toBe('failed');
-    expect(result.error).toContain('タイマー・コンソール');
+    // Opening a scheduled definition never executes it before Start and the due target.
+    expect(result.status).toBe('waiting');
+    expect(result.console.schedule).toMatchObject({ time: options.at(-1), armed: false });
     expect(result.result?.RAN).toBeUndefined();
+    const closed = await (
+      await page.request.post(`${base}/execute/runs/${result.id}/reply`, {
+        data: { stepId: result.pending.stepId, choice: 1, values: {} },
+      })
+    ).json();
+    expect(closed.status).toBe('completed');
+    expect(closed.result.RAN).toBeUndefined();
   });
 }
 

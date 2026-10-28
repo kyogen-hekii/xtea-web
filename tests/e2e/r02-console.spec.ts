@@ -275,11 +275,16 @@ test('R02 C3.12: console overflow is explicit in the visible output and closed p
     page,
     'NOW',
     true,
-    "for(var i=0;i<205;i++) instance.setStatusMessage('line '+i);",
+    "for(var i=0;i<205;i++) { instance.setStatusMessage('line '+i); instance.setProcessLog('audit '+i); }",
   );
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
   await expect(f.console.getByRole('log')).toContainText('lines omitted');
   await expect(f.console.getByRole('log')).toContainText('line 204');
+  await expect(f.console.getByRole('log')).not.toContainText('audit 204');
+  await expect(f.console.getByText('process log: 6 lines omitted')).toBeVisible();
+  await reloadSettled(page);
+  await expect(f.console.getByText('process log: 6 lines omitted')).toBeVisible();
+  await expect(f.console.getByRole('log')).toContainText('lines omitted');
   await expect
     .poll(() =>
       f.console

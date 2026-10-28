@@ -7,6 +7,9 @@ import { newAsyncContext } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
   scriptParametersSchema,
+  parseTimerOption,
+  nextTimerTarget,
+  retainedScriptBindings,
   validateInputFieldValue,
   promptTarget,
   promptCall,
@@ -107,15 +110,18 @@ const deferred = <T>() => {
   return { promise, resolve, reject };
 };
 
-/** Console records are bounded; truncation must be visible, including a single huge line. */
+/** Bound each message and count complete lines lost outside the retained prefix. */
 function boundedConsoleText(text: string) {
   const max = 16_384;
-  return text.length <= max
-    ? text
-    : text.slice(0, max) + ` [${text.length - max} characters omitted]`;
+  if (text.length <= max) return { text, omittedLines: 0 };
+  let omittedLines = 0;
+  for (let index = max; index < text.length; index++)
+    if (text.charCodeAt(index) === 10) omittedLines++;
+  return { text: text.slice(0, max) + ` [${text.length - max} characters omitted]`, omittedLines };
 }
 
 type ReportOutput = { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array };
+type ConsoleSchedule = NonNullable<NonNullable<ExecutionState['console']>['schedule']>;
 
 type Boundary = {
   name: string;
@@ -703,6 +709,7 @@ export class ScriptExecution {
     private keepDatabaseOpen = false,
     private reportAdapters: ReportAdapters = {},
     preparation?: ReturnType<typeof runtimePreparation>,
+    private readonly timerClock: () => number = Date.now,
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
     // keep the historical defensive clone, so their later edits cannot alter a run.
@@ -716,16 +723,28 @@ export class ScriptExecution {
 
   start(): Promise<ExecutionState> {
     const result = this.next.promise;
-    this.timer = setTimeout(() => {
-      void this.cancel('入力待ちの有効時間を超えたため処理を中止しました。');
-    }, 300000);
-    this.timer.unref();
+    this.resetTimerExpiry();
     void this.run();
     return result;
   }
 
+  private visibleState(): ExecutionState {
+    const console = this.state.console;
+    if (!console?.schedule) return this.state;
+    return {
+      ...this.state,
+      console: { ...console, schedule: { ...console.schedule, serverNow: this.timerClock() } },
+    };
+  }
+
+  snapshot(): ExecutionState {
+    return this.visibleState();
+  }
+
   nextState(): Promise<ExecutionState> {
-    return this.state.status === 'running' ? this.next.promise : Promise.resolve(this.state);
+    return this.state.status === 'running'
+      ? this.next.promise
+      : Promise.resolve(this.visibleState());
   }
 
   reply(input: ExecutionReply): Promise<ExecutionState> {
@@ -741,14 +760,62 @@ export class ScriptExecution {
       throw new StorageError('この入力要求は終了しています。', 409);
     const dialog = pending.dialog;
     if (dialog.kind === 'timerConsole') {
+      const schedule = this.state.console?.schedule;
       if (
         input.cancel ||
-        ![0, 1].includes(input.choice ?? -1) ||
-        (input.choice === 0 && dialog.executed) ||
-        Object.keys(input.values).length ||
         Object.keys(input).some((key) => !['stepId', 'cancel', 'choice', 'values'].includes(key))
       )
         throw new StorageError('このコンソールでは実行できない操作です。', 422);
+      if (!schedule) {
+        if (
+          ![0, 1].includes(input.choice ?? -1) ||
+          (input.choice === 0 && dialog.executed) ||
+          Object.keys(input.values).length
+        )
+          throw new StorageError('このコンソールでは実行できない操作です。', 422);
+      } else if (input.choice === 0) {
+        const v = input.values;
+        if (
+          schedule.armed ||
+          (schedule.runNow && this.state.console?.executed) ||
+          typeof v.time !== 'string' ||
+          v.time.length > 10000 ||
+          typeof v.repeat !== 'boolean' ||
+          typeof v.runNow !== 'boolean' ||
+          typeof v.runOnOffDays !== 'boolean' ||
+          Object.keys(v).some((key) => !['time', 'repeat', 'runNow', 'runOnOffDays'].includes(key))
+        )
+          throw new StorageError('実行条件を確認してください。', 422);
+        if (!v.runNow) {
+          try {
+            this.timerTarget(v.time, v.repeat, v.runOnOffDays);
+          } catch (error) {
+            throw new StorageError(
+              error instanceof Error ? error.message : 'タイマー時刻を確認してください。',
+              422,
+            );
+          }
+        }
+      } else if (input.choice === 1) {
+        if (Object.keys(input.values).length) throw new StorageError('終了操作が不正です。', 422);
+      } else if (input.choice === 2) {
+        if (
+          !schedule.armed ||
+          input.values.generation !== schedule.generation ||
+          input.values.target !== schedule.target ||
+          Object.keys(input.values).some((key) => !['generation', 'target'].includes(key))
+        )
+          throw new StorageError('タイマーの世代または予定時刻が変更されています。', 409);
+        if (this.timerClock() < schedule.target!)
+          throw new StorageError('タイマーの予定時刻前です。', 409);
+      } else if (input.choice === 3) {
+        if (
+          !schedule.armed ||
+          input.values.generation !== schedule.generation ||
+          Object.keys(input.values).some((key) => key !== 'generation')
+        )
+          throw new StorageError('タイマーは既に停止しています。', 409);
+      } else throw new StorageError('このコンソールでは実行できない操作です。', 422);
     }
     if (
       !input.cancel &&
@@ -764,6 +831,7 @@ export class ScriptExecution {
         422,
       );
     const values: ScriptParameters = {};
+    if (dialog.kind === 'timerConsole') Object.assign(values, input.values);
     if (dialog.kind === 'workspaceFile') {
       if (
         Object.keys(input).some((key) => !['stepId', 'cancel', 'values'].includes(key)) ||
@@ -1326,6 +1394,9 @@ export class ScriptExecution {
     this.state = { ...this.state, status: 'running', pending: undefined };
     this.next = deferred<ExecutionState>();
     const result = this.next.promise;
+    // Each accepted console step supersedes the previous idle acknowledgement.
+    // Child/dialog replies within a tick remain until the tick completes.
+    if (dialog.kind === 'timerConsole' && this.state.console?.schedule) this.replies.clear();
     this.replies.set(input.stepId, { input: structuredClone(originalInput), result });
     waiter.resolve({ ...input, values });
     return result;
@@ -1365,7 +1436,7 @@ export class ScriptExecution {
 
   private emit() {
     this.state = { ...this.state, logs: [...this.state.logs] };
-    this.next.resolve(this.state);
+    this.next.resolve(this.visibleState());
   }
   private consoleLine(message: string, replace = false) {
     const console = this.state.console;
@@ -1381,19 +1452,37 @@ export class ScriptExecution {
       now.getSeconds(),
     ].map((value) => String(value).padStart(2, '0'));
     const time = `${day}-${hour}:${minute}:${second}`;
+    const bounded = boundedConsoleText(message);
     const all = [
       ...lines,
-      ...`> ${boundedConsoleText(message)} ${previousTime ? previousTime + ' - ' : ''}(${time})`.split(
-        '\n',
-      ),
+      ...`> ${bounded.text} ${previousTime ? previousTime + ' - ' : ''}(${time})`.split('\n'),
     ];
-    const omitted = console.omitted + Math.max(0, all.length - 200);
+    const omitted = console.omitted + bounded.omittedLines + Math.max(0, all.length - 200);
     this.state = { ...this.state, console: { ...console, lines: all.slice(-200), omitted } };
+  }
+  /** All console-owned process messages share a bounded, visibly truncated log. */
+  private appendLog(message: string) {
+    if (!this.state.console) {
+      this.state.logs.push(message);
+      return;
+    }
+    const previous = this.consoleProcessOmitted ? this.state.logs.slice(1) : this.state.logs;
+    const bounded = boundedConsoleText(message);
+    const all = [...previous, ...bounded.text.split('\n')];
+    if (this.consoleProcessOmitted || bounded.omittedLines || all.length > 200) {
+      this.consoleProcessOmitted += bounded.omittedLines + Math.max(0, all.length - 199);
+      this.state = {
+        ...this.state,
+        console: { ...this.state.console, processOmitted: this.consoleProcessOmitted },
+        logs: [`${this.consoleProcessOmitted} lines omitted`, ...all.slice(-199)],
+      };
+    } else this.state.logs = all;
   }
   private recordConsole() {
     const console = this.state.console;
     if (!console) return;
-    const lines = [...this.state.logs, ...console.lines];
+    const process = this.consoleProcessOmitted ? this.state.logs.slice(1) : this.state.logs;
+    const lines = [...process, ...console.lines];
     const previousOmitted = console.omitted + this.consoleProcessOmitted;
     if (!previousOmitted && lines.length <= 200) this.state.logs = lines;
     else {
@@ -1434,6 +1523,120 @@ export class ScriptExecution {
         throw error;
       }
     }
+  }
+  private resetTimerExpiry() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(
+      () => void this.cancel('入力待ちの有効時間を超えたため処理を中止しました。'),
+      300000,
+    );
+    this.timer.unref();
+  }
+  private updateTimer(patch: Partial<ConsoleSchedule>) {
+    const console = this.state.console!;
+    this.state = {
+      ...this.state,
+      console: { ...console, schedule: { ...console.schedule!, ...patch } },
+    };
+  }
+  private timerTarget(time: string, repeat: boolean, runOnOffDays: boolean) {
+    const parsed = parseTimerOption(time);
+    if (parsed.kind !== 'schedule') throw new Error('TimerOption: 時刻を指定してください。');
+    const target = nextTimerTarget(parsed.schedule, {
+      timeZone: this.state.console!.timeZone,
+      now: this.timerClock(),
+      repeat,
+      alreadyRun: false,
+      runOnOffDays,
+      calendar: { configured: this.session.calendarConfigured, offDates: this.session.offDates },
+    });
+    if (target === undefined) throw new Error('次のタイマー時刻がありません。');
+    return target;
+  }
+  private async nextConsoleTick() {
+    for (;;) {
+      const reply = await this.waitConsole();
+      if (reply.choice === 1) {
+        const schedule = this.state.console!.schedule;
+        if (schedule?.armed) {
+          this.updateTimer({
+            armed: false,
+            generation: schedule.generation + 1,
+            target: undefined,
+          });
+          this.consoleLine('タイマーを停止しました。');
+        }
+        return false;
+      }
+      const schedule = this.state.console!.schedule;
+      if (!schedule) return true;
+      if (reply.choice === 0) {
+        const { time, repeat, runNow, runOnOffDays } = reply.values as {
+          time: string;
+          repeat: boolean;
+          runNow: boolean;
+          runOnOffDays: boolean;
+        };
+        const generation = schedule.generation + 1;
+        if (runNow) {
+          this.updateTimer({
+            time,
+            repeat: false,
+            runNow,
+            runOnOffDays,
+            armed: false,
+            generation,
+            target: undefined,
+          });
+          this.resetTimerExpiry();
+          return true;
+        }
+        const target = this.timerTarget(time, repeat, runOnOffDays);
+        this.updateTimer({ time, repeat, runNow, runOnOffDays, armed: true, generation, target });
+        this.consoleLine('次回の実行予定: ' + new Date(target).toISOString());
+        this.resetTimerExpiry();
+      } else if (reply.choice === 2) {
+        if (
+          schedule.armed &&
+          reply.values.generation === schedule.generation &&
+          reply.values.target === schedule.target
+        ) {
+          this.resetTimerExpiry();
+          return true;
+        }
+      } else if (reply.choice === 3) {
+        this.updateTimer({ armed: false, generation: schedule.generation + 1, target: undefined });
+        this.consoleLine('タイマーを停止しました。');
+      }
+    }
+  }
+  /** Keep a waiting reservation alive only while its owning tab is present. */
+  renewTimer(generation: number): ExecutionState {
+    const schedule = this.state.console?.schedule;
+    if (
+      !schedule?.armed ||
+      schedule.generation !== generation ||
+      this.state.pending?.dialog.kind !== 'timerConsole'
+    )
+      throw new StorageError('タイマーの世代または待機状態が変更されています。', 409);
+    this.resetTimerExpiry();
+    return this.visibleState();
+  }
+  /** Stop invalidates the generation even if the current tick is suspended in a child. */
+  stopTimer(generation: number): Promise<ExecutionState> {
+    const schedule = this.state.console?.schedule;
+    if (!schedule?.armed || schedule.generation !== generation)
+      throw new StorageError('タイマーは既に停止しています。', 409);
+    if (this.state.pending?.dialog.kind === 'timerConsole')
+      return this.reply({
+        stepId: this.state.pending.stepId,
+        cancel: false,
+        choice: 3,
+        values: { generation },
+      });
+    this.updateTimer({ armed: false, generation: generation + 1, target: undefined });
+    this.consoleLine('タイマーを停止しました。');
+    return Promise.resolve(this.visibleState());
   }
   private guard() {
     if (this.stopped) throw new Error('処理を中止しました。');
@@ -1533,7 +1736,7 @@ export class ScriptExecution {
       for (;;) {
         if (frame.close) {
           const returned = this.selectionRules?.returnMap() ?? this.selectionContract.returned;
-          if (frame.close.message) this.state.logs.push(frame.close.message);
+          if (frame.close.message) this.appendLog(frame.close.message);
           this.selectionRules?.replaceReturnMap(returned);
           return {
             parameters: this.selectionRules?.parameterMap() ?? parameters,
@@ -1972,7 +2175,7 @@ export class ScriptExecution {
     };
     const cancelledResult = () => {
       const result = closedResult();
-      if (closeMessage) this.state.logs.push(closeMessage);
+      if (closeMessage) this.appendLog(closeMessage);
       this.endBoundary(boundary, true);
       return result;
     };
@@ -2514,7 +2717,7 @@ export class ScriptExecution {
           } else await frame.writeAsync(reply.aggregate!, check);
           if (closing) {
             const result = closedResult();
-            if (closeMessage) this.state.logs.push(closeMessage);
+            if (closeMessage) this.appendLog(closeMessage);
             finishAttempt(true);
             this.endBoundary(boundary, true);
             return result;
@@ -2578,7 +2781,7 @@ export class ScriptExecution {
           }
           if (closing || additionRoute) {
             // A recoverable BC/mapping error cannot reopen a screen already closed or cancelled.
-            this.state.logs.push(message);
+            this.appendLog(message);
             if (closing) return cancelledResult();
             const result = closedResult();
             this.endBoundary(boundary, true);
@@ -2637,7 +2840,7 @@ export class ScriptExecution {
         (input) => {
           if (input.action === 'cancel') {
             const diagnostic = String(input.args[0] ?? '');
-            if (diagnostic) this.state.logs.push(diagnostic);
+            if (diagnostic) this.appendLog(diagnostic);
             frame.requestClose();
             return Promise.resolve(null);
           }
@@ -2726,7 +2929,7 @@ export class ScriptExecution {
               message =
                 '子の処理を終了しました: ' +
                 (error instanceof Error ? error.message : String(error));
-              this.state.logs.push(message);
+              this.appendLog(message);
               checked = false;
               continue;
             }
@@ -2951,7 +3154,7 @@ export class ScriptExecution {
       const message =
         '登録は完了しました。登録後の処理で問題が発生しました: ' +
         (error instanceof Error ? error.message : String(error));
-      this.state.logs.push(message);
+      this.appendLog(message);
       await this.dialog({
         kind: 'option',
         title: '登録後の処理',
@@ -3035,7 +3238,7 @@ export class ScriptExecution {
             message =
               '候補の呼出を終了しました: ' +
               (error instanceof Error ? error.message : String(error));
-            this.state.logs.push(message);
+            this.appendLog(message);
           }
           continue;
         }
@@ -3065,7 +3268,7 @@ export class ScriptExecution {
             message =
               'リンク先の処理を終了しました: ' +
               (error instanceof Error ? error.message : String(error));
-            this.state.logs.push(message);
+            this.appendLog(message);
           }
           continue;
         }
@@ -3099,7 +3302,7 @@ export class ScriptExecution {
             this.failedChild = failedBefore;
             message =
               '子の処理を終了しました: ' + (error instanceof Error ? error.message : String(error));
-            this.state.logs.push(message);
+            this.appendLog(message);
             continue;
           }
           if (await frame.afterRowChild(result.returnMap, result.graph)) {
@@ -3153,7 +3356,7 @@ export class ScriptExecution {
           this.failedChild = failedBefore;
           message =
             '子の処理を終了しました: ' + (error instanceof Error ? error.message : String(error));
-          this.state.logs.push(message);
+          this.appendLog(message);
           continue;
         }
         if (await frame.afterChild(button.action, result.returnMap)) {
@@ -3197,6 +3400,7 @@ export class ScriptExecution {
       endTransaction(this.db, false);
       if (result.returnMap.RETURN_CODE === '99') this.resetSession();
       this.publishSession(structuredClone(this.session), 'close');
+      if (this.state.console) this.recordConsole();
       this.state = {
         ...this.state,
         status: 'completed',
@@ -3223,6 +3427,13 @@ export class ScriptExecution {
         failure = recoveryError;
       }
       if (this.state.console) {
+        const schedule = this.state.console.schedule;
+        if (schedule?.armed)
+          this.updateTimer({
+            armed: false,
+            generation: schedule.generation + 1,
+            target: undefined,
+          });
         this.consoleLine(failure instanceof Error ? failure.message : '処理に失敗しました。');
         this.recordConsole();
       }
@@ -3355,7 +3566,7 @@ export class ScriptExecution {
               dialog.message =
                 '候補の呼出を終了しました: ' +
                 (error instanceof Error ? error.message : String(error));
-              this.state.logs.push(dialog.message);
+              this.appendLog(dialog.message);
             }
           }
         } else result = await this.dialog(parsed.data, true);
@@ -3420,12 +3631,7 @@ export class ScriptExecution {
         if (input.action === 'status' && this.state.console) {
           this.consoleLine(String(input.args[0]), !!input.args[1]);
         } else if (this.state.console) {
-          const all = [
-            ...this.state.logs,
-            ...boundedConsoleText(String(input.args[0])).split('\n'),
-          ];
-          this.consoleProcessOmitted += Math.max(0, all.length - 200);
-          this.state.logs = all.slice(-200);
+          this.appendLog(String(input.args[0]));
         } else {
           if (input.action === 'status' && input.args[1]) this.state.logs.pop();
           this.state.logs.push(String(input.args[0]));
@@ -3563,7 +3769,7 @@ export class ScriptExecution {
           (input) => {
             if (input.action === 'cancel') {
               cancelled = true;
-              if (input.args[0]) this.state.logs.push(String(input.args[0]));
+              if (input.args[0]) this.appendLog(String(input.args[0]));
               return Promise.resolve(null);
             }
             return this.control(input, depth, functionId);
@@ -3717,7 +3923,7 @@ export class ScriptExecution {
         )
           throw error;
         const message = error instanceof Error ? error.message : String(error);
-        this.state.logs.push(message);
+        this.appendLog(message);
         rules.setReportReturnCode('99');
         const result = rules.finalizeReportReturn();
         capture(result.graph);
@@ -3886,7 +4092,7 @@ export class ScriptExecution {
               message =
                 '候補の呼出を終了しました: ' +
                 (error instanceof Error ? error.message : String(error));
-              this.state.logs.push(message);
+              this.appendLog(message);
               repeated = true;
               continue;
             }
@@ -4039,7 +4245,7 @@ export class ScriptExecution {
                 (error instanceof Error ? error.message : String(error));
               if (linked) actionError = failure;
               else message = failure;
-              this.state.logs.push(failure);
+              this.appendLog(failure);
               repeated = true;
               continue;
             } finally {
@@ -4088,7 +4294,7 @@ export class ScriptExecution {
                   message =
                     '子の処理を終了しました: ' +
                     (error instanceof Error ? error.message : String(error));
-                  this.state.logs.push(message);
+                  this.appendLog(message);
                   repeated = true;
                   continue;
                 }
@@ -4174,15 +4380,17 @@ export class ScriptExecution {
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
     const timerOption = fn.attributes.TimerOption ?? '';
-    const consoleMode =
-      timerOption === 'CONSOLE' ? 'console' : timerOption === 'NOW' ? 'now' : undefined;
-    if (timerOption && !consoleMode)
-      throw new Error('タイマー・コンソールの自動実行は未対応です。');
+    const timerDefinition = parseTimerOption(timerOption);
+    const consoleMode = timerDefinition.kind === 'none' ? undefined : timerDefinition.kind;
     if (consoleMode) {
       if (depth) throw new Error('子機能のタイマー・コンソールは未対応です。');
-      const initialLines = boundedConsoleText(
-        fn.attributes.TimerMessage || '開始を押すと処理を実行します。',
-      ).split('\n');
+      const initialMessage = boundedConsoleText(
+        fn.attributes.TimerMessage ||
+          (consoleMode === 'schedule'
+            ? '指定時刻に実行します。開始を押してください。'
+            : '開始を押すと処理を実行します。'),
+      );
+      const initialLines = initialMessage.text.split('\n');
       this.state = {
         ...this.state,
         console: {
@@ -4190,13 +4398,24 @@ export class ScriptExecution {
           mode: consoleMode,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           lines: initialLines.slice(-200),
-          omitted: Math.max(0, initialLines.length - 200),
+          omitted: initialMessage.omittedLines + Math.max(0, initialLines.length - 200),
           executed: false,
+          ...(consoleMode === 'schedule'
+            ? {
+                schedule: {
+                  time: timerOption,
+                  repeat: true,
+                  runNow: false,
+                  runOnOffDays: false,
+                  armed: false,
+                  generation: 0,
+                  serverNow: this.timerClock(),
+                },
+              }
+            : {}),
         },
       };
-      const response = await this.waitConsole();
-      if (response.choice === 1) {
-        this.recordConsole();
+      if (!(await this.nextConsoleTick())) {
         return {
           parameters,
           returnMap: { ...parameters, RETURN_CODE: consoleMode === 'console' ? '01' : '00' },
@@ -4209,15 +4428,17 @@ export class ScriptExecution {
       fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T');
     if (!scripts.length && !consoleMode)
       throw new Error('起動時に実行するスクリプトがありません。');
-    if (consoleMode && !scripts.some((script) => script.text !== '')) {
-      // Native XF000 runScript is a no-op when Script is empty; ordinary Web XF000
-      // retains its existing missing-script diagnostic.
-      this.state = { ...this.state, console: { ...this.state.console!, executed: true } };
-      const response = await this.waitConsole();
-      if (response.choice !== 1) throw new Error('このコンソールは実行済みです。');
-      this.recordConsole();
-      return { parameters, returnMap: { ...parameters, RETURN_CODE: '00' } };
-    }
+    const hasScript = scripts.some((script) => script.text !== '');
+    const sharedScripts = this.document.scripts.filter(
+      (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
+    );
+    const repeatedScript =
+      consoleMode === 'schedule' && hasScript
+        ? retainedScriptBindings(
+            [...scripts, ...sharedScripts].map((script) => script.text).join('\n'),
+            { preserveStrict: true },
+          )
+        : undefined;
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
@@ -4295,81 +4516,170 @@ export class ScriptExecution {
         await evaluate(
           'const __cells={};' +
             scriptHostEnvironment(functionId, Object.keys(methods), parameters, fn.type, transfer) +
-            scriptDialogEnvironment,
+            scriptDialogEnvironment +
+            (repeatedScript
+              ? `
+              const __timerBindings=Object.create(null);
+              let __timerEntry=false;
+              const __timerScope=new Proxy(__timerBindings,{
+                has:(target,key)=>{
+                  if(key==='eval' && __timerEntry){__timerEntry=false;return false;}
+                  return Object.hasOwn(target,key);
+                },
+                get:(target,key)=>key===Symbol.unscopables ? undefined : target[key],
+                set:(target,key,value)=>{target[key]=value;return true;}
+              });
+              function __runTimerScript(text,names) {
+                for(const name of names) if(!Object.hasOwn(__timerBindings,name)) {
+                  try {__timerBindings[name]=(0,eval)(name);} catch {__timerBindings[name]=undefined;}
+                }
+                if(Object.hasOwn(__timerBindings,'instance')) __timerBindings.instance=instance;
+                if(Object.hasOwn(__timerBindings,'session')) __timerBindings.session=session;
+                __timerEntry=true;
+                try {return eval('(function(){with(__timerScope){return eval('+JSON.stringify(text)+')}})()');}
+                finally {__timerEntry=false;}
+              }
+            `
+              : ''),
           'environment',
         )
       ).dispose();
-      for (const shared of this.document.scripts.filter(
-        (script) => script.event === 'ScriptFunctions' && script.attributes.Hold !== 'T',
-      ))
-        (await evaluate(shared.text, shared.name || shared.id)).dispose();
-      for (const script of scripts)
-        (await evaluate(script.text, script.name || script.id)).dispose();
-      const output = await evaluate(
-        '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
-        'result',
-      );
-      try {
-        let raw = JSON.parse(vm.getString(output));
-        if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
-        if (consoleMode) {
-          validateReturnMap(raw.returnMap, functionId);
-          const message = raw.returnMap.RETURN_MESSAGE;
-          if (message != null && message !== '') {
-            this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
-            (
-              await evaluate('instance.returnMap.remove("RETURN_MESSAGE")', 'console message')
-            ).dispose();
-            const updated = await evaluate(
-              '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
-              'console result',
-            );
-            try {
-              raw = JSON.parse(vm.getString(updated));
-            } finally {
-              updated.dispose();
-            }
-          } else {
-            this.consoleLine(
-              raw.returnMap.RETURN_CODE === '99'
-                ? '処理は異常終了しました。'
-                : '処理は正常に完了しました。',
-            );
-          }
+      if (!repeatedScript && (hasScript || !consoleMode))
+        for (const shared of sharedScripts)
+          (await evaluate(shared.text, shared.name || shared.id)).dispose();
+      let stickyError = false;
+      for (;;) {
+        const tickGeneration = this.state.console?.schedule?.generation;
+        if (consoleMode === 'schedule') {
+          this.operations = 0;
+          deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+        }
+        if (repeatedScript) {
+          (
+            await evaluate(
+              `__runTimerScript(${JSON.stringify(repeatedScript.text)},${JSON.stringify(repeatedScript.names)})`,
+              'timer script',
+            )
+          ).dispose();
+        } else
+          for (const script of scripts)
+            (await evaluate(script.text, script.name || script.id)).dispose();
+        const output = await evaluate(
+          '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
+          'result',
+        );
+        try {
+          let raw = JSON.parse(vm.getString(output));
           if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
-          if (this.dirty && raw.returnMap.RETURN_CODE !== '99')
-            throw new Error(
-              '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
-            );
-        } else if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
-          this.state.logs.push(String(raw.returnMap.RETURN_MESSAGE));
-          if (this.state.logs.length > 200) this.state.logs.shift();
+          if (consoleMode) {
+            validateReturnMap(raw.returnMap, functionId);
+            const message = raw.returnMap.RETURN_MESSAGE;
+            if (hasScript && message != null && message !== '') {
+              this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
+              (
+                await evaluate('instance.returnMap.remove("RETURN_MESSAGE")', 'console message')
+              ).dispose();
+              const updated = await evaluate(
+                '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
+                'console result',
+              );
+              try {
+                raw = JSON.parse(vm.getString(updated));
+              } finally {
+                updated.dispose();
+              }
+            } else if (hasScript) {
+              this.consoleLine(
+                raw.returnMap.RETURN_CODE === '99' || stickyError
+                  ? '処理は異常終了しました。'
+                  : '処理は正常に完了しました。',
+              );
+            }
+            if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+            if (raw.returnMap.RETURN_CODE === '99') stickyError = true;
+            if (
+              (consoleMode === 'schedule' &&
+                (this.dirty || !isDeepStrictEqual(this.session, this.checkpoint))) ||
+              (consoleMode !== 'schedule' && this.dirty && raw.returnMap.RETURN_CODE !== '99')
+            )
+              throw new Error(
+                '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
+              );
+          } else if (raw.returnMap.RETURN_MESSAGE != null && raw.returnMap.RETURN_MESSAGE !== '') {
+            this.appendLog(String(raw.returnMap.RETURN_MESSAGE));
+            if (this.state.logs.length > 200) this.state.logs.shift();
+          }
+          capture(raw.graph);
+          // XF000 normal 99 ordinarily rolls back shared pending work. Inside an atomic/preview
+          // owner, invokeFunction's existing boundary discards only this child's work and returns
+          // its Map (including RETURN_TO). This is automatic close, not an explicit checkpoint;
+          // guest commit/rollback still use the unchanged guards above.
+          if (
+            raw.returnMap.RETURN_CODE === '99' &&
+            !TableEvaluators.inOperation(this.db) &&
+            !this.previewDepth &&
+            !isTransactionCheckpointProhibited(this.db)
+          )
+            this.rollback();
+          if (consoleMode) {
+            if (consoleMode === 'schedule') {
+              // The tick is complete: keep only its latest acknowledgement. A stale
+              // earlier step can no longer be the currently offered input and fails closed.
+              const latest = [...this.replies].at(-1);
+              this.replies.clear();
+              if (latest) this.replies.set(...latest);
+            }
+            this.state = { ...this.state, console: { ...this.state.console!, executed: true } };
+            const schedule = this.state.console!.schedule;
+            if (schedule?.armed && schedule.generation === tickGeneration) {
+              if (schedule.repeat) {
+                const target = this.timerTarget(
+                  schedule.time,
+                  schedule.repeat,
+                  schedule.runOnOffDays,
+                );
+                this.updateTimer({ target });
+                this.consoleLine('次回の実行予定: ' + new Date(target).toISOString());
+                this.resetTimerExpiry();
+              } else {
+                this.updateTimer({
+                  armed: false,
+                  generation: schedule.generation + 1,
+                  target: undefined,
+                });
+                this.consoleLine('タイマーを停止しました。');
+              }
+            }
+            if (await this.nextConsoleTick()) {
+              this.consoleLine('処理を開始しました。');
+              continue;
+            }
+            if (stickyError && raw.returnMap.RETURN_CODE !== '99') {
+              // Human idle time is not guest CPU time; close gets its own budget.
+              deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+              (
+                await evaluate('instance.returnMap.put("RETURN_CODE","99")', 'console close')
+              ).dispose();
+              const final = await evaluate(
+                '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
+                'console result',
+              );
+              try {
+                raw = JSON.parse(vm.getString(final));
+                capture(raw.graph);
+              } finally {
+                final.dispose();
+              }
+            }
+          }
+          return {
+            parameters: scriptParametersSchema.parse(raw.parameters),
+            returnMap: scriptParametersSchema.parse(raw.returnMap),
+            normalErrorReturn: raw.returnMap.RETURN_CODE === '99',
+          };
+        } finally {
+          output.dispose();
         }
-        capture(raw.graph);
-        // XF000 normal 99 ordinarily rolls back shared pending work. Inside an atomic/preview
-        // owner, invokeFunction's existing boundary discards only this child's work and returns
-        // its Map (including RETURN_TO). This is automatic close, not an explicit checkpoint;
-        // guest commit/rollback still use the unchanged guards above.
-        if (
-          raw.returnMap.RETURN_CODE === '99' &&
-          !TableEvaluators.inOperation(this.db) &&
-          !this.previewDepth &&
-          !isTransactionCheckpointProhibited(this.db)
-        )
-          this.rollback();
-        if (consoleMode) {
-          this.state = { ...this.state, console: { ...this.state.console!, executed: true } };
-          const response = await this.waitConsole();
-          if (response.choice !== 1) throw new Error('このコンソールは実行済みです。');
-          this.recordConsole();
-        }
-        return {
-          parameters: scriptParametersSchema.parse(raw.parameters),
-          returnMap: scriptParametersSchema.parse(raw.returnMap),
-          normalErrorReturn: raw.returnMap.RETURN_CODE === '99',
-        };
-      } finally {
-        output.dispose();
       }
     } finally {
       this.normalCallErrors.delete(depth);

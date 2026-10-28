@@ -247,6 +247,19 @@ test('R02 C3.3: replacing with an empty console is safe', async () => {
   await f.reply(after, 1);
 });
 
+for (const mode of ['CONSOLE', 'NOW'] as const)
+  test(`RV-R02-C-02: empty ${mode} retains an argument RETURN_MESSAGE without displaying it`, async () => {
+    const f = setup(mode, '');
+    const first = await f.start({ RETURN_MESSAGE: 'keep' });
+    const after = await f.reply(first, 0);
+    expect(after.status, after.error).toBe('waiting');
+    expect(after.console!.lines.join('\n')).not.toContain('keep');
+    const done = await f.reply(after, 1);
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '00', RETURN_MESSAGE: 'keep' });
+    expect(done.logs.join('\n')).not.toContain('keep');
+  });
+
 test('R02 C6.4 partial: empty immediate-console Script is a no-op without a fabricated result message', async () => {
   const f = setup('NOW', '');
   const first = await f.start();

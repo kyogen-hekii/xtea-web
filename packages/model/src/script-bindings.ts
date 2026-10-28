@@ -10,8 +10,16 @@ const syntax = (value: unknown): value is Syntax =>
  * Parse first: strings/comments/regex are never regex-rewritten. With guardTypeof,
  * bare-identifier typeof uses the guest's __bindingTypeof scope hook, including
  * inside nested functions. The hook must retain native lexical/TDZ lookup. */
-export function retainedScriptBindings(text: string, { guardTypeof = false } = {}) {
+export function retainedScriptBindings(
+  text: string,
+  { guardTypeof = false, preserveStrict = false } = {},
+) {
   const tree = parse(text, { ecmaVersion: 'latest', sourceType: 'script' });
+  const strict =
+    preserveStrict &&
+    tree.body.some(
+      (node) => node.type === 'ExpressionStatement' && node.directive === 'use strict',
+    );
   const names = new Set<string>();
   const edits: { start: number; end: number; text: string }[] = [];
   const hoisted: string[] = [];
@@ -108,5 +116,6 @@ export function retainedScriptBindings(text: string, { guardTypeof = false } = {
     for (const lookup of lookups.sort((a, b) => b.start - a.start))
       text = text.slice(0, lookup.start) + lookup.text + text.slice(lookup.end);
   }
+  if (strict) text = "'use strict';\n" + text;
   return { names: [...names], text };
 }
