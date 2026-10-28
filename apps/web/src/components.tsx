@@ -64,6 +64,10 @@ type ModalPresentation = { show: () => boolean; pending: Set<() => boolean> };
 const ModalParentContext = createContext<ModalPresentation | undefined>(undefined);
 /** A timer may be stopped from the topmost child dialog without dismissing its input. */
 export const RuntimeTimerStopContext = createContext<(() => void) | undefined>(undefined);
+/** Armed ancestors remain stoppable while a nested console owns the top dialog. */
+export const RuntimeAncestorTimerStopContext = createContext<
+  { title: string; generation: number; stop: () => void }[]
+>([]);
 
 export function Modal({
   title,
@@ -95,6 +99,7 @@ export function Modal({
 }) {
   const navigation = useContext(RuntimeNavigationContext);
   const stopTimer = useContext(RuntimeTimerStopContext);
+  const ancestorTimers = useContext(RuntimeAncestorTimerStopContext);
   // showModal escapes ancestor inertness. Close its top-layer presentation while
   // identity checks are pending/failed, but retain all child input/component state.
   const visible = (navigation?.visible ?? true) && !navigation?.suspended;
@@ -241,6 +246,17 @@ export function Modal({
             タイマー停止
           </button>
         )}
+        {ancestorTimers.map((timer) => (
+          <button
+            type="button"
+            className="text-button"
+            data-timer-stop
+            key={timer.generation}
+            onClick={timer.stop}
+          >
+            親の予約を停止: {timer.title}
+          </button>
+        ))}
         {navigation?.edit && (
           <button className="text-button" onClick={navigation.edit}>
             入力を保持して編集へ

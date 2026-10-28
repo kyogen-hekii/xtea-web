@@ -90,7 +90,8 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { ScriptExecution } from './application-execution';
+import { ScriptExecution, type TimerExecutionLimits } from './application-execution';
+import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { runtimePreparation } from './application-preparation';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
@@ -372,9 +373,21 @@ export class ProjectStore {
     readonly root: string,
     private readonly resolveUser?: (project: string, client: string) => RuntimeUser | undefined,
     private readonly reportAdapters: ReportAdapters = {},
-    /** Injectable server clock for deterministic scheduler tests. */
+    /** Injectable server clock and lease for deterministic scheduler tests. */
     private readonly timerClock: () => number = Date.now,
+    private readonly timerLeaseMs: number = 300000,
+    private readonly timerLimits: TimerExecutionLimits = {},
   ) {
+    if (!Number.isSafeInteger(timerLeaseMs) || timerLeaseMs <= 0)
+      throw new RangeError('Timer lease must be a positive integer.');
+    for (const [name, value, min, max] of [
+      ['operations', timerLimits.operations, 1, 10000],
+      ['stepMs', timerLimits.stepMs, 1, SCRIPT_STEP_BUDGET_MS],
+      ['lines', timerLimits.lines, 2, 200],
+    ] as const)
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < min || value > max))
+        throw new RangeError('Invalid timer limit: ' + name);
+    this.timerLimits = { ...timerLimits };
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
   }
@@ -1010,6 +1023,8 @@ export class ProjectStore {
       this.reportAdapters,
       runtimePreparation(active.document),
       this.timerClock,
+      this.timerLeaseMs,
+      this.timerLimits,
     );
     const first = execution.start();
     this.executions.set(execution.state.id, {

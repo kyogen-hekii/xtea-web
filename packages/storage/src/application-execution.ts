@@ -8,6 +8,7 @@ import {
   scriptDialogSchema,
   scriptParametersSchema,
   parseTimerOption,
+  timerOptionProblem,
   nextTimerTarget,
   retainedScriptBindings,
   validateInputFieldValue,
@@ -56,7 +57,7 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { missingReferenceValue } from './application-record-values';
 import { bindSession, sessionApi, type RuntimeSession } from './application-session';
-import { StorageError } from './errors';
+import { StorageError, TimerPreviewBoundaryError } from './errors';
 import { assertMainWrite } from './application-store';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
@@ -123,6 +124,9 @@ function boundedConsoleText(text: string) {
 
 type ReportOutput = { id: string; name: string; mime: 'application/pdf'; bytes: Uint8Array };
 type ConsoleSchedule = NonNullable<NonNullable<ExecutionState['console']>['schedule']>;
+type SuspendedConsole = { console: NonNullable<ExecutionState['console']> };
+/** Optional scheduler policy overrides, primarily for deterministic limit tests. */
+export type TimerExecutionLimits = { operations?: number; stepMs?: number; lines?: number };
 
 type Boundary = {
   name: string;
@@ -138,6 +142,11 @@ export class ScriptExecution {
   private next = deferred<ExecutionState>();
   private pending?: ReturnType<typeof deferred<ExecutionReply>>;
   private replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
+  /** Keep each suspended console tick replayable until its frame finishes. */
+  private pinnedReplies = new Map<string, string>();
+  private activeConsoleStep?: string;
+  private suspendedConsoles: SuspendedConsole[] = [];
+  private stateSequence = 0;
   private stopped = false;
   private cancelWaiters = new Set<(error: Error) => void>();
   private outputAbort = new AbortController();
@@ -157,11 +166,21 @@ export class ScriptExecution {
   }
   private dirty = false;
   private consoleProcessOmitted = 0;
+  /** Keep bounded omission accounting after a nested console returns to its parent. */
+  private retainedConsoleRecord = false;
+  /** A generation cannot be reused by sequential timer children in one owner. */
+  private timerGeneration = -1;
+  /** Only an active console's XF000.callFunction can request its automatic close. */
+  private consoleDepth?: number;
+  private consoleRouted = false;
+  private consoleReturnToMenu = false;
   private operations = 0;
   private failedChild = false;
   /** XF000.callFunction's normal 99 marks that caller's close code, not an exception/commit poison. */
   private normalCallErrors = new Set<number>();
   private checkpoint: RuntimeSession;
+  /** Tracks explicit shared commit/rollback while a nested timer tick is active. */
+  private sessionCheckpointRevision = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private offered = new Map<string, AppRecord>();
   /** Private VM references never cross the browser boundary with an offered row. */
@@ -274,6 +293,7 @@ export class ScriptExecution {
       if (!this.outputCheckpoint.has(id)) this.outputs.delete(id);
     this.dirty = false;
     this.resetSession();
+    this.sessionCheckpointRevision++;
     this.db.exec('BEGIN IMMEDIATE');
     this.rebaseBoundaries();
   }
@@ -711,13 +731,22 @@ export class ScriptExecution {
     private reportAdapters: ReportAdapters = {},
     preparation?: ReturnType<typeof runtimePreparation>,
     private readonly timerClock: () => number = Date.now,
+    private readonly timerLeaseMs: number = 300000,
+    private readonly timerLimits: TimerExecutionLimits = {},
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
     // keep the historical defensive clone, so their later edits cannot alter a run.
     this.document = preparation?.document ?? structuredClone(document);
     this.parameters = structuredClone(parameters);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
-    this.state = { id: randomUUID(), functionId, status: 'running', commits: 0, logs: [] };
+    this.state = {
+      id: randomUUID(),
+      functionId,
+      status: 'running',
+      sequence: 0,
+      commits: 0,
+      logs: [],
+    };
     this.checkpoint = structuredClone(session);
     bindSession(db, session, this.document);
   }
@@ -731,10 +760,17 @@ export class ScriptExecution {
 
   private visibleState(): ExecutionState {
     const console = this.state.console;
-    if (!console?.schedule) return this.state;
     return {
       ...this.state,
-      console: { ...console, schedule: { ...console.schedule, serverNow: this.timerClock() } },
+      sequence: this.stateSequence,
+      ...(console?.schedule
+        ? {
+            console: {
+              ...console,
+              schedule: { ...console.schedule, serverNow: this.timerClock() },
+            },
+          }
+        : {}),
     };
   }
 
@@ -769,7 +805,7 @@ export class ScriptExecution {
         throw new StorageError('このコンソールでは実行できない操作です。', 422);
       if (!schedule) {
         if (
-          ![0, 1].includes(input.choice ?? -1) ||
+          ![0, 1, 4].includes(input.choice ?? -1) ||
           (input.choice === 0 && dialog.executed) ||
           Object.keys(input.values).length
         )
@@ -797,7 +833,7 @@ export class ScriptExecution {
             );
           }
         }
-      } else if (input.choice === 1) {
+      } else if (input.choice === 1 || input.choice === 4) {
         if (Object.keys(input.values).length) throw new StorageError('終了操作が不正です。', 422);
       } else if (input.choice === 2) {
         if (
@@ -1392,15 +1428,52 @@ export class ScriptExecution {
     }
     const waiter = this.pending;
     this.pending = undefined;
-    this.state = { ...this.state, status: 'running', pending: undefined };
+    this.state = {
+      ...this.state,
+      status: 'running',
+      pending: undefined,
+      sequence: ++this.stateSequence,
+    };
     this.next = deferred<ExecutionState>();
     const result = this.next.promise;
-    // Each accepted console step supersedes the previous idle acknowledgement.
-    // Child/dialog replies within a tick remain until the tick completes.
-    if (dialog.kind === 'timerConsole' && this.state.console?.schedule) this.replies.clear();
+    if (
+      dialog.kind === 'timerConsole' &&
+      (input.choice === 2 ||
+        (input.choice === 0 && (!this.state.console?.schedule || input.values.runNow === true)))
+    )
+      this.pinnedReplies.set(input.stepId, input.stepId);
+    else if (dialog.kind !== 'timerConsole' && this.activeConsoleStep)
+      this.pinnedReplies.set(input.stepId, this.activeConsoleStep);
+    // Idle acknowledgements can retire, but ticks on suspended ancestor frames
+    // must remain replayable while nested consoles arm and fire independently.
+    if (dialog.kind === 'timerConsole' && this.state.console?.schedule) this.trimReplies();
     this.replies.set(input.stepId, { input: structuredClone(originalInput), result });
     waiter.resolve({ ...input, values });
     return result;
+  }
+
+  private refreshSuspendedTimers() {
+    const timers = this.suspendedConsoles.flatMap(({ console }) =>
+      console.schedule?.armed
+        ? [{ title: console.title, generation: console.schedule.generation }]
+        : [],
+    );
+    this.state = { ...this.state, suspendedTimers: timers.length ? timers : undefined };
+  }
+  private popSuspendedConsole(frame: SuspendedConsole) {
+    if (this.suspendedConsoles.at(-1) !== frame)
+      throw new Error('タイマー・コンソールの復帰順序が不正です。');
+    this.suspendedConsoles.pop();
+    this.refreshSuspendedTimers();
+  }
+  private trimReplies(latest?: string) {
+    for (const id of this.replies.keys())
+      if (!this.pinnedReplies.has(id) && id !== latest) this.replies.delete(id);
+  }
+  private unpinTick(step?: string) {
+    if (step)
+      for (const [id, owner] of this.pinnedReplies)
+        if (owner === step) this.pinnedReplies.delete(id);
   }
 
   private async dialog(dialog: ScriptDialog, preserveSelection = false) {
@@ -1421,7 +1494,7 @@ export class ScriptExecution {
 
   cancel(message = '処理を中止しました。'): Promise<ExecutionState> {
     if (['completed', 'failed', 'cancelled'].includes(this.state.status))
-      return Promise.resolve(this.state);
+      return Promise.resolve(this.visibleState());
     if (this.stopped) return this.next.promise;
     this.stopped = true;
     this.outputAbort.abort(new Error(message));
@@ -1436,7 +1509,7 @@ export class ScriptExecution {
   }
 
   private emit() {
-    this.state = { ...this.state, logs: [...this.state.logs] };
+    this.state = { ...this.state, sequence: ++this.stateSequence, logs: [...this.state.logs] };
     this.next.resolve(this.visibleState());
   }
   private consoleLine(message: string, replace = false) {
@@ -1458,26 +1531,39 @@ export class ScriptExecution {
       ...lines,
       ...`> ${bounded.text} ${previousTime ? previousTime + ' - ' : ''}(${time})`.split('\n'),
     ];
-    const omitted = console.omitted + bounded.omittedLines + Math.max(0, all.length - 200);
-    this.state = { ...this.state, console: { ...console, lines: all.slice(-200), omitted } };
+    const limit = this.timerLimits.lines ?? 200;
+    const omitted = console.omitted + bounded.omittedLines + Math.max(0, all.length - limit);
+    this.state = {
+      ...this.state,
+      sequence: ++this.stateSequence,
+      console: { ...console, lines: all.slice(-limit), omitted },
+    };
   }
   /** All console-owned process messages share a bounded, visibly truncated log. */
   private appendLog(message: string) {
-    if (!this.state.console) {
-      this.state.logs.push(message);
+    if (!this.state.console && !this.retainedConsoleRecord) {
+      this.state = {
+        ...this.state,
+        sequence: ++this.stateSequence,
+        logs: [...this.state.logs, message],
+      };
       return;
     }
     const previous = this.consoleProcessOmitted ? this.state.logs.slice(1) : this.state.logs;
     const bounded = boundedConsoleText(message);
     const all = [...previous, ...bounded.text.split('\n')];
-    if (this.consoleProcessOmitted || bounded.omittedLines || all.length > 200) {
-      this.consoleProcessOmitted += bounded.omittedLines + Math.max(0, all.length - 199);
+    const limit = this.timerLimits.lines ?? 200;
+    if (this.consoleProcessOmitted || bounded.omittedLines || all.length > limit) {
+      this.consoleProcessOmitted += bounded.omittedLines + Math.max(0, all.length - (limit - 1));
       this.state = {
         ...this.state,
-        console: { ...this.state.console, processOmitted: this.consoleProcessOmitted },
-        logs: [`${this.consoleProcessOmitted} lines omitted`, ...all.slice(-199)],
+        sequence: ++this.stateSequence,
+        ...(this.state.console
+          ? { console: { ...this.state.console, processOmitted: this.consoleProcessOmitted } }
+          : {}),
+        logs: [`${this.consoleProcessOmitted} lines omitted`, ...all.slice(-(limit - 1))],
       };
-    } else this.state.logs = all;
+    } else this.state = { ...this.state, sequence: ++this.stateSequence, logs: all };
   }
   private recordConsole() {
     const console = this.state.console;
@@ -1485,10 +1571,25 @@ export class ScriptExecution {
     const process = this.consoleProcessOmitted ? this.state.logs.slice(1) : this.state.logs;
     const lines = [...process, ...console.lines];
     const previousOmitted = console.omitted + this.consoleProcessOmitted;
-    if (!previousOmitted && lines.length <= 200) this.state.logs = lines;
-    else {
-      const omitted = previousOmitted + Math.max(0, lines.length - 199);
-      this.state.logs = [`${omitted} lines omitted`, ...lines.slice(-199)];
+    const limit = this.timerLimits.lines ?? 200;
+    if (!previousOmitted && lines.length <= limit) {
+      this.state.logs = lines;
+      return 0;
+    } else {
+      // Preserve recent process and console records when both overflow; otherwise
+      // numerous child-call notices can evict every process message at close.
+      const processCount = Math.min(
+        process.length,
+        limit - 1 - Math.min(console.lines.length, Math.floor(limit / 2)),
+      );
+      const consoleCount = Math.min(console.lines.length, limit - 1 - processCount);
+      const kept = [
+        ...(processCount ? process.slice(-processCount) : []),
+        ...(consoleCount ? console.lines.slice(-consoleCount) : []),
+      ];
+      const omitted = previousOmitted + lines.length - kept.length;
+      this.state.logs = [`${omitted} lines omitted`, ...kept];
+      return omitted;
     }
   }
   /** No transaction or SQLite lock remains while a root console awaits a user. */
@@ -1514,7 +1615,7 @@ export class ScriptExecution {
       // Exiting/cancelling does not need a writer lock. On a failed Start lock,
       // restore the clean savepoints with a deferred transaction before unwinding.
       try {
-        this.db.exec(this.stopped || choice === 1 ? 'BEGIN' : 'BEGIN IMMEDIATE');
+        this.db.exec(this.stopped || choice === 1 || choice === 4 ? 'BEGIN' : 'BEGIN IMMEDIATE');
         this.rebaseBoundaries(false);
       } catch (error) {
         if (!this.db.isTransaction) {
@@ -1525,11 +1626,11 @@ export class ScriptExecution {
       }
     }
   }
-  private resetTimerExpiry() {
+  private resetTimerExpiry(armed = false) {
     clearTimeout(this.timer);
     this.timer = setTimeout(
       () => void this.cancel('入力待ちの有効時間を超えたため処理を中止しました。'),
-      300000,
+      armed ? this.timerLeaseMs : 300000,
     );
     this.timer.unref();
   }
@@ -1537,6 +1638,7 @@ export class ScriptExecution {
     const console = this.state.console!;
     this.state = {
       ...this.state,
+      sequence: ++this.stateSequence,
       console: { ...console, schedule: { ...console.schedule!, ...patch } },
     };
   }
@@ -1557,12 +1659,13 @@ export class ScriptExecution {
   private async nextConsoleTick() {
     for (;;) {
       const reply = await this.waitConsole();
-      if (reply.choice === 1) {
+      if (reply.choice === 1 || reply.choice === 4) {
+        if (reply.choice === 4) this.consoleReturnToMenu = true;
         const schedule = this.state.console!.schedule;
         if (schedule?.armed) {
           this.updateTimer({
             armed: false,
-            generation: schedule.generation + 1,
+            generation: ++this.timerGeneration,
             target: undefined,
           });
           this.consoleLine('タイマーを停止しました。');
@@ -1570,7 +1673,10 @@ export class ScriptExecution {
         return false;
       }
       const schedule = this.state.console!.schedule;
-      if (!schedule) return true;
+      if (!schedule) {
+        this.activeConsoleStep = reply.stepId;
+        return true;
+      }
       if (reply.choice === 0) {
         const { time, repeat, runNow, runOnOffDays } = reply.values as {
           time: string;
@@ -1578,7 +1684,7 @@ export class ScriptExecution {
           runNow: boolean;
           runOnOffDays: boolean;
         };
-        const generation = schedule.generation + 1;
+        const generation = ++this.timerGeneration;
         if (runNow) {
           this.updateTimer({
             time,
@@ -1590,12 +1696,13 @@ export class ScriptExecution {
             target: undefined,
           });
           this.resetTimerExpiry();
+          this.activeConsoleStep = reply.stepId;
           return true;
         }
         const target = this.timerTarget(time, repeat, runOnOffDays);
         this.updateTimer({ time, repeat, runNow, runOnOffDays, armed: true, generation, target });
         this.consoleLine('次回の実行予定: ' + new Date(target).toISOString());
-        this.resetTimerExpiry();
+        this.resetTimerExpiry(true);
       } else if (reply.choice === 2) {
         if (
           schedule.armed &&
@@ -1603,10 +1710,11 @@ export class ScriptExecution {
           reply.values.target === schedule.target
         ) {
           this.resetTimerExpiry();
+          this.activeConsoleStep = reply.stepId;
           return true;
         }
       } else if (reply.choice === 3) {
-        this.updateTimer({ armed: false, generation: schedule.generation + 1, target: undefined });
+        this.updateTimer({ armed: false, generation: ++this.timerGeneration, target: undefined });
         this.consoleLine('タイマーを停止しました。');
       }
     }
@@ -1620,14 +1728,29 @@ export class ScriptExecution {
       this.state.pending?.dialog.kind !== 'timerConsole'
     )
       throw new StorageError('タイマーの世代または待機状態が変更されています。', 409);
-    this.resetTimerExpiry();
+    this.resetTimerExpiry(true);
     return this.visibleState();
   }
   /** Stop invalidates the generation even if the current tick is suspended in a child. */
   stopTimer(generation: number): Promise<ExecutionState> {
     const schedule = this.state.console?.schedule;
-    if (!schedule?.armed || schedule.generation !== generation)
-      throw new StorageError('タイマーは既に停止しています。', 409);
+    if (!schedule?.armed || schedule.generation !== generation) {
+      const ancestor = this.suspendedConsoles.findLast(
+        (frame) =>
+          frame.console.schedule?.armed && frame.console.schedule.generation === generation,
+      );
+      if (!ancestor) throw new StorageError('タイマーは既に停止しています。', 409);
+      // A Stop issued from the previously visible parent must still fence that
+      // parent after its tick has reached a child console, without stopping the child.
+      const current = this.state.console;
+      this.state = { ...this.state, console: ancestor.console };
+      this.updateTimer({ armed: false, generation: ++this.timerGeneration, target: undefined });
+      this.consoleLine('タイマーを停止しました。');
+      ancestor.console = this.state.console!;
+      this.state = { ...this.state, console: current, sequence: ++this.stateSequence };
+      this.refreshSuspendedTimers();
+      return Promise.resolve(this.visibleState());
+    }
     if (this.state.pending?.dialog.kind === 'timerConsole')
       return this.reply({
         stepId: this.state.pending.stepId,
@@ -1635,13 +1758,15 @@ export class ScriptExecution {
         choice: 3,
         values: { generation },
       });
-    this.updateTimer({ armed: false, generation: generation + 1, target: undefined });
+    this.updateTimer({ armed: false, generation: ++this.timerGeneration, target: undefined });
     this.consoleLine('タイマーを停止しました。');
+    this.state = { ...this.state, sequence: ++this.stateSequence };
     return Promise.resolve(this.visibleState());
   }
   private guard() {
     if (this.stopped) throw new Error('処理を中止しました。');
-    if (++this.operations > 10000) throw new Error('処理のAPI呼出回数が上限を超えました。');
+    const limit = this.state.console?.schedule ? (this.timerLimits.operations ?? 10000) : 10000;
+    if (++this.operations > limit) throw new Error('処理のAPI呼出回数が上限を超えました。');
   }
   private resetSession() {
     Object.assign(this.session, structuredClone(this.checkpoint));
@@ -1665,8 +1790,9 @@ export class ScriptExecution {
     if (this.failedChild) throw new Error('失敗した処理の変更は確定できません。');
     endTransaction(this.db, true);
     this.dirty = false;
-    this.state.commits++;
+    this.state = { ...this.state, sequence: ++this.stateSequence, commits: this.state.commits + 1 };
     this.checkpoint = structuredClone(this.session);
+    this.sessionCheckpointRevision++;
     this.outputCheckpoint = new Set(this.outputs.keys());
     this.publishSession(structuredClone(this.session), 'commit');
     this.db.exec('BEGIN IMMEDIATE');
@@ -2379,6 +2505,7 @@ export class ScriptExecution {
           }
           Object.assign(this.session, structuredClone(published));
           this.checkpoint = structuredClone(published);
+          this.sessionCheckpointRevision++;
           this.adoptPublishedSession?.(published);
           for (const open of this.boundaries) open.session = structuredClone(published);
         }
@@ -3453,7 +3580,7 @@ export class ScriptExecution {
         if (schedule?.armed)
           this.updateTimer({
             armed: false,
-            generation: schedule.generation + 1,
+            generation: ++this.timerGeneration,
             target: undefined,
           });
         this.consoleLine(failure instanceof Error ? failure.message : '処理に失敗しました。');
@@ -3596,6 +3723,16 @@ export class ScriptExecution {
       }
       case 'call':
       case 'sessionCall': {
+        if (
+          input.action === 'call' &&
+          this.state.console &&
+          this.document.functions.find((fn) => fn.id === callerId)?.type === 'XF000'
+        ) {
+          const child = this.document.functions.find((fn) => fn.id === String(input.args[0]));
+          this.consoleLine(
+            `${child?.name ?? String(input.args[0])}(${String(input.args[0])}) を開始しました。`,
+          );
+        }
         try {
           result = await this.invoke(
             String(input.args[0]),
@@ -3618,7 +3755,9 @@ export class ScriptExecution {
           )
             throw new Error(childError);
         } catch (error) {
-          this.failedChild = true;
+          // No child work ran at a clean preview boundary; it is an actionable
+          // CHECK refusal, not a failed child that poisons a later correction.
+          if (!(error instanceof TimerPreviewBoundaryError)) this.failedChild = true;
           throw error;
         }
         const returned = (result as { returnMap: ScriptParameters }).returnMap;
@@ -3637,6 +3776,13 @@ export class ScriptExecution {
           returned.RETURN_CODE === '99'
         )
           this.normalCallErrors.add(depth);
+        if (
+          input.action === 'call' &&
+          this.consoleDepth === depth &&
+          returned.RETURN_TO != null &&
+          String(returned.RETURN_TO) !== ''
+        )
+          this.consoleRouted = true;
         break;
       }
       case 'commit':
@@ -3652,12 +3798,21 @@ export class ScriptExecution {
       case 'log':
         if (input.action === 'status' && this.state.console) {
           this.consoleLine(String(input.args[0]), !!input.args[1]);
-        } else if (this.state.console) {
+        } else if (this.state.console || this.retainedConsoleRecord) {
+          if (
+            !this.state.console &&
+            input.action === 'status' &&
+            input.args[1] &&
+            this.state.logs.length > (this.consoleProcessOmitted ? 1 : 0)
+          )
+            this.state.logs.pop();
           this.appendLog(String(input.args[0]));
         } else {
-          if (input.action === 'status' && input.args[1]) this.state.logs.pop();
-          this.state.logs.push(String(input.args[0]));
-          if (this.state.logs.length > 200) this.state.logs.shift();
+          const logs = [...this.state.logs];
+          if (input.action === 'status' && input.args[1]) logs.pop();
+          logs.push(String(input.args[0]));
+          if (logs.length > 200) logs.shift();
+          this.state = { ...this.state, sequence: ++this.stateSequence, logs };
         }
         break;
       default:
@@ -3713,7 +3868,26 @@ export class ScriptExecution {
   }> {
     const selection = depth ? this.selectionState() : undefined;
     if (selection) this.resetSelection();
+    // A child console owns only its own visible panel. Preserve its bounded record
+    // on return, then restore the ordinary parent's non-console state.
+    const nestedConsole =
+      depth > 0 &&
+      this.document.functions.some(
+        (fn) => fn.id === functionId && fn.type === 'XF000' && !!fn.attributes.TimerOption,
+      );
+    const parentConsole = this.state.console;
+    const suspended = nestedConsole && parentConsole ? { console: parentConsole } : undefined;
+    const parentDepth = this.consoleDepth;
+    const parentRouted = this.consoleRouted;
+    const parentMenu = this.consoleReturnToMenu;
+    const parentStep = this.activeConsoleStep;
+    const parentOperations = this.operations;
+    if (nestedConsole) this.normalCallErrors.delete(depth);
     const boundary = this.boundary();
+    if (suspended) {
+      this.suspendedConsoles.push(suspended);
+      this.refreshSuspendedTimers();
+    }
     try {
       const { renderedReport, ...result } = await this.invokeFrame(
         functionId,
@@ -3733,10 +3907,40 @@ export class ScriptExecution {
           TableEvaluators.onRollback(this.db, () => this.outputs.delete(renderedReport.id));
       }
       return result;
+    } catch (error) {
+      if (nestedConsole && this.consoleDepth === depth && this.state.console)
+        this.consoleLine(error instanceof Error ? error.message : '処理に失敗しました。');
+      throw error;
     } finally {
       try {
         this.endBoundary(boundary, true);
       } finally {
+        if (nestedConsole && this.consoleDepth === depth && this.state.console) {
+          this.consoleProcessOmitted = this.recordConsole() ?? 0;
+          this.retainedConsoleRecord = true;
+          this.unpinTick(this.activeConsoleStep);
+          this.trimReplies([...this.replies.keys()].at(-1));
+          this.activeConsoleStep = parentStep;
+          this.operations = parentOperations;
+          const restored = suspended?.console ?? parentConsole;
+          const schedule = restored?.schedule;
+          this.state = {
+            ...this.state,
+            console: restored
+              ? {
+                  ...restored,
+                  processOmitted: this.consoleProcessOmitted || undefined,
+                  ...(schedule ? { schedule: { ...schedule } } : {}),
+                }
+              : undefined,
+          };
+          this.consoleDepth = parentDepth;
+          this.consoleRouted = parentRouted;
+          this.consoleReturnToMenu = parentMenu;
+          this.resetTimerExpiry();
+        }
+        if (suspended) this.popSuspendedConsole(suspended);
+        if (nestedConsole) this.normalCallErrors.delete(depth);
         if (selection) {
           this.closeSelectionRules();
           Object.assign(this, selection);
@@ -4402,10 +4606,21 @@ export class ScriptExecution {
     }
     if (fn.type !== 'XF000') throw new Error('この呼出経路で未対応の機能タイプです: ' + fn.type);
     const timerOption = fn.attributes.TimerOption ?? '';
+    const timerProblem = timerOptionProblem(timerOption);
+    if (timerProblem) throw new Error(timerProblem);
     const timerDefinition = parseTimerOption(timerOption);
     const consoleMode = timerDefinition.kind === 'none' ? undefined : timerDefinition.kind;
     if (consoleMode) {
-      if (depth) throw new Error('子機能のタイマー・コンソールは未対応です。');
+      if (depth) {
+        const atomic = TableEvaluators.inOperation(this.db);
+        if (this.previewDepth && !this.dirty && !atomic) throw new TimerPreviewBoundaryError();
+        if (this.dirty || this.previewDepth || atomic || isTransactionCheckpointProhibited(this.db))
+          throw new Error('未確定の親処理があるため子のタイマー・コンソールを開けません。');
+      }
+      this.consoleDepth = depth;
+      this.consoleRouted = false;
+      this.consoleReturnToMenu = false;
+      this.activeConsoleStep = undefined;
       const initialMessage = boundedConsoleText(
         fn.attributes.TimerMessage ||
           (consoleMode === 'schedule'
@@ -4413,14 +4628,16 @@ export class ScriptExecution {
             : '開始を押すと処理を実行します。'),
       );
       const initialLines = initialMessage.text.split('\n');
+      const lineLimit = this.timerLimits.lines ?? 200;
       this.state = {
         ...this.state,
         console: {
           title: fn.name,
           mode: consoleMode,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          lines: initialLines.slice(-200),
-          omitted: initialMessage.omittedLines + Math.max(0, initialLines.length - 200),
+          lines: initialLines.slice(-lineLimit),
+          omitted: initialMessage.omittedLines + Math.max(0, initialLines.length - lineLimit),
+          ...(this.consoleProcessOmitted ? { processOmitted: this.consoleProcessOmitted } : {}),
           executed: false,
           ...(consoleMode === 'schedule'
             ? {
@@ -4430,7 +4647,7 @@ export class ScriptExecution {
                   runNow: false,
                   runOnOffDays: false,
                   armed: false,
-                  generation: 0,
+                  generation: ++this.timerGeneration,
                   serverNow: this.timerClock(),
                 },
               }
@@ -4440,7 +4657,11 @@ export class ScriptExecution {
       if (!(await this.nextConsoleTick())) {
         return {
           parameters,
-          returnMap: { ...parameters, RETURN_CODE: consoleMode === 'console' ? '01' : '00' },
+          returnMap: {
+            ...parameters,
+            RETURN_CODE: consoleMode === 'console' ? '01' : '00',
+            ...(this.consoleReturnToMenu ? { RETURN_TO: 'MENU' } : {}),
+          },
         };
       }
       this.consoleLine('処理を開始しました。');
@@ -4464,7 +4685,11 @@ export class ScriptExecution {
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
-    let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const stepMs =
+      consoleMode === 'schedule'
+        ? (this.timerLimits.stepMs ?? SCRIPT_STEP_BUDGET_MS)
+        : SCRIPT_STEP_BUDGET_MS;
+    let deadline = Date.now() + stepMs;
     vm.runtime.setInterruptHandler(() => this.stopped || Date.now() > deadline);
     const methods = sessionApi(this.db, this.document, undefined, () => this.markWrite());
     const evaluators = new TableEvaluators(this.db, this.document, functionId, () =>
@@ -4501,7 +4726,7 @@ export class ScriptExecution {
       const result = await this.control(input, depth, functionId);
       this.guard();
       // Time spent waiting for human input is not script CPU time.
-      deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+      deadline = Date.now() + stepMs;
       return vm.newString(JSON.stringify(result));
     });
     for (const [name, handle] of [
@@ -4571,10 +4796,14 @@ export class ScriptExecution {
           (await evaluate(shared.text, shared.name || shared.id)).dispose();
       let stickyError = false;
       for (;;) {
-        const tickGeneration = this.state.console?.schedule?.generation;
+        // A clean parent can carry an uncommitted in-memory session draft into a
+        // child timer. The tick must leave that baseline unchanged unless it
+        // explicitly commits/rolls back, in which case the new checkpoint governs.
+        const tickSession = consoleMode === 'schedule' ? structuredClone(this.session) : undefined;
+        const tickCheckpointRevision = this.sessionCheckpointRevision;
         if (consoleMode === 'schedule') {
           this.operations = 0;
-          deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+          deadline = Date.now() + stepMs;
         }
         if (repeatedScript) {
           (
@@ -4592,9 +4821,11 @@ export class ScriptExecution {
         );
         try {
           let raw = JSON.parse(vm.getString(output));
+          // A child 99 affects the eventual status, but must not repair a malformed
+          // return Map written by the caller (for ordinary and console frames).
+          validateReturnMap(raw.returnMap, functionId);
           if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
           if (consoleMode) {
-            validateReturnMap(raw.returnMap, functionId);
             const message = raw.returnMap.RETURN_MESSAGE;
             if (hasScript && message != null && message !== '') {
               this.consoleLine(isLongTransfer(message) ? message.$xteaLong : String(message));
@@ -4607,6 +4838,7 @@ export class ScriptExecution {
               );
               try {
                 raw = JSON.parse(vm.getString(updated));
+                validateReturnMap(raw.returnMap, functionId);
               } finally {
                 updated.dispose();
               }
@@ -4621,7 +4853,13 @@ export class ScriptExecution {
             if (raw.returnMap.RETURN_CODE === '99') stickyError = true;
             if (
               (consoleMode === 'schedule' &&
-                (this.dirty || !isDeepStrictEqual(this.session, this.checkpoint))) ||
+                (this.dirty ||
+                  !isDeepStrictEqual(
+                    this.session,
+                    this.sessionCheckpointRevision === tickCheckpointRevision
+                      ? tickSession
+                      : this.checkpoint,
+                  ))) ||
               (consoleMode !== 'schedule' && this.dirty && raw.returnMap.RETURN_CODE !== '99')
             )
               throw new Error(
@@ -4644,16 +4882,17 @@ export class ScriptExecution {
           )
             this.rollback();
           if (consoleMode) {
+            this.unpinTick(this.activeConsoleStep);
+            this.activeConsoleStep = undefined;
             if (consoleMode === 'schedule') {
-              // The tick is complete: keep only its latest acknowledgement. A stale
-              // earlier step can no longer be the currently offered input and fails closed.
-              const latest = [...this.replies].at(-1);
-              this.replies.clear();
-              if (latest) this.replies.set(...latest);
+              // Keep ancestor ticks pinned while retiring this completed tick's journal.
+              this.trimReplies([...this.replies.keys()].at(-1));
             }
             this.state = { ...this.state, console: { ...this.state.console!, executed: true } };
             const schedule = this.state.console!.schedule;
-            if (schedule?.armed && schedule.generation === tickGeneration) {
+            // A stopped tick cannot restart before it returns to an idle console.
+            // Frame restoration may assign a fresh generation without stopping it.
+            if (!this.consoleRouted && schedule?.armed) {
               if (schedule.repeat) {
                 const target = this.timerTarget(
                   schedule.time,
@@ -4662,32 +4901,47 @@ export class ScriptExecution {
                 );
                 this.updateTimer({ target });
                 this.consoleLine('次回の実行予定: ' + new Date(target).toISOString());
-                this.resetTimerExpiry();
+                this.resetTimerExpiry(true);
               } else {
                 this.updateTimer({
                   armed: false,
-                  generation: schedule.generation + 1,
+                  generation: ++this.timerGeneration,
                   target: undefined,
                 });
                 this.consoleLine('タイマーを停止しました。');
               }
             }
-            if (await this.nextConsoleTick()) {
+            if (this.consoleRouted) {
+              const routedSchedule = this.state.console!.schedule;
+              if (routedSchedule?.armed) {
+                this.updateTimer({
+                  armed: false,
+                  generation: ++this.timerGeneration,
+                  target: undefined,
+                });
+                this.consoleLine('タイマーを停止しました。');
+              }
+            } else if (await this.nextConsoleTick()) {
               this.consoleLine('処理を開始しました。');
               continue;
             }
-            if (stickyError && raw.returnMap.RETURN_CODE !== '99') {
+            if (this.consoleReturnToMenu || (stickyError && raw.returnMap.RETURN_CODE !== '99')) {
               // Human idle time is not guest CPU time; close gets its own budget.
-              deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-              (
-                await evaluate('instance.returnMap.put("RETURN_CODE","99")', 'console close')
-              ).dispose();
+              deadline = Date.now() + stepMs;
+              const closeActions = [
+                ...(this.consoleReturnToMenu ? ['instance.returnMap.put("RETURN_TO","MENU")'] : []),
+                ...(stickyError && raw.returnMap.RETURN_CODE !== '99'
+                  ? ['instance.returnMap.put("RETURN_CODE","99")']
+                  : []),
+              ];
+              (await evaluate(closeActions.join(';'), 'console close')).dispose();
               const final = await evaluate(
                 '__stringify({parameters:instance.parmMap,returnMap:instance.returnMap,graph:__exportGraph(instance.parmMap,instance.returnMap)})',
                 'console result',
               );
               try {
                 raw = JSON.parse(vm.getString(final));
+                validateReturnMap(raw.returnMap, functionId);
                 capture(raw.graph);
               } finally {
                 final.dispose();

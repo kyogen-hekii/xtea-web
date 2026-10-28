@@ -111,6 +111,218 @@ for (const [mode, configured] of [
   });
 }
 
+for (const mode of ['NOW', 'CONSOLE'] as const) {
+  test(`RV-R02-D-01: an ordinary parent opens a scheduled child followed by ${mode} siblings without carrying conditions or execution state`, async ({
+    page,
+  }) => {
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: `Sequential ${mode} consoles` } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    const m = executionFixture(`Sibling${mode}`);
+    const second = structuredClone(m.child);
+    second.id = `${m.root.id}_Second`;
+    second.name = `Second ${mode} console`;
+    second.attributes = { TimerOption: mode, TimerMessage: 'second-only initial' };
+    second.scripts[0]!.text = `var op=instance.createTableOperator('Insert','${m.table.id}');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();instance.commit();instance.setStatusMessage('second-only completed');`;
+    const third = structuredClone(second);
+    third.id = `${m.root.id}_Third`;
+    third.name = `Third ${mode} console`;
+    third.attributes.TimerMessage = 'third-only initial';
+    third.scripts[0]!.text = "instance.setStatusMessage('third executed');";
+    m.document.functions.push(second, third);
+    m.child.name = 'First scheduled console';
+    m.child.attributes = {
+      TimerOption: 'REPEAT(00:00,23:59,60)',
+      TimerMessage: 'first-only initial',
+    };
+    m.child.scripts[0]!.text = "throw Error('first child must not run');";
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.callFunction('${second.id}');instance.callFunction('${third.id}');instance.returnMap.put('PARENT_FINISHED','yes');`;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`/#/projects/${project.id}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'タイマー・コンソール', exact: true });
+    await expect(panel.getByRole('heading')).toHaveText(m.child.name);
+    const first = (await (await page.request.get(base + '/execute')).json()).execution;
+    expect(first.functionId).toBe(m.root.id);
+    expect(first.console.mode).toBe('schedule');
+    // Assert the exact React panel survives both child switches; remounts would hide the original bug.
+    await panel.evaluate((node) => node.setAttribute('data-rv-r02-d-01', 'same-panel'));
+    await panel.getByLabel('コンソール時刻').fill('15:20');
+    await expect(panel.getByLabel('繰り返す')).toBeChecked();
+    await expect(panel.getByLabel('今すぐ実行')).not.toBeChecked();
+    await panel.getByLabel('休日も実行').check();
+    await panel.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    await expect(panel.getByRole('button', { name: 'タイマー停止', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'タイマー停止', exact: true }).click();
+    await expect(panel.getByRole('button', { name: 'タイマー停止', exact: true })).toBeDisabled();
+    await expect(panel.getByLabel('コンソール時刻')).toHaveValue('15:20');
+    await expect(panel.getByLabel('繰り返す')).toBeChecked();
+    await expect(panel.getByLabel('休日も実行')).toBeChecked();
+    await panel.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    await expect(panel.getByRole('heading')).toHaveText(second.name);
+    expect(await panel.getAttribute('data-rv-r02-d-01')).toBe('same-panel');
+    const next = (await (await page.request.get(base + '/execute')).json()).execution;
+    expect(next.id).toBe(first.id);
+    expect(next.pending.stepId).not.toBe(first.pending.stepId);
+    expect(next.console).toMatchObject({ mode: mode.toLowerCase(), executed: false, omitted: 0 });
+    await expect(panel.getByLabel('今すぐ実行')).toBeChecked();
+    await expect(panel.getByLabel('繰り返す')).not.toBeChecked();
+    await expect(panel.getByLabel('休日も実行')).not.toBeChecked();
+    await expect(panel.getByLabel('コンソール時刻')).toHaveValue('');
+    for (const label of ['今すぐ実行', '繰り返す', '休日も実行', 'コンソール時刻'])
+      await expect(panel.getByLabel(label)).toBeDisabled();
+    await expect(panel.getByRole('button', { name: 'タイマー停止', exact: true })).toHaveCount(0);
+    await expect(panel.getByRole('log')).toContainText('second-only initial');
+    await expect(panel.getByRole('log')).not.toContainText('first-only initial');
+    await expect(panel.getByRole('button', { name: 'コンソール開始', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    await expect(panel.getByRole('log')).toContainText('second-only completed');
+    await expect(panel.getByRole('button', { name: 'コンソール開始', exact: true })).toBeDisabled();
+    const ran = (await (await page.request.get(base + '/execute')).json()).execution;
+    expect(ran.id).toBe(first.id);
+    expect(ran.console.executed).toBe(true);
+    expect(ran.commits).toBe(1);
+    await panel.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    await expect(panel.getByRole('heading')).toHaveText(third.name);
+    expect(await panel.getAttribute('data-rv-r02-d-01')).toBe('same-panel');
+    const last = (await (await page.request.get(base + '/execute')).json()).execution;
+    expect(last.id).toBe(first.id);
+    expect(last.pending.stepId).not.toBe(ran.pending.stepId);
+    expect(last.console).toMatchObject({ mode: mode.toLowerCase(), executed: false, omitted: 0 });
+    await expect(panel.getByLabel('今すぐ実行')).toBeChecked();
+    await expect(panel.getByLabel('繰り返す')).not.toBeChecked();
+    await expect(panel.getByLabel('休日も実行')).not.toBeChecked();
+    await expect(panel.getByLabel('コンソール時刻')).toHaveValue('');
+    await expect(panel.getByRole('log')).toContainText('third-only initial');
+    await expect(panel.getByRole('log')).not.toContainText('second-only completed');
+    await expect(panel.getByRole('button', { name: 'コンソール開始', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(
+      mode === 'CONSOLE' ? '処理は取り消されました。' : '処理は正常に完了しました。',
+    );
+    const done = await (await page.request.get(`${base}/execute/runs/${first.id}`)).json();
+    expect(done.commits).toBe(1);
+    expect(done.result).toMatchObject({
+      PARENT_FINISHED: 'yes',
+      RETURN_CODE: mode === 'CONSOLE' ? '01' : '00',
+    });
+    const rowsResponse = await page.request.get(
+      `${base}/execute/${m.root.id.replace('_Start', '_List')}/records`,
+    );
+    expect(rowsResponse.ok(), await rowsResponse.text()).toBe(true);
+    const rows = await rowsResponse.json();
+    expect(rows.records).toHaveLength(1);
+  });
+}
+
+test('RV-R02-D-01 audit: a late failed Stop for an exited sibling cannot put its error on the new console', async ({
+  page,
+}) => {
+  let release = () => {};
+  try {
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Stale Stop sibling' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    const m = executionFixture('SiblingStopError');
+    const second = structuredClone(m.child);
+    second.id = `${m.root.id}_Second`;
+    second.name = 'Stop error sibling';
+    second.attributes = { TimerOption: 'NOW', TimerMessage: 'second ready' };
+    second.scripts[0]!.text = "instance.setStatusMessage('second ran');";
+    m.document.functions.push(second);
+    m.child.attributes = { TimerOption: 'REPEAT(00:00,23:59,60)' };
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.callFunction('${second.id}');`;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`/#/projects/${project.id}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'タイマー・コンソール', exact: true });
+    await panel.getByLabel('休日も実行').check();
+    await panel.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    await expect(panel.getByRole('button', { name: 'タイマー停止', exact: true })).toBeEnabled();
+    let reached!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    await page.route('**/execute/runs/*/timer/stop', async (route) => {
+      calls++;
+      if (calls === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Stop service unavailable' }),
+        });
+      } else {
+        reached();
+        await held;
+        await route.continue();
+      }
+    });
+    await panel.getByRole('button', { name: 'タイマー停止', exact: true }).click();
+    await expect(panel.getByRole('alert')).toContainText('Stop service unavailable');
+    // Retrying Stop is held until after Exit returns control to the same owner's next child.
+    await panel.getByRole('button', { name: 'タイマー停止', exact: true }).click();
+    await arrived;
+    await panel.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    await expect(panel.getByRole('heading')).toHaveText(second.name);
+    const rejected = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.status() === 409,
+    );
+    release();
+    await rejected;
+    await settled(page);
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await expect(panel.getByRole('log')).toContainText('second ready');
+    await panel.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    await expect(panel.getByRole('log')).toContainText('second ran');
+    await panel.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('処理は正常に完了しました。');
+  } finally {
+    release();
+  }
+});
+
 test('R02 C2.20: reopening creates a fresh console owner rather than reusing variants or globals', async ({
   page,
 }) => {

@@ -82,7 +82,9 @@ export function timerOptionProblem(value: string): string | undefined {
     parseTimerOption(value);
     return undefined;
   } catch (error) {
-    return error instanceof Error ? error.message : 'TimerOption: 時刻を確認してください。';
+    const message =
+      error instanceof Error ? error.message : 'TimerOption: 時刻を確認してください。';
+    return message + ' 入力値: ' + value;
   }
 }
 

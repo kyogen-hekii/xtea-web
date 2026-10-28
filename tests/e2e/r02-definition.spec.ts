@@ -57,9 +57,10 @@ for (const origin of ['web', 'imported'] as const) {
     } else panel = await open(page, id);
     let revision = 1;
     const options = ['', 'CONSOLE', 'NOW', '20:00', 'LIST(08:00,12:00) REPEAT(09:00,18:00,300)'];
-    for (const value of options) {
+    for (const [index, value] of options.entries()) {
+      const message = origin === 'web' && index % 2 === 0 ? '' : '実行予定の通知';
       await panel.getByLabel('機能属性 TimerOption', { exact: true }).fill(value);
-      await panel.getByLabel('機能属性 TimerMessage', { exact: true }).fill('実行予定の通知');
+      await panel.getByLabel('機能属性 TimerMessage', { exact: true }).fill(message);
       await expect(panel.getByLabel('機能属性 TimerOption', { exact: true })).not.toHaveAttribute(
         'aria-invalid',
         'true',
@@ -68,9 +69,58 @@ for (const origin of ['web', 'imported'] as const) {
       await reloadSettled(page);
       panel = await open(page, id);
       await expect(panel.getByLabel('機能属性 TimerOption', { exact: true })).toHaveValue(value);
-      await expect(panel.getByLabel('機能属性 TimerMessage', { exact: true })).toHaveValue(
-        '実行予定の通知',
-      );
+      await expect(panel.getByLabel('機能属性 TimerMessage', { exact: true })).toHaveValue(message);
+      if (origin === 'web') {
+        // Each authored mode goes through the same Web export/import/apply/runtime path.
+        const download = page.waitForEvent('download');
+        await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
+        const bytes = readFileSync((await (await download).path())!);
+        await chooseFiles(page.locator('input[type=file][accept=".json"]'), {
+          name: 'timer-mode.json',
+          mimeType: 'application/json',
+          buffer: bytes,
+        });
+        await save(page, base, ++revision);
+        const imported = (await (await page.request.get(base + '/application')).json()).definition;
+        const authored = imported.documents[0].functions.find((fn: { id: string }) => fn.id === id);
+        expect(imported.documents[0].tables).toEqual([]);
+        expect(authored.attributes.TimerOption ?? '').toBe(value);
+        expect(authored.attributes.TimerMessage ?? '').toBe(message);
+        expect(authored.scripts[0].text).toContain("instance.returnMap.put('RAN','unexpected')");
+        const applied = await page.request.post(base + '/application/apply', {
+          data: { revision, documentId: imported.documents[0].id },
+        });
+        expect(applied.ok(), await applied.text()).toBe(true);
+        const started = await page.request.post(base + '/execute/' + id + '/start', {
+          data: { requestId: crypto.randomUUID(), definitionRevision: revision, parameters: {} },
+        });
+        expect(started.ok(), await started.text()).toBe(true);
+        let run = await started.json();
+        if (value) {
+          expect(run.status).toBe('waiting');
+          expect(run.console.lines.join('\n')).toContain(
+            message || (value === 'CONSOLE' || value === 'NOW' ? '開始を押す' : '指定時刻に実行'),
+          );
+          if (run.console.schedule) expect(run.console.schedule.time).toBe(value);
+          const values = run.console.schedule
+            ? { time: value, repeat: false, runNow: true, runOnOffDays: true }
+            : {};
+          const execute = await page.request.post(`${base}/execute/runs/${run.id}/reply`, {
+            data: { stepId: run.pending.stepId, choice: 0, values },
+          });
+          expect(execute.ok(), await execute.text()).toBe(true);
+          run = await execute.json();
+          expect(run.console.executed).toBe(true);
+          const close = await page.request.post(`${base}/execute/runs/${run.id}/reply`, {
+            data: { stepId: run.pending.stepId, choice: 1, values: {} },
+          });
+          expect(close.ok(), await close.text()).toBe(true);
+          run = await close.json();
+        }
+        expect(run.status, run.error).toBe('completed');
+        expect(run.result.RAN).toBe('unexpected');
+        panel = await open(page, id);
+      }
     }
     const prior = (await (await page.request.get(base + '/application')).json()).definition;
     expect(prior.documents[0].sourceTree).toBe(originalTree);
@@ -183,9 +233,21 @@ for (const raw of ['LIST(08:00', 'FUTURE_TIMER']) {
     });
     expect(saved.issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ target: 'F000/TimerOption', severity: 'error' }),
+        expect.objectContaining({
+          target: 'F000/TimerOption',
+          severity: 'error',
+          message: expect.stringContaining(raw),
+        }),
       ]),
     );
+    const unsafeApply = await page.request.post(base + '/application/apply', {
+      data: { revision: 2, documentId: saved.definition.documents[0].id },
+    });
+    expect(unsafeApply.status()).toBe(422);
+    expect(await unsafeApply.text()).toContain(raw);
+    expect(
+      (await (await page.request.get(base + '/application')).json()).activeRevision,
+    ).toBeNull();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
     const exported = JSON.parse(readFileSync((await (await download).path())!, 'utf8'));

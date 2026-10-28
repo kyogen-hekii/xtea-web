@@ -22,7 +22,7 @@ import {
   type ModelScript,
   type ScriptParameters,
 } from '@xtea/model';
-import { StorageError } from './errors';
+import { StorageError, TimerPreviewBoundaryError } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { sessionApi } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
@@ -127,6 +127,8 @@ export class RuleExecution {
   private closed = false;
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
+  /** Preserve this one actionable host refusal through the async guest bridge. */
+  private timerPreviewFailure?: TimerPreviewBoundaryError;
   private onWrite?: () => void;
   private batchEditing = false;
   private batchFieldScopes = new WeakSet<RecordValues>();
@@ -239,8 +241,12 @@ export class RuleExecution {
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         return (async () => {
+          this.timerPreviewFailure = undefined;
           try {
             return vm.newString(JSON.stringify(await this.control!(input)));
+          } catch (error) {
+            if (error instanceof TimerPreviewBoundaryError) this.timerPreviewFailure = error;
+            throw error;
           } finally {
             this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
           }
@@ -378,6 +384,8 @@ export class RuleExecution {
   }
 
   private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
+    const timerPreviewFailure = this.timerPreviewFailure;
+    this.timerPreviewFailure = undefined;
     let message: string | undefined;
     if (result.error) {
       const error = this.vm!.dump(result.error) as { name?: string; message?: string };
@@ -407,6 +415,8 @@ export class RuleExecution {
         throw new RuleVMError(this.vmFailure, { cause: cleanupError });
       }
       if (this.vmFailure) throw new RuleVMError(this.vmFailure);
+      if (timerPreviewFailure && message === timerPreviewFailure.message)
+        throw new StorageError((label ? label + ': ' : '') + message, 422);
       throw new RuleScriptError(
         'ルールの実行を取り消しました: ' + (label ? label + ': ' : '') + message,
         422,

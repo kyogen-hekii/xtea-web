@@ -3,11 +3,19 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExecutionState, ExecutionReply, RecordDialog } from '@xtea/model';
+import {
+  newFunction,
+  type ExecutionState,
+  type ExecutionReply,
+  type RecordDialog,
+} from '@xtea/model';
+import type { DatabaseSync } from 'node:sqlite';
 import { recordRuleCallFixture } from '../../../tests/fixtures/record-rule-call';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { TableEvaluators } from './application-table-evaluator';
+import { isTransactionCheckpointProhibited } from './application-transaction-preview';
 
 function setup(
   prefix = 'Rules',
@@ -72,6 +80,174 @@ function record(state: ExecutionState) {
   expect(state.pending?.dialog.kind).toBe('record');
   return state.pending!.dialog as RecordDialog;
 }
+
+test('RV-R02-E-02: a clean CHECK preview refuses a timer child, retains its draft and checkpoint, then permits correction', async () => {
+  const parentId = 'PreviewTimer_Parent';
+  const f = setup('PreviewTimer', (m) => {
+    m.child.type = 'XF000';
+    m.child.attributes.TimerOption = 'NOW';
+    m.child.scripts = [m.script('execute', '', "throw Error('timer must not run');")];
+    m.form.scripts = [
+      m.script(
+        'BU',
+        'BR()',
+        `
+      if(${m.table.id}_LABEL.value==='needs correction') {
+        var d=session.getOptionDialog();d.addOption('Attempt timer');d.request('Inside clean CHECK preview');
+        session.setAttribute('PreviewOnly','discard');
+        instance.callFunction('${m.child.id}');
+      }
+    `,
+      ),
+    ];
+    m.document.functions.push({
+      ...newFunction(parentId, m.table, 'XF000'),
+      table: '',
+      fields: [],
+      columns: [],
+      filters: [],
+      scripts: [
+        m.script(
+          'execute',
+          '',
+          `
+        var op=instance.createTableOperator('Insert','${m.log.id}');op.setValueOf('ID','CHECKPOINT');op.setValueOf('TEXT','durable');op.execute();
+        session.setAttribute('Checkpoint','kept');instance.commit();
+        session.setAttribute('ParentDraft','kept');instance.callFunction('${m.form.id}');
+        instance.returnMap.put('PARENT_CONTINUED',session.getAttribute('ParentDraft'));
+      `,
+        ),
+      ],
+    });
+  });
+  const first = await f.store.startExecution(
+    f.id,
+    parentId,
+    {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: { ID: 'A', INSTANCE_MODE: 'EDIT' },
+    },
+    'owner',
+  );
+  expect(record(first).values[f.source + 'LABEL']).toBe('保存前');
+  expect(first.commits).toBe(1);
+  const checkpoint = f.snapshot();
+  expect(checkpoint.log.map((row) => row.ID)).toEqual(['CHECKPOINT']);
+  const paused = await f.reply(first, {
+    action: 'check',
+    values: { [f.source + 'LABEL']: 'needs correction' },
+  });
+  expect(paused.pending?.dialog.kind, paused.error).toBe('option');
+  expect(paused.pending?.dialog.title).toBe('Inside clean CHECK preview');
+  expect(paused.console).toBeUndefined();
+  const execution = (
+    f.store as unknown as {
+      executions: Map<
+        string,
+        {
+          execution: {
+            previewDepth: number;
+            dirty: boolean;
+            db: DatabaseSync;
+            session: { attributes: Record<string, unknown> };
+          };
+        }
+      >;
+    }
+  ).executions.get(first.id)!.execution;
+  expect(execution.previewDepth).toBeGreaterThan(0);
+  expect(execution.dirty).toBe(false);
+  expect(TableEvaluators.inOperation(execution.db)).toBe(false);
+  expect(isTransactionCheckpointProhibited(execution.db)).toBe(true);
+  expect(execution.session.attributes).toMatchObject({ Checkpoint: 'kept', ParentDraft: 'kept' });
+  const refused = await f.reply(paused, { choice: 0 });
+  const draft = record(refused);
+  expect(refused.console).toBeUndefined();
+  expect(draft.message).toContain('未確定の親処理があるため子のタイマー・コンソールを開けません');
+  expect(draft.values[f.source + 'LABEL']).toBe('needs correction');
+  expect(refused.commits).toBe(1);
+  expect(f.snapshot()).toEqual(checkpoint);
+  expect(execution.session.attributes).toMatchObject({ Checkpoint: 'kept', ParentDraft: 'kept' });
+  expect(execution.session.attributes.PreviewOnly).toBeUndefined();
+  expect(execution.previewDepth).toBe(0);
+  const checked = await f.reply(refused, {
+    action: 'check',
+    values: { [f.source + 'LABEL']: 'corrected' },
+  });
+  expect(record(checked).message).toContain('まだ保存していません');
+  expect(record(checked).values[f.source + 'LABEL']).toBe('corrected');
+  expect(checked.commits).toBe(1);
+  expect(f.snapshot()).toEqual(checkpoint);
+  const done = await f.reply(checked, {
+    action: 'save',
+    values: { [f.source + 'LABEL']: 'corrected' },
+  });
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result?.PARENT_CONTINUED).toBe('kept');
+  expect(f.snapshot().rows[0]!.LABEL).toBe('corrected');
+  expect(f.snapshot().log.map((row) => row.ID)).toEqual(['CHECKPOINT']);
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes).toMatchObject({
+    Checkpoint: 'kept',
+    ParentDraft: 'kept',
+  });
+  expect(f.store.activeApplication(f.id, 'owner').session.attributes.PreviewOnly).toBeUndefined();
+});
+
+test('RV-R02-E-02: an ordinary child failure is not reclassified as a recoverable preview refusal even with the same message', async () => {
+  const f = setup('PreviewOtherFailure', (m) => {
+    m.child.type = 'XF000';
+    m.child.scripts = [
+      m.script(
+        'execute',
+        '',
+        "throw Error('未確定の親処理があるため子のタイマー・コンソールを開けません。');",
+      ),
+    ];
+    m.form.scripts = [
+      m.script(
+        'BU',
+        'BR()',
+        `if(${m.table.id}_LABEL.value==='trigger')instance.callFunction('${m.child.id}');`,
+      ),
+    ];
+  });
+  const initial = await f.start();
+  const before = f.snapshot();
+  const failed = await f.reply(initial, {
+    action: 'check',
+    values: { [f.source + 'LABEL']: 'trigger' },
+  });
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('未確定の親処理があるため');
+  expect(failed.console).toBeUndefined();
+  expect(f.snapshot()).toEqual(before);
+});
+
+test('RV-R02-E-02: a caught preview refusal does not hide an unrelated later script failure', async () => {
+  const f = setup('PreviewCaught', (m) => {
+    m.child.type = 'XF000';
+    m.child.attributes.TimerOption = 'NOW';
+    m.child.scripts = [m.script('execute', '', '')];
+    m.form.scripts = [
+      m.script(
+        'BU',
+        'BR()',
+        `if(${m.table.id}_LABEL.value==='trigger'){try{instance.callFunction('${m.child.id}');}catch(e){}throw Error('different rule failure');}`,
+      ),
+    ];
+  });
+  const initial = await f.start();
+  const before = f.snapshot();
+  const failed = await f.reply(initial, {
+    action: 'check',
+    values: { [f.source + 'LABEL']: 'trigger' },
+  });
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('different rule failure');
+  expect(failed.console).toBeUndefined();
+  expect(f.snapshot()).toEqual(before);
+});
 
 test('screen call return-map replacement and field retention agree with the original method probe', async () => {
   const original = JSON.parse(

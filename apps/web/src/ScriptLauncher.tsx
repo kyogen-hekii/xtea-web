@@ -12,7 +12,12 @@ import type {
   ScriptParameters,
 } from '@xtea/model';
 import { listChildMessage, xf100SelectionMode, screenDialogSize } from '@xtea/model';
-import { Modal, Notice, RuntimeTimerStopContext } from './components';
+import {
+  Modal,
+  Notice,
+  RuntimeTimerStopContext,
+  RuntimeAncestorTimerStopContext,
+} from './components';
 import { errorMessage } from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
@@ -78,6 +83,7 @@ export function ScriptLauncher({
   parameters = {},
   initialState,
   autoStart = false,
+  autoOpenConsole = true,
   embedded = false,
   aggregateInline = false,
   initialAction,
@@ -91,13 +97,14 @@ export function ScriptLauncher({
   parameters?: RecordValues;
   initialState?: ExecutionState;
   autoStart?: boolean;
+  autoOpenConsole?: boolean;
   embedded?: boolean;
   aggregateInline?: boolean;
   initialAction?: 'copy';
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
 }) {
-  const autoConsole = fn.type === 'XF000' && !!fn.attributes.TimerOption;
+  const autoConsole = autoOpenConsole && fn.type === 'XF000' && !!fn.attributes.TimerOption;
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
   const [busy, setBusy] = useState(!!initialState || autoStart || autoConsole);
   const [error, setError] = useState('');
@@ -138,6 +145,14 @@ export function ScriptLauncher({
     const previous = current.current;
     if (
       previous?.id === next.id &&
+      previous.sequence !== undefined &&
+      next.sequence !== undefined &&
+      next.sequence < previous.sequence
+    )
+      return;
+    if (
+      previous?.id === next.id &&
+      (previous.sequence === undefined || next.sequence === undefined) &&
       previous.console?.schedule &&
       next.console?.schedule &&
       next.console.schedule.generation < previous.console.schedule.generation
@@ -437,22 +452,72 @@ export function ScriptLauncher({
     // Each server input step has a fresh owner/lease snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.id, pending?.stepId, timerSchedule?.armed, timerSchedule?.generation]);
-  async function stopTimer() {
+  async function stopTimer(ancestorGeneration?: number) {
     const run = current.current;
     const schedule = run?.console?.schedule;
-    if (!run || !schedule?.armed || stopping.current) return;
+    const requested = ancestorGeneration ?? schedule?.generation;
+    if (
+      !run ||
+      requested === undefined ||
+      stopping.current ||
+      (ancestorGeneration === undefined
+        ? !schedule?.armed
+        : !run.suspendedTimers?.some((timer) => timer.generation === requested))
+    )
+      return;
     stopping.current = true;
     try {
       const next = await request('/runs/' + run.id + '/timer/stop', 'POST', {
-        generation: schedule.generation,
+        generation: requested,
       });
-      if (!mounted.current || !next.console?.schedule) return;
+      if (!mounted.current) return;
+      if (!next.console?.schedule) {
+        // A Stop for the previously visible parent can overtake its transition
+        // into an immediate child console. Adopt that authoritative child step.
+        if (next.status === 'waiting' && next.pending?.stepId !== run.pending?.stepId)
+          receive(next, recovering.current);
+        else {
+          const candidate = current.current;
+          if (
+            candidate?.id === next.id &&
+            (candidate.sequence === undefined ||
+              next.sequence === undefined ||
+              next.sequence >= candidate.sequence)
+          ) {
+            current.current = {
+              ...candidate,
+              sequence: next.sequence ?? candidate.sequence,
+              console: next.console,
+              suspendedTimers: next.suspendedTimers,
+            };
+            setState((previous) =>
+              previous?.id === next.id &&
+              (previous.sequence === undefined ||
+                next.sequence === undefined ||
+                next.sequence >= previous.sequence)
+                ? {
+                    ...previous,
+                    sequence: next.sequence ?? previous.sequence,
+                    console: next.console,
+                    suspendedTimers: next.suspendedTimers,
+                  }
+                : previous,
+            );
+          }
+        }
+        return;
+      }
       const generation = next.console.schedule.generation;
       const isCurrent = (candidate: ExecutionState | undefined) => {
-        const seen = candidate?.console?.schedule?.generation;
+        if (
+          candidate?.id !== next.id ||
+          ['completed', 'failed', 'cancelled'].includes(candidate.status)
+        )
+          return false;
+        if (candidate.sequence !== undefined && next.sequence !== undefined)
+          return next.sequence >= candidate.sequence;
+        const seen = candidate.console?.schedule?.generation;
         return (
-          candidate?.id === next.id &&
-          !['completed', 'failed', 'cancelled'].includes(candidate.status) &&
           seen !== undefined &&
           seen <= generation &&
           !(candidate.pending?.stepId !== run.pending?.stepId && seen === generation)
@@ -472,13 +537,37 @@ export function ScriptLauncher({
       )
         receive(next, recovering.current);
       else {
-        current.current = { ...current.current!, console: next.console };
+        current.current = {
+          ...current.current!,
+          sequence: next.sequence ?? current.current!.sequence,
+          console: next.console,
+          suspendedTimers: next.suspendedTimers,
+        };
         setState((previous) =>
-          isCurrent(previous) ? { ...previous!, console: next.console } : previous,
+          isCurrent(previous)
+            ? {
+                ...previous!,
+                sequence: next.sequence ?? previous!.sequence,
+                console: next.console,
+                suspendedTimers: next.suspendedTimers,
+              }
+            : previous,
         );
       }
     } catch (cause) {
-      if (mounted.current) setError(errorMessage(cause));
+      // A failed Stop can arrive after Exit has replaced this console with a
+      // sibling. Report it only while the targeted reservation is still live;
+      // a suspended ancestor remains relevant even when its child is visible.
+      const active = current.current;
+      const activeSchedule = active?.console?.schedule;
+      if (
+        mounted.current &&
+        active?.id === run.id &&
+        !['completed', 'failed', 'cancelled'].includes(active.status) &&
+        ((activeSchedule?.armed && activeSchedule.generation === requested) ||
+          active.suspendedTimers?.some((timer) => timer.generation === requested))
+      )
+        setError(errorMessage(cause));
     } finally {
       stopping.current = false;
     }
@@ -698,11 +787,20 @@ export function ScriptLauncher({
             })
           }
           onStop={() => void stopTimer()}
+          onStopAncestor={(generation) => void stopTimer(generation)}
           onExit={() =>
             state.pending &&
             void act('/runs/' + state.id + '/reply', 'POST', {
               stepId: state.pending.stepId,
               choice: 1,
+              values: {},
+            })
+          }
+          onEscape={() =>
+            state.pending &&
+            void act('/runs/' + state.id + '/reply', 'POST', {
+              stepId: state.pending.stepId,
+              choice: 4,
               values: {},
             })
           }
@@ -1196,7 +1294,18 @@ export function ScriptLauncher({
             : undefined
         }
       >
-        {content}
+        <RuntimeAncestorTimerStopContext.Provider
+          value={
+            pending?.dialog.kind !== 'timerConsole'
+              ? (state?.suspendedTimers ?? []).map((timer) => ({
+                  ...timer,
+                  stop: () => void stopTimer(timer.generation),
+                }))
+              : []
+          }
+        >
+          {content}
+        </RuntimeAncestorTimerStopContext.Provider>
       </RuntimeTimerStopContext.Provider>
     </RuntimeFocusProvider>
   );

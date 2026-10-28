@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { Modal, RuntimeTimerStopContext } from './components';
+import { Modal, RuntimeTimerStopContext, RuntimeAncestorTimerStopContext } from './components';
 import { ExecutionOption } from './ExecutionOption';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeFocusProvider } from './runtime-controls';
@@ -106,6 +106,41 @@ test('timer Stop is opt-in, remains operable while a child is busy, and never re
   expect(view.queryByRole('button', { name: 'タイマー停止' })).toBeNull();
   fireEvent.click(view.getByRole('button', { name: 'Continue' }));
   expect(reply).toHaveBeenCalledExactlyOnceWith(false, 0);
+});
+
+test('nested ancestor Stop remains distinct from the active timer and never replies to a busy dialog', () => {
+  const childStop = vi.fn();
+  const parentStop = vi.fn();
+  const reply = vi.fn();
+  const view = render(
+    <RuntimeTimerStopContext.Provider value={childStop}>
+      <RuntimeAncestorTimerStopContext.Provider
+        value={[{ title: 'Parent', generation: 7, stop: parentStop }]}
+      >
+        <ExecutionOption
+          dialog={{
+            kind: 'option',
+            title: 'Child',
+            message: '',
+            options: ['Continue'],
+            fields: [],
+          }}
+          busy={true}
+          error=""
+          onReply={reply}
+        />
+      </RuntimeAncestorTimerStopContext.Provider>
+    </RuntimeTimerStopContext.Provider>,
+  );
+  const parent = view.getByRole('button', { name: '親の予約を停止: Parent' });
+  expect(parent.hasAttribute('disabled')).toBe(false);
+  fireEvent.click(parent);
+  expect(parentStop).toHaveBeenCalledOnce();
+  expect(childStop).not.toHaveBeenCalled();
+  expect(reply).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: 'タイマー停止' }));
+  expect(childStop).toHaveBeenCalledOnce();
+  expect(reply).not.toHaveBeenCalled();
 });
 
 type State = {

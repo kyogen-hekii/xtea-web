@@ -1,0 +1,708 @@
+import { expect, test } from '@playwright/test';
+import { executionFixture } from '../fixtures/execution';
+import { loginOwner } from './support/owner-auth';
+import { timerOwner, timerServer } from './support/timer-server';
+import { reloadSettled, settled } from './support/settle';
+
+const option = 'REPEAT(00:00,23:59,2)';
+
+test('R02 C3.9: a Stop overtaking a delayed parent tick adopts the immediate child, then reload and Exit restore the stopped parent', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  let release = () => {};
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin };
+    const created = await page.request.post(server.origin + '/api/projects', {
+      headers,
+      data: { name: 'Nested console race' },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const project = (await created.json()).project.id as string;
+    const base = `${server.origin}/api/projects/${project}`;
+    const m = executionFixture('NestedRace');
+    m.root.attributes.TimerOption = option;
+    m.root.attributes.TimerMessage = 'parent-only initial';
+    m.root.scripts[0]!.text = `instance.setStatusMessage('parent-before');instance.callFunction('${m.child.id}');instance.setStatusMessage('parent-after');instance.returnMap.put('PARENT','yes');`;
+    m.child.attributes.TimerOption = 'NOW';
+    m.child.attributes.TimerMessage = 'child-only initial';
+    m.child.scripts[0]!.text = `instance.setStatusMessage('child-only status');var d=session.getOptionDialog();d.addOption('Continue child');d.request('Nested console input');instance.returnMap.put('CHILD','yes');`;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${server.origin}/#/projects/${project}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    const console = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    const arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const armed = await (await arm).json();
+    let captured!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      captured = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/execute/runs/*/reply', async (route) => {
+      if (route.request().postDataJSON()?.choice !== 2) {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      captured();
+      await held;
+      await route.fulfill({ response });
+    });
+    server.setNow(armed.console.schedule.target + 1);
+    await reached;
+    const stop = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.ok(),
+    );
+    await console.getByRole('button', { name: 'タイマー停止' }).click();
+    const stopped = await (await stop).json();
+    expect(stopped.console.mode).toBe('now');
+    expect(stopped.console.title).toBe(m.child.name);
+    await expect(console.getByRole('heading')).toHaveText(m.child.name);
+    await expect(console.getByRole('checkbox', { name: '今すぐ実行' })).toBeChecked();
+    release();
+    await settled(page);
+    await expect(console.getByRole('heading')).toHaveText(m.child.name);
+    await expect(console.getByRole('button', { name: 'コンソール開始' })).toBeEnabled();
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Nested console input' });
+    await expect(dialog).toBeVisible();
+    await expect(console.getByRole('log')).toContainText('child-only status');
+    await expect(console.getByRole('log')).not.toContainText('parent-before');
+    const tab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+    const ownerHeaders = { ...headers, 'X-Xtea-Tab': tab! };
+    const beforeReload = await (
+      await page.request.get(`${base}/execute/runs/${armed.id}`, { headers: ownerHeaders })
+    ).json();
+    await reloadSettled(page);
+    await expect(dialog).toBeVisible();
+    const afterReload = await (
+      await page.request.get(`${base}/execute/runs/${armed.id}`, { headers: ownerHeaders })
+    ).json();
+    expect(afterReload.pending.stepId).toBe(beforeReload.pending.stepId);
+    await dialog.getByRole('button', { name: 'Continue child' }).click();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await expect(console.getByRole('log')).toContainText('parent-before');
+    await expect(console.getByRole('log')).toContainText('parent-after');
+    await expect(console.getByRole('log')).not.toContainText('child-only status');
+    await expect(console.getByRole('button', { name: 'タイマー停止' })).toBeDisabled();
+    await expect(console.getByRole('button', { name: 'コンソール開始' })).toBeEnabled();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('status')).toContainText('コンソールを終了');
+    const final = await (
+      await page.request.get(`${base}/execute/runs/${armed.id}`, { headers: ownerHeaders })
+    ).json();
+    expect(final.result).toMatchObject({ CHILD: 'yes', PARENT: 'yes' });
+    expect(final.logs.join('\n')).toContain('child-only status');
+  } finally {
+    release();
+    await server.close();
+  }
+});
+
+test('R02 C3.9: a delayed parent Stop response cannot replace a newer scheduled child console', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  let release = () => {};
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin };
+    const created = await page.request.post(server.origin + '/api/projects', {
+      headers,
+      data: { name: 'Nested delayed Stop' },
+    });
+    const project = (await created.json()).project.id as string;
+    const base = `${server.origin}/api/projects/${project}`;
+    const m = executionFixture('NestedStop');
+    m.root.attributes.TimerOption = option;
+    m.root.attributes.TimerMessage = 'parent message';
+    m.root.scripts[0]!.text = `var d=session.getOptionDialog();d.addOption('Open child');d.request('Parent input');instance.callFunction('${m.child.id}');instance.setStatusMessage('parent continued');`;
+    m.child.attributes.TimerOption = option;
+    m.child.attributes.TimerMessage = 'scheduled child only';
+    m.child.scripts[0]!.text = "instance.setStatusMessage('scheduled child tick');";
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${server.origin}/#/projects/${project}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    const console = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    const arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const armed = await (await arm).json();
+    server.setNow(armed.console.schedule.target + 1);
+    const parentDialog = page.getByRole('dialog', { name: 'Parent input' });
+    await expect(parentDialog).toBeVisible({ timeout: 15000 });
+    let captured!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      captured = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/timer/stop', async (route) => {
+      const response = await route.fetch();
+      captured();
+      await held;
+      await route.fulfill({ response });
+    });
+    const stop = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.ok(),
+    );
+    await parentDialog.getByRole('button', { name: 'タイマー停止' }).click();
+    await reached;
+    await parentDialog.getByRole('button', { name: 'Open child' }).click();
+    await expect(console.getByRole('heading')).toHaveText(m.child.name);
+    await expect(console.getByRole('log')).toContainText('scheduled child only');
+    release();
+    await stop;
+    await settled(page);
+    await expect(console.getByRole('heading')).toHaveText(m.child.name);
+    await expect(console.getByRole('button', { name: 'コンソール開始' })).toBeEnabled();
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    const childArm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const childArmed = await (await childArm).json();
+    server.setNow(childArmed.console.schedule.target + 1);
+    await expect(console.getByRole('log')).toContainText('scheduled child tick', {
+      timeout: 15000,
+    });
+    await console.getByRole('button', { name: 'タイマー停止' }).click();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await expect(console.getByRole('log')).toContainText('parent continued');
+    await expect(console.getByRole('log')).not.toContainText('scheduled child tick');
+    await expect(console.getByRole('button', { name: 'タイマー停止' })).toBeDisabled();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('status')).toContainText('コンソールを終了');
+  } finally {
+    release();
+    await server.close();
+  }
+});
+
+test('R02 C3.9: a delayed child Stop cannot replace the restored armed parent console', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  let release = () => {};
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin };
+    const created = await page.request.post(server.origin + '/api/projects', {
+      headers,
+      data: { name: 'Delayed child Stop' },
+    });
+    const project = (await created.json()).project.id as string;
+    const base = `${server.origin}/api/projects/${project}`;
+    const m = executionFixture('NestedChildStop');
+    m.root.attributes.TimerOption = option;
+    m.root.attributes.TimerMessage = 'parent frame';
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.setStatusMessage('parent restored');`;
+    m.child.attributes.TimerOption = option;
+    m.child.attributes.TimerMessage = 'child frame';
+    m.child.scripts[0]!.text =
+      "var d=session.getOptionDialog();d.addOption('Finish child tick');d.request('Child tick input');instance.setStatusMessage('child complete');";
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${server.origin}/#/projects/${project}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    const console = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    let arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const parent = await (await arm).json();
+    server.setNow(parent.console.schedule.target + 1);
+    await expect(console.getByRole('heading')).toHaveText(m.child.name, { timeout: 15000 });
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const child = await (await arm).json();
+    server.setNow(child.console.schedule.target + 1);
+    const dialog = page.getByRole('dialog', { name: 'Child tick input' });
+    await expect(dialog).toBeVisible({ timeout: 15000 });
+    let captured!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      captured = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      '**/timer/stop',
+      async (route) => {
+        const response = await route.fetch();
+        captured();
+        await held;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const stop = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.ok(),
+    );
+    await dialog.getByRole('button', { name: 'タイマー停止' }).click();
+    await reached;
+    await dialog.getByRole('button', { name: 'Finish child tick' }).click();
+    await expect(console.getByRole('log')).toContainText('child complete');
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await expect(console.getByRole('log')).toContainText('parent restored');
+    release();
+    await stop;
+    await settled(page);
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await expect(console.getByRole('log')).not.toContainText('child complete');
+    await expect(console.getByRole('button', { name: 'タイマー停止' })).toBeEnabled();
+    await console.getByRole('button', { name: 'タイマー停止' }).click();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('status')).toContainText('コンソールを終了');
+  } finally {
+    release();
+    await server.close();
+  }
+});
+
+test('R02 C3.9: a delayed ancestor Stop adopts a newer child input even when the child generation is unchanged', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  let releaseWake = () => {},
+    releaseStop = () => {},
+    releaseInput = () => {};
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin };
+    const created = await page.request.post(server.origin + '/api/projects', {
+      headers,
+      data: { name: 'Ancestor stop and child input' },
+    });
+    const project = (await created.json()).project.id as string;
+    const base = `${server.origin}/api/projects/${project}`;
+    const m = executionFixture('NestedNewStep');
+    m.root.attributes.TimerOption = option;
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.setStatusMessage('parent finished');`;
+    m.child.attributes.TimerOption = option;
+    m.child.scripts[0]!.text =
+      "var a=session.getOptionDialog();a.addOption('Next');a.request('Child input A');var b=session.getOptionDialog();b.addOption('Finish');b.request('Child input B');instance.setStatusMessage('child finished');";
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${server.origin}/#/projects/${project}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    const console = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    let arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const parent = await (await arm).json();
+    let reachedWake!: () => void, reachedStop!: () => void, reachedInput!: () => void;
+    const wakeReached = new Promise<void>((resolve) => {
+      reachedWake = resolve;
+    });
+    const stopReached = new Promise<void>((resolve) => {
+      reachedStop = resolve;
+    });
+    const inputReached = new Promise<void>((resolve) => {
+      reachedInput = resolve;
+    });
+    const wakeHold = new Promise<void>((resolve) => {
+      releaseWake = resolve;
+    });
+    const stopHold = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    const inputHold = new Promise<void>((resolve) => {
+      releaseInput = resolve;
+    });
+    let firstWake = true;
+    let inputStep = '';
+    await page.route('**/execute/runs/*/reply', async (route) => {
+      const body = route.request().postDataJSON();
+      if (body?.choice === 2 && firstWake) {
+        firstWake = false;
+        const response = await route.fetch();
+        reachedWake();
+        await wakeHold;
+        await route.fulfill({ response });
+      } else if (body?.stepId === inputStep && inputStep) {
+        const response = await route.fetch();
+        reachedInput();
+        await inputHold;
+        await route.fulfill({ response });
+      } else await route.continue();
+    });
+    await page.route(
+      '**/timer/stop',
+      async (route) => {
+        reachedStop();
+        await stopHold;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    server.setNow(parent.console.schedule.target + 1);
+    await wakeReached;
+    const stop = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.ok(),
+    );
+    await console.getByRole('button', { name: 'タイマー停止' }).click();
+    await stopReached;
+    releaseWake();
+    await expect(console.getByRole('heading')).toHaveText(m.child.name);
+    await expect(console.getByRole('button', { name: 'コンソール開始' })).toBeEnabled();
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const child = await (await arm).json();
+    server.setNow(child.console.schedule.target + 1);
+    const first = page.getByRole('dialog', { name: 'Child input A' });
+    await expect(first).toBeVisible({ timeout: 15000 });
+    const tab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+    const active = await (
+      await page.request.get(`${base}/execute/runs/${parent.id}`, {
+        headers: { ...headers, 'X-Xtea-Tab': tab! },
+      })
+    ).json();
+    inputStep = active.pending.stepId;
+    await first.getByRole('button', { name: 'Next' }).click();
+    await inputReached;
+    releaseStop();
+    const stopped = await (await stop).json();
+    expect(stopped.pending.dialog.title).toBe('Child input B');
+    const second = page.getByRole('dialog', { name: 'Child input B' });
+    await expect(second).toBeVisible();
+    releaseInput();
+    await settled(page);
+    await expect(second).toBeVisible();
+    await second.getByRole('button', { name: 'Finish' }).click();
+    await expect(console.getByRole('log')).toContainText('child finished');
+    await console.getByRole('button', { name: 'タイマー停止' }).click();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await expect(console.getByRole('button', { name: 'タイマー停止' })).toBeDisabled();
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('status')).toContainText('コンソールを終了');
+  } finally {
+    releaseWake();
+    releaseStop();
+    releaseInput();
+    await server.close();
+  }
+});
+
+test('RV-R02-D-01 audit: a failed Stop remains visible when its armed parent is suspended under a child', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  let release = () => {};
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin };
+    const created = await page.request.post(server.origin + '/api/projects', {
+      headers,
+      data: { name: 'Failed ancestor Stop' },
+    });
+    const project = (await created.json()).project.id as string;
+    const base = `${server.origin}/api/projects/${project}`;
+    const m = executionFixture('AncestorStopError');
+    m.root.attributes.TimerOption = option;
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.setStatusMessage('parent continued');`;
+    m.child.attributes.TimerOption = 'NOW';
+    m.child.scripts[0]!.text = "instance.setStatusMessage('child completed');";
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${server.origin}/#/projects/${project}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    const panel = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await panel.getByRole('checkbox', { name: '休日も実行' }).check();
+    const arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await panel.getByRole('button', { name: 'コンソール開始' }).click();
+    const parent = await (await arm).json();
+    let reached!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stopRoute = '**/execute/runs/*/timer/stop';
+    await page.route(stopRoute, async (route) => {
+      reached();
+      await held;
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Parent Stop failed' }),
+      });
+    });
+    await panel.getByRole('button', { name: 'タイマー停止' }).click();
+    await arrived;
+    server.setNow(parent.console.schedule.target + 1);
+    await expect(panel.getByRole('heading')).toHaveText(m.child.name, { timeout: 15_000 });
+    await expect(
+      panel.getByRole('button', { name: '親の予約を停止: ' + m.root.name }),
+    ).toBeVisible();
+    const failed = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.status() === 503,
+    );
+    release();
+    await failed;
+    await expect(panel.getByRole('alert')).toContainText('Parent Stop failed');
+    await page.unroute(stopRoute);
+    await panel.getByRole('button', { name: '親の予約を停止: ' + m.root.name }).click();
+    await expect(panel.getByRole('button', { name: '親の予約を停止: ' + m.root.name })).toHaveCount(
+      0,
+    );
+    await panel.getByRole('button', { name: 'コンソール開始' }).click();
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await expect(panel.getByRole('log')).toContainText('child completed');
+    await panel.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(panel.getByRole('heading')).toHaveText(m.root.name);
+    await expect(panel.getByRole('button', { name: 'タイマー停止' })).toBeDisabled();
+    await expect(panel.getByRole('log')).toContainText('parent continued');
+    await panel.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(panel.getByRole('status')).toContainText('コンソールを終了');
+  } finally {
+    release();
+    await server.close();
+  }
+});
+
+test('R02 C3.9/C2.14: an armed parent can be stopped from an active child console and busy child dialog', async ({
+  page,
+}) => {
+  const server = await timerServer();
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin };
+    const created = await page.request.post(server.origin + '/api/projects', {
+      headers,
+      data: { name: 'Stop nested ancestor' },
+    });
+    const project = (await created.json()).project.id as string;
+    const base = `${server.origin}/api/projects/${project}`;
+    const m = executionFixture('NestedParentStop');
+    m.root.attributes.TimerOption = option;
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.setStatusMessage('parent done');`;
+    m.child.attributes.TimerOption = 'NOW';
+    m.child.scripts[0]!.text =
+      "var d=session.getOptionDialog();d.addOption('Continue');d.request('Nested busy input');instance.setStatusMessage('child done');";
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition: m.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: m.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${server.origin}/#/projects/${project}/run`);
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: m.root.id })
+      .click();
+    const console = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    const arm = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') &&
+        response.request().postDataJSON()?.choice === 0 &&
+        response.ok(),
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const parent = await (await arm).json();
+    server.setNow(parent.console.schedule.target + 1);
+    await expect(console.getByRole('heading')).toHaveText(m.child.name, { timeout: 15000 });
+    await expect(
+      console.getByRole('button', { name: '親の予約を停止: ' + m.root.name }),
+    ).toBeVisible();
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Nested busy input' });
+    await expect(dialog).toBeVisible();
+    const stop = page.waitForResponse(
+      (response) => response.url().endsWith('/timer/stop') && response.ok(),
+    );
+    await dialog.getByRole('button', { name: '親の予約を停止: ' + m.root.name }).click();
+    const stopped = await (await stop).json();
+    expect(stopped.suspendedTimers ?? []).toEqual([]);
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: '親の予約を停止: ' + m.root.name }),
+    ).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await expect(console.getByRole('log')).toContainText('child done');
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('heading')).toHaveText(m.root.name);
+    await expect(console.getByRole('button', { name: 'タイマー停止' })).toBeDisabled();
+    await expect(console.getByRole('log')).toContainText('parent done');
+    await console.getByRole('button', { name: 'コンソール終了' }).click();
+    await expect(console.getByRole('status')).toContainText('コンソールを終了');
+  } finally {
+    await server.close();
+  }
+});

@@ -438,10 +438,14 @@ export type ExecutionState = {
   id: string;
   functionId: string;
   status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+  /** Monotonic owner-state version, for fencing out-of-order snapshots. */
+  sequence?: number;
   commits: number;
   logs: string[];
   /** Visible XF000 console is separate from the process log. */
   console?: TimerConsoleState;
+  /** Armed ancestor reservations can be stopped without dismissing the active child. */
+  suspendedTimers?: { title: string; generation: number }[];
   error?: string;
   result?: ScriptParameters;
   /** Opaque IDs only; bytes are served by the authenticated project/run output route. */

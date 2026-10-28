@@ -7,3 +7,10 @@ export class StorageError extends Error {
     super(message);
   }
 }
+
+/** A clean speculative rule cannot suspend in a timer, but may correct its draft. */
+export class TimerPreviewBoundaryError extends StorageError {
+  constructor() {
+    super('未確定の親処理があるため子のタイマー・コンソールを開けません。', 422);
+  }
+}

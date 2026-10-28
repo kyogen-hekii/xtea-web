@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { executionFixture } from '../fixtures/execution';
 import { loginOwner } from './support/owner-auth';
 import { timerOwner, timerServer } from './support/timer-server';
@@ -13,7 +13,13 @@ import {
 
 test.use({ timezoneId: 'America/New_York' });
 const option = 'REPEAT(00:00,23:59,2)';
-async function openTimer(page: Page, origin: string, suffix: string, script: string) {
+async function openTimer(
+  page: Page,
+  origin: string,
+  suffix: string,
+  script: string,
+  change?: (model: ReturnType<typeof executionFixture>) => void,
+) {
   // An isolated timer server has its own owner; requests to it must carry its own Origin.
   const owner = timerOwner(origin);
   if (owner) {
@@ -33,6 +39,7 @@ async function openTimer(page: Page, origin: string, suffix: string, script: str
   model.root.attributes.TimerOption = option;
   model.root.attributes.TimerMessage = 'scheduled output';
   model.root.scripts[0]!.text = script.replaceAll('$TABLE', model.table.id);
+  change?.(model);
   const base = `${origin}/api/projects/${project}`;
   const saved = await page.request.put(base + '/application', {
     headers,
@@ -285,19 +292,53 @@ for (const width of [390, 1280])
         server.origin,
         'KeyboardTimer',
         "instance.setStatusMessage('unused');",
+        (model) => {
+          model.root.attributes.TimerMessage = Array.from(
+            { length: 60 },
+            (_, i) => 'output ' + i,
+          ).join('\n');
+        },
       );
-      await expect(console.getByRole('checkbox', { name: '繰り返す' })).toBeChecked();
+      const tabTo = async (target: Locator) => {
+        for (let i = 0; i < 80; i++) {
+          if (await target.evaluate((element) => element === document.activeElement)) return;
+          await pressFocused(page, 'Tab');
+        }
+        throw Error('Keyboard could not reach ' + (await target.getAttribute('aria-label')));
+      };
+      const now = console.getByRole('checkbox', { name: '今すぐ実行' });
+      const repeat = console.getByRole('checkbox', { name: '繰り返す' });
       const offDays = console.getByRole('checkbox', { name: '休日も実行' });
-      await focusOn(offDays);
+      const time = console.getByLabel('コンソール時刻');
+      await tabTo(now);
+      await pressFocused(page, 'Space');
+      await expect(now).toBeChecked();
+      await expect(repeat).toBeDisabled();
+      await expect(offDays).toBeDisabled();
+      await expect(time).toBeDisabled();
+      await pressFocused(page, 'Space');
+      await pressFocused(page, 'Tab');
+      await expect(repeat).toBeFocused();
+      await pressFocused(page, 'Space');
+      await expect(repeat).not.toBeChecked();
+      await pressFocused(page, 'Space');
+      await pressFocused(page, 'Tab');
+      await expect(offDays).toBeFocused();
       await pressFocused(page, 'Space');
       await expect(offDays).toBeChecked();
-      const time = console.getByLabel('コンソール時刻');
-      await focusOn(time);
+      await pressFocused(page, 'Tab');
+      await expect(time).toBeFocused();
       await pressFocused(page, 'Control+A');
       await typeKeys(time, 'REPEAT(00:00,23:59,3600)');
       await pressFocused(page, 'Tab');
       const output = console.getByRole('log', { name: 'コンソール出力' });
       await expect(output).toBeFocused();
+      const bottom = await output.evaluate((element) => element.scrollTop);
+      expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+        true,
+      );
+      await pressFocused(page, 'PageUp');
+      await expect.poll(() => output.evaluate((element) => element.scrollTop)).toBeLessThan(bottom);
       await pressFocused(page, 'Tab');
       const start = console.getByRole('button', { name: 'コンソール開始' });
       await expect(start).toBeFocused();
@@ -306,11 +347,11 @@ for (const width of [390, 1280])
       await armed;
       const stop = console.getByRole('button', { name: 'タイマー停止' });
       await expect(stop).toBeEnabled();
-      await focusOn(stop);
+      await tabTo(stop);
       await pressFocused(page, 'Enter');
       await expect(start).toBeEnabled();
       const exit = console.getByRole('button', { name: 'コンソール終了' });
-      await focusOn(exit);
+      await tabTo(exit);
       await pressFocused(page, 'Enter');
       await expect(console.getByRole('status')).toContainText('コンソールを終了');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -784,3 +825,140 @@ test('R02 C2.14: Stop from a busy child dialog does not close or reset the curre
     await server.close();
   }
 });
+
+for (const [label, invalid] of [
+  ['missing', "instance.returnMap.remove('RETURN_CODE')"],
+  ['null', "instance.returnMap.put('RETURN_CODE',null)"],
+  ['object', "instance.returnMap.put('RETURN_CODE',{})"],
+] as const) {
+  for (const child99 of [false, true])
+    test(`R02 C5.8${child99 ? '/RV-R02-E-01 child 99' : ''}: ${label} RETURN_CODE visibly stops a repeated timer and rolls back its tail`, async ({
+      page,
+    }) => {
+      const server = await timerServer();
+      try {
+        const prefix = 'BadCode_' + label + (child99 ? '_Child99' : '');
+        const { console, base, model } = await openTimer(
+          page,
+          server.origin,
+          prefix,
+          `
+        var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+        if(n===1 || ${!child99}) {var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',n);op.setValueOf('COUNT',n);op.execute();}
+        if(n===1){instance.commit();instance.setStatusMessage('checkpoint one');} else {${child99 ? `instance.callFunction('${prefix}_Child');` : ''}${invalid};}
+      `,
+          (m) => {
+            m.child.scripts[0]!.text =
+              "instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_MESSAGE','normal child 99');";
+          },
+        );
+        await console.getByRole('checkbox', { name: '休日も実行' }).check();
+        const arm = reply(page, 0);
+        await console.getByRole('button', { name: 'コンソール開始' }).click();
+        const armed = await (await arm).json();
+        const first = reply(page, 2);
+        server.setNow(armed.console.schedule.target + 1);
+        const one = await (await first).json();
+        await expect(console.getByRole('log')).toContainText('checkpoint one');
+        const second = reply(page, 2);
+        server.setNow(one.console.schedule.target + 1);
+        const failed = await (await second).json();
+        expect(failed.status).toBe('failed');
+        expect(failed.console.schedule.armed).toBe(false);
+        expect(failed.commits).toBe(1);
+        await expect(console.getByRole('alert')).toContainText('RETURN_CODE');
+        await expect(console.getByRole('log')).toContainText('RETURN_CODE');
+        expect(failed.logs.join('\n')).toContain('RETURN_CODE');
+        const rows = await page.request.get(
+          `${base}/execute/${model.root.id.replace('_Start', '_List')}/records`,
+          { headers: { Origin: server.origin } },
+        );
+        expect(rows.ok(), await rows.text()).toBe(true);
+        expect(
+          (await rows.json()).records.map((row: { key: { ID: string } }) => row.key.ID),
+        ).toEqual(['1']);
+        expect((await recover(page, base, armed.id)).status).toBe('failed');
+      } finally {
+        await server.close();
+      }
+    });
+}
+
+for (const way of ['exit', 'escape', 'switch'] as const) {
+  test(`R02 C4.6: ${way} closes an armed timer once after a child checkpoint`, async ({ page }) => {
+    const server = await timerServer();
+    try {
+      const { console, base, model } = await openTimer(
+        page,
+        server.origin,
+        'Leave_' + way,
+        `
+        var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+        instance.parmMap.put('N',n);instance.callFunction('Leave_${way}_Child');instance.setStatusMessage('checkpoint '+n);
+      `,
+        (m) => {
+          m.child.scripts[0]!.text = `var op=instance.createTableOperator('Insert','${m.table.id}');op.setValueOf('ID',instance.parmMap.get('N'));op.setValueOf('COUNT',1);op.execute();instance.commit();`;
+        },
+      );
+      await console.getByRole('checkbox', { name: '休日も実行' }).check();
+      const arm = reply(page, 0);
+      await console.getByRole('button', { name: 'コンソール開始' }).click();
+      const armed = await (await arm).json();
+      const firing = reply(page, 2);
+      server.setNow(armed.console.schedule.target + 1);
+      const one = await (await firing).json();
+      await expect(console.getByRole('log')).toContainText('checkpoint 1');
+      expect(one.commits).toBe(1);
+      if (way === 'switch') {
+        await page
+          .locator('.runner-layout .function-browser > button')
+          .filter({ hasText: model.child.id })
+          .click();
+        await expect
+          .poll(async () => (await recover(page, base, armed.id)).status)
+          .toBe('cancelled');
+      } else {
+        const closing = reply(page, way === 'escape' ? 4 : 1);
+        if (way === 'escape') {
+          await focusOn(console.getByRole('log'));
+          await pressFocused(page, 'Escape');
+        } else await console.getByRole('button', { name: 'コンソール終了' }).click();
+        const done = await (await closing).json();
+        expect(done.status, done.error).toBe('completed');
+        expect(done.console.schedule.armed).toBe(false);
+        if (way === 'escape') {
+          expect(done.result.RETURN_TO).toBe('MENU');
+          await expect(console).not.toBeVisible();
+        }
+      }
+      server.setNow(one.console.schedule.target + 10000);
+      const tab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+      const stale = await page.request.post(`${base}/execute/runs/${armed.id}/reply`, {
+        headers: { Origin: server.origin, 'X-Xtea-Tab': tab! },
+        data: {
+          stepId: one.pending.stepId,
+          choice: 2,
+          values: {
+            generation: one.console.schedule.generation,
+            target: one.console.schedule.target,
+          },
+        },
+      });
+      expect(stale.status()).toBe(409);
+      await settled(page);
+      const final = await recover(page, base, armed.id);
+      expect(final.commits).toBe(1);
+      expect(final.console.schedule.armed).toBe(false);
+      const rows = await page.request.get(
+        `${base}/execute/${model.root.id.replace('_Start', '_List')}/records`,
+        { headers: { Origin: server.origin } },
+      );
+      expect(rows.ok(), await rows.text()).toBe(true);
+      expect((await rows.json()).records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(
+        ['1'],
+      );
+    } finally {
+      await server.close();
+    }
+  });
+}

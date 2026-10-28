@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ExecutionState } from '@xtea/model';
 import { Notice } from './components';
+import { acceptsRuntimeKey } from './runtime-controls';
 
 type TimerInput = Pick<
   NonNullable<NonNullable<ExecutionState['console']>['schedule']>,
@@ -14,7 +15,9 @@ export function TimerConsole({
   error,
   onStart,
   onStop,
+  onStopAncestor,
   onExit,
+  onEscape,
   onReopen,
 }: {
   state: ExecutionState;
@@ -22,7 +25,9 @@ export function TimerConsole({
   error: string;
   onStart: (input?: TimerInput) => void;
   onStop: () => void;
+  onStopAncestor: (generation: number) => void;
   onExit: () => void;
+  onEscape: () => void;
   onReopen: () => void;
 }) {
   const console = state.console!;
@@ -32,13 +37,11 @@ export function TimerConsole({
   const [runNow, setRunNow] = useState(schedule?.runNow ?? true);
   const [runOnOffDays, setRunOnOffDays] = useState(schedule?.runOnOffDays ?? false);
   useEffect(() => {
-    if (schedule) {
-      setTime(schedule.time);
-      setRepeat(schedule.repeat);
-      setRunNow(schedule.runNow);
-      setRunOnOffDays(schedule.runOnOffDays);
-    }
-  }, [state.id, schedule?.generation]);
+    setTime(schedule?.time ?? '');
+    setRepeat(schedule?.repeat ?? false);
+    setRunNow(schedule?.runNow ?? true);
+    setRunOnOffDays(schedule?.runOnOffDays ?? false);
+  }, [state.id, console.mode, schedule?.generation]);
   const output = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (output.current) output.current.scrollTop = output.current.scrollHeight;
@@ -46,7 +49,27 @@ export function TimerConsole({
   const waiting = state.status === 'waiting' && state.pending?.dialog.kind === 'timerConsole';
   const finished = ['completed', 'failed', 'cancelled'].includes(state.status);
   return (
-    <section aria-label="タイマー・コンソール" className="function-runtime">
+    <section
+      aria-label="タイマー・コンソール"
+      className="function-runtime"
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Escape' ||
+          !waiting ||
+          busy ||
+          event.defaultPrevented ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          !acceptsRuntimeKey(event)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        onEscape();
+      }}
+    >
       <h2>{console.title}</h2>
       <p className="muted">サーバーのタイムゾーン: {console.timeZone}</p>
       <p className="muted">
@@ -134,6 +157,16 @@ export function TimerConsole({
               タイマー停止
             </button>
           )}
+          {state.suspendedTimers?.map((timer) => (
+            <button
+              type="button"
+              className="button secondary"
+              key={timer.generation}
+              onClick={() => onStopAncestor(timer.generation)}
+            >
+              親の予約を停止: {timer.title}
+            </button>
+          ))}
           <button
             type="button"
             className="button secondary"

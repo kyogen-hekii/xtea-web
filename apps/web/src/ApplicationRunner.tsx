@@ -435,12 +435,14 @@ export function ApplicationRunner({
                 fn.type === 'XF390' ||
                 (fn.type !== 'XF310' && active.execution?.functionId === fn.id) ? (
                 <ScriptLauncher
-                  key={fn.id}
+                  key={fn.id + ':' + (recoveryWarning && !chosenFunction ? 'recovery' : 'open')}
                   id={id}
                   fn={fn}
                   document={active.document}
                   definitionRevision={active.revision}
                   parameters={parameters}
+                  // A configured timer must not bypass the uncertain-start warning.
+                  autoOpenConsole={!recoveryWarning || chosenFunction}
                   autoStart={
                     (startupFunctionId === fn.id || ['XF100', 'XF110'].includes(fn.type)) &&
                     chosenFunction &&

@@ -11,6 +11,8 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { exhaustQuickJSHeap } from '../../../tests/fixtures/quickjs-exhaustion';
+import { importedFunctionDefinitionFixture } from '../../../tests/fixtures/function-definition-editor';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -20,6 +22,7 @@ function setup(
   script: string,
   option = 'REPEAT(00:00,23:59,60)',
   change?: (model: ReturnType<typeof executionFixture>) => void,
+  limits: { operations?: number; stepMs?: number; lines?: number } = {},
 ) {
   let now = Date.parse('2028-01-15T12:00:10.000Z');
   const store = new ProjectStore(
@@ -27,6 +30,8 @@ function setup(
     undefined,
     {},
     () => now,
+    undefined,
+    limits,
   );
   const id = store.create({ name: 'Scheduled owner' }).id;
   const model = executionFixture('Scheduled');
@@ -665,6 +670,100 @@ for (const code of ['00', '99'])
     expect(failed.pending).toBeUndefined();
   });
 
+test('R02 C4.14: injected per-tick budgets reset after idle without losing Maps or variants', async () => {
+  const f = setup(
+    `
+    var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+    if(n===1)instance.parmMap.put('HELD',instance.returnMap);
+    if(n===2 && instance.parmMap.get('HELD')!==instance.returnMap)throw Error('Map identity lost');
+    for(var i=0;i<(n===3?70:35);i++)session.getToday();
+    instance.setStatusMessage('tick budget '+n);instance.returnMap.put('N',n);
+  `,
+    undefined,
+    undefined,
+    { operations: 60, stepMs: 25 },
+  );
+  vi.useFakeTimers();
+  try {
+    const first = await f.start();
+    const one = await f.tick(await f.arm(first));
+    expect(one.status, one.error).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1000);
+    const two = await f.tick(one);
+    expect(two.status, two.error).toBe('waiting');
+    expect(two.console!.lines.join('\n')).toContain('tick budget 2');
+    const failed = await f.tick(two);
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('上限');
+    expect(failed.console!.schedule!.armed).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('R02 C3.12: success, 99 and a thrown error are recorded in order; a three-line cap visibly counts overflow', async () => {
+  const f = setup(`
+    var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+    if(n===1)instance.returnMap.put('RETURN_MESSAGE','success marker');
+    else if(n===2){instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_MESSAGE','abnormal marker');}
+    else throw Error('thrown marker');
+  `);
+  const one = await f.tick(await f.arm(await f.start()));
+  const two = await f.tick(one);
+  const failed = await f.tick(two);
+  expect(failed.status).toBe('failed');
+  for (const lines of [failed.console!.lines, failed.logs]) {
+    const text = lines.join('\n');
+    expect(text.indexOf('success marker')).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('success marker')).toBeLessThan(text.indexOf('abnormal marker'));
+    expect(text.indexOf('abnormal marker')).toBeLessThan(text.indexOf('thrown marker'));
+  }
+  const limits = { lines: 3 };
+  const g = setup(
+    "instance.setStatusMessage('first\\nsecond\\nthird\\nfourth');",
+    undefined,
+    undefined,
+    limits,
+  );
+  limits.lines = 200; // A caller cannot widen a validated, already-constructed owner policy.
+  const tick = await g.tick(await g.arm(await g.start()));
+  expect(tick.status, tick.error).toBe('waiting');
+  expect(tick.console!.lines).toHaveLength(3);
+  expect(tick.console!.omitted).toBe(6);
+  expect(tick.console!.lines.join('\n')).toContain('fourth');
+  expect(tick.console!.lines.join('\n')).not.toContain('first');
+  const done = await g.reply(
+    await g.store.stopTimer(g.id, tick.id, tick.console!.schedule!.generation, 'owner'),
+    1,
+  );
+  expect(done.logs).toHaveLength(3);
+  expect(done.logs[0]).toBe('8 lines omitted');
+});
+
+test('R02 timer limits reject invalid or widened testing policies', () => {
+  for (const limits of [
+    { lines: 0 },
+    { lines: 1 },
+    { lines: 201 },
+    { operations: 0 },
+    { operations: 10001 },
+    { operations: 1.5 },
+    { stepMs: 0 },
+    { stepMs: SCRIPT_STEP_BUDGET_MS + 1 },
+  ])
+    expect(
+      () =>
+        new ProjectStore(
+          join(tmpdir(), 'r02-invalid-policy'),
+          undefined,
+          {},
+          Date.now,
+          undefined,
+          limits,
+        ),
+    ).toThrow('Invalid timer limit');
+});
+
 test('R02 C4.14: each tick gets its own API budget and an over-budget third tick stops', async () => {
   const f = setup(`
     var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
@@ -719,6 +818,124 @@ for (const invalid of [
       expect(f.rows()).toEqual([{ ID: 1 }]);
     },
   );
+
+for (const [label, mutation] of [
+  ['missing', "instance.returnMap.remove('RETURN_CODE')"],
+  ['null', "instance.returnMap.put('RETURN_CODE',null)"],
+  ['object', "instance.returnMap.put('RETURN_CODE',{})"],
+] as const) {
+  test(`RV-R02-E-01: a child 99 cannot mask ${label} RETURN_CODE; a repeated timer stops and preserves its checkpoint`, async () => {
+    const f = setup(
+      `
+      var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+      if(n===1){var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();session.setAttribute('CHECKPOINT','kept');instance.commit();}
+      else {instance.callFunction('Scheduled_Child');${mutation};}
+    `,
+      undefined,
+      (model) => {
+        model.child.scripts[0]!.text =
+          "instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_MESSAGE','normal child 99');";
+      },
+    );
+    const first = await f.start();
+    const one = await f.tick(await f.arm(first));
+    expect(one.status, one.error).toBe('waiting');
+    expect(one.console!.schedule!.armed).toBe(true);
+    const failed = await f.tick(one);
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('RETURN_CODE must be a non-null scalar');
+    expect(failed.console!.schedule!.armed).toBe(false);
+    expect(failed.console!.schedule!.target).toBeUndefined();
+    expect(failed.commits).toBe(1);
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+    expect(f.store.activeApplication(f.id, 'owner').session.attributes.CHECKPOINT).toBe('kept');
+    expect(() =>
+      f.store.stopTimer(f.id, first.id, one.console!.schedule!.generation, 'owner'),
+    ).toThrow();
+  });
+}
+
+test.each(['NOW', ''] as const)(
+  'RV-R02-E-01 audit: %s XF000 also validates the raw code before a child 99 can replace it',
+  async (mode) => {
+    const f = setup(
+      `
+    var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();instance.commit();
+    instance.callFunction('Scheduled_Child');instance.returnMap.put('RETURN_CODE',null);
+  `,
+      mode,
+      (model) => {
+        model.child.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
+      },
+    );
+    const initial = await f.start();
+    const failed = mode ? await f.reply(initial, 0) : initial;
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('RETURN_CODE must be a non-null scalar');
+    expect(failed.commits).toBe(1);
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+  },
+);
+
+test('RV-R02-E-01 audit: console message cleanup cannot invalidate a code and have child 99 repair it', async () => {
+  const f = setup(
+    `
+    instance.callFunction('Scheduled_Child');instance.returnMap.put('RETURN_CODE','00');instance.returnMap.put('RETURN_MESSAGE','before cleanup');
+    var map=instance.returnMap, original=map.remove;
+    map.remove=function(key){var result=original.call(this,key);this.put('RETURN_CODE',null);return result;};
+  `,
+    undefined,
+    (model) => {
+      model.child.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
+    },
+  );
+  const failed = await f.tick(await f.arm(await f.start()));
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('RETURN_CODE must be a non-null scalar');
+  expect(failed.console!.schedule!.armed).toBe(false);
+});
+
+test('RV-R02-E-01 audit: sticky close validates the final Map after a guest-overridden put', async () => {
+  const f = setup(`
+    var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+    if(n===1)instance.returnMap.put('RETURN_CODE','99');
+    else {instance.returnMap.put('RETURN_CODE','00');var map=instance.returnMap, original=map.put;
+      map.put=function(key,value){return original.call(this,key,key==='RETURN_CODE'&&value==='99'?null:value);};}
+  `);
+  const one = await f.tick(await f.arm(await f.start()));
+  const two = await f.tick(one);
+  expect(two.status, two.error).toBe('waiting');
+  const stopped = await f.store.stopTimer(f.id, two.id, two.console!.schedule!.generation, 'owner');
+  const failed = await f.reply(stopped, 1);
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('RETURN_CODE must be a non-null scalar');
+  expect(failed.console!.schedule!.armed).toBe(false);
+});
+
+test('RV-R02-E-01: a valid child 99 remains sticky and the scheduled timer still repeats', async () => {
+  const f = setup(
+    `
+    var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+    if(n===1){instance.callFunction('Scheduled_Child');instance.returnMap.put('RETURN_CODE','00');}
+    else instance.returnMap.put('LATER',n);
+  `,
+    undefined,
+    (model) => {
+      model.child.scripts[0]!.text =
+        "instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_MESSAGE','normal child 99');";
+    },
+  );
+  const one = await f.tick(await f.arm(await f.start()));
+  expect(one.status, one.error).toBe('waiting');
+  expect(one.console!.schedule!.armed).toBe(true);
+  const two = await f.tick(one);
+  expect(two.status, two.error).toBe('waiting');
+  expect(two.console!.schedule!.armed).toBe(true);
+  const stopped = await f.store.stopTimer(f.id, two.id, two.console!.schedule!.generation, 'owner');
+  const done = await f.reply(stopped, 1);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_CODE: '99', LATER: 2 });
+});
 
 test('R02 C5.2: parent and child writes share a tick transaction and roll back together', async () => {
   const f = setup(
@@ -839,6 +1056,162 @@ test('R02 C3.1/C6.4: an empty scheduled script is a no-op with the scheduled def
   );
   expect((await f.reply(stopped, 1)).result).toMatchObject({ RETURN_CODE: '00' });
 });
+
+test.each(['LIST(08:00', 'FUTURE_TIMER'])(
+  'R02 C1.7: a retained invalid active TimerOption %s fails before script or DB effects',
+  async (raw) => {
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'r02-old-import-')));
+    const id = store.create({ name: 'Old imported timer' }).id;
+    const legacy = importedFunctionDefinitionFixture();
+    const doc = legacy.documents[0]!;
+    const fn = doc.functions.find((item) => item.id === 'F000')!;
+    fn.attributes.TimerOption = '09:00';
+    fn.scripts[0]!.text =
+      "var op=instance.createTableOperator('Insert','H');op.setValueOf('ID','unexpected');op.execute();instance.commit();";
+    store.saveApplication(id, 0, legacy);
+    store.applyApplication(id, 1, doc.id);
+    // Simulate an already-applied legacy version from before timer diagnostics existed.
+    // The test mutates only its isolated temporary project's active definition.
+    fn.attributes.TimerOption = raw;
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=1').run(
+        JSON.stringify(legacy),
+      );
+    } finally {
+      db.close();
+    }
+    const failed = await store.startExecution(
+      id,
+      fn.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('TimerOption');
+    expect(failed.error).toContain(raw);
+    expect(failed.console).toBeUndefined();
+    expect(failed.commits).toBe(0);
+    expect(store.applicationList(id, 'F100', {}, 'owner').records).toEqual([]);
+    const saved = store.application(id).definition.documents[0]!;
+    expect(saved.sourceTree).toBe(doc.sourceTree);
+    expect(saved.functions.find((item) => item.id === fn.id)!.attributes.TimerOption).toBe(raw);
+  },
+);
+
+test('R02 C1.4: individual clock boundaries arm without firing and malformed inputs leave the same idle step', async () => {
+  const f = setup("instance.returnMap.put('RAN','yes');");
+  let idle = await f.start();
+  for (const time of ['00:00', '23:59', '8:05']) {
+    const armed = await f.arm(idle, { time });
+    expect(armed.console!.schedule).toMatchObject({ time, armed: true });
+    expect(armed.console!.schedule!.target!).toBeGreaterThan(armed.console!.schedule!.serverNow);
+    expect(armed.console!.executed).toBe(false);
+    idle = await f.store.stopTimer(f.id, idle.id, armed.console!.schedule!.generation, 'owner');
+  }
+  for (const time of ['24:00', '10:60', '8:', ':05', 'bad']) {
+    expect(() => f.arm(idle, { time })).toThrow('TimerOption');
+    expect(f.store.executionState(f.id, idle.id, 'owner').pending?.stepId).toBe(
+      idle.pending?.stepId,
+    );
+    expect(f.rows()).toEqual([]);
+  }
+  expect((await f.reply(idle, 1)).result?.RAN).toBeUndefined();
+});
+
+test('R02 C4.2: first-tick cancel aborts before AFTER and rolls back its pending tail', async () => {
+  const f = setup(`
+    var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();
+    var p=instance.parmMap, original=p.put;
+    p.put=function(key,value){ if(key==='AFTER')instance.commit(); return original.call(this,key,value); };
+    instance.cancelWithMessage('bad');instance.parmMap.put('AFTER',1);
+  `);
+  const first = await f.start();
+  const armed = await f.arm(first);
+  const failed = await f.tick(armed);
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('bad');
+  expect(failed.logs.join('\n')).toContain('bad');
+  expect(failed.commits).toBe(0); // The AFTER Map.put hook would commit if reached.
+  expect(f.rows()).toEqual([]);
+  expect(failed.console!.schedule).toMatchObject({ armed: false, target: undefined });
+  expect(failed.pending).toBeUndefined();
+});
+
+test('R02 C4.6: Escape returns MENU, fences an armed timer and preserves a committed child checkpoint', async () => {
+  const f = setup(
+    `instance.callFunction('Scheduled_Child');instance.returnMap.put('PARENT','continued');`,
+    undefined,
+    (model) => {
+      model.child.scripts[0]!.text = `var op=instance.createTableOperator('Insert','${model.table.id}');op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.execute();instance.commit();`;
+    },
+  );
+  const first = await f.start();
+  const armed = await f.arm(first);
+  const after = await f.tick(armed);
+  expect(after.status, after.error).toBe('waiting');
+  expect(f.rows()).toEqual([{ ID: 1 }]);
+  expect(() => f.reply(after, 4, { extra: 'forged' })).toThrow();
+  const done = await f.reply(after, 4);
+  expect(done.status, done.error).toBe('completed');
+  expect(done.result).toMatchObject({ RETURN_TO: 'MENU', PARENT: 'continued' });
+  expect(done.console!.schedule!.armed).toBe(false);
+  expect(done.commits).toBe(1);
+  expect(f.rows()).toEqual([{ ID: 1 }]);
+  expect(() =>
+    f.reply(after, 2, {
+      generation: after.console!.schedule!.generation,
+      target: after.console!.schedule!.target,
+    }),
+  ).toThrow();
+  const unopened = await f.start();
+  const prior = await f.reply(await f.arm(unopened), 4);
+  expect(prior.status).toBe('completed');
+  expect(prior.result?.RETURN_TO).toBe('MENU');
+  expect(prior.commits).toBe(0);
+  expect(f.rows()).toEqual([{ ID: 1 }]);
+});
+
+test('R02 C4.3: a later thrown tick stops repeat, records the error and retains only the committed prefix', async () => {
+  const f = setup(`
+    var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+    var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',n);op.setValueOf('COUNT',n);op.execute();
+    if(n===1)instance.commit();else throw Error('later tick exception');
+  `);
+  const one = await f.tick(await f.arm(await f.start()));
+  expect(one.status, one.error).toBe('waiting');
+  const failed = await f.tick(one);
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toContain('later tick exception');
+  expect(failed.console!.lines.join('\n')).toContain('later tick exception');
+  expect(failed.logs.join('\n')).toContain('later tick exception');
+  expect(failed.console!.schedule).toMatchObject({ armed: false, target: undefined });
+  expect(failed.commits).toBe(1);
+  expect(f.rows()).toEqual([{ ID: 1 }]);
+});
+
+for (const [kind, script, diagnostic] of [
+  ['cpu', 'while(true){}', /interrupted/i],
+  ['guest memory', exhaustQuickJSHeap, /out of memory/i],
+] as const) {
+  test(`R02 C4.4: ${kind} quota stops repeat and preserves only the explicit checkpoint`, async () => {
+    const f = setup(`
+      var n=Number(instance.getVariant('n')||0)+1;instance.setVariant('n',n);
+      var op=instance.createTableOperator('Insert','$TABLE');op.setValueOf('ID',n);op.setValueOf('COUNT',n);op.execute();
+      if(n===1)instance.commit();else {${script}}
+    `);
+    const one = await f.tick(await f.arm(await f.start()));
+    expect(one.status, one.error).toBe('waiting');
+    const failed = await f.tick(one);
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toMatch(diagnostic);
+    expect(failed.console!.lines.join('\n')).toMatch(diagnostic);
+    expect(failed.logs.join('\n')).toMatch(diagnostic);
+    expect(failed.console!.schedule).toMatchObject({ armed: false, target: undefined });
+    expect(failed.commits).toBe(1);
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+  }, 30000);
+}
 
 test('R02 C4.2/C5.1: a committed first tick survives cancellation and a second pending tail', async () => {
   const f = setup(`
