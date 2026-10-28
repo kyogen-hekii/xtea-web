@@ -9,6 +9,7 @@ import {
   validateReferences,
   missingReferenceValue,
   validateUniqueKeys,
+  preflightDeleteGraph,
   guardDelete,
 } from './application-record-values';
 import { createHash, randomUUID } from 'node:crypto';
@@ -145,17 +146,23 @@ function context(db: DatabaseSync, functionId: string) {
         if (fn.type === 'XF310') assertMainWrite(db, active.document.id, source, 'XF310 detail');
         referenceTable(db, active.document, source);
       }
-      for (const ref of source.references) {
-        const target = active.document.tables.find((item) => item.id === ref.target);
-        if (!target?.attributes.DB) continue;
-        // XF310 membership still has unrouted reference reads; refuse before BU.
-        if (fn.type === 'XF310')
-          throw new StorageError(
-            'サブDB ' + target.attributes.DB + ' / ' + target.id + ' のXF310参照は未対応です。',
-            422,
-          );
-        referenceTable(db, active.document, target);
-      }
+      // XF310 membership follows the detail's transitive reference graph.
+      // Resolve its remote dependencies before the header's BR/BU can run.
+      const visited = new Set<string>([source.id]);
+      const preflight = (current: ModelTable) => {
+        for (const ref of current.references) {
+          const target = active.document.tables.find((item) => item.id === ref.target);
+          if (!target) {
+            if (fn.type === 'XF310') fail('参照先がありません: ' + ref.target);
+            continue;
+          }
+          if (visited.has(target.id)) continue;
+          visited.add(target.id);
+          if (target.attributes.DB) referenceTable(db, active.document, target);
+          if (fn.type === 'XF310') preflight(target);
+        }
+      };
+      preflight(source);
     }
   const referenceErrors = referenceProblems(active.document, table).filter(
     (problem) => problem.severity === 'error',
@@ -3526,6 +3533,7 @@ function* prepareWriteSteps(
 ): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
   assertMainWrite(db, document.id, table, fn.type);
+  if (operation === 'delete') preflightDeleteGraph(db, document, table);
   if (['T', 'true'].includes(table.attributes.NoUpdate ?? '')) fail('このテーブルは更新禁止です。');
   if (input.definitionRevision !== definitionRevision)
     throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
@@ -5079,7 +5087,11 @@ function aggregateMembership(db: DatabaseSync, functionId: string, header: Recor
     ...[...related].sort().map((id) =>
       read(
         'SELECT * FROM ' +
-          quote(physicalTable(db, document.id, id)) +
+          referenceTable(
+            db,
+            document,
+            document.tables.find((item) => item.id === id)!,
+          ) +
           ' ORDER BY ' +
           primaryKey(document.tables.find((item) => item.id === id)!)
             .map(quote)
@@ -5531,6 +5543,8 @@ function* aggregateWriteSteps(
   const { document, revision, fn, table, headerTable, detail } = ctx;
   assertMainWrite(db, document.id, headerTable, fn.type);
   if (input.rows.length) assertMainWrite(db, document.id, table, fn.type);
+  if (input.rows.some((row) => row.operation === 'delete'))
+    preflightDeleteGraph(db, document, table);
   const rules = frame.rules;
   const currentOffer =
     input.offerRevision !== undefined && input.offerRevision === frame.offerRevision;
@@ -5901,6 +5915,9 @@ function* aggregateDeleteSteps(
   assertMainWrite(db, document.id, headerTable, fn.type);
   if (input.rows.some((row) => row.operation === 'delete'))
     assertMainWrite(db, document.id, table, fn.type);
+  preflightDeleteGraph(db, document, headerTable);
+  if (input.rows.some((row) => row.operation === 'delete'))
+    preflightDeleteGraph(db, document, table);
   if (input.definitionRevision !== revision || input.revision !== frame.snapshot.revision)
     throw new StorageError('一括編集の版が変更されています。', 409);
   if (

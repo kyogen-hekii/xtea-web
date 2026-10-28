@@ -343,6 +343,15 @@ test('main Evaluator writes validate remote references and roll back while the s
       label: 'snapshot catalog',
     });
     expect(f.db.prepare('SELECT COUNT(*) AS n FROM ' + f.localOwner).get()!.n).toBe(2);
+    // Incoming snapshot rows refer to owner 1; newly inserted owner 2 is unreferenced.
+    f.rows.references[1]!.enforce = true;
+    const deleted = f.run(`
+      var blocked=instance.createTableEvaluator('${f.owner.id}');blocked.addKeyValue('ID',1);blocked.next();
+      var n=blocked.delete(),error=blocked.getFieldOf('${f.owner.id}_ID').getError();
+      var allowed=instance.createTableEvaluator('${f.owner.id}');allowed.addKeyValue('ID',2);allowed.next();
+      session.setAttribute('Result',JSON.stringify({n,error,allowed:allowed.delete()}));`);
+    expect(deleted).toEqual({ n: 0, error: expect.stringContaining('参照'), allowed: 1 });
+    expect(f.db.prepare('SELECT ID FROM ' + f.localOwner).all()).toEqual([{ ID: 1 }]);
     f.db.exec('ROLLBACK');
     expect(f.db.prepare('SELECT COUNT(*) AS n FROM ' + f.localOwner).get()!.n).toBe(1);
     expect(f.snapshots.map((path) => readFileSync(path))).toEqual(before);

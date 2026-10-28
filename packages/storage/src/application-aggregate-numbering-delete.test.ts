@@ -157,6 +157,60 @@ test('aggregate sub-DB header or changed detail refuses save and delete before e
   }
 });
 
+test('aggregate write and delete preflight unbound incoming graphs before header BU or detail/header BD', async () => {
+  const f = setup(false, 1);
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const session = newRuntimeSession(db, f.document, 1);
+  bindSession(db, session, f.document);
+  const frame = new AggregateFrame(db, f.aggregate.id, f.key);
+  try {
+    const snapshot = frame.snapshot;
+    const input: AggregateWrite = {
+      key: snapshot.header.key,
+      revision: snapshot.revision,
+      definitionRevision: snapshot.definitionRevision,
+      offerRevision: snapshot.offerRevision,
+      header: {},
+      rows: snapshot.rows.map((row) => ({
+        operation: 'delete',
+        key: row.key,
+        revision: row.revision,
+        values: {},
+      })),
+    };
+    const before = f.raw();
+    f.header.scripts.push(script('forbid-bu', 'BU', 'BR()', "throw Error('HEADER BU RAN');"));
+    f.header.scripts.push(script('forbid-bd', 'BD', 'BR()', "throw Error('HEADER BD RAN');"));
+    f.line.scripts.push(script('forbid-bd', 'BD', 'BR()', "throw Error('DETAIL BD RAN');"));
+    const incoming = newTable('IncomingGuard', 'Incoming');
+    incoming.attributes.DB = 'MISSING';
+    incoming.references = [
+      {
+        id: 'incoming',
+        target: f.line.id,
+        alias: 'line',
+        fields: [],
+        targetFields: [],
+        displayFields: [],
+        enforce: true,
+        attributes: {},
+      },
+    ];
+    f.document.tables.push(incoming);
+    f.document.editorSystem!.subDBs.push({ id: 'MISSING', attributes: { ID: 'MISSING' } });
+    expect(() => frame.write(input)).toThrow(/MISSING/);
+    expect(f.raw()).toEqual(before);
+    incoming.references[0]!.target = f.header.id;
+    db.exec('BEGIN IMMEDIATE');
+    await expect(frame.deleteAsync(input, () => {})).rejects.toThrow(/MISSING/);
+    db.exec('ROLLBACK');
+    expect(f.raw()).toEqual(before);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    frame.close();
+  }
+});
+
 test('native numbers are visible before BC, parent/composite scoped, hidden, retained across CHECK/retry and never reallocated at persistence', async () => {
   for (const schedule of [false, true]) {
     const f = setup(schedule);

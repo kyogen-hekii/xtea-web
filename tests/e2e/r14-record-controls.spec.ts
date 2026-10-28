@@ -1,6 +1,8 @@
 import { test, expect } from './support/runtime-test';
 import { join, resolve } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { inspectPdf } from '../fixtures/pdf-inspection';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
@@ -213,6 +215,98 @@ for (const legacy of [false, true])
       }
       expect(errors).toEqual([]);
     });
+
+test('I04 R14 real-applied record reference choices come from a sub-DB', async ({ page }) => {
+  const temporary = mkdtempSync(join(tmpdir(), 'i04-r14-subdb-'));
+  try {
+    const f = recordControlsFixture('RemoteRecordChoices');
+    f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    f.catalog.attributes = { DB: 'READ' };
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: 'Remote record choices' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    let response = await page.request.put(base + '/application', {
+      data: { revision: 0, definition: f.definition },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    const source = join(temporary, 'source.sqlite');
+    const db = new DatabaseSync(source);
+    db.exec(
+      `CREATE TABLE "${f.catalog.id}"("GROUP" TEXT NOT NULL,CODE TEXT NOT NULL,LABEL TEXT,PRIMARY KEY("GROUP",CODE))`,
+    );
+    const insert = db.prepare(`INSERT INTO "${f.catalog.id}" VALUES(?,?,?)`);
+    insert.run('A'.padEnd(2), '1'.padEnd(4), 'Snapshot one'.padEnd(30));
+    insert.run('A'.padEnd(2), '2'.padEnd(4), 'Snapshot two'.padEnd(30));
+    insert.run('B'.padEnd(2), '3'.padEnd(4), 'Other group'.padEnd(30));
+    db.close();
+    const binding = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          '--no-warnings',
+          resolve('node_modules/tsx/dist/cli.mjs'),
+          resolve('tools/subdb.ts'),
+          'bind',
+          project.id,
+          'READ',
+          source,
+          '--document',
+          f.document.id,
+        ],
+        {
+          env: { ...process.env, XTEA_DATA_DIR: resolve('.scratch/e2e-projects') },
+          encoding: 'utf8',
+        },
+      ),
+    );
+    const snapshot = join('.scratch/e2e-projects', project.id, binding.file);
+    const before = readFileSync(snapshot);
+    const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
+    response = await page.request.post(base + '/application/apply', {
+      data: {
+        revision: 1,
+        documentId: f.document.id,
+        planToken: plan.planToken,
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    response = await page.request.post(base + '/execute/' + f.form.id + '/records', {
+      data: {
+        definitionRevision: 1,
+        values: { ID: 'A', TITLE: 'before', STATE: 'new', GROUP: 'A' },
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    await page.goto('/#/projects/' + project.id + '/run');
+    await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+    const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
+    const choices = dialog.getByLabel('参照候補', { exact: true });
+    await expect(choices.locator('option')).toContainText(['Snapshot one', 'Snapshot two']);
+    await expect(choices.getByRole('option', { name: 'Other group', exact: true })).toHaveCount(0);
+    await choices.selectOption({ label: 'Snapshot two' });
+    await expect(choices).toHaveValue('2');
+    await dialog.getByRole('button', { name: '保存する', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(readFileSync(snapshot)).toEqual(before);
+    const inspect = openDatabase(
+      join(resolve('.scratch/e2e-projects'), project.id, 'data.sqlite3'),
+    );
+    try {
+      expect(
+        String(
+          inspect
+            .prepare('SELECT CODE FROM ' + quote(physicalTable(inspect, f.document.id, f.table.id)))
+            .get()!.CODE,
+        ).trim(),
+      ).toBe('2');
+    } finally {
+      inspect.close();
+    }
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
 
 test('Web layout editing and retained tab/control flow includes dependent choices, scalar options, input and prompt waits, retry and reload', async ({
   page,

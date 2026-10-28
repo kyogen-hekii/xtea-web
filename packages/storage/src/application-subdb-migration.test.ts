@@ -3,10 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { promptListFixture } from '../../../tests/fixtures/prompt-list';
-import { newField, newTable } from '@xtea/model';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { newDocument, newField, newFunction, newTable } from '@xtea/model';
 import { mutateBackupSqlite } from '../../../tests/fixtures/project-backup-tamper';
 import { ProjectStore } from './index';
 import { physicalTable } from './application-store';
@@ -458,6 +459,316 @@ test('pre-I04 DB-tagged local bindings migrate to versioned markers without muta
   } finally {
     restoredDb.close();
   }
+});
+
+test('S07 SQL-form INSERT, UPDATE and DELETE refuse a real-applied sub-DB before data, history or numbering changes', async () => {
+  const f = numberingFixture('SqlRemote');
+  f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+  const control = newFunction('ControlEdit', f.numbers, 'XF200');
+  f.document.functions.push(control);
+  const root = mkdtempSync(join(tmpdir(), 'i04-sql-write-'));
+  const store = new ProjectStore(join(root, 'projects'));
+  const id = store.create({ name: 'SQL write refusal' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  store.writeApplicationRecord(id, control.id, 'create', {
+    definitionRevision: 1,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '7', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+  });
+  store.writeApplicationRecord(id, f.document.id + '_Edit', 'create', {
+    definitionRevision: 1,
+    values: { LABEL: 'main shadow' },
+  });
+  const path = join(store.root, id, 'data.sqlite3');
+  const main = new DatabaseSync(path);
+  const shadow = physicalTable(main, f.document.id, f.rows.id);
+  const numbers = physicalTable(main, f.document.id, f.numbers.id);
+  main.close();
+  const source = join(root, 'source.sqlite');
+  const remote = new DatabaseSync(source);
+  remote.exec(
+    `CREATE TABLE "${f.rows.id}"(ID TEXT NOT NULL PRIMARY KEY,LABEL TEXT NOT NULL UNIQUE)`,
+  );
+  remote.prepare(`INSERT INTO "${f.rows.id}" VALUES(?,?)`).run('remote'.padEnd(30), 'snapshot');
+  remote.close();
+  f.rows.attributes = { DB: 'READ' };
+  f.launch.scripts[0]!.text = `var errors=[];for(var sql of ["INSERT INTO ${f.rows.id} (ID,LABEL) VALUES ('bad','bad')","UPDATE ${f.rows.id} SET LABEL='bad' WHERE ID='remote'","DELETE FROM ${f.rows.id} WHERE ID='remote'"]) {try {instance.createTableOperator(sql).execute();errors.push('allowed');} catch(error) {errors.push(String(error));}} instance.returnMap.put('ERRORS',JSON.stringify(errors));`;
+  store.saveApplication(id, 1, f.definition);
+  const binding = store.bindSubDb(id, 'READ', source, f.document.id);
+  store.applyApplication(id, 2, f.document.id);
+  const snapshot = join(store.root, id, subDbPath(binding));
+  const beforeSnapshot = readFileSync(snapshot);
+  const readState = () => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    const journal = new DatabaseSync(path + '.numbers', { readOnly: true });
+    try {
+      return {
+        shadow: db.prepare('SELECT * FROM "' + shadow.replaceAll('"', '""') + '"').all(),
+        numbers: db.prepare('SELECT * FROM "' + numbers.replaceAll('"', '""') + '"').all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        events: journal.prepare('SELECT * FROM events ORDER BY sequence').all(),
+      };
+    } finally {
+      db.close();
+      journal.close();
+    }
+  };
+  const before = readState();
+  expect(before.events.length).toBeGreaterThan(0);
+  const result = await store.startExecution(
+    id,
+    f.launch.id,
+    { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+    'owner',
+  );
+  expect(result.status, result.error).toBe('completed');
+  const errors = JSON.parse(String(result.result!.ERRORS)) as string[];
+  expect(errors).toHaveLength(3);
+  for (const error of errors) {
+    expect(error).toContain('READ');
+    expect(error).toContain(f.rows.id);
+  }
+  expect(readState()).toEqual(before);
+  expect(readFileSync(snapshot)).toEqual(beforeSnapshot);
+});
+
+test('real-applied sub-DB self-reference checks its own snapshot for acyclic graphs', () => {
+  for (const cyclic of [false, true]) {
+    const f = setup(
+      'RemoteTree' + cyclic,
+      `CREATE TABLE source_rows(ID INTEGER PRIMARY KEY,COUNT INTEGER NOT NULL,NOTE TEXT,PARENT INTEGER);INSERT INTO source_rows VALUES(1,1,'one',${cyclic ? '2' : 'NULL'}),(2,2,'two',1)`,
+    );
+    f.table.fields.push({ ...newField('PARENT', 'Parent'), type: 'INTEGER', size: 8 });
+    f.table.references.push({
+      id: 'parent',
+      target: f.table.id,
+      alias: 'parent',
+      fields: ['PARENT'],
+      targetFields: ['ID'],
+      displayFields: ['NOTE'],
+      enforce: true,
+      attributes: { Acyclic: 'true' },
+    });
+    f.makeRemote();
+    f.store.saveApplication(f.id, 0, f.definition);
+    const binding = f.store.bindSubDb(f.id, 'READ', f.source, f.document.id);
+    const snapshot = join(f.store.root, f.id, subDbPath(binding));
+    const before = readFileSync(snapshot);
+    if (cyclic) expect(() => f.store.applyApplication(f.id, 1, f.document.id)).toThrow(/循環/);
+    else {
+      expect(f.store.applyApplication(f.id, 1, f.document.id).activeRevision).toBe(1);
+      expect(f.store.applicationList(f.id, f.document.id + '_List', {}).total).toBe(2);
+    }
+    expect(readFileSync(snapshot)).toEqual(before);
+  }
+});
+
+test('main XF310 reads remote reference membership, rejects stale bindings and saves only after reload', () => {
+  const f = promptListFixture('RemoteAggregateReference');
+  f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+  const aggregate = structuredClone(f.inquiry);
+  aggregate.id = f.document.id + '_Aggregate';
+  aggregate.type = 'XF310';
+  aggregate.details = [aggregate.details[0]!];
+  aggregate.details[0]!.columns.push({
+    source: 'names.TITLE',
+    caption: 'Remote label',
+    visible: true,
+    options: '',
+  });
+  f.document.functions.push(aggregate);
+  const root = mkdtempSync(join(tmpdir(), 'i04-aggregate-ref-'));
+  const store = new ProjectStore(join(root, 'projects'));
+  const id = store.create({ name: 'Aggregate reference' }).id;
+  store.saveApplication(id, 0, f.definition);
+  store.applyApplication(id, 1, f.document.id);
+  const create = (suffix: string, values: Record<string, string>) =>
+    store.writeApplicationRecord(id, f.document.id + suffix, 'create', {
+      definitionRevision: 1,
+      values,
+    });
+  create('_CodesEdit', {
+    IDUSERKUBUN: 'STATE',
+    KBUSERKUBUN: 'A',
+    TXUSERKUBUN: 'Active',
+    SQLIST: '1',
+  });
+  create('_HeaderEdit', { ID: 'H' });
+  create('_LookupEdit', { ID: '7', TITLE: 'Local shadow' });
+  create('_Edit', { ID: '1', OWNER: 'H', TERM: 'Before', STATE: 'A', CHANNEL: 'beta', REF: '7' });
+  const beforeApply = new DatabaseSync(join(store.root, id, 'data.sqlite3'));
+  const shadow = physicalTable(beforeApply, f.document.id, f.lookup.id);
+  beforeApply.close();
+  f.lookup.attributes = { DB: 'READ' };
+  const nested = newTable(f.document.id + '_Nested', 'Nested reference');
+  nested.attributes = { DB: 'NESTED' };
+  nested.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', nullable: false }];
+  nested.keys = [{ type: 'PK', fields: ['ID'] }];
+  f.document.tables.push(nested);
+  f.document.editorSystem!.subDBs.push({ id: 'NESTED', attributes: { ID: 'NESTED' } });
+  f.lookup.references.push({
+    id: 'nested',
+    target: nested.id,
+    alias: 'nested',
+    fields: ['ID'],
+    targetFields: ['ID'],
+    displayFields: [],
+    enforce: false,
+    attributes: {},
+  });
+  f.rows.references[0]!.attributes.FixedWhere = "TITLE LIKE 'Remote %'";
+  store.saveApplication(id, 1, f.definition);
+  const source = join(root, 'lookup.sqlite');
+  const writer = new DatabaseSync(source);
+  writer.exec(
+    `CREATE TABLE "${f.lookup.id}"(ID INTEGER PRIMARY KEY,TITLE TEXT,SECRET TEXT);INSERT INTO "${f.lookup.id}" VALUES(7,'Remote one','hidden'); CREATE TABLE "${nested.id}"(ID INTEGER PRIMARY KEY);INSERT INTO "${nested.id}" VALUES(7)`,
+  );
+  writer.close();
+  const original = store.bindSubDb(id, 'READ', source, f.document.id);
+  const nestedBinding = store.bindSubDb(id, 'NESTED', source, f.document.id);
+  const nestedPath = join(store.root, id, subDbPath(nestedBinding));
+  const nestedBytes = readFileSync(nestedPath);
+  const snapshotPath = join(store.root, id, subDbPath(original));
+  const snapshotBytes = readFileSync(snapshotPath);
+  store.applyApplication(id, 2, f.document.id);
+  const snapshot = store.applicationAggregate(id, aggregate.id, { ID: 'H' });
+  expect(snapshot.rows[0]!.values['names.TITLE']).toBe('Remote one');
+  const input = {
+    key: snapshot.header.key,
+    revision: snapshot.revision,
+    definitionRevision: 2,
+    header: {},
+    rows: snapshot.rows.map((row) => ({
+      operation: 'update' as const,
+      key: row.key,
+      revision: row.revision,
+      values: { TERM: 'After' },
+    })),
+  };
+  const replacement = new DatabaseSync(source);
+  replacement.exec(`UPDATE "${f.lookup.id}" SET TITLE='Remote two'`);
+  replacement.close();
+  store.bindSubDb(id, 'READ', source, f.document.id);
+  expect(() => store.writeApplicationAggregate(id, aggregate.id, input)).toThrow(/READ/);
+  const refreshed = store.applicationAggregate(id, aggregate.id, { ID: 'H' });
+  expect(refreshed.rows[0]!.values['names.TITLE']).toBe('Remote two');
+  expect(
+    store.writeApplicationAggregate(id, aggregate.id, {
+      ...input,
+      revision: refreshed.revision,
+      rows: refreshed.rows.map((row) => ({
+        operation: 'update' as const,
+        key: row.key,
+        revision: row.revision,
+        values: { TERM: 'After' },
+      })),
+    }).updated,
+  ).toBe(true);
+  expect(
+    store.applicationRecord(id, f.document.id + '_Edit', { ID: '1' }).values[f.rows.id + '.TERM'],
+  ).toBe('After');
+  expect(readFileSync(snapshotPath)).toEqual(snapshotBytes);
+  expect(readFileSync(nestedPath)).toEqual(nestedBytes);
+  const db = new DatabaseSync(join(store.root, id, 'data.sqlite3'));
+  try {
+    expect(
+      db.prepare('SELECT TITLE FROM "' + shadow.replaceAll('"', '""') + '"').get()!.TITLE,
+    ).toBe('Local shadow');
+  } finally {
+    db.close();
+  }
+});
+
+test('a remote alias chain protects main delete without reading local shadows', () => {
+  const document = newDocument('runtime', 'AliasGraph', 'Alias graph');
+  document.editorSystem!.subDBs = [
+    { id: 'MID', attributes: { ID: 'MID' } },
+    { id: 'CHILD', attributes: { ID: 'CHILD' } },
+  ];
+  const parent = newTable('Parent', 'Parent');
+  parent.fields = [{ ...newField('ID', 'ID'), nullable: false }];
+  parent.keys = [{ type: 'PK', fields: ['ID'] }];
+  const middle = newTable('Middle', 'Middle');
+  middle.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', nullable: false },
+    { ...newField('PARENT', 'Parent'), nullable: false },
+  ];
+  middle.keys = [{ type: 'PK', fields: ['ID'] }];
+  const child = newTable('Child', 'Child');
+  child.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', nullable: false },
+    { ...newField('LINK', 'Link'), type: 'INTEGER', nullable: false },
+  ];
+  child.keys = [{ type: 'PK', fields: ['ID'] }];
+  child.references = [
+    {
+      id: 'middle',
+      target: middle.id,
+      alias: 'middle',
+      fields: ['LINK'],
+      targetFields: ['ID'],
+      displayFields: ['PARENT'],
+      enforce: true,
+      attributes: {},
+    },
+    {
+      id: 'parent',
+      target: parent.id,
+      alias: 'parent',
+      fields: ['middle.PARENT'],
+      targetFields: ['ID'],
+      displayFields: [],
+      enforce: true,
+      attributes: {},
+    },
+  ];
+  document.tables = [parent, middle, child];
+  const edit = newFunction('ParentEdit', parent, 'XF200');
+  const start = newFunction('Start', parent, 'XF000');
+  start.table = '';
+  document.functions = [edit, start];
+  const definition = { formatVersion: 2 as const, documents: [document], mappings: [] };
+  const root = mkdtempSync(join(tmpdir(), 'i04-alias-graph-'));
+  const store = new ProjectStore(join(root, 'projects'));
+  const id = store.create({ name: 'Remote alias graph' }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  const parentRow = store.writeApplicationRecord(id, edit.id, 'create', {
+    definitionRevision: 1,
+    values: { ID: 'P' },
+  })!;
+  middle.attributes = { DB: 'MID' };
+  child.attributes = { DB: 'CHILD' };
+  store.saveApplication(id, 1, definition);
+  const source = join(root, 'source.sqlite');
+  const remote = new DatabaseSync(source);
+  remote.exec(
+    "CREATE TABLE Middle(ID INTEGER PRIMARY KEY,PARENT TEXT NOT NULL);INSERT INTO Middle VALUES(7,'P');CREATE TABLE Child(ID INTEGER PRIMARY KEY,LINK INTEGER NOT NULL);INSERT INTO Child VALUES(1,7)",
+  );
+  remote.close();
+  const middleBinding = store.bindSubDb(id, 'MID', source, document.id);
+  const childBinding = store.bindSubDb(id, 'CHILD', source, document.id);
+  const bytes = [middleBinding, childBinding].map((binding) =>
+    readFileSync(join(store.root, id, subDbPath(binding))),
+  );
+  store.applyApplication(id, 2, document.id);
+  const current = store.applicationRecord(id, edit.id, parentRow.key);
+  const request = {
+    definitionRevision: 2,
+    key: current.key,
+    revision: current.revision,
+    values: {},
+  };
+  expect(() => store.writeApplicationRecord(id, edit.id, 'delete', request)).toThrow(/参照/);
+  store.unbindSubDb(id, 'MID', document.id);
+  expect(() => store.writeApplicationRecord(id, edit.id, 'delete', request)).toThrow(/MID/);
+  expect(store.applicationRecord(id, edit.id, { ID: 'P' }).key).toEqual({ ID: 'P' });
+  expect(
+    [middleBinding, childBinding].map((binding) =>
+      readFileSync(join(store.root, id, subDbPath(binding))),
+    ),
+  ).toEqual(bytes);
 });
 
 test('actual imported definitions and business data preserve their local copy while reading the bound sub-DB', () => {

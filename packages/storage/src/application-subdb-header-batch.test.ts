@@ -117,7 +117,7 @@ function setup(mode: 'header' | 'detail' | 'both') {
       db.close();
     }
   };
-  return { ...f, batch, store, id, mainPath, untouched };
+  return { ...f, batch, store, id, mainPath, rowShadow, untouched };
 }
 
 for (const mode of ['header', 'detail', 'both'] as const)
@@ -224,7 +224,7 @@ test('an unbound XF300 detail reference fails before a header read rule can run'
   f.untouched();
 });
 
-test('XF310 detail references to a sub-DB are refused before header BR and BU rules', () => {
+test('XF310 direct and transitive unbound references fail before header BR/BU', () => {
   const f = setup('header');
   f.header.attributes = {};
   f.document.editorSystem!.subDBs.push({ id: 'MISSING', attributes: { ID: 'MISSING' } });
@@ -239,13 +239,40 @@ test('XF310 detail references to a sub-DB are refused before header BR and BU ru
     text: "throw Error('HEADER RULE MUST NOT RUN');",
   });
   const db = new DatabaseSync(f.mainPath);
-  db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=2').run(
-    JSON.stringify(f.definition),
+  const save = () =>
+    db
+      .prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=2')
+      .run(JSON.stringify(f.definition));
+  save();
+  expect(() => f.store.applicationDetail(f.id, f.inquiry.id, 'items', { ID: 'H' }, {})).toThrow(
+    /MISSING/,
+  );
+  f.lookup.attributes = {};
+  const nested = structuredClone(f.lookup);
+  nested.id += '_Nested';
+  nested.attributes = { DB: 'MISSING' };
+  nested.references = [];
+  f.document.tables.push(nested);
+  f.lookup.references.push({
+    id: 'nested',
+    target: nested.id,
+    alias: 'nested',
+    fields: ['ID'],
+    targetFields: ['ID'],
+    displayFields: [],
+    enforce: false,
+    attributes: {},
+  });
+  save();
+  expect(() => f.store.applicationDetail(f.id, f.inquiry.id, 'items', { ID: 'H' }, {})).toThrow(
+    /MISSING/,
+  );
+  f.lookup.references[0]!.target = 'Absent';
+  save();
+  expect(() => f.store.applicationDetail(f.id, f.inquiry.id, 'items', { ID: 'H' }, {})).toThrow(
+    /参照先.*Absent/,
   );
   db.close();
-  expect(() => f.store.applicationDetail(f.id, f.inquiry.id, 'items', { ID: 'H' }, {})).toThrow(
-    /MISSING.*XF310/,
-  );
   f.untouched();
 });
 
@@ -271,6 +298,73 @@ test('XF310 remote details are refused before any header BR or BU rule while the
   db.close();
   expect(() => f.store.applicationAggregate(f.id, aggregate.id, { ID: 'H' })).toThrow(/ROWS/);
   f.untouched();
+});
+
+test('XF310 remote header owner is refused before header BR/BU', () => {
+  const f = setup('header');
+  const aggregate = {
+    ...structuredClone(f.inquiry),
+    id: f.document.id + '_Aggregate',
+    type: 'XF310',
+    details: [f.inquiry.details[0]!],
+  };
+  f.document.functions.push(aggregate);
+  f.header.scripts.push({
+    id: 'mustNotRun',
+    name: '',
+    event: 'BR',
+    phase: '',
+    attributes: {},
+    text: "throw Error('HEADER RULE MUST NOT RUN');",
+  });
+  const db = new DatabaseSync(f.mainPath);
+  db.prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=2').run(
+    JSON.stringify(f.definition),
+  );
+  db.close();
+  expect(() => f.store.applicationAggregate(f.id, aggregate.id, { ID: 'H' })).toThrow(/HEAD/);
+  f.untouched();
+});
+
+test('a remote incoming reference blocks main delete even when the local shadow is empty', () => {
+  const f = setup('detail');
+  const db = new DatabaseSync(f.mainPath);
+  db.exec('DELETE FROM ' + quote(f.rowShadow));
+  const beforeHistory = db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+  db.close();
+  const edit = f.document.functions.find((fn) => fn.id === f.document.id + '_HeaderEdit')!;
+  const record = f.store.applicationRecord(f.id, edit.id, { ID: 'H' });
+  const request = { definitionRevision: 2, key: record.key, revision: record.revision, values: {} };
+  expect(() => f.store.writeApplicationRecord(f.id, edit.id, 'delete', request)).toThrow(/参照/);
+  f.header.scripts.push({
+    id: 'denyBD',
+    name: '',
+    event: 'BD',
+    phase: 'BR()',
+    attributes: {},
+    text: "throw Error('BD MUST NOT RUN');",
+  });
+  const update = new DatabaseSync(f.mainPath);
+  update
+    .prepare('UPDATE xtea_definition_versions SET definition=? WHERE revision=2')
+    .run(JSON.stringify(f.definition));
+  update.close();
+  f.store.unbindSubDb(f.id, 'ROWS', f.document.id);
+  expect(() => f.store.writeApplicationRecord(f.id, edit.id, 'delete', request)).toThrow(/ROWS/);
+  const after = new DatabaseSync(f.mainPath);
+  try {
+    expect(after.prepare('SELECT * FROM ' + quote(f.rowShadow)).all()).toEqual([]);
+    expect(after.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all()).toEqual(
+      beforeHistory,
+    );
+    expect(
+      after
+        .prepare('SELECT * FROM ' + quote(physicalTable(after, f.document.id, f.header.id)))
+        .all(),
+    ).toHaveLength(1);
+  } finally {
+    after.close();
+  }
 });
 
 function batch(state: ExecutionState) {

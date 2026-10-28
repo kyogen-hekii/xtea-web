@@ -510,8 +510,9 @@ export function physicalTable(db: DatabaseSync, document: string, table: string)
         .get(document, table)
     : undefined;
   if (!binding) throw new StorageError('データベースに適用されていないテーブルです: ' + table, 422);
-  // Existing imports may have a local copy despite DB identifying a different
-  // connection. Until the shared sub-DB router is installed, never use that copy.
+  // Permanent main-DB/write backstop: an imported sub-DB table may retain a
+  // local shadow. Never read or write it through this resolver; use the
+  // read-only referenceTable route for sub-DB reads.
   const definition = JSON.parse(String(binding.definition)) as { attributes?: { DB?: string } };
   if (definition.attributes?.DB)
     throw new StorageError(

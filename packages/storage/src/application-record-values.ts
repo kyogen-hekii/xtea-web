@@ -250,7 +250,7 @@ export function validateReferences(
           'SELECT ' +
             local.map(quote).join(',') +
             ' FROM ' +
-            quote(physicalTable(db, document.id, table.id)) +
+            referenceTable(db, document, table) +
             ' WHERE ' +
             targetKeys.map((id) => quote(id) + ' = ?').join(' AND '),
         );
@@ -357,6 +357,19 @@ export function validateStoredReferenceGraph(db: DatabaseSync, document: ModelDo
   }
 }
 
+/** Resolve incoming reference sources and aliases before any delete BD/BU rules. */
+export function preflightDeleteGraph(db: DatabaseSync, document: ModelDocument, table: ModelTable) {
+  for (const source of document.tables) {
+    if (!source.references.some((ref) => ref.enforce && ref.target === table.id)) continue;
+    referenceTable(db, document, source);
+    for (const ref of source.references) {
+      const target = document.tables.find((item) => item.id === ref.target);
+      if (!target) fail('参照先がありません: ' + ref.target);
+      referenceTable(db, document, target);
+    }
+  }
+}
+
 export function guardDelete(
   db: DatabaseSync,
   document: ModelDocument,
@@ -367,7 +380,7 @@ export function guardDelete(
     if (!from.references.some((ref) => ref.enforce && ref.target === table.id)) continue;
     // Resolve the stored physical graph in reference order. A prior alias must never
     // be mistaken for a same-named primary column, nor replay business scripts.
-    const statement = db.prepare('SELECT * FROM ' + quote(physicalTable(db, document.id, from.id)));
+    const statement = db.prepare('SELECT * FROM ' + referenceTable(db, document, from));
     statement.setReadBigInts(true);
     for (const record of statement.all()) {
       const scope: RecordValues = Object.fromEntries(
@@ -398,7 +411,7 @@ export function guardDelete(
         const params = keyValues.map((value, i) => boundValue(target, keys[i]!, value));
         const select = db.prepare(
           'SELECT * FROM ' +
-            quote(physicalTable(db, document.id, target.id)) +
+            referenceTable(db, document, target) +
             ' WHERE ' +
             keys.map((key) => quote(key) + ' = ?').join(' AND ') +
             (predicate.sql ? ' AND ' + predicate.sql : ''),
