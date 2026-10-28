@@ -336,19 +336,18 @@ test('RV-S12-CP1C-01: a same-host different-port iframe cannot initialize a numb
     const address = attacker.address();
     if (!address || typeof address === 'string') throw Error('No attacker test port.');
     const page = await context.newPage();
-    const requested = page.waitForRequest(
-      (request) => request.url() === origin + base + '/execute',
-    );
     const replied = page.waitForResponse(
       (response) => response.url() === origin + base + '/execute',
     );
     await page.goto(`http://127.0.0.1:${address.port}/`);
-    const iframeRequest = await requested;
-    const sent = await iframeRequest.allHeaders();
+    // Read the raw request headers only after the response: for a quickly
+    // refused iframe navigation, request.allHeaders() alone can wait forever
+    // for extra-info that the browser already delivered with the response.
+    const denied = await replied;
+    const sent = await denied.request().allHeaders();
     expect(sent['sec-fetch-site']).toBe('same-site');
     expect(sent.origin).toBeUndefined();
     expect(sent.cookie?.includes('xtea-auth=')).toBe(true);
-    const denied = await replied;
     expect(denied.status()).toBe(403);
     expect(await denied.headerValue('set-cookie')).toBeNull();
     expect(snapshot()).toEqual(before);
