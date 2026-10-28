@@ -146,6 +146,12 @@ export class ScriptExecution {
   private pinnedReplies = new Map<string, string>();
   private activeConsoleStep?: string;
   private suspendedConsoles: SuspendedConsole[] = [];
+  /** Host-only identities for currently active calls; never included in the wire state. */
+  private readonly activeFunctionFrames: { functionId: string; frameId: string; depth: number }[] =
+    [];
+  authorizationFrames() {
+    return this.activeFunctionFrames.map((frame) => ({ ...frame }));
+  }
   private stateSequence = 0;
   private stopped = false;
   private cancelWaiters = new Set<(error: Error) => void>();
@@ -729,7 +735,7 @@ export class ScriptExecution {
     /** Borrowed XF310 owner keeps its connection/retained VM after a child closes. */
     private keepDatabaseOpen = false,
     private reportAdapters: ReportAdapters = {},
-    preparation?: ReturnType<typeof runtimePreparation>,
+    private readonly preparation?: ReturnType<typeof runtimePreparation>,
     private readonly timerClock: () => number = Date.now,
     private readonly timerLeaseMs: number = 300000,
     private readonly timerLimits: TimerExecutionLimits = {},
@@ -748,7 +754,7 @@ export class ScriptExecution {
       logs: [],
     };
     this.checkpoint = structuredClone(session);
-    bindSession(db, session, this.document);
+    bindSession(db, session, this.document, preparation);
   }
 
   start(): Promise<ExecutionState> {
@@ -3828,6 +3834,22 @@ export class ScriptExecution {
     depth: number,
     transfer?: MapTransfer,
   ) {
+    const frame = { functionId, frameId: randomUUID(), depth };
+    this.activeFunctionFrames.push(frame);
+    try {
+      return await this.invokeTracked(functionId, parameters, depth, transfer);
+    } finally {
+      const index = this.activeFunctionFrames.indexOf(frame);
+      if (index !== -1) this.activeFunctionFrames.splice(index, 1);
+    }
+  }
+
+  private async invokeTracked(
+    functionId: string,
+    parameters: ScriptParameters,
+    depth: number,
+    transfer?: MapTransfer,
+  ) {
     // Script calls carry their own graph and restore it inside the suspended VM.
     // UI calls have no VM on the stack: use the nearest owning frame, preserving shallow
     // copy semantics (object values shared even when HEADER/CALL copy the Map itself).
@@ -3964,9 +3986,9 @@ export class ScriptExecution {
   }> {
     this.guard();
     if (depth >= 16) throw new Error('機能呼出の深さが上限を超えました。');
-    // Shared preparation/launch/child-call boundary. S12 menu grants are not yet
-    // available here; preparation must never be treated as permission to execute.
-    const preparation = runtimePreparation(this.document);
+    // Preparation is selected for the authenticated scope by the host. It is
+    // not permission to execute: root and child authorization are separate.
+    const preparation = this.preparation ?? runtimePreparation(this.document);
     const prepared = preparation.prepare(functionId);
     const fn =
       'status' in prepared

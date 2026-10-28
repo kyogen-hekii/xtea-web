@@ -4331,6 +4331,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Separate versioned project-user credential store; original Driver is reference material only."
     },
+    "apps/server/src/function-authorization.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Server-scoped grant decisions and opaque retained-run delegation; no verbatim Java."
+    },
     "apps/server/src/runtime-auth.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
@@ -6211,6 +6216,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/runtime-authorization.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Interprets exact menu grant tokens and option function IDs using canonical project definitions; no verbatim Java."
     },
     "packages/model/src/runtime-preparation.ts": {
       "classification": "ported",

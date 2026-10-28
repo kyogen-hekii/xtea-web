@@ -33,6 +33,7 @@ import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
 import { RuntimeSessions } from './runtime-auth';
+import { FunctionAuthority } from './function-authorization';
 import {
   admission,
   OwnerSessions,
@@ -88,6 +89,12 @@ export function createApp(
     },
   });
   const runtimeSessions = new RuntimeSessions(store);
+  const functions = new FunctionAuthority({
+    identity: (key) => runtimeSessions.authorizationBySessionKey(key),
+    applied: (project) => store.authorizationDefinition(project),
+    run: (project, run, client) => store.authorizationRun(project, run, client),
+    prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
+  });
   store.registerAuthenticatedIdentity((key) => {
     const runtime = runtimeSessions.identityBySessionKey(key);
     if (runtime) return { role: 'runtime', ...runtime };
@@ -134,6 +141,48 @@ export function createApp(
   // before runtime cookies, request bodies or project stores are touched.
   const admit = admission(ownerSessions, allowedOrigins, runtimeSessions);
   app.use('/api/*', admit);
+  // Authorize each direct function before allocating a runtime cookie, reading
+  // business data, running LoginScript, parsing bodies or emitting outputs.
+  // Retained /runs paths have a separate owner check.
+  for (const suffix of [
+    'start',
+    'picker',
+    'records',
+    'field-options',
+    'record',
+    'details/:detailId',
+    'references/:referenceId',
+    'aggregate',
+    'aggregate/row',
+    'aggregate/add',
+    'aggregate/check',
+  ])
+    app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
+      const principal = c.get('principal');
+      let client = '';
+      if (principal.role === 'runtime') {
+        const cookie = getCookie(c, 'xtea-runtime');
+        const tab = c.req.header('X-Xtea-Tab');
+        if (
+          cookie &&
+          z.uuid().safeParse(cookie).success &&
+          (tab === undefined || z.uuid().safeParse(tab).success)
+        )
+          client =
+            `xtea-auth:${principal.sessionKey}:` + (tab ? `xtea-tab:${tab}:${cookie}` : cookie);
+      }
+      if (
+        !functions.authorize(
+          principal,
+          c.req.param('id'),
+          c.req.param('functionId'),
+          client,
+          c.req.header('x-xtea-delegation'),
+        )
+      )
+        return c.json({ error: 'この機能の実行は許可されていません。' }, 403);
+      return next();
+    });
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: '入力が大きすぎます。' }, 413),

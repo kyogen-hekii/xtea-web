@@ -22,7 +22,7 @@ const instant = z.string().refine((value) => {
     return false;
   }
 });
-const grant = z
+export const menuGrantSchema = z
   .string()
   .max(4096)
   .refine((value) => {
@@ -42,7 +42,7 @@ export const projectUserSchema = z
     validFrom: instant,
     validUntil: instant.nullable(),
     enabled: z.boolean(),
-    menuGrant: grant,
+    menuGrant: menuGrantSchema,
   })
   .strict()
   .refine((value) => value.validUntil === null || value.validFrom < value.validUntil, {

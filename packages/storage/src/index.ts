@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   workspaceInventory,
   putWorkspaceFile,
@@ -83,7 +83,7 @@ export type { RuntimeUser } from './application-filter-history';
 /** Host-provided authentication, independent of runtime cookies and request parameters. */
 export type AuthenticatedIdentity =
   | { role: 'owner' }
-  | { role: 'runtime'; project: string; user: RuntimeUser };
+  | { role: 'runtime'; project: string; user: RuntimeUser; menuGrant?: unknown };
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
 import { applicationFromV1 } from './application-v1';
 import {
@@ -97,7 +97,7 @@ import { evaluateLoginScript } from './application-rules';
 import { runtimeLoginAllowed } from './runtime-login-policy';
 import { ScriptExecution, type TimerExecutionLimits } from './application-execution';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
-import { runtimePreparation } from './application-preparation';
+import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
 export { defaultReportAdapters, formatReportData } from './application-report-adapters';
@@ -308,7 +308,7 @@ export class ProjectStore {
     string,
     { fingerprint: string; document: ModelDocument }
   >();
-  private preparedApplication(id: string, active: ReturnType<typeof activeApplication>) {
+  private cachedAppliedApplication(id: string, active: ReturnType<typeof activeApplication>) {
     // Revisions are immutable in normal editing/imports. Also compare content so a
     // restored backup with reused revision numbers cannot reuse a different plan.
     const fingerprint = JSON.stringify(active);
@@ -317,8 +317,67 @@ export class ProjectStore {
       cached = { fingerprint, document: active.document };
       this.preparedApplications.set(id, cached);
     }
-    runtimePreparation(cached.document);
     return { ...active, document: cached.document };
+  }
+  private preparationFor(
+    project: string,
+    active: ReturnType<typeof activeApplication>,
+    identity: { user?: RuntimeUser; runtime: boolean; menuGrant?: unknown },
+  ) {
+    return identity.runtime
+      ? runtimeUserPreparation(active.document, {
+          project,
+          user: identity.user!.ID,
+          revision: active.revision,
+          menuGrant: identity.menuGrant,
+        })
+      : runtimePreparation(active.document);
+  }
+  /** Host-only applied definition read. No LoginScript, session, preload or business
+   * operation is run; the returned document cannot mutate the shared snapshot. */
+  authorizationDefinition(id: string) {
+    this.assertAcceptingWork();
+    this.get(id);
+    const db = new DatabaseSync(toNamespacedPath(join(this.directory(id), 'data.sqlite3')), {
+      readOnly: true,
+      timeout: 0,
+    });
+    try {
+      db.exec('BEGIN');
+      const active = activeApplication(db);
+      return { revision: active.revision, document: structuredClone(active.document) };
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      db.close();
+    }
+  }
+  /** Server-internal preparation for a freshly authenticated scope. This method
+   * does not authorize callers or expose a runtime DTO. */
+  authorizationPreparation(id: string, user: string, menuGrant: unknown) {
+    this.assertAcceptingWork();
+    this.get(id);
+    const db = new DatabaseSync(toNamespacedPath(join(this.directory(id), 'data.sqlite3')), {
+      readOnly: true,
+      timeout: 0,
+    });
+    try {
+      db.exec('BEGIN');
+      const active = this.cachedAppliedApplication(id, activeApplication(db));
+      const preparation = runtimeUserPreparation(active.document, {
+        project: id,
+        user,
+        revision: active.revision,
+        menuGrant,
+      });
+      return {
+        revision: active.revision,
+        definitionTag: createHash('sha256').update(JSON.stringify(active.document)).digest('hex'),
+        preload: structuredClone(preparation.summary),
+      };
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      db.close();
+    }
   }
   /** Only explicit direct XF100 reads (refresh nonce) retain the all-row snapshot for paging. */
   private readonly listingCache = new Map<
@@ -407,7 +466,7 @@ export class ProjectStore {
     mkdirSync(root, { recursive: true });
   }
 
-  private authenticatedUser(project: string, client: string) {
+  private authenticatedContext(project: string, client: string) {
     this.assertRuntimeClient(client);
     // Authentication and tab namespaces isolate executions; neither is a
     // substitute for the trusted user adapter's attributes.
@@ -421,6 +480,8 @@ export class ProjectStore {
     const scoped = authentication?.[2] ?? client;
     const identity = /^xtea-tab:[0-9a-f-]{36}:(.+)$/i.exec(scoped)?.[1] ?? scoped;
     let user: RuntimeUser | undefined;
+    let runtime = false;
+    let menuGrant: unknown;
     if (authentication && this.authenticatedIdentities.size) {
       const matches = [...this.authenticatedIdentities].flatMap((resolve) => {
         const found = resolve(authentication[1]!);
@@ -432,6 +493,8 @@ export class ProjectStore {
         if (authenticated.project !== project)
           throw new StorageError('プロジェクトが見つかりません。', 404);
         user = authenticated.user;
+        runtime = true;
+        menuGrant = authenticated.menuGrant;
       } else user = this.resolveUser?.(project, identity);
     } else user = this.resolveUser?.(project, identity);
     if (
@@ -446,7 +509,7 @@ export class ProjectStore {
       throw new StorageError('認証済み利用者の属性を確認してください。', 422);
     // The adapter may carry credentials or other host-only fields. Never retain them
     // in a runtime session, checkpoint or execution snapshot.
-    return user
+    const sanitized = user
       ? {
           ID: user.ID,
           Name: user.Name,
@@ -454,6 +517,11 @@ export class ProjectStore {
           EmailAddress: user.EmailAddress,
         }
       : undefined;
+    if (runtime && !sanitized) throw new StorageError('認証済み利用者を確認してください。', 401);
+    return { user: sanitized, runtime, menuGrant };
+  }
+  private authenticatedUser(project: string, client: string) {
+    return this.authenticatedContext(project, client).user;
   }
 
   /** Explicitly imported project assets only; no access to arbitrary host paths. */
@@ -880,16 +948,22 @@ export class ProjectStore {
   private withRuntime<T>(
     id: string,
     client: string | undefined,
-    action: (db: DatabaseSync, session: RuntimeSession) => T,
+    action: (
+      db: DatabaseSync,
+      session: RuntimeSession,
+      preparation: ReturnType<typeof runtimePreparation>,
+    ) => T,
   ): T {
     this.assertRuntimeClient(client ?? this.localClient);
     return this.withApplication(
       id,
       (db) => {
-        const active = this.preparedApplication(id, activeApplication(db));
+        const active = this.cachedAppliedApplication(id, activeApplication(db));
         const key = (client ?? this.localClient) + ':' + id;
         const previous = this.sessions.get(key);
-        const user = this.authenticatedUser(id, client ?? this.localClient);
+        const identity = this.authenticatedContext(id, client ?? this.localClient);
+        const user = identity.user;
+        const preparation = this.preparationFor(id, active, identity);
         const reusable =
           previous?.document === active.document.id &&
           previous.revision === active.revision &&
@@ -903,10 +977,10 @@ export class ProjectStore {
           ? structuredClone(previous)
           : newRuntimeSession(db, active.document, active.revision);
         session.user = user;
-        bindSession(db, session, active.document);
+        bindSession(db, session, active.document, preparation);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         if (!reusable) evaluateLoginScript(db, active.document);
-        const result = action(db, session);
+        const result = action(db, session, preparation);
         this.sessions.set(key, session);
         return result;
       },
@@ -917,17 +991,20 @@ export class ProjectStore {
   }
   /** Return a caller-owned snapshot. Mutating it must not poison prepared runtime plans. */
   activeApplication(id: string, client?: string) {
-    return structuredClone(this.runtimeState(id, client));
+    return structuredClone(this.runtimeState(id, client).state);
   }
   private runtimeState(
     id: string,
     client?: string,
   ): {
-    document: ModelDocument;
-    revision: number;
-    session: { id: string; startedAt: string; attributes: RecordValues };
-    preload: MenuPreparation;
-    execution?: ExecutionState;
+    state: {
+      document: ModelDocument;
+      revision: number;
+      session: { id: string; startedAt: string; attributes: RecordValues };
+      preload: MenuPreparation;
+      execution?: ExecutionState;
+    };
+    preparation: ReturnType<typeof runtimePreparation>;
   } {
     this.assertRuntimeClient(client ?? this.localClient);
     if (this.runningProjects.has(id)) {
@@ -938,32 +1015,38 @@ export class ProjectStore {
           ['running', 'waiting'].includes(entry.execution.state.status),
       );
       if (running) {
-        if (
-          !isDeepStrictEqual(running.user, this.authenticatedUser(id, client ?? this.localClient))
-        )
+        const identity = this.authenticatedContext(id, client ?? this.localClient);
+        if (!isDeepStrictEqual(running.user, identity.user))
           throw new StorageError('実行中の処理が見つかりません。', 404);
         // The launch snapshot predates child/explicit checkpoints. Expose only
         // the owner's published session, never the retained VM's pending effects.
         const session = this.sessions.get((client ?? this.localClient) + ':' + id)!;
+        const preparation = this.preparationFor(id, running.active, identity);
         return {
-          ...running.active,
-          preload: structuredClone(runtimePreparation(running.active.document).summary),
-          session: {
-            id: session.id,
-            startedAt: session.startedAt,
-            attributes: { ...session.attributes },
+          preparation,
+          state: {
+            ...running.active,
+            preload: structuredClone(preparation.summary),
+            session: {
+              id: session.id,
+              startedAt: session.startedAt,
+              attributes: { ...session.attributes },
+            },
+            execution: running.execution.snapshot(),
           },
-          execution: running.execution.snapshot(),
         };
       }
     }
-    return this.withRuntime(id, client, (db, session) => ({
-      ...runtimeApplication(db),
-      preload: structuredClone(runtimePreparation(runtimeApplication(db).document).summary),
-      session: {
-        id: session.id,
-        startedAt: session.startedAt,
-        attributes: { ...session.attributes },
+    return this.withRuntime(id, client, (db, session, preparation) => ({
+      preparation,
+      state: {
+        ...runtimeApplication(db),
+        preload: structuredClone(preparation.summary),
+        session: {
+          id: session.id,
+          startedAt: session.startedAt,
+          attributes: { ...session.attributes },
+        },
       },
     }));
   }
@@ -1021,7 +1104,7 @@ export class ProjectStore {
     )
       throw new StorageError('処理履歴の上限です。しばらく待ってから実行してください。', 409);
     const design = this.application(id);
-    const active = this.runtimeState(id, client);
+    const { state: active, preparation } = this.runtimeState(id, client);
     if (active.revision !== input.definitionRevision)
       throw new StorageError('実行定義が変更されています。再読み込みしてください。', 409);
     if (
@@ -1081,7 +1164,7 @@ export class ProjectStore {
       },
       false,
       this.reportAdapters,
-      runtimePreparation(active.document),
+      preparation,
       this.timerClock,
       this.timerLeaseMs,
       this.timerLimits,
@@ -1126,6 +1209,32 @@ export class ProjectStore {
       );
     }
     return entry.execution;
+  }
+  /** Host-only check of a live retained execution. A request-supplied run ID is
+   * never enough: project, exact authenticated client, user and liveness match. */
+  authorizationRun(id: string, executionId: string, client: string) {
+    this.assertRuntimeClient(client);
+    const entry = this.executions.get(executionId);
+    if (
+      !entry ||
+      entry.project !== id ||
+      entry.client !== client ||
+      entry.finishedAt ||
+      !['running', 'waiting'].includes(entry.execution.state.status) ||
+      !isDeepStrictEqual(entry.user, this.authenticatedUser(id, client))
+    )
+      return undefined;
+    const frames = entry.execution.authorizationFrames();
+    if (frames[0]?.functionId !== entry.execution.state.functionId || frames[0]?.depth !== 0)
+      return undefined;
+    return {
+      functionId: entry.execution.state.functionId,
+      revision: entry.active.revision,
+      definitionTag: createHash('sha256')
+        .update(JSON.stringify(entry.active.document))
+        .digest('hex'),
+      frames,
+    };
   }
   /** Revoke every runtime namespace belonging to one server-authenticated session. */
   async revokeAuthenticatedSession(sessionKey: string) {
@@ -1237,7 +1346,7 @@ export class ProjectStore {
   ) {
     this.assertRuntimeClient(client ?? this.localClient);
     if (query.refresh && !this.runningProjects.has(id)) {
-      const active = this.runtimeState(id, client);
+      const { state: active } = this.runtimeState(id, client);
       const fn = active.document.functions.find((item) => item.id === functionId);
       if (
         fn?.type === 'XF100' &&
@@ -1336,12 +1445,12 @@ export class ProjectStore {
     }
     if (this.aggregateFrames.size >= 100)
       throw new StorageError('一括編集の入力待ちは100件までです。', 409);
-    const active = this.runtimeState(id, owner);
+    const { state: active, preparation } = this.runtimeState(id, owner);
     const sessionBaseline = structuredClone(this.sessions.get(owner + ':' + id)!);
     const db = openDatabase(join(this.directory(id), 'data.sqlite3'));
     try {
       // A suspended editor must not mutate the published session before its save.
-      bindSession(db, structuredClone(sessionBaseline), active.document);
+      bindSession(db, structuredClone(sessionBaseline), active.document, preparation);
       const frame = new AggregateFrame(db, functionId, key);
       this.aggregateFrames.set(frameKey, {
         project: id,
@@ -1408,7 +1517,7 @@ export class ProjectStore {
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
     if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
-    const active = this.runtimeState(id, owner);
+    const { state: active, preparation } = this.runtimeState(id, owner);
     if (active.revision !== entry.frame.snapshot.definitionRevision)
       throw new StorageError('実行中の定義が変更されています。', 409);
     const addition = aggregateRowAddition(entry.frame);
@@ -1458,7 +1567,7 @@ export class ProjectStore {
       undefined,
       true,
       this.reportAdapters,
-      runtimePreparation(active.document),
+      preparation,
     );
     execution.state.aggregateOwner = { functionId, key: structuredClone(input.key) };
     addition.attach(call.action, execution);

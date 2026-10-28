@@ -17,6 +17,7 @@ export * from './detail-row-add';
 export * from './detail-row-add-schema';
 export * from './menu';
 export * from './runtime-preparation';
+export * from './runtime-authorization';
 export * from './field-options';
 export * from './edit-codes';
 export * from './report-edit-value';

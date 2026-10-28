@@ -8,6 +8,7 @@ import { functionDefinitionProblems } from './function-definitions';
 import { reportDefinition } from './report-definition';
 import { headerDetailReportDefinition } from './header-detail-report';
 import { batchConfiguration } from './batch-grouping';
+import type { ModelMenu } from './menu';
 
 export type PreparedFunction = {
   fn: ModelFunction;
@@ -59,11 +60,14 @@ export type MenuPreparation = {
 };
 
 /** Session.java:1220–1227 uses StringTokenizer, not a whitespace-normalizing list.
- * Empty tokens are ignored; exact references are deduplicated across ALL menus. */
-export function menuPreloadReferences(document: ModelDocument): string[] {
+ * Empty tokens are ignored; exact references are deduplicated across selected menus. */
+export function menuPreloadReferences(
+  document: ModelDocument,
+  menus: readonly ModelMenu[] = document.menus,
+): string[] {
   return [
     ...new Set(
-      document.menus.flatMap((menu) =>
+      menus.flatMap((menu) =>
         (menu.attributes?.FunctionsToBeLoaded ?? '').split(';').filter(Boolean),
       ),
     ),
@@ -75,8 +79,11 @@ export function menuPreloadReferences(document: ModelDocument): string[] {
 export class FunctionPreparation {
   private prepared = new Map<string, PreparedFunction>();
   readonly summary: MenuPreparation;
-  constructor(readonly document: ModelDocument) {
-    const requested = menuPreloadReferences(document);
+  constructor(
+    readonly document: ModelDocument,
+    menus: readonly ModelMenu[] = document.menus,
+  ) {
+    const requested = menuPreloadReferences(document, menus);
     this.summary = {
       skipped: document.attributes.WebSkipPreload === 'T',
       requested,
@@ -90,9 +97,9 @@ export class FunctionPreparation {
         else this.summary.prepared.push({ functionId, type: result.fn.type });
       }
   }
-  /** Future S12 boundary: authenticated menu grants must be checked before collecting
-   * authorized menus/preparing AND before every launch/child call. This is NOT an
-   * authorization decision; WebSkipPreload is only a performance/configuration option. */
+  /** This is NOT an authorization decision. Callers must check the current grant
+   * and delegated authority before launch or child calls; preparation is only a
+   * read-only performance/configuration operation. */
   prepare(functionId: string): PreparedFunction | PreloadDiagnostic {
     const cached = this.prepared.get(functionId);
     if (cached) return cached;

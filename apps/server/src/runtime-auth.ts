@@ -126,7 +126,7 @@ export class RuntimeSessions {
   private resolveKey(
     key: string,
     touch: boolean,
-  ): { principal: RuntimePrincipal; user: RuntimeUser } | undefined {
+  ): { principal: RuntimePrincipal; user: RuntimeUser; menuGrant: string } | undefined {
     if (!/^[0-9a-f]{64}$/.test(key)) return undefined;
     const session = this.sessions.get(key);
     if (!session) return undefined;
@@ -158,6 +158,7 @@ export class RuntimeSessions {
         EmployeeNo: current.user.employeeNumber,
         EmailAddress: current.user.email,
       },
+      menuGrant: current.user.menuGrant,
     };
   }
   resolve(token: string | undefined, touch = true): RuntimePrincipal | undefined {
@@ -165,9 +166,25 @@ export class RuntimeSessions {
     return this.resolveKey(keyOf(token), touch)?.principal;
   }
   /** Host-only identity lookup: never accepts a runtime cookie, tab, header or user ID. */
-  identityBySessionKey(key: string): { project: string; user: RuntimeUser } | undefined {
+  identityBySessionKey(
+    key: string,
+  ): { project: string; user: RuntimeUser; menuGrant: string } | undefined {
     const resolved = this.resolveKey(key, false);
-    return resolved && { project: resolved.principal.project, user: resolved.user };
+    return (
+      resolved && {
+        project: resolved.principal.project,
+        user: resolved.user,
+        menuGrant: resolved.menuGrant,
+      }
+    );
+  }
+  /** Revalidate the server-held session and account revision; grants never come
+   * from request parameters, cookies other than the opaque session, or tabs. */
+  authorizationBySessionKey(
+    key: string,
+  ): { principal: RuntimePrincipal; menuGrant: string } | undefined {
+    const resolved = this.resolveKey(key, false);
+    return resolved && { principal: resolved.principal, menuGrant: resolved.menuGrant };
   }
   logout(token: string | undefined) {
     if (token && tokenValid(token)) this.sessions.delete(keyOf(token));

@@ -90,7 +90,7 @@ import {
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
-import { runtimeApplication, runtimeSession } from './application-session';
+import { boundRuntimePreparation, runtimeApplication, runtimeSession } from './application-session';
 import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
 import { RuleExecution, withRules } from './application-rule-execution';
@@ -119,7 +119,7 @@ const MAX_DETAIL_TABS = 20;
 
 function context(db: DatabaseSync, functionId: string) {
   const active = runtimeApplication(db);
-  const fn = runtimeFunction(active.document, functionId);
+  const fn = runtimeFunction(active.document, functionId, boundRuntimePreparation(db));
   if (!fn) throw new StorageError('機能が見つかりません。', 404);
   const table = active.document.tables.find((item) => item.id === fn.table);
   if (!table) fail('使用するテーブルが見つかりません。');

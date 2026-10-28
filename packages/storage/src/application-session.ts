@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
-import type { ModelDocument, RecordValues } from '@xtea/model';
+import type { FunctionPreparation, ModelDocument, RecordValues } from '@xtea/model';
 import { controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
@@ -25,9 +25,23 @@ export type RuntimeSession = {
 };
 const sessions = new WeakMap<DatabaseSync, RuntimeSession>();
 const documents = new WeakMap<DatabaseSync, ModelDocument>();
-export function bindSession(db: DatabaseSync, session: RuntimeSession, document: ModelDocument) {
+const preparations = new WeakMap<DatabaseSync, FunctionPreparation>();
+export function bindSession(
+  db: DatabaseSync,
+  session: RuntimeSession,
+  document: ModelDocument,
+  preparation?: FunctionPreparation,
+) {
+  if (preparation && preparation.document !== document)
+    throw new StorageError('実行定義と事前準備が一致しません。', 422);
   sessions.set(db, session);
   documents.set(db, document);
+  if (preparation) preparations.set(db, preparation);
+  else preparations.delete(db);
+}
+/** Host-only plan for this connection, never authentication or execution authority. */
+export function boundRuntimePreparation(db: DatabaseSync) {
+  return preparations.get(db);
 }
 export function runtimeApplication(db: DatabaseSync) {
   const state = runtimeSession(db);
