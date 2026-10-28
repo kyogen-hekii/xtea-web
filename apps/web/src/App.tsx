@@ -3,6 +3,7 @@ import { authenticationChanged, trackedFetch } from './activity';
 import { Icon, Loading, Notice } from './components';
 import { Projects } from './Projects';
 import { ProjectWorkspace, type ProjectSection } from './ProjectWorkspace';
+import { RuntimeAccount, RuntimeLogin } from './RuntimeAuth';
 
 function useRoute() {
   const [hash, setHash] = useState(window.location.hash);
@@ -24,12 +25,14 @@ type AuthState =
   | { kind: 'loading' }
   | { kind: 'signed-out' }
   | { kind: 'ready'; id: string; devSkipLogin: boolean }
+  | { kind: 'runtime'; id: string; project: string }
   | { kind: 'error'; message: string };
 
 export function App() {
   const route = useRoute();
   const [auth, setAuth] = useState<AuthState>({ kind: 'loading' });
   const [retry, setRetry] = useState(0);
+  const [loginMode, setLoginMode] = useState<'owner' | 'runtime'>('owner');
   const [loggingOut, setLoggingOut] = useState(false);
   useEffect(() => {
     let active = true;
@@ -39,6 +42,13 @@ export function App() {
         if (!response.ok) throw Error('認証状態を確認できません。');
         const data = await response.json();
         if (data.authenticated === false) return { kind: 'signed-out' } as const;
+        if (
+          data.authenticated === true &&
+          data.user?.role === 'runtime' &&
+          typeof data.user.id === 'string' &&
+          typeof data.user.project === 'string'
+        )
+          return { kind: 'runtime', id: data.user.id, project: data.user.project } as const;
         if (
           data.authenticated === true &&
           data.user?.role === 'owner' &&
@@ -52,7 +62,10 @@ export function App() {
         throw Error('認証状態を確認できません。');
       })
       .then((state) => {
-        if (active) setAuth(state);
+        if (active) {
+          if (state.kind === 'runtime') setLoginMode('runtime');
+          setAuth(state);
+        }
       })
       .catch(() => {
         if (active)
@@ -111,8 +124,31 @@ export function App() {
       </main>
     );
   if (auth.kind === 'signed-out')
+    return loginMode === 'runtime' ? (
+      <RuntimeLogin
+        project={route.id}
+        onBack={() => setLoginMode('owner')}
+        onLogin={({ id, project }) => setAuth({ kind: 'runtime', id, project })}
+      />
+    ) : (
+      <OwnerLogin
+        onLogin={(id, devSkipLogin) => setAuth({ kind: 'ready', id, devSkipLogin })}
+        onRuntime={() => setLoginMode('runtime')}
+      />
+    );
+  if (auth.kind === 'runtime')
     return (
-      <OwnerLogin onLogin={(id, devSkipLogin) => setAuth({ kind: 'ready', id, devSkipLogin })} />
+      <RuntimeAccount
+        identity={auth}
+        onLogout={() => {
+          setLoginMode('runtime');
+          void logout();
+        }}
+        onChanged={() => {
+          setLoginMode('runtime');
+          setAuth({ kind: 'signed-out' });
+        }}
+      />
     );
   return (
     <div className="app-shell">
@@ -189,7 +225,13 @@ export function App() {
   );
 }
 
-function OwnerLogin({ onLogin }: { onLogin: (id: string, devSkipLogin: boolean) => void }) {
+function OwnerLogin({
+  onLogin,
+  onRuntime,
+}: {
+  onLogin: (id: string, devSkipLogin: boolean) => void;
+  onRuntime: () => void;
+}) {
   const [id, setId] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -256,6 +298,9 @@ function OwnerLogin({ onLogin }: { onLogin: (id: string, devSkipLogin: boolean) 
             </button>
           </fieldset>
         </form>
+        <button className="text-button" type="button" disabled={busy} onClick={onRuntime}>
+          利用者としてログイン
+        </button>
         <p className="auth-help">
           初回設定・パスワード再設定は、サーバーのPCで{' '}
           <code>node dist/server/index.mjs owner setup</code> または <code>owner recover</code>{' '}

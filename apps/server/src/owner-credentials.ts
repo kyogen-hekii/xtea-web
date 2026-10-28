@@ -86,6 +86,28 @@ function derive(password: string, salt: Uint8Array): Promise<Buffer> {
   });
 }
 
+/** Verify a validated strong credential without exposing its bytes. */
+export async function verifyStrongCredential(
+  password: string,
+  salt: Uint8Array,
+  verifier: Uint8Array,
+) {
+  try {
+    validatePassword(password);
+  } catch {
+    return false;
+  }
+  if (salt.byteLength !== saltLength || verifier.byteLength !== keyLength) return false;
+  return timingSafeEqual(await derive(password, salt), verifier);
+}
+
+/** The same versioned parameters and independent salts serve newly created users. */
+export async function createStrongCredential(password: string) {
+  validatePassword(password);
+  const salt = randomBytes(saltLength);
+  return { algorithm: 'scrypt-v1' as const, salt, verifier: await derive(password, salt) };
+}
+
 function pathFor(root: string, create: boolean): string | undefined {
   if (!existsSync(root)) {
     if (!create) return undefined;

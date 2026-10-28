@@ -7,7 +7,11 @@ import { newField } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase, endTransaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { fieldChoices, userVariantDescription } from './application-field-options';
+import {
+  fieldChoices,
+  userVariantChoices,
+  userVariantDescription,
+} from './application-field-options';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 
@@ -39,6 +43,33 @@ function setup(prefix = 'Choices') {
   };
   return { ...model, store, id, db, codes, rows, values };
 }
+
+test('user-variant category and code keys preserve VARCHAR spaces and accept CHAR padding', () => {
+  const { db, codes, document, variants } = setup('TypedCodes');
+  try {
+    db.exec(`DELETE FROM ${codes}`);
+    const category = variants.fields.find((field) => field.id === 'IDUSERKUBUN')!;
+    const code = variants.fields.find((field) => field.id === 'KBUSERKUBUN')!;
+    category.type = code.type = 'VARCHAR';
+    db.prepare(
+      `INSERT INTO ${codes} (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)`,
+    ).run('STATUS ', 'A ', 'padded', 1);
+    expect(userVariantChoices(db, document, 'STATUS')).toEqual([]);
+    expect(userVariantDescription(db, document, 'STATUS ', 'A')).toBe('');
+    expect(userVariantDescription(db, document, 'STATUS ', 'A ')).toBe('padded');
+    db.prepare(
+      `INSERT INTO ${codes} (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)`,
+    ).run('STATUS', 'A', 'exact', 2);
+    expect(userVariantChoices(db, document, 'STATUS')).toEqual([{ value: 'A', label: 'exact' }]);
+    expect(userVariantDescription(db, document, 'STATUS', 'A')).toBe('exact');
+    db.prepare(`DELETE FROM ${codes} WHERE IDUSERKUBUN=?`).run('STATUS');
+    category.type = code.type = 'CHAR';
+    expect(userVariantChoices(db, document, 'STATUS')).toEqual([{ value: 'A', label: 'padded' }]);
+    expect(userVariantDescription(db, document, 'STATUS', 'A')).toBe('padded');
+  } finally {
+    db.close();
+  }
+});
 
 test('fixed choices, code descriptions and boolean values match both original Driver versions with renamed tables', () => {
   const reference = JSON.parse(

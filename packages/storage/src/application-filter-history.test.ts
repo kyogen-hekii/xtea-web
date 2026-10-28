@@ -395,7 +395,9 @@ test('retained initialization is a snapshot; searches save autonomously without 
   expect(() => f.store.queryExecution(f.id, state.id, step, {}, 'alice')).toThrow('見つかりません');
   expect(() => f.store.activeApplication(f.id, 'alice')).toThrow('見つかりません');
   expect(() => f.store.startExecution(f.id, f.start.id, input, 'alice')).toThrow('見つかりません');
-  f.setUser({ ID: 'alice' });
+  f.setUser({ ID: 'alice', Name: 'Changed', EmployeeNo: '0' });
+  expect(() => f.store.queryExecution(f.id, state.id, step, {}, 'alice')).toThrow('見つかりません');
+  f.setUser({ ID: 'alice', Name: '利用者 alice', EmployeeNo: '0' });
   const done = await f.store.replyExecution(
     f.id,
     state.id,

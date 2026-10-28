@@ -62,16 +62,26 @@ test('runtime Web BYTEA companion survives type switching, save and reload along
   await selectTable(page, '新しいテーブル');
   await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await expect(page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true })).toHaveValue('ID');
+  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await page.getByLabel('ID の長さ', { exact: true }).fill('24');
   await page.getByLabel('FIELD_2 の長さ', { exact: true }).fill('48');
   await save(page);
   saved = await state(page);
-  expect(
-    saved.definition.documents.find((doc: { kind: string }) => doc.kind === 'runtime').tables[0]
-      .fields[1],
-  ).toMatchObject({
+  const runtimeFields = saved.definition.documents.find(
+    (doc: { kind: string }) => doc.kind === 'runtime',
+  ).tables[0].fields;
+  expect(runtimeFields[0]).toMatchObject({ id: 'ID', size: 24, attributes: { Size: '24' } });
+  expect(runtimeFields[1]).toMatchObject({
     size: 48,
-    attributes: { ByteaTypeField: 'ID' },
+    attributes: { ByteaTypeField: 'ID', Size: '48' },
   });
+  await reloadSettled(page);
+  await selectTable(page, '新しいテーブル');
+  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await expect(page.getByLabel('ID の長さ', { exact: true })).toHaveValue('24');
+  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await expect(page.getByLabel('FIELD_2 の長さ', { exact: true })).toHaveValue('48');
+  await expect(page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true })).toHaveValue('ID');
 });
 
 test('imported BYTEA companion is editable and retained without replacing native source metadata', async ({
@@ -84,18 +94,21 @@ test('imported BYTEA companion is editable and retained without replacing native
   await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await expect(page.getByLabel('DATA のBYTEA型項目', { exact: true })).toHaveValue('ID');
   await page.getByLabel('DATA のBYTEA型項目', { exact: true }).fill('EXT');
+  await page.getByLabel('DATA の長さ', { exact: true }).fill('42');
   await save(page);
   const saved = await state(page);
   expect(
     saved.definition.documents[0].tables[0].fields.find((f: { id: string }) => f.id === 'DATA'),
   ).toMatchObject({
-    attributes: { ByteaTypeField: 'EXT', Future: 'retain' },
+    size: 42,
+    attributes: { ByteaTypeField: 'EXT', Size: '42', Future: 'retain' },
   });
   expect(saved.definition.documents[0].sourceTree).toContain('ByteaTypeField');
   await reloadSettled(page);
   await selectTable(page, 'Documents');
   await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
   await expect(page.getByLabel('DATA のBYTEA型項目', { exact: true })).toHaveValue('EXT');
+  await expect(page.getByLabel('DATA の長さ', { exact: true })).toHaveValue('42');
 });
 
 test('whole Web field editing at narrow width: attributes confirm/cancel, type/required, add/remove/reorder and pending-save guards survive reload without apply', async ({
@@ -203,6 +216,8 @@ test('whole Web field editing at narrow width: attributes confirm/cancel, type/r
   await selectTable(page, '新しいテーブル');
   await page.locator('.table-editor .field-definition').first().locator('summary').click();
   await expect(page.getByLabel('VALUE の属性区分')).toHaveValue('DERIVABLE');
+  await expect(page.getByLabel('VALUE の長さ', { exact: true })).toHaveValue('12');
+  await expect(page.getByLabel('VALUE の小数桁', { exact: true })).toHaveValue('2');
   await expect(page.getByLabel('VALUE の項目説明')).toHaveValue('First line\nSecond line');
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 1,

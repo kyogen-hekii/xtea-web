@@ -17,6 +17,7 @@ import {
   canMoveTableField,
   moveTableField,
   nativeFieldOrderAttributeFor,
+  invalidRetainedNativeSize,
   newField,
   createTable,
   copyTable,
@@ -2093,6 +2094,11 @@ function TableEditor({
           documentKind === 'design'
             ? fieldDependencies(document, table, field).join('、') || undefined
             : fieldDeleteBlock(table, field.id);
+        const invalidUserSize =
+          documentKind === 'runtime' &&
+          document.attributes.UserTable === table.id &&
+          field.id === 'IDUSER' &&
+          invalidRetainedNativeSize(field);
         return (
           <details className="field-definition" key={fieldIdentity(field)}>
             <summary>
@@ -2245,27 +2251,72 @@ function TableEditor({
                   </p>
                 )}
               <div className="two-inputs">
-                <label>
-                  長さ
-                  <input
-                    type="number"
-                    min="0"
-                    max="1000000"
-                    aria-label={field.id + ' の長さ'}
-                    value={field.size}
-                    disabled={busy || !!field.domainId}
-                    onChange={(event) =>
-                      onChange({
-                        ...table,
-                        fields: table.fields.map((item) =>
-                          item.id === field.id
-                            ? { ...field, size: Number(event.target.value) }
-                            : item,
-                        ),
-                      })
-                    }
-                  />
-                </label>
+                <div>
+                  <label>
+                    長さ
+                    <input
+                      type="number"
+                      min="0"
+                      max="1000000"
+                      aria-label={field.id + ' の長さ'}
+                      value={field.size}
+                      disabled={busy || !!field.domainId}
+                      onChange={(event) =>
+                        onChange({
+                          ...table,
+                          fields: table.fields.map((item) =>
+                            item.id === field.id
+                              ? {
+                                  ...field,
+                                  size: Number(event.target.value),
+                                  ...(documentKind === 'runtime'
+                                    ? {
+                                        attributes: {
+                                          ...field.attributes,
+                                          Size: event.target.value,
+                                        },
+                                      }
+                                    : {}),
+                                }
+                              : item,
+                          ),
+                        })
+                      }
+                    />
+                    {invalidUserSize && (
+                      <small>
+                        元定義の長さが不正です。正しい長さを入力するか、現在値を確認して確定してください。
+                      </small>
+                    )}
+                  </label>
+                  {invalidUserSize && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={
+                        busy ||
+                        !!field.domainId ||
+                        !Number.isSafeInteger(field.size) ||
+                        field.size < 1
+                      }
+                      onClick={() =>
+                        onChange({
+                          ...table,
+                          fields: table.fields.map((item) =>
+                            item.id === field.id
+                              ? {
+                                  ...item,
+                                  attributes: { ...item.attributes, Size: String(item.size) },
+                                }
+                              : item,
+                          ),
+                        })
+                      }
+                    >
+                      現在の長さを確定
+                    </button>
+                  )}
+                </div>
                 <label>
                   小数桁
                   <input

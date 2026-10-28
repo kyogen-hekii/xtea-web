@@ -48,6 +48,32 @@ function setup(prefix: string) {
   return { db, model, table, call, year, month, store, id };
 }
 
+test('rate and tax category comparisons distinguish VARCHAR spaces and CHAR padding', () => {
+  const { db, model, table, call } = setup('TypedControlKeys');
+  try {
+    const annual = model.annual.fields.find((field) => field.id === 'KBCURRENCY')!;
+    const monthly = model.monthly.fields.find((field) => field.id === 'KBCURRENCY')!;
+    const category = model.tax.fields.find((field) => field.id === 'KBKAZEI')!;
+    annual.type = monthly.type = category.type = 'VARCHAR';
+    db.exec(
+      `UPDATE ${table('annual')} SET KBCURRENCY='EUR '; UPDATE ${table('monthly')} SET KBCURRENCY='EUR '; UPDATE ${table('tax')} SET KBKAZEI='A ' WHERE ENTRY=1`,
+    );
+    expect(() => call('getAnnualExchangeRate', 'EUR', 2028, 'TTB')).toThrow('見つかりません');
+    expect(() => call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toThrow('見つかりません');
+    expect(call('getAnnualExchangeRate', 'EUR ', 2028, 'TTB')).toBe(1.5);
+    expect(call('getMonthlyExchangeRate', 'EUR ', 2028, 1, 'TTB')).toBe(1.75);
+    expect(call('getTaxAmount', '2028-04-01', 999, 'A')).toBe(0);
+    expect(call('getTaxAmount', '2028-04-01', 999, 'A ')).toBe(79);
+    annual.type = monthly.type = category.type = 'CHAR';
+    expect(call('getAnnualExchangeRate', 'EUR', 2028, 'TTB')).toBe(1.5);
+    expect(call('getMonthlyExchangeRate', 'EUR', 2028, 1, 'TTB')).toBe(1.75);
+    expect(call('getTaxAmount', '2028-04-01', 999, 'A')).toBe(79);
+    expect(() => call('getAnnualExchangeRate', 'EUR\t', 2028, 'TTB')).toThrow('見つかりません');
+  } finally {
+    db.close();
+  }
+});
+
 test('annual and monthly overloads use configured tables, float rates, fiscal sequence and annual fallback', () => {
   for (const prefix of ['First', 'Second']) {
     const { db, call, month } = setup(prefix);

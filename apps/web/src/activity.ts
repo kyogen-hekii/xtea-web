@@ -121,6 +121,7 @@ export function notifyAuthenticationRequired(response: Response, input: RequestI
       url.origin === window.location.origin &&
       /^\/api(?:\/|$)/.test(url.pathname) &&
       url.pathname !== '/api/auth/login' &&
+      url.pathname !== '/api/auth/runtime/login' &&
       url.pathname !== '/api/auth/logout'
     )
       window.dispatchEvent(new Event('xtea-auth-required'));

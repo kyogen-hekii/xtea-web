@@ -4321,6 +4321,21 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/server/src/project-user-routes.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Owner-only project-user provisioning routes; original Driver is reference material only."
+    },
+    "apps/server/src/project-users.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Separate versioned project-user credential store; original Driver is reference material only."
+    },
+    "apps/server/src/runtime-auth.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Restricted project-user authentication and session lifecycle; original Driver is reference material only."
+    },
     "apps/server/src/start.ts": {
       "classification": "ported",
       "originals": [
@@ -4939,6 +4954,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ProjectUsers.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Modern owner-only project-user provisioning panel; original Driver is reference material only."
+    },
+    "apps/web/src/RuntimeAuth.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Restricted project-user login and password interface; original Driver is reference material only."
     },
     "apps/web/src/ProjectWorkspace.tsx": {
       "classification": "ported",
@@ -6110,6 +6135,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/project-users.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Validated project-user provisioning data model; original Driver is reference material only."
+    },
     "packages/model/src/project-content.ts": {
       "classification": "ported",
       "originals": [
@@ -6768,6 +6798,11 @@
       "classification": "ported",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Project TypeScript reimplementation of Session file existence/copy/rename/delete and chooser selection semantics. Versioned independent SQLite byte store, project namespace validation, atomic mutations and recovery replace native files; no-clobber rename and non-destructive same-file copy are documented portable safety differences. No verbatim Java."
+    },
+    "packages/storage/src/runtime-login-policy.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Read-only project login control validation based on the Driver login contract."
     },
     "apps/web/src/SubDbStatus.tsx": {
       "classification": "project-authored",

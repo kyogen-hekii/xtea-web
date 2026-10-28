@@ -461,6 +461,17 @@ export function keyEditingChanges(
   }
   return problems;
 }
+/** Exact equality except for the U+0020 padding semantics of a declared CHAR field. */
+export function controlKeyEquals(table: ModelTable, id: string): string {
+  const fields = table.fields.filter((field) => field.id === id && !field.virtual);
+  if (fields.length !== 1)
+    throw new StorageError('制御テーブルの項目を確認してください: ' + id, 422);
+  const column = quoteIdentifier(id);
+  return fields[0]!.type.toUpperCase() === 'CHAR'
+    ? `(typeof(${column}) = 'text' AND rtrim(${column}, ' ') = rtrim(?, ' ') COLLATE BINARY)`
+    : `${column} = ? COLLATE BINARY`;
+}
+
 /** A DB-tagged table is never a writable destination, even if an older import
  * left a physical main-DB copy. Invoke before rules, numbering or other effects. */
 export function assertMainWrite(

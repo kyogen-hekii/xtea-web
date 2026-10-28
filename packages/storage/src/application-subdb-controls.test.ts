@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { newField, newFunction, newTable } from '@xtea/model';
 import { sessionRatesFixture } from '../../../tests/fixtures/session-rates';
@@ -12,6 +12,179 @@ import { bindSession, newRuntimeSession, sessionApi } from './application-sessio
 import { userVariantChoices } from './application-field-options';
 import { systemVariant } from './application-system-variants';
 import { subDbPath } from './subdb';
+
+test('merged routing applies exact VARCHAR and padded CHAR control keys to actual read-only snapshots', () => {
+  mkdirSync(resolve('.scratch'), { recursive: true });
+  for (const type of ['VARCHAR', 'CHAR'] as const) {
+    const root = mkdtempSync(join(resolve('.scratch'), 's12-i04-controls-'));
+    try {
+      const model = sessionRatesFixture('MergedControls' + type);
+      for (const [table, field] of [
+        [model.variants, 'IDVARIANT'],
+        [model.annual, 'KBCURRENCY'],
+        [model.monthly, 'KBCURRENCY'],
+        [model.tax, 'KBKAZEI'],
+        [model.codes, 'IDUSERKUBUN'],
+        [model.codes, 'KBUSERKUBUN'],
+      ] as const)
+        table.fields.find((item) => item.id === field)!.type = type;
+      model.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+      const store = new ProjectStore(join(root, 'projects'));
+      const id = store.create({ name: 'Merged control routing' }).id;
+      store.saveApplication(id, 0, model.definition);
+      store.applyApplication(id, 1, model.document.id);
+      const create = (table: string, values: Record<string, string>) =>
+        store.writeApplicationRecord(id, table + '_edit', 'create', {
+          definitionRevision: 1,
+          values,
+        });
+      create(model.variants.id, {
+        ENTRY: '1',
+        IDVARIANT: 'LOOKUP',
+        TXTYPE: 'STRING',
+        TXVALUE: 'main',
+      });
+      create(model.annual.id, {
+        ENTRY: '1',
+        KBCURRENCY: 'EUR',
+        DTNEND: '2028',
+        VLRATEM: '1',
+        VLRATEB: '1.5',
+        VLRATES: '2',
+      });
+      create(model.monthly.id, {
+        ENTRY: '1',
+        KBCURRENCY: 'EUR',
+        DTNEND: '2028',
+        DTMSEQ: '1',
+        VLRATEM: '1',
+        VLRATEB: '1.75',
+        VLRATES: '2',
+      });
+      create(model.tax.id, { ENTRY: '1', DTSTART: '2028-04-01', KBKAZEI: 'A', VLTAXRATE: '0.08' });
+      create(model.codes.id, {
+        ENTRY: '1',
+        IDUSERKUBUN: 'STATUS',
+        KBUSERKUBUN: 'A',
+        TXUSERKUBUN: 'main label',
+        SQLIST: '1',
+      });
+      const path = join(store.root, id, 'data.sqlite3');
+      const tables = [model.variants, model.annual, model.monthly, model.tax, model.codes];
+      const main = openDatabase(path);
+      const physical = new Map(
+        tables.map((table) => [table.id, physicalTable(main, model.document.id, table.id)]),
+      );
+      const mainBefore = tables.map((table) =>
+        main.prepare('SELECT * FROM ' + quote(physical.get(table.id)!)).all(),
+      );
+      main.close();
+      const source = join(root, 'source.sqlite');
+      copySQLiteSnapshotSync(path, source);
+      const remote = new DatabaseSync(source);
+      const paddedKey = (key: string) => (type === 'CHAR' ? key.padEnd(32) : key + ' ');
+      try {
+        remote
+          .prepare(
+            'UPDATE ' + quote(physical.get(model.variants.id)!) + ' SET IDVARIANT=?,TXVALUE=?',
+          )
+          .run(paddedKey('LOOKUP'), 'snapshot'.padEnd(32));
+        remote
+          .prepare(
+            'UPDATE ' + quote(physical.get(model.annual.id)!) + ' SET KBCURRENCY=?,VLRATEB=?',
+          )
+          .run(paddedKey('EUR'), '2.50000000');
+        remote
+          .prepare(
+            'UPDATE ' + quote(physical.get(model.monthly.id)!) + ' SET KBCURRENCY=?,VLRATEB=?',
+          )
+          .run(paddedKey('EUR'), '3.50000000');
+        remote
+          .prepare('UPDATE ' + quote(physical.get(model.tax.id)!) + ' SET KBKAZEI=?,VLTAXRATE=?')
+          .run(paddedKey('A'), '0.10000000');
+        remote
+          .prepare(
+            'UPDATE ' +
+              quote(physical.get(model.codes.id)!) +
+              ' SET IDUSERKUBUN=?,KBUSERKUBUN=?,TXUSERKUBUN=?',
+          )
+          .run(paddedKey('STATUS'), paddedKey('A'), 'snapshot label'.padEnd(32));
+      } finally {
+        remote.close();
+      }
+      for (const table of tables)
+        table.attributes = { DB: 'READ', ModuleID: physical.get(table.id)! };
+      store.saveApplication(id, 1, model.definition);
+      const binding = store.bindSubDb(id, 'READ', source, model.document.id);
+      const snapshot = join(store.root, id, subDbPath(binding));
+      const remoteBefore = readFileSync(snapshot);
+      expect(
+        store.applyApplication(id, 2, model.document.id, { confirmDestructive: true })
+          .activeRevision,
+      ).toBe(2);
+      const live = openDatabase(path);
+      try {
+        bindSession(live, newRuntimeSession(live, model.document, 2), model.document);
+        const api = sessionApi(live, model.document);
+        expect(api.getSystemVariantString!('LOOKUP '), type).toBe('snapshot');
+        expect(api.getSystemVariantString!('LOOKUP'), type).toBe(type === 'CHAR' ? 'snapshot' : '');
+        expect(api.getAnnualExchangeRate!('EUR ', 2028, 'TTB'), type).toBe(2.5);
+        expect(api.getMonthlyExchangeRate!('EUR ', 2028, 1, 'TTB'), type).toBe(3.5);
+        if (type === 'CHAR') {
+          expect(api.getAnnualExchangeRate!('EUR', 2028, 'TTB')).toBe(2.5);
+          expect(api.getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toBe(3.5);
+        } else {
+          expect(() => api.getAnnualExchangeRate!('EUR', 2028, 'TTB')).toThrow('見つかりません');
+          expect(() => api.getMonthlyExchangeRate!('EUR', 2028, 1, 'TTB')).toThrow(
+            '見つかりません',
+          );
+        }
+        expect(api.getTaxAmount!('2028-04-01', 100, 'A '), type).toBe(10);
+        expect(api.getTaxAmount!('2028-04-01', 100, 'A'), type).toBe(type === 'CHAR' ? 10 : 0);
+        expect(api.getUserVariantDescription!('STATUS ', 'A '), type).toBe('snapshot label');
+        expect(api.getUserVariantDescription!('STATUS', 'A'), type).toBe(
+          type === 'CHAR' ? 'snapshot label' : '',
+        );
+        expect(userVariantChoices(live, model.document, 'STATUS '), type).toEqual([
+          { value: 'A', label: 'snapshot label' },
+        ]);
+        expect(userVariantChoices(live, model.document, 'STATUS'), type).toEqual(
+          type === 'CHAR' ? [{ value: 'A', label: 'snapshot label' }] : [],
+        );
+        const history = live.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+        const versions = live.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all();
+        live.exec('BEGIN IMMEDIATE');
+        expect(() => api.setSystemVariant!('LOOKUP ', 'forbidden')).toThrow(/READ/);
+        expect(live.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all()).toEqual(
+          history,
+        );
+        expect(live.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all()).toEqual(
+          versions,
+        );
+        live.exec('ROLLBACK');
+        expect(
+          tables.map((table) =>
+            live.prepare('SELECT * FROM ' + quote(physical.get(table.id)!)).all(),
+          ),
+        ).toEqual(mainBefore);
+        expect(readFileSync(snapshot)).toEqual(remoteBefore);
+      } finally {
+        if (live.isTransaction) live.exec('ROLLBACK');
+        live.close();
+      }
+      store.unbindSubDb(id, 'READ', model.document.id);
+      const missing = openDatabase(path);
+      try {
+        expect(() => userVariantChoices(missing, model.document, 'STATUS')).toThrow(/READ/);
+        expect(() => systemVariant(missing, model.document, 'LOOKUP')).toThrow(/READ/);
+      } finally {
+        missing.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
 
 test('real-applied read-only control tables supply calendar, tax/rates and variants; remote writes fail before effects', () => {
   const model = sessionRatesFixture('RemoteControls');

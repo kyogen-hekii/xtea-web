@@ -10,6 +10,7 @@ import {
   type ModelTable,
   type RecordValues,
 } from '@xtea/model';
+import { controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
 import { normalizeFieldValue } from './application-record-values';
@@ -24,7 +25,7 @@ function userVariantTable(db: DatabaseSync, document: ModelDocument) {
     )
   )
     throw new StorageError('UserVariantsTableの定義を確認してください。', 422);
-  return referenceTable(db, document, table);
+  return { physical: referenceTable(db, document, table), definition: table };
 }
 
 export function userVariantChoices(
@@ -33,11 +34,14 @@ export function userVariantChoices(
   id: string,
   preserveDuplicates = false,
 ) {
+  const table = userVariantTable(db, document);
   const rows = db
     .prepare(
       'SELECT KBUSERKUBUN,TXUSERKUBUN FROM ' +
-        userVariantTable(db, document) +
-        ' WHERE rtrim(IDUSERKUBUN)=? ORDER BY SQLIST LIMIT 1001',
+        table.physical +
+        ' WHERE ' +
+        controlKeyEquals(table.definition, 'IDUSERKUBUN') +
+        ' ORDER BY SQLIST LIMIT 1001',
     )
     .all(id);
   if (rows.length > 1000) throw new StorageError('区分の候補が1000件を超えています: ' + id, 422);
@@ -69,8 +73,12 @@ export function userVariantDescription(
   const rows = db
     .prepare(
       'SELECT TXUSERKUBUN FROM ' +
-        table +
-        ' WHERE rtrim(IDUSERKUBUN)=? AND rtrim(KBUSERKUBUN)=? LIMIT 2',
+        table.physical +
+        ' WHERE ' +
+        controlKeyEquals(table.definition, 'IDUSERKUBUN') +
+        ' AND ' +
+        controlKeyEquals(table.definition, 'KBUSERKUBUN') +
+        ' LIMIT 2',
     )
     .all(String(id), String(value));
   if (rows.length > 1) throw new StorageError('区分コードが重複しています: ' + String(id), 422);

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { primaryKey, unpadChar, type ModelDocument } from '@xtea/model';
-import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
+import {
+  assertMainWrite,
+  controlKeyEquals,
+  physicalTable,
+  quoteIdentifier as quote,
+} from './application-store';
 import { referenceTable } from './application-reference-table';
 import { boundValue, normalizeFieldValue } from './application-record-values';
 import { StorageError } from './errors';
@@ -30,9 +35,11 @@ function target(db: DatabaseSync, document: ModelDocument, write = false) {
 }
 
 export function systemVariant(db: DatabaseSync, document: ModelDocument, id: unknown) {
-  const { physical } = target(db, document);
+  const { physical, table } = target(db, document);
   const rows = db
-    .prepare(`SELECT TXTYPE, TXVALUE FROM ${physical} WHERE rtrim(IDVARIANT) = ? LIMIT 2`)
+    .prepare(
+      `SELECT TXTYPE, TXVALUE FROM ${physical} WHERE ${controlKeyEquals(table, 'IDVARIANT')} LIMIT 2`,
+    )
     .all(String(id));
   if (rows.length > 1)
     throw new StorageError('システム変数のIDが重複しています: ' + String(id), 422);
@@ -72,7 +79,8 @@ export function setSystemVariant(
     );
   const key = checked('IDVARIANT', id);
   const text = checked('TXVALUE', value);
-  const rows = db.prepare(`SELECT * FROM ${physical} WHERE rtrim(IDVARIANT)=? LIMIT 2`).all(id);
+  const predicate = controlKeyEquals(table, 'IDVARIANT');
+  const rows = db.prepare(`SELECT * FROM ${physical} WHERE ${predicate} LIMIT 2`).all(id);
   if (rows.length > 1) throw new StorageError('システム変数のIDが重複しています: ' + id, 422);
   const before = rows[0];
   const counter = before ? Number(before.UPDCOUNTER) : 0;
@@ -85,7 +93,7 @@ export function setSystemVariant(
     if (before) {
       const result = db
         .prepare(
-          `UPDATE ${physical} SET TXVALUE=?, UPDCOUNTER=? WHERE rtrim(IDVARIANT)=? AND UPDCOUNTER=?`,
+          `UPDATE ${physical} SET TXVALUE=?, UPDCOUNTER=? WHERE ${predicate} AND UPDCOUNTER=?`,
         )
         .run(text, counter + 1, id, counter);
       if (result.changes !== 1) throw new StorageError('システム変数の更新が競合しました。', 409);
@@ -98,7 +106,7 @@ export function setSystemVariant(
         text,
       );
     }
-    const after = db.prepare(`SELECT * FROM ${physical} WHERE rtrim(IDVARIANT)=?`).get(id)!;
+    const after = db.prepare(`SELECT * FROM ${physical} WHERE ${predicate}`).get(id)!;
     const recordKey = JSON.stringify(
       primaryKey(table).map((field) => {
         const raw = after[field];

@@ -76,6 +76,37 @@ test('variant reads: missing, trims, float32, integer boundaries, errors and sou
   }
 });
 
+test('variant read and update distinguish trailing VARCHAR spaces while CHAR matches padding', () => {
+  const { db, table, model, api } = setup('TypedKeys');
+  try {
+    const key = model.table.fields.find((field) => field.id === 'IDVARIANT')!;
+    key.type = 'VARCHAR';
+    const insert = db.prepare(
+      `INSERT INTO ${table} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`,
+    );
+    insert.run('KEY ', 'padded', 'STRING', 'wrong');
+    expect(api.getSystemVariantString!('KEY')).toBe('');
+    insert.run('KEY', 'exact', 'STRING', 'right');
+    expect(api.getSystemVariantString!('KEY')).toBe('right');
+    expect(api.getSystemVariantString!('KEY ')).toBe('wrong');
+    db.exec('BEGIN IMMEDIATE');
+    api.setSystemVariant!('KEY', 'updated');
+    db.exec('COMMIT');
+    expect(api.getSystemVariantString!('KEY')).toBe('updated');
+    expect(api.getSystemVariantString!('KEY ')).toBe('wrong');
+    db.prepare(`DELETE FROM ${table} WHERE IDVARIANT=?`).run('KEY');
+    key.type = 'CHAR';
+    expect(api.getSystemVariantString!('KEY')).toBe('wrong');
+    db.exec('BEGIN IMMEDIATE');
+    api.setSystemVariant!('KEY', 'char update');
+    db.exec('COMMIT');
+    expect(api.getSystemVariantString!('KEY')).toBe('char update');
+    expect(Number(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n)).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
 test('DB-tagged variant control refuses writes before counter, audit or version changes', () => {
   const { db, table, model, api } = setup('ReadOnlyVariants');
   try {

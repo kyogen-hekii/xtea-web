@@ -31,6 +31,8 @@ import {
 import { LegacyImportError } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
+import { projectUserRoutes } from './project-user-routes';
+import { RuntimeSessions } from './runtime-auth';
 import {
   admission,
   OwnerSessions,
@@ -85,6 +87,13 @@ export function createApp(
         throw Error('Owner session cleanup failed.');
     },
   });
+  const runtimeSessions = new RuntimeSessions(store);
+  store.registerAuthenticatedIdentity((key) => {
+    const runtime = runtimeSessions.identityBySessionKey(key);
+    if (runtime) return { role: 'runtime', ...runtime };
+    if (ownerSessions.resolveSessionKey(key)) return { role: 'owner' };
+    return undefined;
+  });
   // v1 API clients may omit a token only for the plan already delivered in the
   // save response. Never regenerate a fresh implicit plan at apply time. UI and
   // restart-safe clients use the explicit token from GET plan.
@@ -123,7 +132,7 @@ export function createApp(
   });
   // All API routes, including sub-apps and unknown paths, pass this boundary
   // before runtime cookies, request bodies or project stores are touched.
-  const admit = admission(ownerSessions, allowedOrigins);
+  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions);
   app.use('/api/*', admit);
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
@@ -271,8 +280,13 @@ export function createApp(
     '/',
     projectBackupRoutes(store, ownerSessions, (callback) => revokers.push(callback)),
   );
+  // User administration is owner-only; runtime users are denied at admission.
+  app.route('/', projectUserRoutes(store, ownerSessions));
   // These routes share the same session service as the default-deny boundary.
-  const appWithAuth = app.route('/', ownerAuthRoutes(ownerSessions, allowedOrigins));
+  const appWithAuth = app.route(
+    '/',
+    ownerAuthRoutes(ownerSessions, allowedOrigins, runtimeSessions),
+  );
   // The merged value exposes both small sub-apps on the main web client.
   const appWithSyntax = appWithAuth.route('/', scriptSyntaxApp);
   return appWithSyntax

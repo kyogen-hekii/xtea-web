@@ -80,6 +80,10 @@ import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
 import type { RuntimeUser } from './application-filter-history';
 export type { RuntimeUser } from './application-filter-history';
+/** Host-provided authentication, independent of runtime cookies and request parameters. */
+export type AuthenticatedIdentity =
+  | { role: 'owner' }
+  | { role: 'runtime'; project: string; user: RuntimeUser };
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
 import { applicationFromV1 } from './application-v1';
 import {
@@ -90,6 +94,7 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import { runtimeLoginAllowed } from './runtime-login-policy';
 import { ScriptExecution, type TimerExecutionLimits } from './application-execution';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { runtimePreparation } from './application-preparation';
@@ -283,6 +288,16 @@ export class ProjectStore {
   }
 
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly authenticatedIdentities = new Set<
+    (sessionKey: string) => AuthenticatedIdentity | undefined
+  >();
+  /** Register only trusted host adapters; no HTTP route accepts identity bindings. */
+  registerAuthenticatedIdentity(
+    resolve: (sessionKey: string) => AuthenticatedIdentity | undefined,
+  ) {
+    this.authenticatedIdentities.add(resolve);
+    return () => this.authenticatedIdentities.delete(resolve);
+  }
   private readonly revokedAuthSessions = new Set<string>();
   private assertRuntimeClient(client: string) {
     const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
@@ -355,7 +370,7 @@ export class ProjectStore {
     {
       project: string;
       client: string;
-      userId?: string;
+      user?: RuntimeUser;
       requestId: string;
       execution: ScriptExecution;
       first: Promise<ExecutionState>;
@@ -396,9 +411,29 @@ export class ProjectStore {
     this.assertRuntimeClient(client);
     // Authentication and tab namespaces isolate executions; neither is a
     // substitute for the trusted user adapter's attributes.
-    const scoped = /^xtea-auth:[0-9a-f]{64}:(.+)$/i.exec(client)?.[1] ?? client;
+    const authentication = /^xtea-auth:([0-9a-f]{64}):(.+)$/i.exec(client);
+    if (
+      client.toLowerCase().startsWith('xtea-auth:') &&
+      !authentication &&
+      this.authenticatedIdentities.size
+    )
+      throw new StorageError('認証セッションを確認できません。', 401);
+    const scoped = authentication?.[2] ?? client;
     const identity = /^xtea-tab:[0-9a-f-]{36}:(.+)$/i.exec(scoped)?.[1] ?? scoped;
-    const user = this.resolveUser?.(project, identity);
+    let user: RuntimeUser | undefined;
+    if (authentication && this.authenticatedIdentities.size) {
+      const matches = [...this.authenticatedIdentities].flatMap((resolve) => {
+        const found = resolve(authentication[1]!);
+        return found ? [found] : [];
+      });
+      if (matches.length !== 1) throw new StorageError('認証セッションが終了しました。', 401);
+      const authenticated = matches[0]!;
+      if (authenticated.role === 'runtime') {
+        if (authenticated.project !== project)
+          throw new StorageError('プロジェクトが見つかりません。', 404);
+        user = authenticated.user;
+      } else user = this.resolveUser?.(project, identity);
+    } else user = this.resolveUser?.(project, identity);
     if (
       user &&
       (typeof user.ID !== 'string' ||
@@ -763,6 +798,29 @@ export class ProjectStore {
     }
   }
 
+  /** A new runtime login reads the applied control metadata without allocating a runtime. */
+  runtimeLoginAllowed(id: string, userId: string): boolean {
+    try {
+      this.assertAcceptingWork();
+      this.get(id);
+      const db = new DatabaseSync(join(this.directory(id), 'data.sqlite3'), {
+        readOnly: true,
+        timeout: 0,
+      });
+      try {
+        db.exec('BEGIN');
+        const allowed = runtimeLoginAllowed(db, activeApplication(db).document, userId);
+        db.exec('COMMIT');
+        return allowed;
+      } finally {
+        if (db.isTransaction) db.exec('ROLLBACK');
+        db.close();
+      }
+    } catch {
+      return false;
+    }
+  }
+
   application(id: string) {
     if (this.runningProjects.has(id)) {
       const running = [...this.executions.values()].find(
@@ -835,7 +893,7 @@ export class ProjectStore {
         const reusable =
           previous?.document === active.document.id &&
           previous.revision === active.revision &&
-          previous.user?.ID === user?.ID;
+          isDeepStrictEqual(previous.user, user);
         if (!previous && this.sessions.size >= 1000)
           throw new StorageError(
             '実行セッション数の上限です。不要なセッションを終了してください。',
@@ -880,7 +938,9 @@ export class ProjectStore {
           ['running', 'waiting'].includes(entry.execution.state.status),
       );
       if (running) {
-        if (running.userId !== this.authenticatedUser(id, client ?? this.localClient)?.ID)
+        if (
+          !isDeepStrictEqual(running.user, this.authenticatedUser(id, client ?? this.localClient))
+        )
           throw new StorageError('実行中の処理が見つかりません。', 404);
         // The launch snapshot predates child/explicit checkpoints. Expose only
         // the owner's published session, never the retained VM's pending effects.
@@ -937,7 +997,7 @@ export class ProjectStore {
         entry.client === client &&
         entry.requestId === input.requestId
       ) {
-        if (entry.userId !== this.authenticatedUser(id, client)?.ID)
+        if (!isDeepStrictEqual(entry.user, this.authenticatedUser(id, client)))
           throw new StorageError('実行中の処理が見つかりません。', 404);
         if (entry.fingerprint !== fingerprint)
           throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
@@ -1030,7 +1090,7 @@ export class ProjectStore {
     this.executions.set(execution.state.id, {
       project: id,
       client,
-      userId: session.user?.ID,
+      user: session.user ? { ...session.user } : undefined,
       requestId: input.requestId,
       execution,
       first,
@@ -1055,7 +1115,7 @@ export class ProjectStore {
       !entry ||
       entry.project !== id ||
       entry.client !== client ||
-      entry.userId !== this.authenticatedUser(id, client)?.ID
+      !isDeepStrictEqual(entry.user, this.authenticatedUser(id, client))
     )
       throw new StorageError('実行中の処理が見つかりません。', 404);
     if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) {
@@ -1251,7 +1311,10 @@ export class ProjectStore {
         this.aggregateFrames.delete(cached);
       }
     const previous = this.aggregateFrames.get(frameKey);
-    if (previous && previous.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+    if (
+      previous &&
+      !isDeepStrictEqual(previous.sessionBaseline.user, this.authenticatedUser(id, owner))
+    )
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
     if (restore && previous) {
       const rowAddition = aggregateRowAddition(previous.frame).state();
@@ -1313,7 +1376,7 @@ export class ProjectStore {
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
-    if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+    if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
     if (this.runningProjects.has(id) || aggregateRowAddition(entry.frame).pendingReply())
       throw new StorageError('行追加の子処理・返信・共通処理が待機しています。', 409);
@@ -1343,7 +1406,7 @@ export class ProjectStore {
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
-    if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+    if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
     const active = this.runtimeState(id, owner);
     if (active.revision !== entry.frame.snapshot.definitionRevision)
@@ -1405,7 +1468,7 @@ export class ProjectStore {
     this.executions.set(execution.state.id, {
       project: id,
       client: owner,
-      userId: call.session.user?.ID,
+      user: call.session.user ? { ...call.session.user } : undefined,
       requestId: execution.state.id,
       execution,
       first,
@@ -1447,7 +1510,7 @@ export class ProjectStore {
     }
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
-    if (entry.sessionBaseline.user?.ID !== this.authenticatedUser(id, owner)?.ID)
+    if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
     // Reject a stale frame rather than replacing session changes committed by a
     // different invocation while this editor was open. The frame remains available

@@ -4,6 +4,8 @@ import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod';
+import { projectLoginSchema, userPasswordChangeSchema } from '@xtea/model';
+import { RuntimeSessions, type RuntimePrincipal } from './runtime-auth';
 import {
   OwnerIdentityCache,
   sameOwnerRevision,
@@ -20,13 +22,14 @@ const message = 'IDまたはパスワードを確認してください。';
 const developmentOwnerId = 'dev-owner';
 
 type Session = OwnerRevision & { created: number; lastSeen: number };
-export type AuthPrincipal = {
+type OwnerPrincipal = {
   role: 'owner';
   id: string;
   generation: number;
   /** Server-side ownership key; never returned to a browser. */
   sessionKey: string;
 };
+export type AuthPrincipal = OwnerPrincipal | RuntimePrincipal;
 export type AuthEnvironment = {
   Variables: { principal: AuthPrincipal; admissionComplete: boolean };
 };
@@ -54,7 +57,7 @@ export class OwnerSessions {
   private readonly revocations = new Set<Promise<void>>();
   private revocationFailed = false;
   private readonly identity: OwnerIdentityCache;
-  private readonly devOwner?: AuthPrincipal;
+  private readonly devOwner?: OwnerPrincipal;
   constructor(
     readonly root: string,
     private readonly options: {
@@ -173,10 +176,15 @@ export class OwnerSessions {
     if (touch) session.lastSeen = now;
     return true;
   }
-  resolve(token: string | undefined, touch = true): AuthPrincipal | undefined {
+  resolve(token: string | undefined, touch = true): OwnerPrincipal | undefined {
     if (this.devOwner) return { ...this.devOwner };
     if (!token || authCookie(AUTH_COOKIE + '=' + token) !== token) return undefined;
-    const key = digest(token);
+    return this.resolveSessionKey(digest(token), touch);
+  }
+  /** Host-only lookup of an already hashed authentication token. */
+  resolveSessionKey(key: string, touch = false): OwnerPrincipal | undefined {
+    if (this.devOwner) return key === this.devOwner.sessionKey ? { ...this.devOwner } : undefined;
+    if (!/^[0-9a-f]{64}$/.test(key)) return undefined;
     const session = this.sessions.get(key);
     if (!session || !this.currentSession(key, session, touch)) return undefined;
     return { role: 'owner', id: session.id, generation: session.generation, sessionKey: key };
@@ -259,12 +267,14 @@ export function requireCurrentOwner(c: Context<AuthEnvironment>, sessions: Owner
 export function admission(
   sessions: OwnerSessions,
   origins: string[],
+  runtime?: RuntimeSessions,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const path = c.req.path,
       method = c.req.method;
     if (method === 'GET' && path === '/api/health') return next();
-    const publicLogin = method === 'POST' && path === '/api/auth/login';
+    const publicLogin =
+      method === 'POST' && (path === '/api/auth/login' || path === '/api/auth/runtime/login');
     const publicRoute = (method === 'GET' && path === '/api/auth/session') || publicLogin;
     const token = authCookie(c.req.header('cookie'));
     const requestOrigin = c.req.header('origin');
@@ -278,12 +288,26 @@ export function admission(
       await sessions.waitForRevocations();
       // A login issues its own token and does not need the previous cookie.
       const principal =
-        publicLogin && !sessions.devSkipLogin ? undefined : sessions.resolve(token, originAllowed);
+        publicLogin && !sessions.devSkipLogin
+          ? undefined
+          : (sessions.resolve(token, originAllowed) ?? runtime?.resolve(token, originAllowed));
       if (!principal && !publicLogin) await sessions.waitForRevocations();
       if (!publicRoute && !principal)
         return c.json({ error: '認証が必要です。' }, runPath.test(path) ? 404 : 401);
       if (!originAllowed)
         return c.json({ error: '別のサイトからのアクセスは許可されていません。' }, 403);
+      // Until menu grants and safe DTOs are enforced, runtime users have no data/control-plane access.
+      if (
+        principal?.role === 'runtime' &&
+        !(
+          (method === 'GET' && path === '/api/auth/session') ||
+          (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password'))
+        )
+      )
+        return c.json(
+          { error: '利用者の実行機能はまだ利用できません。' },
+          runPath.test(path) ? 404 : 403,
+        );
       if (principal) c.set('principal', principal);
       c.set('admissionComplete', true);
     } catch {
@@ -297,7 +321,11 @@ export function admission(
 }
 
 /** Owner setup and recovery remain local CLI operations, never HTTP routes. */
-export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
+export function ownerAuthRoutes(
+  sessions: OwnerSessions,
+  origins: string[],
+  runtime?: RuntimeSessions,
+) {
   const routes = new Hono<AuthEnvironment>();
   const developmentStatus = () => ({
     authenticated: true as const,
@@ -313,7 +341,10 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
     const endpoint =
       (c.req.method === 'GET' && c.req.path === '/api/auth/session') ||
       (c.req.method === 'POST' &&
-        (c.req.path === '/api/auth/login' || c.req.path === '/api/auth/logout'));
+        (c.req.path === '/api/auth/login' ||
+          c.req.path === '/api/auth/runtime/login' ||
+          c.req.path === '/api/auth/logout' ||
+          c.req.path === '/api/auth/password'));
     if (!endpoint) return next();
     c.header('Cache-Control', 'no-store');
     if (
@@ -363,6 +394,33 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
         );
       }
     })
+    .post('/api/auth/runtime/login', limit, async (c) => {
+      if (sessions.devSkipLogin || !runtime) return c.json({ error: message }, 401);
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: message }, 400);
+      }
+      const input = projectLoginSchema.safeParse(body);
+      if (!input.success) return c.json({ error: message }, 401);
+      const token = await runtime.login(input.data.project, input.data.id, input.data.password);
+      if (!token) return c.json({ error: message }, 401);
+      const principal = runtime.resolve(token);
+      if (!principal) return c.json({ error: message }, 401);
+      setCookie(c, AUTH_COOKIE, token, {
+        httpOnly: true,
+        sameSite: 'Strict',
+        secure: new URL(c.req.url).protocol === 'https:',
+        path: '/',
+        maxAge: absoluteLifetime / 1000,
+      });
+      return c.json({
+        authenticated: true as const,
+        user: { id: principal.id, role: principal.role, project: principal.project },
+        protection: 'enforced' as const,
+      });
+    })
     .get('/api/auth/session', async (c) => {
       const admitted = c.get('admissionComplete');
       const principal = admitted
@@ -376,6 +434,12 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
         }
       }
       if (principal && sessions.devSkipLogin) return c.json(developmentStatus());
+      if (principal?.role === 'runtime')
+        return c.json({
+          authenticated: true as const,
+          user: { id: principal.id, role: principal.role, project: principal.project },
+          protection: 'enforced' as const,
+        });
       return c.json(
         principal
           ? {
@@ -386,9 +450,38 @@ export function ownerAuthRoutes(sessions: OwnerSessions, origins: string[]) {
           : { authenticated: false as const, protection: 'enforced' as const },
       );
     })
+    .post('/api/auth/password', limit, async (c) => {
+      const principal = c.get('principal');
+      if (!runtime || principal?.role !== 'runtime') return c.json({ error: message }, 403);
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: message }, 400);
+      }
+      const input = userPasswordChangeSchema.safeParse(body);
+      if (!input.success)
+        return c.json({ error: '入力を確認してください。新しいパスワードは5文字以上です。' }, 422);
+      const changed = await runtime.changePassword(
+        authCookie(c.req.header('cookie')),
+        input.data.currentPassword,
+        input.data.password,
+      );
+      if (!changed) return c.json({ error: message }, 422);
+      setCookie(c, AUTH_COOKIE, '', {
+        httpOnly: true,
+        sameSite: 'Strict',
+        secure: new URL(c.req.url).protocol === 'https:',
+        path: '/',
+        maxAge: 0,
+      });
+      return c.json({ authenticated: false as const, protection: 'enforced' as const });
+    })
     .post('/api/auth/logout', limit, async (c) => {
       if (sessions.devSkipLogin) return c.json(developmentStatus());
-      sessions.logout(authCookie(c.req.header('cookie')));
+      const token = authCookie(c.req.header('cookie'));
+      runtime?.logout(token);
+      sessions.logout(token);
       setCookie(c, AUTH_COOKIE, '', {
         httpOnly: true,
         sameSite: 'Strict',

@@ -202,6 +202,17 @@ test('RV-M35-03: unsaved invalid physical sizes/scales block preview/download un
   await page.getByLabel('ID の小数桁', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'DDLの設定と出力', exact: true }).click();
   expect(await downloadSql(page)).toContain('DECIMAL(10,2) NOT NULL');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByLabel('ID の型', { exact: true }).selectOption('VARCHAR');
+  await page.getByLabel('ID の小数桁', { exact: true }).fill('0');
+  await page.getByLabel('ID の長さ', { exact: true }).fill('0');
+  await page.getByRole('button', { name: 'DDLの設定と出力', exact: true }).click();
+  await expect(page.getByLabel('DDLプレビュー')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'SQLファイルをダウンロード' })).toBeDisabled();
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByLabel('ID の長さ', { exact: true }).fill('24');
+  await page.getByRole('button', { name: 'DDLの設定と出力', exact: true }).click();
+  expect(await downloadSql(page)).toContain('VARCHAR(24) NOT NULL');
   const after = await (await page.request.get(`/api/projects/${projectId}/application`)).json();
   expect(after.revision).toBe(before.revision);
   expect(after.activeRevision).toBeNull();

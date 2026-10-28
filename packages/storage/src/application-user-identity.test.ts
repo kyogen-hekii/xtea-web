@@ -103,6 +103,36 @@ test('trusted principal attributes reach login, retained and nested scripts with
     });
     expect(separate.session.id).not.toBe(active.session.id);
 
+    // Identity includes all four attributes, not just the ID; an old retained result
+    // cannot outlive a trusted host changing that identity in the same namespace.
+    principals.set(id + ':client', {
+      ID: 'alice',
+      Name: 'Alice changed',
+      EmployeeNo: '008',
+      EmailAddress: 'new@example.invalid',
+    });
+    expect(() => store.executionState(id, run.id, 'client')).toThrow('見つかりません');
+    const updated = store.activeApplication(id, 'client');
+    expect(updated.session.id).not.toBe(active.session.id);
+    expect(updated.session.attributes).toMatchObject({
+      LoginID: 'alice',
+      LoginName: 'Alice changed',
+      LoginEmployee: '008',
+      LoginEmail: 'new@example.invalid',
+    });
+    const updatedRun = await store.startExecution(
+      id,
+      f.root.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'client',
+    );
+    expect(updatedRun.status).toBe('completed');
+    expect(updatedRun.result).toMatchObject({
+      ROOT_ID: 'alice',
+      ROOT_EMAIL: 'new@example.invalid',
+      CHILD_NAME: 'Alice changed',
+    });
+
     // Another authenticated principal in the same client creates a new session;
     // the previous execution is not available to it, including completed results.
     principals.set(id + ':client', principals.get(other + ':client')!);

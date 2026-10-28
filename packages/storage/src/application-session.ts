@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { workspaceOperation } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ModelDocument, RecordValues } from '@xtea/model';
+import { controlKeyEquals } from './application-store';
 import { referenceTable } from './application-reference-table';
 import { StorageError } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
@@ -53,7 +54,7 @@ function controlTable(
     fields.some((id) => !table.fields.some((field) => field.id === id && !field.virtual))
   )
     throw new StorageError(attribute + ' のテーブル定義を確認してください: ' + id, 422);
-  return referenceTable(db, document, table);
+  return { physical: referenceTable(db, document, table), definition: table };
 }
 export function newRuntimeSession(
   db: DatabaseSync,
@@ -62,7 +63,7 @@ export function newRuntimeSession(
 ): RuntimeSession {
   const calendar = controlTable(db, document, 'CalendarTable', ['KBCALENDAR', 'DTOFF']);
   const rows = calendar
-    ? db.prepare('SELECT KBCALENDAR, DTOFF FROM ' + calendar + ' LIMIT 100001').all()
+    ? db.prepare('SELECT KBCALENDAR, DTOFF FROM ' + calendar.physical + ' LIMIT 100001').all()
     : [];
   if (rows.length > 100000) throw new StorageError('休日カレンダーが10万件を超えています。', 422);
   return {
@@ -278,8 +279,10 @@ export function sessionApi(
     const rows = db
       .prepare(
         'SELECT VLRATEM,VLRATEB,VLRATES FROM ' +
-          table +
-          ' WHERE rtrim(KBCURRENCY)=? AND DTNEND=?' +
+          table.physical +
+          ' WHERE ' +
+          controlKeyEquals(table.definition, 'KBCURRENCY') +
+          ' AND DTNEND=?' +
           (sequence === undefined ? '' : ' AND DTMSEQ=?') +
           ' LIMIT 2',
       )
@@ -325,11 +328,13 @@ export function sessionApi(
     const rows = db
       .prepare(
         'SELECT DTSTART,VLTAXRATE FROM ' +
-          table +
-          (category === undefined ? '' : ' WHERE rtrim(KBKAZEI)=?') +
+          table.physical +
+          (category === undefined
+            ? ''
+            : ' WHERE ' + controlKeyEquals(table.definition, 'KBKAZEI')) +
           ' LIMIT 100001',
       )
-      .all(...(category === undefined ? [] : [String(category).trimEnd()]));
+      .all(...(category === undefined ? [] : [String(category)]));
     if (rows.length > 100000) throw new Error('税率の件数が上限を超えています。');
     const eligible = rows
       .map((row) => {

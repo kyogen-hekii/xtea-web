@@ -636,6 +636,14 @@ export type AppAggregate = {
   definitionRevision: number;
 };
 export type ModelField = z.infer<typeof modelFieldSchema>;
+/** An unmodified native field can carry an invalid Size even when import normalized its numeric projection. */
+export function invalidRetainedNativeSize(field: ModelField): boolean {
+  const raw = field.attributes.Size;
+  return (
+    Object.hasOwn(field.attributes, 'ID') &&
+    (!raw || !/^\+?\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 1_000_000)
+  );
+}
 export function autoNumberId(field: ModelField): string | undefined {
   const option = /(?:^|,)\s*AUTO_NUMBER\(([^()]*)\)/.exec(field.attributes.TypeOptions ?? '');
   return option?.[1]?.trim() || undefined;

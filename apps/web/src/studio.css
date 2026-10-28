@@ -1,6 +1,28 @@
 .studio-page {
   max-width: 1800px;
 }
+.project-users {
+  margin-top: 28px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.project-users p,
+.project-users h3,
+.project-users form {
+  margin-top: 12px;
+}
+.project-users .form-fields label.project-user-enabled {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-users .form-fields label.project-user-enabled > input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
 /* Content names are user data: allow long unbroken captions without hiding
    actions or forcing the whole page wider. Tables/canvases keep local scrolling. */
 :is(.application-studio, .function-runtime, .modal) {

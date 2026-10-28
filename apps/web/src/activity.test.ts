@@ -125,6 +125,7 @@ test('only a same-origin protected 401 signals that authentication is required',
     const { trackedFetch } = await import('./activity');
     await trackedFetch('/api/projects');
     await trackedFetch('/api/auth/login', { method: 'POST' });
+    await trackedFetch('/api/auth/runtime/login', { method: 'POST' });
     await trackedFetch('/api/auth/logout', { method: 'POST' });
     await trackedFetch('https://other.example/api/projects');
     expect(handler).toHaveBeenCalledTimes(1);

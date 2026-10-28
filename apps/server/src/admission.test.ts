@@ -43,6 +43,7 @@ test('every registered project, mounted and unknown API route denies anonymous f
       },
     });
     const app = createApp(store, [origin]);
+    calls = 0; // Ignore trusted identity-adapter registration during app construction.
     const paths = new Set<string>(['/api', '/api/not-registered']);
     for (const route of app.routes) {
       if (!route.path.startsWith('/api/') || route.method === 'ALL') continue;
